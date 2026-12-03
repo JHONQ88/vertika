@@ -12,6 +12,7 @@ import { cartera } from '../domain/engine';
 import { cuotaMensual } from '../domain/seed';
 import { descargarArchivo, generarCuentaDeCobroHTML, generarPazYSalvoHTML } from '../domain/reports';
 import { fmtCoef, fmtMoney, fmtPeriodo, hoyISO } from '../domain/format';
+import { puedeFuncion, useMatrizRoles } from '../domain/roles';
 import { acciones, DATOS, esPeriodoBloqueado, tienePermiso, useAuth } from '../store';
 import type { VistaProps } from '../ui-types';
 import { Badge, Btn, Chip, Empty, Modal, Stat, Toggle, ViewHeader } from '../components/ui';
@@ -28,7 +29,9 @@ export function Cartera(props: VistaProps) {
   const [causando, setCausando] = useState(false);
 
   const bloqueado = esPeriodoBloqueado(estado, estado.periodo);
-  const puedeCausar = tienePermiso(auth.user.rol, 'maestros');
+  useMatrizRoles(empresa.id);
+  const puedeCausar =
+    tienePermiso(auth.user.rol, 'maestros') && puedeFuncion(auth.user.rol, 'cobrar_cuotas', empresa.id);
   const puedeContabilizar = tienePermiso(auth.user.rol, 'contabilidad');
 
   // Registro rápido de Recibo de Caja (RC)
@@ -441,7 +444,7 @@ export function Cartera(props: VistaProps) {
             >
               Cobrar administración del mes
             </Btn>
-            <Btn size="sm" variant="outline" icon="nfc" onClick={copiarEnlacePortalGeneral}>
+            <Btn size="sm" variant="outline" icon="card" onClick={copiarEnlacePortalGeneral}>
               Portal residentes
             </Btn>
             <Btn

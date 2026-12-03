@@ -1,7 +1,15 @@
 import { useState } from 'react';
 import { API_URL } from '../api';
 import { fmtFechaHora, fmtMoney, fmtPeriodo, fmtPct } from '../domain/format';
-import { acciones, exportarEstado, tienePermiso, useAuth } from '../store';
+import {
+  PERMISOS_CATALOGO,
+  ROLES_CONFIGURABLES,
+  puedeFuncion,
+  restablecerMatrizRoles,
+  setPermisoRol,
+  useMatrizRoles,
+} from '../domain/roles';
+import { acciones, exportarEstado, useAuth } from '../store';
 import type { VistaProps } from '../ui-types';
 import { Badge, Btn, Card, Toggle, ViewHeader } from '../components/ui';
 
@@ -37,7 +45,9 @@ async function compressImageToDataUrl(
 export function Ajustes(props: VistaProps) {
   const { empresa, estado, toast } = props;
   const auth = useAuth();
-  const puedeEditar = tienePermiso(auth.user.rol, 'maestros');
+  const matrizRoles = useMatrizRoles(empresa.id);
+  const puedeConfigurarRoles = puedeFuncion(auth.user.rol, 'configurar_conjunto', empresa.id);
+  const puedeEditar = puedeConfigurarRoles;
   const [confirmando, setConfirmando] = useState(false);
   const [editingCompanyId, setEditingCompanyId] = useState<string | null>(null);
   const [guardandoEmpresa, setGuardandoEmpresa] = useState(false);
@@ -211,7 +221,7 @@ export function Ajustes(props: VistaProps) {
         : 'Modo pruebas / Bre-B',
     },
     {
-      label: 'Portal marca blanca',
+      label: 'Diseño del portal',
       valor:
         empresa.portalLogoUrl || empresa.portalCoverUrl || empresa.portalWhatsappSoporte
           ? `Personalizado · Color ${empresa.portalColorPrimario || '#0F766E'}`
@@ -576,6 +586,75 @@ export function Ajustes(props: VistaProps) {
         </Card>
       </div>
 
+      <Card
+        title="Segregación de funciones y parametrización por roles"
+        subtitle="Define qué puede ver y ejecutar cada perfil en esta copropiedad (Ley 675)"
+        actions={
+          puedeConfigurarRoles ? (
+            <Btn
+              size="xs"
+              variant="outline"
+              onClick={() => {
+                restablecerMatrizRoles(empresa.id);
+                toast({
+                  tone: 'ok',
+                  title: 'Permisos restablecidos',
+                  msg: 'Se aplicó la segregación recomendada por Ley 675.',
+                });
+              }}
+            >
+              Restablecer Ley 675
+            </Btn>
+          ) : undefined
+        }
+      >
+        <div className="table-scroll">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Función del sistema</th>
+                {ROLES_CONFIGURABLES.map((r) => (
+                  <th key={r.rol} title={r.resumen} style={{ textAlign: 'center' }}>
+                    {r.label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {PERMISOS_CATALOGO.map((perm) => (
+                <tr key={perm.key}>
+                  <td>
+                    <strong style={{ display: 'block', fontSize: 13 }}>{perm.label}</strong>
+                    <small style={{ color: 'var(--ink-2)', fontSize: 11.5 }}>{perm.descripcion}</small>
+                  </td>
+                  {ROLES_CONFIGURABLES.map((r) => (
+                    <td key={r.rol} style={{ textAlign: 'center', verticalAlign: 'middle' }}>
+                      <div style={{ display: 'inline-flex', justifyContent: 'center' }}>
+                        <Toggle
+                          checked={matrizRoles[r.rol][perm.key]}
+                          disabled={!puedeConfigurarRoles}
+                          onChange={(val) => {
+                            setPermisoRol(empresa.id, r.rol, perm.key, val);
+                            toast({
+                              tone: 'info',
+                              title: 'Permiso actualizado',
+                              msg: `${r.label}: ${perm.label}`,
+                            });
+                          }}
+                        />
+                      </div>
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="card-note" style={{ marginTop: 10, marginBottom: 0 }}>
+          Cada ajuste se aplica de inmediato en la navegación y botones de esta copropiedad (guardado por conjunto).
+        </p>
+      </Card>
+
       <Card title="Auditoría" subtitle={`${auditoriaEmpresa.length} eventos registrados`}>
         <div className="audit">
           {auditoriaEmpresa.slice(0, 30).map((e) => (
@@ -597,10 +676,10 @@ export function Ajustes(props: VistaProps) {
 
       <Card title="Acerca de Vértika" subtitle="Visión, verticalidad y tecnología">
         <p className="card-note">
-          Vértika conecta todos los niveles financieros y operativos de una copropiedad: el recaudo por NFC y Bre-B, la
-          contabilidad ESAL bajo la Ley 675 de 2001, la ejecución presupuestal de asamblea y el pago disperso a
-          proveedores. Los agentes de IA interpretan documentos y proponen asientos; el motor determinista valida la
-          partida doble antes de guardar.
+          Vértika conecta todos los niveles financieros y operativos de una copropiedad: el recaudo en línea por
+          pasarela (PSE, Nequi, tarjetas y Bre-B) con notificación por WhatsApp y correo, la contabilidad ESAL bajo la
+          Ley 675 de 2001, la ejecución presupuestal de asamblea y el pago a proveedores. Los agentes de IA interpretan
+          documentos y proponen asientos; el motor determinista valida la partida doble antes de guardar.
         </p>
         <div className="badges">
           <Badge tone="ok">Motor contable determinista</Badge>

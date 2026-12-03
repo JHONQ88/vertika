@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { cartera, ejecucionPresupuestal } from '../domain/engine';
 import { fmtMoney, fmtPeriodo } from '../domain/format';
+import { puedeFuncion, useMatrizRoles, type PermisoFuncion } from '../domain/roles';
 import { DATOS, esPeriodoBloqueado, useAuth } from '../store';
 import { etiquetaRol, type ViewKey, type VistaProps } from '../ui-types';
 import { Badge, Btn, Card, Stat, ViewHeader } from '../components/ui';
@@ -9,8 +10,14 @@ import type { IconName } from '../components/Icon';
 export function Inicio(props: VistaProps) {
   const { empresa, estado, setView } = props;
   const auth = useAuth();
-  const isSuperAdmin = auth.user.rol === 'SUPER_ADMIN' || !!auth.user.isSuperAdmin;
-  const esLectura = auth.user.rol === 'CONSEJO' || auth.user.rol === 'REVISOR_FISCAL';
+  const rol = auth.user.rol;
+  const isSuperAdmin = rol === 'SUPER_ADMIN' || !!auth.user.isSuperAdmin;
+  useMatrizRoles(empresa.id);
+  const esAdmin = rol === 'ADMINISTRADOR';
+  const esRevisor = rol === 'REVISOR_FISCAL';
+  const esConsejo = rol === 'CONSEJO';
+  const esLectura = esRevisor || esConsejo;
+  const esContador = !esAdmin && !esLectura;
   const bloqueado = esPeriodoBloqueado(estado, estado.periodo);
   const primerNombre = auth.user.nombre.trim().split(/\s+/)[0] || auth.user.nombre;
 
@@ -92,19 +99,23 @@ export function Inicio(props: VistaProps) {
     [estado.preAsientos, empresa.id],
   );
 
-  const accionesRapidas: Array<{
+  type AccionRapida = {
     title: string;
     desc: string;
     icon: IconName;
     view: ViewKey;
+    permiso?: PermisoFuncion;
     badge?: string;
-  }> = esLectura
+  };
+
+  const accionesBase: AccionRapida[] = esConsejo
     ? [
         {
           title: 'Revisar cartera morosa',
           desc: 'Consulta saldos por apartamento y antigüedad',
           icon: 'wallet',
           view: 'cartera',
+          permiso: 'ver_cartera',
         },
         {
           title: 'Saldos de proveedores',
@@ -125,53 +136,147 @@ export function Inicio(props: VistaProps) {
           view: 'presupuesto',
         },
       ]
-    : [
-        {
-          title: 'Cobrar administración del mes',
-          desc: 'Genera las cuotas por coeficiente y registra pagos (RC)',
-          icon: 'wallet',
-          view: 'cartera',
-        },
-        {
-          title: 'Portal y cuentas de cobro',
-          desc: 'Comparte el enlace, descarga links CSV o envía correos',
-          icon: 'nfc',
-          view: 'portal-cobros',
-        },
-        {
-          title: 'Pagar a un proveedor',
-          desc: 'Consulta saldos 220505 y genera egresos (CE) en 1 clic',
-          icon: 'card',
-          view: 'proveedores-pagar',
-          badge: resumenProveedores.count > 0 ? `${resumenProveedores.count}` : undefined,
-        },
-        {
-          title: 'Facturas por contabilizar',
-          desc: 'Revisa y aprueba las facturas sugeridas por Eve',
-          icon: 'bot',
-          view: 'bandeja',
-          badge: pendientesIa > 0 ? `${pendientesIa}` : undefined,
-        },
-        {
-          title: 'Apartamentos y unidades',
-          desc: 'Administra inmuebles o sube 500+ desde Excel/CSV',
-          icon: 'building',
-          view: 'unidades',
-        },
-        {
-          title: 'Personalizar portal y Wompi',
-          desc: 'Logo, foto de portada, WhatsApp de soporte y pagos en línea',
-          icon: 'settings',
-          view: 'ajustes',
-        },
-      ];
+    : esRevisor
+      ? [
+          {
+            title: 'Libro auxiliar (auditoría)',
+            desc: 'Audita movimientos detallados por cuenta y tercero',
+            icon: 'book',
+            view: 'libro',
+            permiso: 'ver_libros',
+          },
+          {
+            title: 'Revisar comprobantes',
+            desc: 'Verifica soportes contables, consecutivos y anexos',
+            icon: 'file',
+            view: 'comprobantes',
+          },
+          {
+            title: 'Balance de prueba',
+            desc: 'Estados financieros y partida doble del periodo',
+            icon: 'scale',
+            view: 'balance',
+          },
+          {
+            title: 'Revisar cartera morosa',
+            desc: 'Consulta saldos por apartamento y antigüedad',
+            icon: 'wallet',
+            view: 'cartera',
+            permiso: 'ver_cartera',
+          },
+          {
+            title: 'Ejecución presupuestal',
+            desc: 'Comparativo de gastos reales vs. presupuesto Ley 675',
+            icon: 'pie',
+            view: 'presupuesto',
+          },
+          {
+            title: 'Bitácora de auditoría',
+            desc: 'Consulta eventos críticos y trazabilidad del conjunto',
+            icon: 'shield',
+            view: 'ajustes',
+          },
+        ]
+      : esAdmin
+        ? [
+            {
+              title: 'Cobrar administración del mes',
+              desc: 'Genera las cuotas por coeficiente y registra pagos (RC)',
+              icon: 'wallet',
+              view: 'cartera',
+              permiso: 'cobrar_cuotas',
+            },
+            {
+              title: 'Enviar links por WhatsApp y correo',
+              desc: 'Despacha el estado de cuenta y factura a cada propietario',
+              icon: 'card',
+              view: 'portal-cobros',
+              permiso: 'enviar_cobros',
+            },
+            {
+              title: 'Pagar a un proveedor',
+              desc: 'Consulta saldos 220505 y genera egresos (CE) en 1 clic',
+              icon: 'card',
+              view: 'proveedores-pagar',
+              permiso: 'pagar_proveedores',
+              badge: resumenProveedores.count > 0 ? `${resumenProveedores.count}` : undefined,
+            },
+            {
+              title: 'Apartamentos y unidades',
+              desc: 'Administra inmuebles o sube 500+ desde Excel/CSV',
+              icon: 'building',
+              view: 'unidades',
+              permiso: 'gestionar_unidades',
+            },
+            {
+              title: 'Personalizar portal y pasarela',
+              desc: 'Logo, WhatsApp de soporte, Wompi y matriz de permisos',
+              icon: 'settings',
+              view: 'ajustes',
+              permiso: 'configurar_conjunto',
+            },
+          ]
+        : [
+            {
+              title: 'Facturas por contabilizar',
+              desc: 'Revisa retenciones y contabiliza facturas sugeridas por Eve',
+              icon: 'bot',
+              view: 'bandeja',
+              permiso: 'contabilizar_facturas',
+              badge: pendientesIa > 0 ? `${pendientesIa}` : undefined,
+            },
+            {
+              title: 'Libro auxiliar y comprobantes',
+              desc: 'Consulta movimientos detallados por cuenta y tercero',
+              icon: 'book',
+              view: 'libro',
+              permiso: 'ver_libros',
+            },
+            {
+              title: 'Balance de prueba',
+              desc: 'Estados financieros y partida doble del periodo',
+              icon: 'scale',
+              view: 'balance',
+            },
+            {
+              title: 'Cierre mensual',
+              desc: 'Cuadra resultados y bloquea el periodo bajo Ley 675',
+              icon: 'lock',
+              view: 'cierre',
+              permiso: 'cerrar_periodo',
+            },
+            {
+              title: 'Cobrar administración del mes',
+              desc: 'Genera las cuotas por coeficiente y registra pagos (RC)',
+              icon: 'wallet',
+              view: 'cartera',
+              permiso: 'cobrar_cuotas',
+            },
+            {
+              title: 'Portal y cobros por WhatsApp',
+              desc: 'Comparte enlaces firmados y cuentas de cobro a propietarios',
+              icon: 'card',
+              view: 'portal-cobros',
+              permiso: 'enviar_cobros',
+            },
+          ];
+
+  const accionesRapidas = accionesBase.filter((a) => !a.permiso || puedeFuncion(rol, a.permiso, empresa.id));
+  const puedeEnviarCobros = puedeFuncion(rol, 'enviar_cobros', empresa.id);
+  const subtituloPerfil = esAdmin
+    ? 'Panel operativo de administración y recaudo'
+    : esContador
+      ? 'Consola contable, retenciones y cierre mensual'
+      : esRevisor
+        ? 'Revisoría fiscal · Auditoría de solo lectura'
+        : 'Consejo de administración · Seguimiento ejecutivo';
 
   return (
     <div className="vista">
       <ViewHeader
         icon="layers"
         title={`Hola, ${primerNombre}`}
-        subtitle={`${empresa.nombreCorto} · ${fmtPeriodo(estado.periodo)} · ${etiquetaRol(auth.user.rol)}`}
+        subtitle={`${empresa.nombreCorto} · ${fmtPeriodo(estado.periodo)} · ${etiquetaRol(rol)} · ${subtituloPerfil}`}
         actions={
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
             <Badge tone={bloqueado ? 'warn' : 'ok'}>
@@ -182,9 +287,9 @@ export function Inicio(props: VistaProps) {
                 Control de plataforma
               </Btn>
             )}
-            {!esLectura && (
-              <Btn size="sm" variant="primary" icon="nfc" onClick={() => setView('portal-cobros')}>
-                Portal y envíos
+            {puedeEnviarCobros && (
+              <Btn size="sm" variant="primary" icon="card" onClick={() => setView('portal-cobros')}>
+                Enviar cobros (WhatsApp)
               </Btn>
             )}
           </div>
@@ -192,58 +297,93 @@ export function Inicio(props: VistaProps) {
       />
 
       <div className="stat-grid">
-        <div onClick={() => setView('cartera')} style={{ cursor: 'pointer' }}>
-          <Stat
-            label="Cartera por cobrar"
-            value={fmtMoney(resumenCartera.total)}
-            hint={`${resumenCartera.enMoraCount} en mora · ${resumenCartera.alDia} al día`}
-            tone={resumenCartera.enMoraCount > 0 ? 'warn' : 'ok'}
-            icon="wallet"
-          />
-        </div>
-        <div onClick={() => setView('proveedores-pagar')} style={{ cursor: 'pointer' }}>
-          <Stat
-            label="Proveedores por pagar"
-            value={fmtMoney(resumenProveedores.total)}
-            hint={
-              resumenProveedores.count > 0
-                ? `${resumenProveedores.count} proveedor(es) con saldo`
-                : 'Sin facturas pendientes'
-            }
-            tone={resumenProveedores.total > 0 ? 'warn' : 'ok'}
-            icon="card"
-          />
-        </div>
-        {esLectura ? (
-          <div onClick={() => setView('balance')} style={{ cursor: 'pointer' }}>
-            <Stat
-              label="Disponible bancos y caja"
-              value={fmtMoney(disponiblesBancos)}
-              hint="Cuentas 111005 y 110505"
-              tone="accent"
-              icon="coins"
-            />
-          </div>
+        {esContador ? (
+          <>
+            <div onClick={() => setView('bandeja')} style={{ cursor: 'pointer' }}>
+              <Stat
+                label="Facturas por contabilizar"
+                value={pendientesIa}
+                hint={pendientesIa > 0 ? 'Listas para aprobar en bandeja' : 'Todo al día'}
+                tone={pendientesIa > 0 ? 'accent' : 'ok'}
+                icon="bot"
+              />
+            </div>
+            <div onClick={() => setView('cartera')} style={{ cursor: 'pointer' }}>
+              <Stat
+                label="Cartera por cobrar"
+                value={fmtMoney(resumenCartera.total)}
+                hint={`${resumenCartera.enMoraCount} en mora · ${resumenCartera.alDia} al día`}
+                tone={resumenCartera.enMoraCount > 0 ? 'warn' : 'ok'}
+                icon="wallet"
+              />
+            </div>
+            <div onClick={() => setView('proveedores-pagar')} style={{ cursor: 'pointer' }}>
+              <Stat
+                label="Proveedores por pagar"
+                value={fmtMoney(resumenProveedores.total)}
+                hint={
+                  resumenProveedores.count > 0
+                    ? `${resumenProveedores.count} proveedor(es) con saldo`
+                    : 'Sin facturas pendientes'
+                }
+                tone={resumenProveedores.total > 0 ? 'warn' : 'ok'}
+                icon="card"
+              />
+            </div>
+            <div onClick={() => setView('balance')} style={{ cursor: 'pointer' }}>
+              <Stat
+                label="Disponible bancos y caja"
+                value={fmtMoney(disponiblesBancos)}
+                hint="Cuentas 111005 y 110505"
+                tone="accent"
+                icon="coins"
+              />
+            </div>
+          </>
         ) : (
-          <div onClick={() => setView('bandeja')} style={{ cursor: 'pointer' }}>
-            <Stat
-              label="Facturas por revisar"
-              value={pendientesIa}
-              hint={pendientesIa > 0 ? 'Listas para aprobar en bandeja' : 'Todo al día'}
-              tone={pendientesIa > 0 ? 'accent' : 'ok'}
-              icon="bot"
-            />
-          </div>
+          <>
+            <div onClick={() => setView('cartera')} style={{ cursor: 'pointer' }}>
+              <Stat
+                label="Cartera por cobrar"
+                value={fmtMoney(resumenCartera.total)}
+                hint={`${resumenCartera.enMoraCount} en mora · ${resumenCartera.alDia} al día`}
+                tone={resumenCartera.enMoraCount > 0 ? 'warn' : 'ok'}
+                icon="wallet"
+              />
+            </div>
+            <div onClick={() => setView('proveedores-pagar')} style={{ cursor: 'pointer' }}>
+              <Stat
+                label="Proveedores por pagar"
+                value={fmtMoney(resumenProveedores.total)}
+                hint={
+                  resumenProveedores.count > 0
+                    ? `${resumenProveedores.count} proveedor(es) con saldo`
+                    : 'Sin facturas pendientes'
+                }
+                tone={resumenProveedores.total > 0 ? 'warn' : 'ok'}
+                icon="card"
+              />
+            </div>
+            <div onClick={() => setView('balance')} style={{ cursor: 'pointer' }}>
+              <Stat
+                label="Disponible bancos y caja"
+                value={fmtMoney(disponiblesBancos)}
+                hint="Cuentas 111005 y 110505"
+                tone="accent"
+                icon="coins"
+              />
+            </div>
+            <div onClick={() => setView('presupuesto')} style={{ cursor: 'pointer' }}>
+              <Stat
+                label="Ejecución presupuestal"
+                value={`${resumenPresupuesto.pct}%`}
+                hint={`${fmtMoney(resumenPresupuesto.ejecutado)} de ${fmtMoney(resumenPresupuesto.presupuesto)}`}
+                tone="neutral"
+                icon="pie"
+              />
+            </div>
+          </>
         )}
-        <div onClick={() => setView('presupuesto')} style={{ cursor: 'pointer' }}>
-          <Stat
-            label="Ejecución presupuestal"
-            value={`${resumenPresupuesto.pct}%`}
-            hint={`${fmtMoney(resumenPresupuesto.ejecutado)} de ${fmtMoney(resumenPresupuesto.presupuesto)}`}
-            tone="neutral"
-            icon="pie"
-          />
-        </div>
       </div>
 
       <Card

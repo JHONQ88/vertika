@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   fetchPortalCompanyApi,
   fetchPortalStatementApi,
@@ -51,6 +51,7 @@ export function PortalResidente({
   const [aplicarDescuento, setAplicarDescuento] = useState(true);
   const [procesandoPago, setProcesandoPago] = useState(false);
   const [legalModal, setLegalModal] = useState<'terminos' | 'privacidad' | null>(null);
+  const [facturaMesActiva, setFacturaMesActiva] = useState<string | null>(null);
 
   const brandColor =
     (stmt?.portalColorPrimario || companyInfo?.portalColorPrimario || '#0F766E').trim() || '#0F766E';
@@ -247,6 +248,40 @@ export function PortalResidente({
     }
   };
 
+  const descargarCuentaCobroMes = (mes: string) => {
+    if (!stmt) return;
+    const movsMes = stmt.movimientos.filter((m) => m.fecha.slice(0, 7) === mes);
+    const cargadoMes = movsMes.reduce((s, m) => s + m.cargo, 0);
+    const pagadoMes = movsMes.reduce((s, m) => s + m.abono, 0);
+    const saldoMes = Math.max(0, cargadoMes - pagadoMes);
+    const html = generarCuentaDeCobroHTML({
+      razonSocial: stmt.razonSocial,
+      nit: stmt.nit,
+      ciudad: stmt.ciudad,
+      direccion: stmt.direccion,
+      periodoActual: mes,
+      unidadLabel: `${stmt.torre} ${stmt.numero}`,
+      propietarioNombre: stmt.propietarioNombre,
+      propietarioDocumento: stmt.propietarioDocumento,
+      arrendatarioNombre: stmt.arrendatarioNombre,
+      cuotaMensual: stmt.cuotaMensual,
+      cargadoTotal: mes === stmt.periodoActual ? stmt.cargadoTotal : cargadoMes,
+      pagadoTotal: mes === stmt.periodoActual ? stmt.pagadoTotal : pagadoMes,
+      saldoActual: mes === stmt.periodoActual ? stmt.saldoActual : saldoMes,
+      descuentoProntoPago: mes === stmt.periodoActual ? stmt.descuentoProntoPago : 0,
+      totalConDescuento: mes === stmt.periodoActual ? stmt.totalConDescuento : saldoMes,
+      diaCorteProntoPago: stmt.diaCorteProntoPago,
+      llaveBreB: stmt.llaveBreB,
+      linkPago: window.location.href,
+      movimientos: movsMes,
+    });
+    descargarArchivo(
+      `factura-${stmt.companyId}-${stmt.torre}-${stmt.numero}-${mes}.html`,
+      html,
+      'text/html;charset=utf-8',
+    );
+  };
+
   const descargarCuentaCobro = () => {
     if (!stmt) return;
     const html = generarCuentaDeCobroHTML({
@@ -276,6 +311,44 @@ export function PortalResidente({
       'text/html;charset=utf-8',
     );
   };
+
+  const resumenMensual = useMemo(() => {
+    if (!stmt) return [];
+    const mapa = new Map<string, typeof stmt.movimientos>();
+    if (stmt.periodoActual) {
+      mapa.set(stmt.periodoActual, []);
+    }
+    for (const m of stmt.movimientos) {
+      const mes = (m.fecha || '').slice(0, 7);
+      if (!/^\d{4}-\d{2}$/.test(mes)) continue;
+      const lista = mapa.get(mes) ?? [];
+      lista.push(m);
+      mapa.set(mes, lista);
+    }
+    return Array.from(mapa.entries())
+      .sort(([a], [b]) => b.localeCompare(a))
+      .map(([mes, movsMes]) => {
+        const cargosMes = movsMes.reduce((s, m) => s + m.cargo, 0);
+        const pagosMes = movsMes.reduce((s, m) => s + m.abono, 0);
+        const saldoMes = Math.max(0, cargosMes - pagosMes);
+        const estadoMes: 'PAGADO' | 'ABONO' | 'PENDIENTE' | 'SIN_CARGOS' =
+          stmt.saldoActual <= 0 && (cargosMes > 0 || pagosMes > 0)
+            ? 'PAGADO'
+            : cargosMes > 0 && pagosMes >= cargosMes
+              ? 'PAGADO'
+              : pagosMes > 0 && pagosMes < cargosMes
+                ? 'ABONO'
+                : cargosMes > 0
+                  ? 'PENDIENTE'
+                  : 'SIN_CARGOS';
+        return { mes, movsMes, cargosMes, pagosMes, saldoMes, estadoMes };
+      });
+  }, [stmt]);
+
+  const facturaMesSeleccionada = useMemo(
+    () => (facturaMesActiva ? resumenMensual.find((r) => r.mes === facturaMesActiva) ?? null : null),
+    [facturaMesActiva, resumenMensual],
+  );
 
   const descargarPazYSalvo = () => {
     if (!stmt || stmt.saldoActual > 0) return;
@@ -650,7 +723,7 @@ export function PortalResidente({
                   opacity: buscando ? 0.7 : 1,
                 }}
               >
-                {buscando ? 'Verificando…' : 'Ingresar al portal'}
+                {buscando ? 'Verificando…' : 'Iniciar sesión'}
               </button>
             </form>
 
@@ -990,6 +1063,15 @@ export function PortalResidente({
                     gap: 12,
                   }}
                 >
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <span style={{ fontSize: 12, color: '#52525B', marginRight: 4 }}>Medios habilitados:</span>
+                    {['PSE', 'Nequi', 'Bancolombia', 'Visa / Mastercard', 'Bre-B'].map((medio) => (
+                      <Badge key={medio} tone="neutral">
+                        {medio}
+                      </Badge>
+                    ))}
+                  </div>
+
                   <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
                     <Btn
                       size="sm"
@@ -1034,6 +1116,15 @@ export function PortalResidente({
                     </label>
                   )}
 
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <span style={{ fontSize: 12, color: '#52525B', marginRight: 4 }}>Medios habilitados:</span>
+                    {['PSE', 'Nequi', 'Bancolombia', 'Visa / Mastercard', 'Bre-B'].map((medio) => (
+                      <Badge key={medio} tone="neutral">
+                        {medio}
+                      </Badge>
+                    ))}
+                  </div>
+
                   <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
                     <Btn
                       variant="primary"
@@ -1056,6 +1147,79 @@ export function PortalResidente({
                   </div>
                 </div>
               )}
+            </section>
+
+            <section
+              style={{
+                background: '#FFFFFF',
+                border: '1px solid #E4E4E7',
+                borderRadius: 8,
+                padding: 18,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
+                <div>
+                  <h3 style={{ margin: '0 0 2px', fontSize: 15 }}>Facturas y estado de cuenta por mes</h3>
+                  <p style={{ margin: 0, fontSize: 12.5, color: '#52525B' }}>
+                    Consulta o descarga tu cuenta de cobro / factura de administración mes a mes
+                  </p>
+                </div>
+              </div>
+              <div className="table-scroll">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Mes</th>
+                      <th className="num">Cobrado</th>
+                      <th className="num">Pagado</th>
+                      <th>Estado</th>
+                      <th>Factura</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {resumenMensual.map((r) => (
+                      <tr key={r.mes}>
+                        <td style={{ fontWeight: 600 }}>{fmtPeriodo(r.mes)}</td>
+                        <td className="num mono">{fmtMoney(r.cargosMes)}</td>
+                        <td className="num mono" style={{ color: r.pagosMes > 0 ? '#0F766E' : undefined }}>
+                          {fmtMoney(r.pagosMes)}
+                        </td>
+                        <td>
+                          <Badge
+                            tone={
+                              r.estadoMes === 'PAGADO'
+                                ? 'ok'
+                                : r.estadoMes === 'ABONO'
+                                  ? 'info'
+                                  : r.estadoMes === 'PENDIENTE'
+                                    ? 'warn'
+                                    : 'neutral'
+                            }
+                          >
+                            {r.estadoMes === 'PAGADO'
+                              ? 'Pagado'
+                              : r.estadoMes === 'ABONO'
+                                ? 'Abono parcial'
+                                : r.estadoMes === 'PENDIENTE'
+                                  ? 'Pendiente'
+                                  : 'Sin cargos'}
+                          </Badge>
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            <Btn size="xs" variant="outline" icon="file" onClick={() => setFacturaMesActiva(r.mes)}>
+                              Ver factura
+                            </Btn>
+                            <Btn size="xs" variant="ghost" icon="download" onClick={() => descargarCuentaCobroMes(r.mes)}>
+                              Descargar
+                            </Btn>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </section>
 
             <section
@@ -1108,6 +1272,133 @@ export function PortalResidente({
         {legalFooter}
       </div>
       {legalModalNode}
+      <Modal
+        open={Boolean(facturaMesSeleccionada && stmt)}
+        onClose={() => setFacturaMesActiva(null)}
+        title={facturaMesSeleccionada ? `Cuenta de Cobro / Factura · ${fmtPeriodo(facturaMesSeleccionada.mes)}` : 'Factura'}
+        subtitle={stmt ? `${stmt.razonSocial} · NIT ${stmt.nit}` : undefined}
+        width={680}
+      >
+        {facturaMesSeleccionada && stmt && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+                gap: 10,
+                padding: 12,
+                border: '1px solid #E4E4E7',
+                borderRadius: 8,
+                background: '#F8F8F7',
+                fontSize: 12.5,
+              }}
+            >
+              <div>
+                <div style={{ color: '#52525B' }}>Propietario</div>
+                <strong>{stmt.propietarioNombre}</strong>
+                <div className="mono" style={{ color: '#52525B' }}>{stmt.propietarioDocumento}</div>
+              </div>
+              <div>
+                <div style={{ color: '#52525B' }}>Inmueble</div>
+                <strong>
+                  {stmt.torre} {stmt.numero}
+                </strong>
+                <div>Coeficiente {fmtCoef(stmt.coeficiente)}</div>
+              </div>
+              <div>
+                <div style={{ color: '#52525B' }}>Resumen del mes</div>
+                <div>
+                  Cobrado: <strong className="mono">{fmtMoney(facturaMesSeleccionada.cargosMes)}</strong>
+                </div>
+                <div>
+                  Pagado: <strong className="mono">{fmtMoney(facturaMesSeleccionada.pagosMes)}</strong>
+                </div>
+              </div>
+            </div>
+
+            <div className="table-scroll">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Fecha</th>
+                    <th>Comprobante</th>
+                    <th>Concepto</th>
+                    <th className="num">Cobro</th>
+                    <th className="num">Pago / Abono</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {facturaMesSeleccionada.movsMes.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} style={{ color: '#52525B' }}>
+                        No se registraron movimientos en {fmtPeriodo(facturaMesSeleccionada.mes)}. Cuota base del inmueble:{' '}
+                        <strong className="mono">{fmtMoney(stmt.cuotaMensual)}</strong>.
+                      </td>
+                    </tr>
+                  ) : (
+                    facturaMesSeleccionada.movsMes.map((m, i) => (
+                      <tr key={i}>
+                        <td className="mono">{fmtFecha(m.fecha)}</td>
+                        <td className="mono">{m.comprobante}</td>
+                        <td>{m.descripcion}</td>
+                        <td className="num mono">{m.cargo > 0 ? fmtMoney(m.cargo) : '—'}</td>
+                        <td className="num mono" style={{ color: m.abono > 0 ? '#0F766E' : undefined }}>
+                          {m.abono > 0 ? fmtMoney(m.abono) : '—'}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 10,
+                flexWrap: 'wrap',
+                paddingTop: 6,
+                borderTop: '1px solid #E4E4E7',
+              }}
+            >
+              <div style={{ fontSize: 13 }}>
+                {facturaMesSeleccionada.mes === stmt.periodoActual && stmt.descuentoProntoPago > 0 ? (
+                  <span>
+                    Pronto pago (hasta día {stmt.diaCorteProntoPago}):{' '}
+                    <strong className="mono">{fmtMoney(stmt.totalConDescuento)}</strong>
+                  </span>
+                ) : (
+                  <span>
+                    Saldo del mes:{' '}
+                    <strong className="mono">
+                      {fmtMoney(
+                        facturaMesSeleccionada.mes === stmt.periodoActual
+                          ? stmt.saldoActual
+                          : facturaMesSeleccionada.saldoMes,
+                      )}
+                    </strong>
+                  </span>
+                )}
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <Btn size="sm" variant="outline" icon="print" onClick={() => window.print()}>
+                  Imprimir / Guardar PDF
+                </Btn>
+                <Btn
+                  size="sm"
+                  variant="primary"
+                  icon="download"
+                  onClick={() => descargarCuentaCobroMes(facturaMesSeleccionada.mes)}
+                >
+                  Descargar factura
+                </Btn>
+              </div>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

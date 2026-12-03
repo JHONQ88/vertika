@@ -1,5 +1,6 @@
 import type { Copropiedad, EstadoApp } from './domain/types';
 import type { IconName } from './components/Icon';
+import { getMatrizRoles, type MatrizRoles } from './domain/roles';
 
 export type ViewKey =
   | 'inicio'
@@ -80,7 +81,7 @@ export const NAV: NavGroup[] = [
     grupo: 'Recaudo y Residentes',
     items: [
       { key: 'cartera', label: 'Cartera y administración', icon: 'wallet' },
-      { key: 'portal-cobros', label: 'Portal y cuentas de cobro', icon: 'nfc' },
+      { key: 'portal-cobros', label: 'Portal y cuentas de cobro', icon: 'card' },
       { key: 'unidades', label: 'Apartamentos y unidades', icon: 'building' },
     ],
   },
@@ -111,42 +112,46 @@ export const NAV: NavGroup[] = [
   },
 ];
 
-const ADMIN_HIDDEN = new Set<ViewKey>(['cierre', 'puc', 'libro']);
-const REVISOR_VIEWS = new Set<ViewKey>([
-  'inicio',
-  'cartera',
-  'proveedores-pagar',
-  'comprobantes',
-  'libro',
-  'balance',
-  'presupuesto',
-  'ajustes',
-]);
-const CONSEJO_VIEWS = new Set<ViewKey>([
-  'inicio',
-  'cartera',
-  'proveedores-pagar',
-  'balance',
-  'presupuesto',
-]);
+function vistaPermitidaEnMatriz(key: ViewKey, p: MatrizRoles['ADMINISTRADOR']): boolean {
+  switch (key) {
+    case 'inicio':
+    case 'balance':
+    case 'presupuesto':
+      return true;
+    case 'cartera':
+      return p.ver_cartera || p.cobrar_cuotas;
+    case 'portal-cobros':
+      return p.enviar_cobros;
+    case 'unidades':
+      return p.gestionar_unidades;
+    case 'proveedores-pagar':
+      return p.pagar_proveedores || p.ver_cartera;
+    case 'bandeja':
+      return p.contabilizar_facturas;
+    case 'proveedores':
+      return p.pagar_proveedores || p.gestionar_unidades;
+    case 'comprobantes':
+      return p.contabilizar_facturas || p.ver_libros;
+    case 'libro':
+    case 'puc':
+      return p.ver_libros;
+    case 'cierre':
+      return p.cerrar_periodo;
+    case 'ajustes':
+      return p.configurar_conjunto || p.ver_libros;
+    default:
+      return true;
+  }
+}
 
-export function navParaRol(rol?: string): NavGroup[] {
-  if (rol === 'CONSEJO') {
+export function navParaRol(rol?: string, companyId?: string): NavGroup[] {
+  if (!rol || rol === 'SUPER_ADMIN') return NAV;
+  if (rol === 'CONTADOR' || rol === 'ADMINISTRADOR' || rol === 'REVISOR_FISCAL' || rol === 'CONSEJO') {
+    const matriz = getMatrizRoles(companyId || '__default__');
+    const permisos = matriz[rol];
     return NAV.map((g) => ({
       ...g,
-      items: g.items.filter((it) => CONSEJO_VIEWS.has(it.key)),
-    })).filter((g) => g.items.length > 0);
-  }
-  if (rol === 'REVISOR_FISCAL') {
-    return NAV.map((g) => ({
-      ...g,
-      items: g.items.filter((it) => REVISOR_VIEWS.has(it.key)),
-    })).filter((g) => g.items.length > 0);
-  }
-  if (rol === 'ADMINISTRADOR') {
-    return NAV.map((g) => ({
-      ...g,
-      items: g.items.filter((it) => !ADMIN_HIDDEN.has(it.key)),
+      items: g.items.filter((it) => vistaPermitidaEnMatriz(it.key, permisos)),
     })).filter((g) => g.items.length > 0);
   }
   return NAV;

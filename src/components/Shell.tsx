@@ -1,6 +1,7 @@
 import { Icon } from './Icon';
 import { Badge, Logo } from './ui';
 import { fmtPeriodo } from '../domain/format';
+import { useMatrizRoles } from '../domain/roles';
 import { etiquetaRol, navParaRol, type ViewKey } from '../ui-types';
 import type { SyncStatus } from '../store';
 import type { AuthUser } from '../api';
@@ -154,14 +155,15 @@ export function Sidebar({
 }: {
   view: ViewKey;
   setView: (v: ViewKey) => void;
-  empresa: { nombreCorto: string; grupoNiif: number; nit: string; ciudad: string };
+  empresa: { id?: string; nombreCorto: string; grupoNiif: number; nit: string; ciudad: string };
   pendientes: number;
   periodo: string;
   bloqueado: boolean;
   isSuperAdmin?: boolean;
   userRole?: string;
 }) {
-  const navFiltrado = navParaRol(userRole);
+  useMatrizRoles(empresa.id ?? '');
+  const navFiltrado = navParaRol(userRole, empresa.id);
   return (
     <aside className="sidebar">
       <nav>
@@ -241,7 +243,7 @@ export function MobileDrawer({
   onClose: () => void;
   view: ViewKey;
   setView: (v: ViewKey) => void;
-  empresa: { nombreCorto: string; sigla: string; color: string; nit: string; grupoNiif: number };
+  empresa: { id?: string; nombreCorto: string; sigla: string; color: string; nit: string; grupoNiif: number };
   pendientes: number;
   periodo: string;
   bloqueado: boolean;
@@ -252,8 +254,9 @@ export function MobileDrawer({
   onPeriodo: () => void;
   onNuevaEmpresa: () => void;
 }) {
+  useMatrizRoles(empresa.id ?? '');
   if (!open) return null;
-  const navFiltrado = navParaRol(userRole);
+  const navFiltrado = navParaRol(userRole, empresa.id);
   return (
     <div className="mobile-drawer-backdrop" onClick={onClose} role="presentation">
       <aside
