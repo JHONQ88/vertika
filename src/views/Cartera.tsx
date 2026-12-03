@@ -142,7 +142,7 @@ export function Cartera(props: VistaProps) {
     try {
       const res = await acciones.causarExpensasMes(estado.periodo, incluirMora);
       if (res.ok) {
-        toast({ tone: 'ok', title: 'Expensas causadas', msg: res.detalle });
+        toast({ tone: 'ok', title: 'Cuotas de administración generadas', msg: res.detalle });
         setModalCausar(false);
       } else {
         toast({ tone: 'error', title: 'No se pudo causar', msg: res.error });
@@ -289,7 +289,7 @@ export function Cartera(props: VistaProps) {
       {
         id: 'l-1',
         cuenta: rcBanco,
-        descripcion: `Recaudo expensas ${unidadLabel}${rcRef.trim() ? ` · ${rcRef.trim()}` : ''}`,
+        descripcion: `Recaudo administración ${unidadLabel}${rcRef.trim() ? ` · ${rcRef.trim()}` : ''}`,
         debito: valor,
         credito: 0,
         terceroId: pagadorId,
@@ -326,7 +326,7 @@ export function Cartera(props: VistaProps) {
         period: estado.periodo,
         entryType: 'RC',
         date: rcFecha || hoyISO(),
-        description: `Recaudo expensas ${unidadLabel}`,
+        description: `Recaudo administración ${unidadLabel}`,
         reference: rcRef.trim() || undefined,
         origin: 'CONTADOR_MANUAL',
         lines: lineas,
@@ -602,7 +602,7 @@ export function Cartera(props: VistaProps) {
       <Modal
         open={modalCausar}
         onClose={() => setModalCausar(false)}
-        title="Causación masiva de expensas"
+        title="Cobro mensual de cuotas de administración"
         subtitle={`${empresa.nombreCorto} · ${fmtPeriodo(estado.periodo)}`}
         width={520}
       >
@@ -625,7 +625,7 @@ export function Cartera(props: VistaProps) {
             Cancelar
           </Btn>
           <Btn variant="primary" icon="check" onClick={() => void ejecutarCausacion()} disabled={causando}>
-            {causando ? 'Causando…' : 'Confirmar causación (CC)'}
+            {causando ? 'Generando…' : 'Generar cuentas de cobro (CC)'}
           </Btn>
         </div>
       </Modal>

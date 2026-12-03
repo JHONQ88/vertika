@@ -91,7 +91,7 @@ export const DEMO_PERFILES: Array<{
     nombre: 'Carlos Mendoza',
     email: 'admin@vertika.co',
     etiqueta: 'Administrador PH',
-    descripcion: 'Causar expensas del mes, gestionar unidades, terceros, presupuesto y parámetros.',
+    descripcion: 'Cobrar administración del mes, gestionar unidades, terceros, presupuesto y parámetros.',
   },
   {
     rol: 'REVISOR_FISCAL',

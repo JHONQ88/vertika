@@ -592,7 +592,7 @@ export function PortalResidente({
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13.5, color: '#27272A', lineHeight: 1.55 }}>
           <p style={{ margin: 0 }}>
             De conformidad con la <strong>Ley 1581 de 2012</strong> y el Decreto 1377 de 2013, los datos de identificación y contacto
-            consultados en este portal son tratados exclusivamente para la gestión de cartera, facturación de expensas comunes,
+            consultados en este portal son tratados exclusivamente para la gestión de cartera, facturación de cuotas de administración,
             emisión de paz y salvos y conciliación de pagos de la copropiedad.
           </p>
           <p style={{ margin: 0 }}>
