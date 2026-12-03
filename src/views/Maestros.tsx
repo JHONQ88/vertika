@@ -1,4 +1,11 @@
 import { useState } from 'react';
+import {
+  MUNICIPIOS_DANE,
+  TIPOS_DOCUMENTO_DIAN,
+  calcularDigitoVerificacionDIAN,
+  inferirCodigoDane,
+  inferirTipoDocumento,
+} from '../domain/exogena';
 import { CUENTAS, TIPOS_CUENTA } from '../domain/puc';
 import { fmtCoef, fmtMoney } from '../domain/format';
 import type { CuentaPuc, RolTercero, Tercero, Unidad } from '../domain/types';
@@ -90,6 +97,9 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
     reteivaPct: string;
     noObligado: boolean;
     regimenEspecial: boolean;
+    tipoDocumento: string;
+    direccion: string;
+    codigoDaneMpio: string;
   }>({
     nombre: '',
     tipo: 'PROVEEDOR',
@@ -103,6 +113,9 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
     reteivaPct: '0',
     noObligado: false,
     regimenEspecial: false,
+    tipoDocumento: '31',
+    direccion: '',
+    codigoDaneMpio: inferirCodigoDane(empresa.ciudad, empresa.codigoDaneMpio),
   });
 
   const needle = q.trim().toLowerCase();
@@ -188,6 +201,9 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
       reteivaPct: '0',
       noObligado: false,
       regimenEspecial: false,
+      tipoDocumento: '31',
+      direccion: '',
+      codigoDaneMpio: inferirCodigoDane(empresa.ciudad, empresa.codigoDaneMpio),
     });
     setModalTercero(true);
   };
@@ -207,6 +223,9 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
       reteivaPct: String(t.reteivaPct),
       noObligado: t.noObligado,
       regimenEspecial: Boolean(t.regimenEspecial),
+      tipoDocumento: inferirTipoDocumento(t),
+      direccion: t.direccion ?? '',
+      codigoDaneMpio: inferirCodigoDane(t.ciudad || empresa.ciudad, t.codigoDaneMpio),
     });
     setModalTercero(true);
   };
@@ -303,6 +322,10 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
       reteivaPct,
       noObligado: terceroForm.noObligado,
       regimenEspecial: terceroForm.regimenEspecial,
+      tipoDocumento: terceroForm.tipoDocumento,
+      direccion: terceroForm.direccion.trim(),
+      codigoDaneMpio: terceroForm.codigoDaneMpio || '11001',
+      codigoPais: '169',
     };
     setGuardando(true);
     try {
@@ -902,13 +925,41 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
               </select>
             </label>
           </div>
-          <div className="campos" style={{ gridTemplateColumns: '1fr 90px 1fr 1fr', marginBottom: 12 }}>
+          <div className="campos" style={{ gridTemplateColumns: '180px 1fr 78px', marginBottom: 12 }}>
+            <label className="campo">
+              <small>Tipo documento DIAN</small>
+              <select
+                value={terceroForm.tipoDocumento}
+                onChange={(e) => {
+                  const nextTipo = e.target.value;
+                  setTerceroForm((prev) => ({
+                    ...prev,
+                    tipoDocumento: nextTipo,
+                    dv: nextTipo === '31' ? prev.dv || calcularDigitoVerificacionDIAN(prev.documento) : '',
+                  }));
+                }}
+                style={{ width: '100%', marginTop: 4 }}
+              >
+                {TIPOS_DOCUMENTO_DIAN.map((td) => (
+                  <option key={td.codigo} value={td.codigo}>
+                    {td.label}
+                  </option>
+                ))}
+              </select>
+            </label>
             <label className="campo">
               <small>Documento / NIT</small>
               <input
                 required
                 value={terceroForm.documento}
-                onChange={(e) => setTerceroForm((prev) => ({ ...prev, documento: e.target.value }))}
+                onChange={(e) => {
+                  const doc = e.target.value;
+                  setTerceroForm((prev) => ({
+                    ...prev,
+                    documento: doc,
+                    dv: prev.tipoDocumento === '31' ? calcularDigitoVerificacionDIAN(doc) : prev.dv,
+                  }));
+                }}
                 style={{ width: '100%', marginTop: 4 }}
               />
             </label>
@@ -916,10 +967,35 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
               <small>DV</small>
               <input
                 value={terceroForm.dv}
-                placeholder="Ej. 3"
+                placeholder="Auto"
                 onChange={(e) => setTerceroForm((prev) => ({ ...prev, dv: e.target.value }))}
                 style={{ width: '100%', marginTop: 4 }}
               />
+            </label>
+          </div>
+          <div className="campos" style={{ gridTemplateColumns: '1fr 1fr 1fr 1fr', marginBottom: 12 }}>
+            <label className="campo">
+              <small>Dirección (Exógena DIAN)</small>
+              <input
+                value={terceroForm.direccion}
+                placeholder="Cra / Calle #"
+                onChange={(e) => setTerceroForm((prev) => ({ ...prev, direccion: e.target.value }))}
+                style={{ width: '100%', marginTop: 4 }}
+              />
+            </label>
+            <label className="campo">
+              <small>Municipio DANE</small>
+              <select
+                value={terceroForm.codigoDaneMpio}
+                onChange={(e) => setTerceroForm((prev) => ({ ...prev, codigoDaneMpio: e.target.value }))}
+                style={{ width: '100%', marginTop: 4 }}
+              >
+                {MUNICIPIOS_DANE.map((m) => (
+                  <option key={m.codigo} value={m.codigo}>
+                    {m.codigo} · {m.nombre}
+                  </option>
+                ))}
+              </select>
             </label>
             <label className="campo">
               <small>Correo electrónico</small>

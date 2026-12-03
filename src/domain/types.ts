@@ -66,6 +66,12 @@ export interface Copropiedad {
   envioAutoCanalWhatsapp?: boolean;
   envioAutoSoloSiCausado?: boolean;
   matrizRoles?: Partial<MatrizRoles> | null;
+  representanteLegal?: string;
+  contadorNombre?: string;
+  contadorTp?: string;
+  revisorFiscalNombre?: string;
+  revisorFiscalTp?: string;
+  codigoDaneMpio?: string;
 }
 
 export interface Unidad {
@@ -99,6 +105,10 @@ export interface Tercero {
   reteivaPct: number;
   noObligado: boolean;
   regimenEspecial?: boolean;
+  tipoDocumento?: string;
+  direccion?: string;
+  codigoDaneMpio?: string;
+  codigoPais?: string;
 }
 
 export interface Rubro {

@@ -52,7 +52,20 @@ export function Balance(props: VistaProps) {
   };
 
   const descargarEEFF = () => {
-    const html = generarEstadosFinancierosHTML(empresa, estado.periodo, esf, er);
+    const anioNum = Number(estado.periodo.split('-')[0]);
+    const periodoComp = Number.isFinite(anioNum) && anioNum > 2000 ? `${anioNum - 1}-12` : undefined;
+    const tieneAnterior =
+      Boolean(periodoComp) &&
+      estado.comprobantes.some((c) => c.empresaId === empresa.id && c.estado !== 'ANULADO' && c.periodo <= periodoComp!);
+    const comparativo =
+      tieneAnterior && periodoComp
+        ? {
+            periodoAnterior: periodoComp,
+            esfAnterior: estadoSituacionFinanciera(estado.comprobantes, empresa, periodoComp),
+            erAnterior: estadoResultados(estado.comprobantes, empresa, periodoComp),
+          }
+        : undefined;
+    const html = generarEstadosFinancierosHTML(empresa, estado.periodo, esf, er, comparativo);
     descargarArchivo(`estados-financieros-${empresa.id}-${estado.periodo}.html`, html, 'text/html;charset=utf-8');
     toast({ tone: 'ok', title: 'Estados financieros ESAL descargados', msg: fmtPeriodo(estado.periodo) });
   };

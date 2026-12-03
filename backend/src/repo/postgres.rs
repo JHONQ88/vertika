@@ -5,7 +5,9 @@ use crate::auth::{
 };
 use crate::crypto;
 use crate::db::Db;
-use crate::domain::models::validate_matriz_roles;
+use crate::domain::models::{
+    compute_dian_dv, normalize_tipo_documento, validate_matriz_roles,
+};
 use crate::domain::{
     demo_puc, ledger, ApproveResult, BillPeriodRequest, BillPeriodResult, BootstrapDatos,
     BulkImportUnitsRequest, BulkImportUnitsResult, ClosePeriodRequest, ClosePeriodResult,
@@ -918,7 +920,13 @@ impl PostgresRepo {
                     COALESCE(envio_auto_canal_email, TRUE) AS envio_auto_canal_email,
                     COALESCE(envio_auto_canal_whatsapp, FALSE) AS envio_auto_canal_whatsapp,
                     COALESCE(envio_auto_solo_si_causado, TRUE) AS envio_auto_solo_si_causado,
-                    matriz_roles
+                    matriz_roles,
+                    COALESCE(representante_legal, '') AS representante_legal,
+                    COALESCE(contador_nombre, '') AS contador_nombre,
+                    COALESCE(contador_tp, '') AS contador_tp,
+                    COALESCE(revisor_fiscal_nombre, '') AS revisor_fiscal_nombre,
+                    COALESCE(revisor_fiscal_tp, '') AS revisor_fiscal_tp,
+                    COALESCE(NULLIF(codigo_dane_mpio, ''), '11001') AS codigo_dane_mpio
                FROM copropiedades
               ORDER BY created_at, slug",
         )
@@ -969,6 +977,12 @@ impl PostgresRepo {
                 envio_auto_canal_whatsapp: r.try_get("envio_auto_canal_whatsapp")?,
                 envio_auto_solo_si_causado: r.try_get("envio_auto_solo_si_causado")?,
                 matriz_roles: r.try_get("matriz_roles")?,
+                representante_legal: r.try_get("representante_legal")?,
+                contador_nombre: r.try_get("contador_nombre")?,
+                contador_tp: r.try_get("contador_tp")?,
+                revisor_fiscal_nombre: r.try_get("revisor_fiscal_nombre")?,
+                revisor_fiscal_tp: r.try_get("revisor_fiscal_tp")?,
+                codigo_dane_mpio: r.try_get("codigo_dane_mpio")?,
             });
         }
 
@@ -1027,7 +1041,11 @@ impl PostgresRepo {
             "SELECT id, COALESCE(clave_externa, id::text) AS ext_id, copropiedad_id,
                     nombre, tipo, documento, dv, COALESCE(email, '') AS email,
                     COALESCE(telefono, '') AS telefono, COALESCE(ciudad, '') AS ciudad,
-                    retefuente_pct, reteica_pct, reteiva_pct, no_obligado, regimen_especial
+                    retefuente_pct, reteica_pct, reteiva_pct, no_obligado, regimen_especial,
+                    COALESCE(NULLIF(tipo_documento, ''), '13') AS tipo_documento,
+                    COALESCE(direccion, '') AS direccion,
+                    COALESCE(NULLIF(codigo_dane_mpio, ''), '11001') AS codigo_dane_mpio,
+                    COALESCE(NULLIF(codigo_pais, ''), '169') AS codigo_pais
                FROM terceros
               ORDER BY created_at, ext_id",
         )
@@ -1052,6 +1070,10 @@ impl PostgresRepo {
                 reteiva_pct: tr.try_get("reteiva_pct")?,
                 no_obligado: tr.try_get("no_obligado")?,
                 regimen_especial: if reg { Some(true) } else { None },
+                tipo_documento: tr.try_get("tipo_documento")?,
+                direccion: tr.try_get("direccion")?,
+                codigo_dane_mpio: tr.try_get("codigo_dane_mpio")?,
+                codigo_pais: tr.try_get("codigo_pais")?,
             });
         }
 
@@ -3019,6 +3041,47 @@ impl PostgresRepo {
             .unwrap_or("Por definir")
             .to_string();
         let sigla = derive_sigla(&nombre_corto);
+        let portal_logo_url = req
+            .portal_logo_url
+            .as_deref()
+            .map(|v| validate_portal_image_url(v, "Logo del portal"))
+            .transpose()?
+            .unwrap_or_default();
+        let portal_cover_url = req
+            .portal_cover_url
+            .as_deref()
+            .map(|v| validate_portal_image_url(v, "Foto de portada del portal"))
+            .transpose()?
+            .unwrap_or_default();
+        let portal_color_primario = req
+            .portal_color_primario
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(validate_hex_color)
+            .transpose()?
+            .unwrap_or_else(|| "#0F766E".into());
+        let portal_mensaje_bienvenida: String = req
+            .portal_mensaje_bienvenida
+            .as_deref()
+            .map(|v| v.trim().chars().take(280).collect())
+            .unwrap_or_default();
+        let portal_whatsapp_soporte: String = req
+            .portal_whatsapp_soporte
+            .as_deref()
+            .map(|v| v.trim().chars().take(40).collect())
+            .unwrap_or_default();
+        let representante_legal = req.representante_legal.as_deref().unwrap_or("").trim().to_string();
+        let contador_nombre = req.contador_nombre.as_deref().unwrap_or("").trim().to_string();
+        let contador_tp = req.contador_tp.as_deref().unwrap_or("").trim().to_string();
+        let revisor_fiscal_nombre = req.revisor_fiscal_nombre.as_deref().unwrap_or("").trim().to_string();
+        let revisor_fiscal_tp = req.revisor_fiscal_tp.as_deref().unwrap_or("").trim().to_string();
+        let codigo_dane_mpio = req
+            .codigo_dane_mpio
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("11001")
+            .to_string();
 
         let cid = Uuid::new_v4();
         sqlx::query(
@@ -3026,8 +3089,12 @@ impl PostgresRepo {
                 id, slug, nit, razon_social, nombre_corto, sigla, ciudad, direccion,
                 grupo_niif, porcentaje_fondo_imprevistos, tasa_mora_mensual,
                 dia_corte_pronto_pago, descuento_pronto_pago_pct, llave_bre_b,
-                presupuesto_anual, periodo_actual, saldos_iniciales, escala, color, owner_user_id
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,10,0,'',$12,$13,'{}'::jsonb,1,'#0F766E',$14)",
+                presupuesto_anual, periodo_actual, saldos_iniciales, escala, color, owner_user_id,
+                portal_logo_url, portal_cover_url, portal_color_primario,
+                portal_mensaje_bienvenida, portal_whatsapp_soporte,
+                representante_legal, contador_nombre, contador_tp,
+                revisor_fiscal_nombre, revisor_fiscal_tp, codigo_dane_mpio
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,10,0,'',$12,$13,'{}'::jsonb,1,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)",
         )
         .bind(cid)
         .bind(&slug)
@@ -3042,7 +3109,19 @@ impl PostgresRepo {
         .bind(mora_pct)
         .bind(presupuesto)
         .bind(&periodo)
+        .bind(&portal_color_primario)
         .bind(owner_uuid)
+        .bind(&portal_logo_url)
+        .bind(&portal_cover_url)
+        .bind(&portal_color_primario)
+        .bind(&portal_mensaje_bienvenida)
+        .bind(&portal_whatsapp_soporte)
+        .bind(&representante_legal)
+        .bind(&contador_nombre)
+        .bind(&contador_tp)
+        .bind(&revisor_fiscal_nombre)
+        .bind(&revisor_fiscal_tp)
+        .bind(&codigo_dane_mpio)
         .execute(&mut *tx)
         .await?;
 
@@ -3184,15 +3263,15 @@ impl PostgresRepo {
             periodo_actual: periodo,
             saldos_iniciales: HashMap::new(),
             escala: Decimal::ONE,
-            color: "#0F766E".into(),
+            color: portal_color_primario.clone(),
             wompi_public_key: String::new(),
             wompi_sandbox: true,
             wompi_configurado: false,
-            portal_logo_url: String::new(),
-            portal_cover_url: String::new(),
-            portal_color_primario: "#0F766E".into(),
-            portal_mensaje_bienvenida: String::new(),
-            portal_whatsapp_soporte: String::new(),
+            portal_logo_url,
+            portal_cover_url,
+            portal_color_primario,
+            portal_mensaje_bienvenida,
+            portal_whatsapp_soporte,
             envio_auto_activo: false,
             envio_auto_dia_cuota: 1,
             envio_auto_dias_antes_pronto: 2,
@@ -3201,6 +3280,12 @@ impl PostgresRepo {
             envio_auto_canal_whatsapp: false,
             envio_auto_solo_si_causado: true,
             matriz_roles: None,
+            representante_legal,
+            contador_nombre,
+            contador_tp,
+            revisor_fiscal_nombre,
+            revisor_fiscal_tp,
+            codigo_dane_mpio,
         };
 
         Ok(CreateCompanyResult {
@@ -3314,6 +3399,12 @@ impl PostgresRepo {
             envio_auto_canal_whatsapp: comp_meta.try_get("envio_auto_canal_whatsapp")?,
             envio_auto_solo_si_causado: comp_meta.try_get("envio_auto_solo_si_causado")?,
             matriz_roles: comp_meta.try_get("matriz_roles")?,
+            representante_legal: String::new(),
+            contador_nombre: String::new(),
+            contador_tp: String::new(),
+            revisor_fiscal_nombre: String::new(),
+            revisor_fiscal_tp: String::new(),
+            codigo_dane_mpio: "11001".into(),
         };
 
         let unit_rows = sqlx::query(
@@ -3670,21 +3761,45 @@ impl PostgresRepo {
         let company = Self::resolve_company_tx(&mut tx, company_id).await?;
         let tid = Uuid::new_v4();
         let ext_id = format!("tp-{}", tid.simple());
-        let dv = req.dv.filter(|s| !s.trim().is_empty());
+        let doc_clean = req.documento.trim().to_string();
+        let dv_clean = req.dv.filter(|s| !s.trim().is_empty());
+        let tipo_documento = normalize_tipo_documento(req.tipo_documento.as_deref(), dv_clean.as_deref());
+        let dv = if dv_clean.is_some() {
+            dv_clean
+        } else if tipo_documento == "31" {
+            compute_dian_dv(&doc_clean)
+        } else {
+            None
+        };
+        let direccion_clean = req.direccion.as_deref().unwrap_or("").trim().to_string();
+        let codigo_dane_mpio = req
+            .codigo_dane_mpio
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("11001")
+            .to_string();
+        let codigo_pais = req
+            .codigo_pais
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("169")
+            .to_string();
 
         sqlx::query(
             "INSERT INTO terceros (
                 id, clave_externa, copropiedad_id, nombre, tipo, documento, dv,
                 email, telefono, ciudad, retefuente_pct, reteica_pct, reteiva_pct,
-                regimen_especial, no_obligado
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)",
+                regimen_especial, no_obligado, tipo_documento, direccion, codigo_dane_mpio, codigo_pais
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)",
         )
         .bind(tid)
         .bind(&ext_id)
         .bind(company.uuid)
         .bind(req.nombre.trim())
         .bind(&req.tipo)
-        .bind(req.documento.trim())
+        .bind(&doc_clean)
         .bind(&dv)
         .bind(req.email.trim())
         .bind(req.telefono.trim())
@@ -3694,6 +3809,10 @@ impl PostgresRepo {
         .bind(req.reteiva_pct)
         .bind(req.regimen_especial.unwrap_or(false))
         .bind(req.no_obligado)
+        .bind(&tipo_documento)
+        .bind(&direccion_clean)
+        .bind(&codigo_dane_mpio)
+        .bind(&codigo_pais)
         .execute(&mut *tx)
         .await?;
 
@@ -3706,7 +3825,7 @@ impl PostgresRepo {
             empresa_id: Some(company.slug),
             nombre: req.nombre.trim().into(),
             tipo: req.tipo,
-            documento: req.documento.trim().into(),
+            documento: doc_clean,
             dv,
             email: req.email.trim().into(),
             telefono: req.telefono.trim().into(),
@@ -3716,6 +3835,10 @@ impl PostgresRepo {
             reteiva_pct: req.reteiva_pct,
             no_obligado: req.no_obligado,
             regimen_especial: req.regimen_especial,
+            tipo_documento,
+            direccion: direccion_clean,
+            codigo_dane_mpio,
+            codigo_pais,
         })
     }
 
@@ -3748,19 +3871,44 @@ impl PostgresRepo {
                 "Los proveedores globales compartidos no pueden modificarse desde una copropiedad individual.".into(),
             ));
         }
-        let dv = req.dv.filter(|s| !s.trim().is_empty());
+        let doc_clean = req.documento.trim().to_string();
+        let dv_clean = req.dv.filter(|s| !s.trim().is_empty());
+        let tipo_documento = normalize_tipo_documento(req.tipo_documento.as_deref(), dv_clean.as_deref());
+        let dv = if dv_clean.is_some() {
+            dv_clean
+        } else if tipo_documento == "31" {
+            compute_dian_dv(&doc_clean)
+        } else {
+            None
+        };
+        let direccion_clean = req.direccion.as_deref().unwrap_or("").trim().to_string();
+        let codigo_dane_mpio = req
+            .codigo_dane_mpio
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("11001")
+            .to_string();
+        let codigo_pais = req
+            .codigo_pais
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("169")
+            .to_string();
 
         sqlx::query(
             "UPDATE terceros
                 SET nombre = $2, tipo = $3, documento = $4, dv = $5, email = $6,
                     telefono = $7, ciudad = $8, retefuente_pct = $9, reteica_pct = $10,
-                    reteiva_pct = $11, regimen_especial = $12, no_obligado = $13
+                    reteiva_pct = $11, regimen_especial = $12, no_obligado = $13,
+                    tipo_documento = $14, direccion = $15, codigo_dane_mpio = $16, codigo_pais = $17
               WHERE id = $1",
         )
         .bind(tid)
         .bind(req.nombre.trim())
         .bind(&req.tipo)
-        .bind(req.documento.trim())
+        .bind(&doc_clean)
         .bind(&dv)
         .bind(req.email.trim())
         .bind(req.telefono.trim())
@@ -3770,6 +3918,10 @@ impl PostgresRepo {
         .bind(req.reteiva_pct)
         .bind(req.regimen_especial.unwrap_or(false))
         .bind(req.no_obligado)
+        .bind(&tipo_documento)
+        .bind(&direccion_clean)
+        .bind(&codigo_dane_mpio)
+        .bind(&codigo_pais)
         .execute(&mut *tx)
         .await?;
 
@@ -3788,7 +3940,7 @@ impl PostgresRepo {
             empresa_id: cid.map(|_| company.slug),
             nombre: req.nombre.trim().into(),
             tipo: req.tipo,
-            documento: req.documento.trim().into(),
+            documento: doc_clean,
             dv,
             email: req.email.trim().into(),
             telefono: req.telefono.trim().into(),
@@ -3798,6 +3950,10 @@ impl PostgresRepo {
             reteiva_pct: req.reteiva_pct,
             no_obligado: req.no_obligado,
             regimen_especial: req.regimen_especial,
+            tipo_documento,
+            direccion: direccion_clean,
+            codigo_dane_mpio,
+            codigo_pais,
         })
     }
 
@@ -3829,7 +3985,11 @@ impl PostgresRepo {
         let source_rows = sqlx::query(
             "SELECT COALESCE(clave_externa, id::text) AS ext_id,
                     nombre, tipo, documento, dv, email, telefono, ciudad,
-                    retefuente_pct, reteica_pct, reteiva_pct, no_obligado, regimen_especial
+                    retefuente_pct, reteica_pct, reteiva_pct, no_obligado, regimen_especial,
+                    COALESCE(NULLIF(tipo_documento, ''), '13') AS tipo_documento,
+                    COALESCE(direccion, '') AS direccion,
+                    COALESCE(NULLIF(codigo_dane_mpio, ''), '11001') AS codigo_dane_mpio,
+                    COALESCE(NULLIF(codigo_pais, ''), '169') AS codigo_pais
                FROM terceros
               WHERE copropiedad_id = $1
               ORDER BY nombre",
@@ -3878,13 +4038,17 @@ impl PostgresRepo {
             let reteiva_pct: Decimal = row.try_get("reteiva_pct")?;
             let no_obligado: bool = row.try_get("no_obligado")?;
             let regimen_especial: bool = row.try_get("regimen_especial")?;
+            let tipo_documento: String = row.try_get("tipo_documento")?;
+            let direccion: String = row.try_get("direccion")?;
+            let codigo_dane_mpio: String = row.try_get("codigo_dane_mpio")?;
+            let codigo_pais: String = row.try_get("codigo_pais")?;
 
             sqlx::query(
                 "INSERT INTO terceros (
                     id, clave_externa, copropiedad_id, nombre, tipo, documento, dv,
                     email, telefono, ciudad, retefuente_pct, reteica_pct, reteiva_pct,
-                    regimen_especial, no_obligado
-                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)",
+                    regimen_especial, no_obligado, tipo_documento, direccion, codigo_dane_mpio, codigo_pais
+                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)",
             )
             .bind(new_uuid)
             .bind(&new_ext)
@@ -3901,6 +4065,10 @@ impl PostgresRepo {
             .bind(reteiva_pct)
             .bind(regimen_especial)
             .bind(no_obligado)
+            .bind(&tipo_documento)
+            .bind(&direccion)
+            .bind(&codigo_dane_mpio)
+            .bind(&codigo_pais)
             .execute(&mut *tx)
             .await?;
 
@@ -3919,6 +4087,10 @@ impl PostgresRepo {
                 reteiva_pct,
                 no_obligado,
                 regimen_especial: Some(regimen_especial),
+                tipo_documento,
+                direccion,
+                codigo_dane_mpio,
+                codigo_pais,
             });
         }
 
@@ -4141,6 +4313,7 @@ impl PostgresRepo {
                     portal_logo_url = COALESCE($13, portal_logo_url),
                     portal_cover_url = COALESCE($14, portal_cover_url),
                     portal_color_primario = COALESCE($15, portal_color_primario),
+                    color = COALESCE($15, color),
                     portal_mensaje_bienvenida = COALESCE($16, portal_mensaje_bienvenida),
                     portal_whatsapp_soporte = COALESCE($17, portal_whatsapp_soporte),
                     envio_auto_activo = COALESCE($18, envio_auto_activo),
@@ -4154,7 +4327,13 @@ impl PostgresRepo {
                         WHEN $25 THEN NULL
                         WHEN $26::jsonb IS NOT NULL THEN $26::jsonb
                         ELSE matriz_roles
-                    END
+                    END,
+                    representante_legal = COALESCE($27, representante_legal),
+                    contador_nombre = COALESCE($28, contador_nombre),
+                    contador_tp = COALESCE($29, contador_tp),
+                    revisor_fiscal_nombre = COALESCE($30, revisor_fiscal_nombre),
+                    revisor_fiscal_tp = COALESCE($31, revisor_fiscal_tp),
+                    codigo_dane_mpio = COALESCE(NULLIF(TRIM($32), ''), codigo_dane_mpio)
               WHERE id = $1
              RETURNING nit, razon_social, COALESCE(nombre_corto, razon_social) AS nombre_corto,
                        sigla, ciudad, direccion, grupo_niif,
@@ -4178,7 +4357,13 @@ impl PostgresRepo {
                        COALESCE(envio_auto_canal_email, TRUE) AS envio_auto_canal_email,
                        COALESCE(envio_auto_canal_whatsapp, FALSE) AS envio_auto_canal_whatsapp,
                        COALESCE(envio_auto_solo_si_causado, TRUE) AS envio_auto_solo_si_causado,
-                       matriz_roles",
+                       matriz_roles,
+                       COALESCE(representante_legal, '') AS representante_legal,
+                       COALESCE(contador_nombre, '') AS contador_nombre,
+                       COALESCE(contador_tp, '') AS contador_tp,
+                       COALESCE(revisor_fiscal_nombre, '') AS revisor_fiscal_nombre,
+                       COALESCE(revisor_fiscal_tp, '') AS revisor_fiscal_tp,
+                       COALESCE(NULLIF(codigo_dane_mpio, ''), '11001') AS codigo_dane_mpio",
         )
         .bind(company.uuid)
         .bind(req.razon_social)
@@ -4206,6 +4391,12 @@ impl PostgresRepo {
         .bind(req.envio_auto_solo_si_causado)
         .bind(reset_matriz)
         .bind(matriz_roles_opt)
+        .bind(req.representante_legal.map(|s| s.trim().to_string()))
+        .bind(req.contador_nombre.map(|s| s.trim().to_string()))
+        .bind(req.contador_tp.map(|s| s.trim().to_string()))
+        .bind(req.revisor_fiscal_nombre.map(|s| s.trim().to_string()))
+        .bind(req.revisor_fiscal_tp.map(|s| s.trim().to_string()))
+        .bind(req.codigo_dane_mpio)
         .fetch_one(&mut *tx)
         .await?;
 
@@ -4251,6 +4442,12 @@ impl PostgresRepo {
             envio_auto_canal_whatsapp: r.try_get("envio_auto_canal_whatsapp")?,
             envio_auto_solo_si_causado: r.try_get("envio_auto_solo_si_causado")?,
             matriz_roles: r.try_get("matriz_roles")?,
+            representante_legal: r.try_get("representante_legal")?,
+            contador_nombre: r.try_get("contador_nombre")?,
+            contador_tp: r.try_get("contador_tp")?,
+            revisor_fiscal_nombre: r.try_get("revisor_fiscal_nombre")?,
+            revisor_fiscal_tp: r.try_get("revisor_fiscal_tp")?,
+            codigo_dane_mpio: r.try_get("codigo_dane_mpio")?,
         })
     }
 
@@ -4495,6 +4692,12 @@ impl PostgresRepo {
             envio_auto_canal_whatsapp: false,
             envio_auto_solo_si_causado: true,
             matriz_roles: None,
+            representante_legal: String::new(),
+            contador_nombre: String::new(),
+            contador_tp: String::new(),
+            revisor_fiscal_nombre: String::new(),
+            revisor_fiscal_tp: String::new(),
+            codigo_dane_mpio: "11001".into(),
         };
         let entries = Self::load_entries_query(&mut tx, Some(company.uuid), None).await?;
         tx.commit().await?;
@@ -4589,6 +4792,12 @@ impl PostgresRepo {
             envio_auto_canal_whatsapp: false,
             envio_auto_solo_si_causado: true,
             matriz_roles: None,
+            representante_legal: String::new(),
+            contador_nombre: String::new(),
+            contador_tp: String::new(),
+            revisor_fiscal_nombre: String::new(),
+            revisor_fiscal_tp: String::new(),
+            codigo_dane_mpio: "11001".into(),
         };
 
         let unit_row = sqlx::query(
@@ -5201,6 +5410,10 @@ impl PostgresRepo {
                         reteiva_pct: Decimal::ZERO,
                         no_obligado: true,
                         regimen_especial: Some(false),
+                        tipo_documento: "13".into(),
+                        direccion: String::new(),
+                        codigo_dane_mpio: "11001".into(),
+                        codigo_pais: "169".into(),
                     });
                     doc_to_tp.insert(doc_key, (tid, t_ext.clone()));
                     propietarios_creados += 1;
@@ -5398,6 +5611,12 @@ impl PostgresRepo {
             envio_auto_canal_whatsapp: comp_meta.try_get("envio_auto_canal_whatsapp")?,
             envio_auto_solo_si_causado: comp_meta.try_get("envio_auto_solo_si_causado")?,
             matriz_roles: comp_meta.try_get("matriz_roles")?,
+            representante_legal: String::new(),
+            contador_nombre: String::new(),
+            contador_tp: String::new(),
+            revisor_fiscal_nombre: String::new(),
+            revisor_fiscal_tp: String::new(),
+            codigo_dane_mpio: "11001".into(),
         };
         let target_periodo = periodo
             .map(str::trim)
@@ -5672,6 +5891,12 @@ impl PostgresRepo {
                 envio_auto_canal_whatsapp: r.try_get("envio_auto_canal_whatsapp")?,
                 envio_auto_solo_si_causado: r.try_get("envio_auto_solo_si_causado")?,
                 matriz_roles: r.try_get("matriz_roles")?,
+                representante_legal: r.try_get("representante_legal")?,
+                contador_nombre: r.try_get("contador_nombre")?,
+                contador_tp: r.try_get("contador_tp")?,
+                revisor_fiscal_nombre: r.try_get("revisor_fiscal_nombre")?,
+                revisor_fiscal_tp: r.try_get("revisor_fiscal_tp")?,
+                codigo_dane_mpio: r.try_get("codigo_dane_mpio")?,
             });
         }
         Ok(companies)

@@ -3,7 +3,7 @@ import type { EstadoApp } from '../domain/types';
 import { CUENTAS } from '../domain/puc';
 import { DATOS, acciones } from '../store';
 import { fmtPeriodo } from '../domain/format';
-import { Badge, Btn, Modal } from './ui';
+import { Badge, Btn, CompanyAvatar, Modal } from './ui';
 import { Icon, type IconName } from './Icon';
 import type { FiltrosVista, ViewKey } from '../ui-types';
 
@@ -336,9 +336,7 @@ export function EmpresasModal({
                 onClose();
               }}
             >
-              <span className="empresa-avatar" style={{ background: c.color }}>
-                {c.sigla}
-              </span>
+              <CompanyAvatar empresa={c} size={42} radius={10} />
               <span className="empresa-info">
                 <strong>{c.razonSocial}</strong>
                 <small>

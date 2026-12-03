@@ -1,5 +1,5 @@
 import { Icon } from './Icon';
-import { Badge, Logo } from './ui';
+import { Badge, CompanyAvatar, Logo } from './ui';
 import { fmtPeriodo } from '../domain/format';
 import { useMatrizRoles } from '../domain/roles';
 import { etiquetaRol, navParaRol, type ViewKey } from '../ui-types';
@@ -20,7 +20,14 @@ export function Topbar({
   onCopiloto,
   onMenu,
 }: {
-  empresa: { nombreCorto: string; sigla: string; color: string; nit: string };
+  empresa: {
+    nombreCorto: string;
+    sigla: string;
+    color: string;
+    nit: string;
+    portalLogoUrl?: string;
+    portalColorPrimario?: string;
+  };
   pendientes: number;
   periodo: string;
   bloqueado: boolean;
@@ -71,9 +78,7 @@ export function Topbar({
 
       <div className="topbar-center">
         <button className="selector" onClick={onEmpresas}>
-          <span className="selector-avatar" style={{ background: empresa.color }}>
-            {empresa.sigla}
-          </span>
+          <CompanyAvatar empresa={empresa} size={28} radius={8} />
           <span className="selector-text">
             <small>{empresa.nit}</small>
             <strong>{empresa.nombreCorto}</strong>
@@ -242,7 +247,16 @@ export function MobileDrawer({
   onClose: () => void;
   view: ViewKey;
   setView: (v: ViewKey) => void;
-  empresa: { id?: string; nombreCorto: string; sigla: string; color: string; nit: string; grupoNiif: number };
+  empresa: {
+    id?: string;
+    nombreCorto: string;
+    sigla: string;
+    color: string;
+    nit: string;
+    grupoNiif: number;
+    portalLogoUrl?: string;
+    portalColorPrimario?: string;
+  };
   pendientes: number;
   periodo: string;
   bloqueado: boolean;
@@ -285,9 +299,7 @@ export function MobileDrawer({
               onEmpresas();
             }}
           >
-            <span className="selector-avatar" style={{ background: empresa.color }}>
-              {empresa.sigla}
-            </span>
+            <CompanyAvatar empresa={empresa} size={28} radius={8} />
             <span className="selector-text">
               <small>{empresa.nit}</small>
               <strong>{empresa.nombreCorto}</strong>

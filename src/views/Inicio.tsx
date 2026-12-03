@@ -4,7 +4,7 @@ import { fmtMoney, fmtPeriodo } from '../domain/format';
 import { puedeFuncion, useMatrizRoles, type PermisoFuncion } from '../domain/roles';
 import { DATOS, esPeriodoBloqueado, useAuth } from '../store';
 import { etiquetaRol, type ViewKey, type VistaProps } from '../ui-types';
-import { Badge, Btn, Card, Stat, ViewHeader } from '../components/ui';
+import { Badge, Btn, Card, CompanyAvatar, Stat, ViewHeader } from '../components/ui';
 import type { IconName } from '../components/Icon';
 
 export function Inicio(props: VistaProps) {
@@ -152,6 +152,11 @@ export function Inicio(props: VistaProps) {
     <div className="vista">
       <ViewHeader
         icon="layers"
+        avatar={
+          empresa.portalLogoUrl ? (
+            <CompanyAvatar empresa={empresa} size={38} radius={9} />
+          ) : undefined
+        }
         title={tituloSaludo}
         subtitle={`${empresa.nombreCorto} · ${fmtPeriodo(estado.periodo)} · ${etiquetaRol(rol)} · ${subtituloPerfil}`}
         actions={

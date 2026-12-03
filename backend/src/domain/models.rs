@@ -11,6 +11,18 @@ fn default_portal_color() -> String {
     "#0F766E".into()
 }
 
+fn default_codigo_dane() -> String {
+    "11001".into()
+}
+
+fn default_codigo_pais() -> String {
+    "169".into()
+}
+
+fn default_tipo_doc() -> String {
+    "13".into()
+}
+
 fn default_dia_cuota() -> i16 {
     1
 }
@@ -94,6 +106,18 @@ pub struct FrontendCopropiedad {
     pub envio_auto_solo_si_causado: bool,
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "matrizRoles")]
     pub matriz_roles: Option<Value>,
+    #[serde(default, rename = "representanteLegal")]
+    pub representante_legal: String,
+    #[serde(default, rename = "contadorNombre")]
+    pub contador_nombre: String,
+    #[serde(default, rename = "contadorTp")]
+    pub contador_tp: String,
+    #[serde(default, rename = "revisorFiscalNombre")]
+    pub revisor_fiscal_nombre: String,
+    #[serde(default, rename = "revisorFiscalTp")]
+    pub revisor_fiscal_tp: String,
+    #[serde(default = "default_codigo_dane", rename = "codigoDaneMpio")]
+    pub codigo_dane_mpio: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -138,6 +162,14 @@ pub struct FrontendTercero {
     pub no_obligado: bool,
     #[serde(rename = "regimenEspecial", default, skip_serializing_if = "Option::is_none")]
     pub regimen_especial: Option<bool>,
+    #[serde(rename = "tipoDocumento", default = "default_tipo_doc")]
+    pub tipo_documento: String,
+    #[serde(default)]
+    pub direccion: String,
+    #[serde(rename = "codigoDaneMpio", default = "default_codigo_dane")]
+    pub codigo_dane_mpio: String,
+    #[serde(rename = "codigoPais", default = "default_codigo_pais")]
+    pub codigo_pais: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -485,6 +517,14 @@ pub struct UpsertThirdPartyRequest {
     pub no_obligado: bool,
     #[serde(rename = "regimenEspecial", alias = "regimen_especial", default)]
     pub regimen_especial: Option<bool>,
+    #[serde(rename = "tipoDocumento", alias = "tipo_documento", default)]
+    pub tipo_documento: Option<String>,
+    #[serde(default)]
+    pub direccion: Option<String>,
+    #[serde(rename = "codigoDaneMpio", alias = "codigo_dane_mpio", default)]
+    pub codigo_dane_mpio: Option<String>,
+    #[serde(rename = "codigoPais", alias = "codigo_pais", default)]
+    pub codigo_pais: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -565,6 +605,18 @@ pub struct UpdateCompanySettingsRequest {
     pub matriz_roles: Option<Value>,
     #[serde(rename = "resetMatrizRoles", alias = "reset_matriz_roles", default)]
     pub reset_matriz_roles: Option<bool>,
+    #[serde(rename = "representanteLegal", alias = "representante_legal", default)]
+    pub representante_legal: Option<String>,
+    #[serde(rename = "contadorNombre", alias = "contador_nombre", default)]
+    pub contador_nombre: Option<String>,
+    #[serde(rename = "contadorTp", alias = "contador_tp", default)]
+    pub contador_tp: Option<String>,
+    #[serde(rename = "revisorFiscalNombre", alias = "revisor_fiscal_nombre", default)]
+    pub revisor_fiscal_nombre: Option<String>,
+    #[serde(rename = "revisorFiscalTp", alias = "revisor_fiscal_tp", default)]
+    pub revisor_fiscal_tp: Option<String>,
+    #[serde(rename = "codigoDaneMpio", alias = "codigo_dane_mpio", default)]
+    pub codigo_dane_mpio: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -589,6 +641,28 @@ pub struct CreateCompanyRequest {
     pub fondo_imprevistos_pct: Option<Decimal>,
     #[serde(default, alias = "tasa_mora_mensual")]
     pub tasa_mora_mensual: Option<Decimal>,
+    #[serde(default, alias = "portal_logo_url")]
+    pub portal_logo_url: Option<String>,
+    #[serde(default, alias = "portal_cover_url")]
+    pub portal_cover_url: Option<String>,
+    #[serde(default, alias = "portal_color_primario")]
+    pub portal_color_primario: Option<String>,
+    #[serde(default, alias = "portal_mensaje_bienvenida")]
+    pub portal_mensaje_bienvenida: Option<String>,
+    #[serde(default, alias = "portal_whatsapp_soporte")]
+    pub portal_whatsapp_soporte: Option<String>,
+    #[serde(default, alias = "representante_legal")]
+    pub representante_legal: Option<String>,
+    #[serde(default, alias = "contador_nombre")]
+    pub contador_nombre: Option<String>,
+    #[serde(default, alias = "contador_tp")]
+    pub contador_tp: Option<String>,
+    #[serde(default, alias = "revisor_fiscal_nombre")]
+    pub revisor_fiscal_nombre: Option<String>,
+    #[serde(default, alias = "revisor_fiscal_tp")]
+    pub revisor_fiscal_tp: Option<String>,
+    #[serde(default, alias = "codigo_dane_mpio")]
+    pub codigo_dane_mpio: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -957,4 +1031,36 @@ pub fn validate_matriz_roles(val: &Value) -> Result<Value, crate::error::ApiErro
         cleaned_root.insert(role_key.clone(), Value::Object(cleaned_perms));
     }
     Ok(Value::Object(cleaned_root))
+}
+
+pub fn compute_dian_dv(doc: &str) -> Option<String> {
+    let digits: Vec<u32> = doc
+        .chars()
+        .filter(|c| c.is_ascii_digit())
+        .filter_map(|c| c.to_digit(10))
+        .collect();
+    if digits.len() < 5 || digits.len() > 15 {
+        return None;
+    }
+    const WEIGHTS: [u32; 15] = [3, 7, 13, 17, 19, 23, 29, 37, 41, 43, 47, 53, 59, 67, 71];
+    let mut sum = 0u32;
+    for (idx, &d) in digits.iter().rev().enumerate() {
+        sum += d * WEIGHTS[idx];
+    }
+    let rem = sum % 11;
+    let dv = if rem > 1 { 11 - rem } else { rem };
+    Some(dv.to_string())
+}
+
+pub fn normalize_tipo_documento(raw: Option<&str>, dv: Option<&str>) -> String {
+    if let Some(code) = raw.map(str::trim).filter(|s| !s.is_empty()) {
+        if matches!(code, "11" | "12" | "13" | "21" | "22" | "31" | "41" | "42" | "47") {
+            return code.to_string();
+        }
+    }
+    if dv.is_some_and(|s| !s.trim().is_empty()) {
+        "31".to_string()
+    } else {
+        "13".to_string()
+    }
 }

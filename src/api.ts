@@ -163,6 +163,10 @@ export interface UpsertThirdPartyPayload {
   reteivaPct: number;
   noObligado: boolean;
   regimenEspecial?: boolean;
+  tipoDocumento?: string;
+  direccion?: string;
+  codigoDaneMpio?: string;
+  codigoPais?: string;
 }
 
 export interface CreatePucPayload {
@@ -279,6 +283,17 @@ export interface CreateCompanyPayload {
   presupuestoAnual?: number;
   fondoImprevistosPct?: number;
   tasaMoraMensual?: number;
+  portalLogoUrl?: string;
+  portalCoverUrl?: string;
+  portalColorPrimario?: string;
+  portalMensajeBienvenida?: string;
+  portalWhatsappSoporte?: string;
+  representanteLegal?: string;
+  contadorNombre?: string;
+  contadorTp?: string;
+  revisorFiscalNombre?: string;
+  revisorFiscalTp?: string;
+  codigoDaneMpio?: string;
 }
 
 export interface CreateCompanyResponse {
@@ -608,6 +623,12 @@ export interface UpdateCompanySettingsPayload
       | 'envioAutoCanalEmail'
       | 'envioAutoCanalWhatsapp'
       | 'envioAutoSoloSiCausado'
+      | 'representanteLegal'
+      | 'contadorNombre'
+      | 'contadorTp'
+      | 'revisorFiscalNombre'
+      | 'revisorFiscalTp'
+      | 'codigoDaneMpio'
     >
   > {
   wompiIntegritySecret?: string;

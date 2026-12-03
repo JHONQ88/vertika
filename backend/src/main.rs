@@ -4905,4 +4905,83 @@ mod tests {
         let reset_body = json_body(reset_res).await;
         assert!(reset_body.get("matrizRoles").is_none());
     }
+
+    #[tokio::test]
+    async fn company_branding_legal_signatures_and_dian_third_party_work() {
+        let state = Arc::new(AppState::demo_for_tests_with_auth(true));
+        let router = build_router(state);
+
+        let tok = login_as(&router, "contador@vertika.co").await;
+
+        let create_co = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies")
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "nit": "901.555.444-1",
+                            "razonSocial": "Conjunto Residencial Mirador P.H.",
+                            "nombreCorto": "Mirador PH",
+                            "portalLogoUrl": "data:image/png;base64,iVBORw0KGgo=",
+                            "portalColorPrimario": "#1E3A8A",
+                            "representanteLegal": "Carlos Alberto Ruiz",
+                            "contadorNombre": "Lina Castro",
+                            "contadorTp": "198420-T",
+                            "revisorFiscalNombre": "Marta Lucía Peña",
+                            "revisorFiscalTp": "145210-T",
+                            "codigoDaneMpio": "05001"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(create_co.status(), StatusCode::CREATED);
+        let co_body = json_body(create_co).await;
+        assert_eq!(co_body["copropiedad"]["color"], "#1E3A8A");
+        assert_eq!(co_body["copropiedad"]["portalColorPrimario"], "#1E3A8A");
+        assert_eq!(
+            co_body["copropiedad"]["portalLogoUrl"],
+            "data:image/png;base64,iVBORw0KGgo="
+        );
+        assert_eq!(co_body["copropiedad"]["contadorTp"], "198420-T");
+        assert_eq!(co_body["copropiedad"]["codigoDaneMpio"], "05001");
+
+        let new_tok = co_body["token"].as_str().unwrap().to_string();
+        let new_slug = co_body["copropiedad"]["id"].as_str().unwrap().to_string();
+
+        let tp_res = router
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/v1/companies/{new_slug}/third-parties"))
+                    .header("authorization", format!("Bearer {new_tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "nombre": "Ascensores Andinos S.A.S.",
+                            "tipo": "PROVEEDOR",
+                            "documento": "900412887",
+                            "tipoDocumento": "31",
+                            "direccion": "Cra 43A # 1-50",
+                            "codigoDaneMpio": "05001",
+                            "retefuentePct": 4,
+                            "reteicaPct": 0.966,
+                            "reteivaPct": 0
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(tp_res.status(), StatusCode::CREATED);
+        let tp_body = json_body(tp_res).await;
+        assert_eq!(tp_body["tipoDocumento"], "31");
+        assert_eq!(tp_body["dv"], "9");
+        assert_eq!(tp_body["direccion"], "Cra 43A # 1-50");
+        assert_eq!(tp_body["codigoDaneMpio"], "05001");
+    }
 }

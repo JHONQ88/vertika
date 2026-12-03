@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { API_URL } from '../api';
+import { MUNICIPIOS_DANE } from '../domain/exogena';
 import { fmtFechaHora, fmtMoney, fmtPeriodo, fmtPct } from '../domain/format';
 import {
   PERMISOS_CATALOGO,
@@ -9,38 +10,10 @@ import {
   setPermisoRol,
   useMatrizRoles,
 } from '../domain/roles';
+import { BRAND_COLOR_PRESETS, compressImageToDataUrl, normalizeBrandHex } from '../lib/imageUpload';
 import { acciones, exportarEstado, useAuth } from '../store';
 import type { VistaProps } from '../ui-types';
-import { Badge, Btn, Card, Toggle, ViewHeader } from '../components/ui';
-
-async function compressImageToDataUrl(
-  file: File,
-  maxWidth: number,
-  mimeType: 'image/png' | 'image/jpeg',
-  quality = 0.8,
-): Promise<string> {
-  const objectUrl = URL.createObjectURL(file);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('No se pudo leer la imagen.'));
-      el.src = objectUrl;
-    });
-    const ratio = img.width > maxWidth ? maxWidth / img.width : 1;
-    const width = Math.max(1, Math.round(img.width * ratio));
-    const height = Math.max(1, Math.round(img.height * ratio));
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('No se pudo procesar la imagen en el navegador.');
-    ctx.drawImage(img, 0, 0, width, height);
-    return canvas.toDataURL(mimeType, quality);
-  } finally {
-    URL.revokeObjectURL(objectUrl);
-  }
-}
+import { Badge, Btn, Card, CompanyAvatar, Toggle, ViewHeader } from '../components/ui';
 
 export function Ajustes(props: VistaProps) {
   const { empresa, estado, toast } = props;
@@ -68,6 +41,12 @@ export function Ajustes(props: VistaProps) {
     portalColorPrimario: empresa.portalColorPrimario ?? '#0F766E',
     portalMensajeBienvenida: empresa.portalMensajeBienvenida ?? '',
     portalWhatsappSoporte: empresa.portalWhatsappSoporte ?? '',
+    representanteLegal: empresa.representanteLegal ?? '',
+    contadorNombre: empresa.contadorNombre ?? '',
+    contadorTp: empresa.contadorTp ?? '',
+    revisorFiscalNombre: empresa.revisorFiscalNombre ?? '',
+    revisorFiscalTp: empresa.revisorFiscalTp ?? '',
+    codigoDaneMpio: empresa.codigoDaneMpio ?? '11001',
   });
   const editando = editingCompanyId === empresa.id && puedeEditar;
   const auditoriaEmpresa = estado.auditoria.filter((e) => e.empresaId === empresa.id);
@@ -91,6 +70,12 @@ export function Ajustes(props: VistaProps) {
       portalColorPrimario: empresa.portalColorPrimario ?? '#0F766E',
       portalMensajeBienvenida: empresa.portalMensajeBienvenida ?? '',
       portalWhatsappSoporte: empresa.portalWhatsappSoporte ?? '',
+      representanteLegal: empresa.representanteLegal ?? '',
+      contadorNombre: empresa.contadorNombre ?? '',
+      contadorTp: empresa.contadorTp ?? '',
+      revisorFiscalNombre: empresa.revisorFiscalNombre ?? '',
+      revisorFiscalTp: empresa.revisorFiscalTp ?? '',
+      codigoDaneMpio: empresa.codigoDaneMpio ?? '11001',
     });
     setEditingCompanyId(empresa.id);
   };
@@ -169,6 +154,12 @@ export function Ajustes(props: VistaProps) {
         portalColorPrimario: formEmpresa.portalColorPrimario.trim() || '#0F766E',
         portalMensajeBienvenida: formEmpresa.portalMensajeBienvenida.trim(),
         portalWhatsappSoporte: formEmpresa.portalWhatsappSoporte.trim(),
+        representanteLegal: formEmpresa.representanteLegal.trim(),
+        contadorNombre: formEmpresa.contadorNombre.trim(),
+        contadorTp: formEmpresa.contadorTp.trim(),
+        revisorFiscalNombre: formEmpresa.revisorFiscalNombre.trim(),
+        revisorFiscalTp: formEmpresa.revisorFiscalTp.trim(),
+        codigoDaneMpio: formEmpresa.codigoDaneMpio.trim() || '11001',
       });
       if (res.ok) {
         toast({ tone: 'ok', title: 'Parámetros guardados', msg: res.detalle });
@@ -402,12 +393,42 @@ export function Ajustes(props: VistaProps) {
                     borderTop: '1px solid #E4E4E7',
                     paddingTop: 12,
                     marginTop: 4,
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 12,
+                    flexWrap: 'wrap',
                   }}
                 >
-                  <strong style={{ fontSize: 13 }}>Personalización del Portal de Residentes</strong>
-                  <small style={{ display: 'block', marginTop: 2 }}>
-                    Configura el logo, foto de la fachada, color, mensaje y WhatsApp que ven los propietarios al entrar a pagar.
-                  </small>
+                  <div>
+                    <strong style={{ fontSize: 13 }}>Identidad visual (interfaz, portal de pagos y membretes)</strong>
+                    <small style={{ display: 'block', marginTop: 2 }}>
+                      Tu logo y color se reflejan en el selector superior, el Portal de Residentes, Estados Financieros, Paz y Salvos y Cuentas de Cobro.
+                    </small>
+                  </div>
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      padding: '6px 10px',
+                      border: '1px solid #E4E4E7',
+                      borderRadius: 8,
+                      background: '#FFFFFF',
+                    }}
+                  >
+                    <CompanyAvatar
+                      empresa={{
+                        sigla: empresa.sigla,
+                        nombreCorto: empresa.nombreCorto,
+                        portalLogoUrl: formEmpresa.portalLogoUrl,
+                        portalColorPrimario: normalizeBrandHex(formEmpresa.portalColorPrimario),
+                      }}
+                      size={28}
+                      radius={7}
+                    />
+                    <span style={{ fontSize: 12, fontWeight: 600 }}>{empresa.nombreCorto}</span>
+                  </div>
                 </div>
 
                 <div className="campo">
@@ -513,20 +534,40 @@ export function Ajustes(props: VistaProps) {
                 </div>
 
                 <label className="campo">
-                  <small>Color primario del portal</small>
-                  <div style={{ display: 'flex', gap: 8, marginTop: 4, alignItems: 'center' }}>
+                  <small>Color institucional del conjunto</small>
+                  <div style={{ display: 'flex', gap: 6, marginTop: 4, alignItems: 'center', flexWrap: 'wrap' }}>
+                    {BRAND_COLOR_PRESETS.map((p) => (
+                      <button
+                        key={p.hex}
+                        type="button"
+                        title={p.label}
+                        onClick={() => setFormEmpresa((prev) => ({ ...prev, portalColorPrimario: p.hex }))}
+                        style={{
+                          width: 22,
+                          height: 22,
+                          borderRadius: '50%',
+                          background: p.hex,
+                          border:
+                            normalizeBrandHex(formEmpresa.portalColorPrimario) === p.hex
+                              ? '2px solid #09090B'
+                              : '1px solid rgba(0,0,0,0.15)',
+                          cursor: 'pointer',
+                          padding: 0,
+                        }}
+                      />
+                    ))}
                     <input
                       type="color"
-                      value={/^#[0-9a-fA-F]{6}$/.test(formEmpresa.portalColorPrimario) ? formEmpresa.portalColorPrimario : '#0F766E'}
+                      value={normalizeBrandHex(formEmpresa.portalColorPrimario)}
                       onChange={(e) => setFormEmpresa((prev) => ({ ...prev, portalColorPrimario: e.target.value.toUpperCase() }))}
-                      style={{ width: 38, height: 34, padding: 2, border: '1px solid #E4E4E7', borderRadius: 6 }}
+                      style={{ width: 34, height: 30, padding: 2, border: '1px solid #E4E4E7', borderRadius: 6 }}
                     />
                     <input
                       value={formEmpresa.portalColorPrimario}
                       onChange={(e) => setFormEmpresa((prev) => ({ ...prev, portalColorPrimario: e.target.value }))}
                       className="mono"
                       placeholder="#0F766E"
-                      style={{ flex: 1 }}
+                      style={{ flex: 1, minWidth: 90 }}
                     />
                   </div>
                 </label>
@@ -548,6 +589,88 @@ export function Ajustes(props: VistaProps) {
                     onChange={(e) => setFormEmpresa((prev) => ({ ...prev, portalMensajeBienvenida: e.target.value }))}
                     placeholder="Consulta tu cuenta de cobro y paga tu administración en línea sin filas."
                     maxLength={280}
+                    style={{ width: '100%', marginTop: 4 }}
+                  />
+                </label>
+
+                <div
+                  className="campo"
+                  style={{
+                    gridColumn: '1 / -1',
+                    borderTop: '1px solid #E4E4E7',
+                    paddingTop: 12,
+                    marginTop: 4,
+                  }}
+                >
+                  <strong style={{ fontSize: 13 }}>Firmas legales para asamblea (Ley 222/95) y municipio DANE</strong>
+                  <small style={{ display: 'block', marginTop: 2 }}>
+                    Se imprimen automáticamente en Estados Financieros, Certificados de Retención (art. 381 E.T.) y Exógena DIAN.
+                  </small>
+                </div>
+
+                <label className="campo">
+                  <small>Representante legal / Administrador(a)</small>
+                  <input
+                    value={formEmpresa.representanteLegal}
+                    onChange={(e) => setFormEmpresa((prev) => ({ ...prev, representanteLegal: e.target.value }))}
+                    placeholder="Ej. Carlos Mendoza"
+                    style={{ width: '100%', marginTop: 4 }}
+                  />
+                </label>
+
+                <label className="campo">
+                  <small>Municipio DANE (Exógena DIAN)</small>
+                  <select
+                    value={formEmpresa.codigoDaneMpio}
+                    onChange={(e) => setFormEmpresa((prev) => ({ ...prev, codigoDaneMpio: e.target.value }))}
+                    style={{ width: '100%', marginTop: 4 }}
+                  >
+                    {MUNICIPIOS_DANE.map((m) => (
+                      <option key={m.codigo} value={m.codigo}>
+                        {m.codigo} · {m.nombre}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="campo">
+                  <small>Contador público</small>
+                  <input
+                    value={formEmpresa.contadorNombre}
+                    onChange={(e) => setFormEmpresa((prev) => ({ ...prev, contadorNombre: e.target.value }))}
+                    placeholder="Ej. Lina Castro"
+                    style={{ width: '100%', marginTop: 4 }}
+                  />
+                </label>
+
+                <label className="campo">
+                  <small>Tarjeta Profesional Contador</small>
+                  <input
+                    value={formEmpresa.contadorTp}
+                    onChange={(e) => setFormEmpresa((prev) => ({ ...prev, contadorTp: e.target.value }))}
+                    placeholder="Ej. 198420-T"
+                    className="mono"
+                    style={{ width: '100%', marginTop: 4 }}
+                  />
+                </label>
+
+                <label className="campo">
+                  <small>Revisor fiscal (si aplica)</small>
+                  <input
+                    value={formEmpresa.revisorFiscalNombre}
+                    onChange={(e) => setFormEmpresa((prev) => ({ ...prev, revisorFiscalNombre: e.target.value }))}
+                    placeholder="Ej. Marta Lucía Peña"
+                    style={{ width: '100%', marginTop: 4 }}
+                  />
+                </label>
+
+                <label className="campo">
+                  <small>Tarjeta Profesional Revisor Fiscal</small>
+                  <input
+                    value={formEmpresa.revisorFiscalTp}
+                    onChange={(e) => setFormEmpresa((prev) => ({ ...prev, revisorFiscalTp: e.target.value }))}
+                    placeholder="Ej. 145210-T"
+                    className="mono"
                     style={{ width: '100%', marginTop: 4 }}
                   />
                 </label>

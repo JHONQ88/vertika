@@ -17,7 +17,9 @@ use crate::domain::{
     ThirdParty, UpdateCompanySettingsRequest, UpsertThirdPartyRequest, UpsertUnitRequest,
     VoidEntryResult,
 };
-use crate::domain::models::validate_matriz_roles;
+use crate::domain::models::{
+    compute_dian_dv, normalize_tipo_documento, validate_matriz_roles,
+};
 use crate::error::ApiError;
 use crate::repo::{
     build_billing_lines, build_portal_rc_lines, build_pre_entry_document, build_reversal_lines,
@@ -667,6 +669,47 @@ impl MemoryRepo {
             .tasa_mora_mensual
             .filter(|v| *v >= Decimal::ZERO)
             .unwrap_or_else(|| Decimal::new(15, 1));
+        let portal_logo_url = req
+            .portal_logo_url
+            .as_deref()
+            .map(|v| validate_portal_image_url(v, "Logo del portal"))
+            .transpose()?
+            .unwrap_or_default();
+        let portal_cover_url = req
+            .portal_cover_url
+            .as_deref()
+            .map(|v| validate_portal_image_url(v, "Foto de portada del portal"))
+            .transpose()?
+            .unwrap_or_default();
+        let portal_color_primario = req
+            .portal_color_primario
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(validate_hex_color)
+            .transpose()?
+            .unwrap_or_else(|| "#0F766E".into());
+        let portal_mensaje_bienvenida: String = req
+            .portal_mensaje_bienvenida
+            .as_deref()
+            .map(|v| v.trim().chars().take(280).collect())
+            .unwrap_or_default();
+        let portal_whatsapp_soporte: String = req
+            .portal_whatsapp_soporte
+            .as_deref()
+            .map(|v| v.trim().chars().take(40).collect())
+            .unwrap_or_default();
+        let representante_legal = req.representante_legal.as_deref().unwrap_or("").trim().to_string();
+        let contador_nombre = req.contador_nombre.as_deref().unwrap_or("").trim().to_string();
+        let contador_tp = req.contador_tp.as_deref().unwrap_or("").trim().to_string();
+        let revisor_fiscal_nombre = req.revisor_fiscal_nombre.as_deref().unwrap_or("").trim().to_string();
+        let revisor_fiscal_tp = req.revisor_fiscal_tp.as_deref().unwrap_or("").trim().to_string();
+        let codigo_dane_mpio = req
+            .codigo_dane_mpio
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("11001")
+            .to_string();
 
         let copropiedad = FrontendCopropiedad {
             id: slug.clone(),
@@ -698,15 +741,15 @@ impl MemoryRepo {
             periodo_actual: periodo,
             saldos_iniciales: HashMap::new(),
             escala: Decimal::ONE,
-            color: "#0F766E".into(),
+            color: portal_color_primario.clone(),
             wompi_public_key: String::new(),
             wompi_sandbox: true,
             wompi_configurado: false,
-            portal_logo_url: String::new(),
-            portal_cover_url: String::new(),
-            portal_color_primario: "#0F766E".into(),
-            portal_mensaje_bienvenida: String::new(),
-            portal_whatsapp_soporte: String::new(),
+            portal_logo_url,
+            portal_cover_url,
+            portal_color_primario,
+            portal_mensaje_bienvenida,
+            portal_whatsapp_soporte,
             envio_auto_activo: false,
             envio_auto_dia_cuota: 1,
             envio_auto_dias_antes_pronto: 2,
@@ -715,6 +758,12 @@ impl MemoryRepo {
             envio_auto_canal_whatsapp: false,
             envio_auto_solo_si_causado: true,
             matriz_roles: None,
+            representante_legal,
+            contador_nombre,
+            contador_tp,
+            revisor_fiscal_nombre,
+            revisor_fiscal_tp,
+            codigo_dane_mpio,
         };
 
         g.datos.companies.push(copropiedad.clone());
@@ -1671,13 +1720,23 @@ impl MemoryRepo {
             return Err(ApiError::unprocessable("Nombre y documento del tercero son obligatorios."));
         }
         let id = format!("tp-{}", Uuid::new_v4().simple());
+        let doc_clean = req.documento.trim().to_string();
+        let dv_clean = req.dv.filter(|s| !s.trim().is_empty());
+        let tipo_documento = normalize_tipo_documento(req.tipo_documento.as_deref(), dv_clean.as_deref());
+        let dv = if dv_clean.is_some() {
+            dv_clean
+        } else if tipo_documento == "31" {
+            compute_dian_dv(&doc_clean)
+        } else {
+            None
+        };
         let tp = FrontendTercero {
             id: id.clone(),
             empresa_id: Some(company_id.into()),
             nombre: req.nombre.trim().into(),
             tipo: req.tipo,
-            documento: req.documento.trim().into(),
-            dv: req.dv.filter(|s| !s.trim().is_empty()),
+            documento: doc_clean,
+            dv,
             email: req.email.trim().into(),
             telefono: req.telefono.trim().into(),
             ciudad: req.ciudad.trim().into(),
@@ -1686,6 +1745,22 @@ impl MemoryRepo {
             reteiva_pct: req.reteiva_pct,
             no_obligado: req.no_obligado,
             regimen_especial: req.regimen_especial,
+            tipo_documento,
+            direccion: req.direccion.as_deref().unwrap_or("").trim().to_string(),
+            codigo_dane_mpio: req
+                .codigo_dane_mpio
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("11001")
+                .to_string(),
+            codigo_pais: req
+                .codigo_pais
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("169")
+                .to_string(),
         };
         let nit = match &tp.dv {
             Some(d) => format!("{}-{d}", tp.documento),
@@ -1728,10 +1803,20 @@ impl MemoryRepo {
             ));
         }
 
+        let doc_clean = req.documento.trim().to_string();
+        let dv_clean = req.dv.filter(|s| !s.trim().is_empty());
+        let tipo_documento = normalize_tipo_documento(req.tipo_documento.as_deref(), dv_clean.as_deref());
+        let dv = if dv_clean.is_some() {
+            dv_clean
+        } else if tipo_documento == "31" {
+            compute_dian_dv(&doc_clean)
+        } else {
+            None
+        };
         g.datos.terceros[idx].nombre = req.nombre.trim().into();
         g.datos.terceros[idx].tipo = req.tipo;
-        g.datos.terceros[idx].documento = req.documento.trim().into();
-        g.datos.terceros[idx].dv = req.dv.filter(|s| !s.trim().is_empty());
+        g.datos.terceros[idx].documento = doc_clean;
+        g.datos.terceros[idx].dv = dv;
         g.datos.terceros[idx].email = req.email.trim().into();
         g.datos.terceros[idx].telefono = req.telefono.trim().into();
         g.datos.terceros[idx].ciudad = req.ciudad.trim().into();
@@ -1740,6 +1825,16 @@ impl MemoryRepo {
         g.datos.terceros[idx].reteiva_pct = req.reteiva_pct;
         g.datos.terceros[idx].no_obligado = req.no_obligado;
         g.datos.terceros[idx].regimen_especial = req.regimen_especial;
+        g.datos.terceros[idx].tipo_documento = tipo_documento;
+        if let Some(dir) = req.direccion {
+            g.datos.terceros[idx].direccion = dir.trim().to_string();
+        }
+        if let Some(dane) = req.codigo_dane_mpio.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+            g.datos.terceros[idx].codigo_dane_mpio = dane;
+        }
+        if let Some(pais) = req.codigo_pais.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+            g.datos.terceros[idx].codigo_pais = pais;
+        }
         let updated = g.datos.terceros[idx].clone();
 
         if let Some(tp_short) = g.third_parties.iter_mut().find(|t| t.id == tp_id) {
@@ -1990,7 +2085,27 @@ impl MemoryRepo {
             c.portal_cover_url = validate_portal_image_url(&v, "Foto de portada del portal")?;
         }
         if let Some(v) = req.portal_color_primario {
-            c.portal_color_primario = validate_hex_color(&v)?;
+            let clean = validate_hex_color(&v)?;
+            c.portal_color_primario = clean.clone();
+            c.color = clean;
+        }
+        if let Some(v) = req.representante_legal {
+            c.representante_legal = v.trim().to_string();
+        }
+        if let Some(v) = req.contador_nombre {
+            c.contador_nombre = v.trim().to_string();
+        }
+        if let Some(v) = req.contador_tp {
+            c.contador_tp = v.trim().to_string();
+        }
+        if let Some(v) = req.revisor_fiscal_nombre {
+            c.revisor_fiscal_nombre = v.trim().to_string();
+        }
+        if let Some(v) = req.revisor_fiscal_tp {
+            c.revisor_fiscal_tp = v.trim().to_string();
+        }
+        if let Some(v) = req.codigo_dane_mpio.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+            c.codigo_dane_mpio = v;
         }
         if let Some(v) = req.portal_mensaje_bienvenida {
             c.portal_mensaje_bienvenida = v.trim().chars().take(280).collect();
@@ -2645,6 +2760,10 @@ impl MemoryRepo {
                         reteiva_pct: Decimal::ZERO,
                         no_obligado: true,
                         regimen_especial: Some(false),
+                        tipo_documento: "13".into(),
+                        direccion: String::new(),
+                        codigo_dane_mpio: "11001".into(),
+                        codigo_pais: "169".into(),
                     };
                     g.datos.terceros.push(tp.clone());
                     new_terceros.push(tp);

@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { acciones, DATOS, useAuth } from '../store';
+import { BRAND_COLOR_PRESETS, compressImageToDataUrl, normalizeBrandHex } from '../lib/imageUpload';
 import type { ToastData } from '../ui-types';
-import { Badge, Btn, Modal } from './ui';
+import { Badge, Btn, CompanyAvatar, Modal } from './ui';
 
 export function NuevaCopropiedadModal({
   open,
@@ -26,12 +27,36 @@ export function NuevaCopropiedadModal({
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   });
+  const [portalLogoUrl, setPortalLogoUrl] = useState('');
+  const [portalColorPrimario, setPortalColorPrimario] = useState('#0F766E');
   const [guardando, setGuardando] = useState(false);
 
   const esSuperAdmin = user.rol === 'SUPER_ADMIN' || user.isSuperAdmin;
   const maxCupo = user.maxCopropiedades ?? 1;
   const usadas = DATOS.companies.length;
   const cupoLleno = !esSuperAdmin && usadas >= maxCupo;
+
+  const subirLogo = async (file: File | null) => {
+    if (!file) return;
+    try {
+      const dataUrl = await compressImageToDataUrl(file, 360, 'image/png', 0.9);
+      if (dataUrl.length > 290_000) {
+        toast({
+          tone: 'error',
+          title: 'Logo demasiado pesado',
+          msg: 'Usa una imagen más ligera o configúralo luego por URL en Ajustes.',
+        });
+        return;
+      }
+      setPortalLogoUrl(dataUrl);
+    } catch (err: unknown) {
+      toast({
+        tone: 'error',
+        title: 'No se pudo cargar el logo',
+        msg: err instanceof Error ? err.message : 'Formato inválido.',
+      });
+    }
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -48,6 +73,8 @@ export function NuevaCopropiedadModal({
         tasaMoraMensual: Number(moraPct) || 1.5,
         grupoNiif: Number(grupoNiif) === 2 ? 2 : 3,
         periodoActual: periodoActual.trim() || undefined,
+        portalLogoUrl: portalLogoUrl.trim() || undefined,
+        portalColorPrimario: normalizeBrandHex(portalColorPrimario),
       });
       if (res.ok) {
         toast({
@@ -59,6 +86,8 @@ export function NuevaCopropiedadModal({
         setRazonSocial('');
         setNombreCorto('');
         setDireccion('');
+        setPortalLogoUrl('');
+        setPortalColorPrimario('#0F766E');
         onClose();
       } else {
         toast({ tone: 'error', title: 'No se pudo crear', msg: res.error });
@@ -219,6 +248,95 @@ export function NuevaCopropiedadModal({
                 disabled={cupoLleno}
               />
             </label>
+          </div>
+
+          <div
+            style={{
+              border: '1px solid var(--line)',
+              borderRadius: 8,
+              padding: '10px 12px',
+              background: '#FAFAFA',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 12.5, fontWeight: 600 }}>Identidad visual (logo y color · opcional)</span>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                <CompanyAvatar
+                  empresa={{
+                    nombreCorto: nombreCorto || 'PH',
+                    sigla: (nombreCorto || 'PH').slice(0, 3),
+                    portalLogoUrl,
+                    portalColorPrimario: normalizeBrandHex(portalColorPrimario),
+                  }}
+                  size={28}
+                  radius={7}
+                />
+                <span style={{ fontSize: 12, color: 'var(--ink-2)' }}>{nombreCorto.trim() || 'Tu conjunto'}</span>
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <label
+                style={{
+                  border: '1px solid var(--line)',
+                  borderRadius: 6,
+                  padding: '5px 10px',
+                  fontSize: 12,
+                  cursor: cupoLleno ? 'not-allowed' : 'pointer',
+                  background: '#FFFFFF',
+                }}
+              >
+                {portalLogoUrl ? 'Cambiar logo' : 'Subir logo'}
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  disabled={cupoLleno}
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    void subirLogo(e.target.files?.[0] ?? null);
+                    e.currentTarget.value = '';
+                  }}
+                />
+              </label>
+              {portalLogoUrl && (
+                <Btn type="button" size="xs" variant="ghost" onClick={() => setPortalLogoUrl('')}>
+                  Quitar logo
+                </Btn>
+              )}
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginLeft: 'auto' }}>
+                {BRAND_COLOR_PRESETS.map((p) => (
+                  <button
+                    key={p.hex}
+                    type="button"
+                    title={p.label}
+                    disabled={cupoLleno}
+                    onClick={() => setPortalColorPrimario(p.hex)}
+                    style={{
+                      width: 20,
+                      height: 20,
+                      borderRadius: '50%',
+                      background: p.hex,
+                      border:
+                        normalizeBrandHex(portalColorPrimario) === p.hex
+                          ? '2px solid #09090B'
+                          : '1px solid rgba(0,0,0,0.15)',
+                      cursor: 'pointer',
+                      padding: 0,
+                    }}
+                  />
+                ))}
+                <input
+                  type="color"
+                  value={normalizeBrandHex(portalColorPrimario)}
+                  onChange={(e) => setPortalColorPrimario(e.target.value.toUpperCase())}
+                  disabled={cupoLleno}
+                  title="Color personalizado"
+                  style={{ width: 28, height: 24, padding: 1, border: '1px solid var(--line)', borderRadius: 5 }}
+                />
+              </div>
+            </div>
           </div>
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>

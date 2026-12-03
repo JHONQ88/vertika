@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type CSSProperties } from 'react';
 import type { PreAsiento } from './domain/types';
 import { acarrearPreAsiento } from './domain/engine';
+import { hexToSoftBg, normalizeBrandHex } from './lib/imageUpload';
 import { acciones, empresaActiva, esPeriodoBloqueado, tieneCopropiedades, tienePermiso, useAuth, useEstado, useSyncStatus, DATOS } from './store';
 import { fmtPeriodo } from './domain/format';
 import { MobileBottomNav, MobileDrawer, Sidebar, Topbar } from './components/Shell';
@@ -333,8 +334,14 @@ export default function App() {
     );
   }
 
+  const tenantAccent = normalizeBrandHex(empresa.portalColorPrimario || empresa.color);
+  const appThemeStyle = {
+    '--tenant-accent': tenantAccent,
+    '--tenant-accent-soft': hexToSoftBg(tenantAccent, 0.14),
+  } as CSSProperties;
+
   return (
-    <div className="app">
+    <div className="app" style={appThemeStyle}>
       <Topbar
         empresa={empresa}
         pendientes={pendientes}

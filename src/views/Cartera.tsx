@@ -443,6 +443,8 @@ export function Cartera(props: VistaProps) {
       nit: empresa.nit,
       ciudad: empresa.ciudad,
       direccion: empresa.direccion,
+      portalLogoUrl: empresa.portalLogoUrl,
+      portalColorPrimario: empresa.portalColorPrimario || empresa.color,
       periodoActual: estado.periodo,
       unidadLabel: `${f.unidad.torre} ${f.unidad.numero}`,
       propietarioNombre: f.propietario?.nombre ?? 'Propietario',

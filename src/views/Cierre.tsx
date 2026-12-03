@@ -2,14 +2,27 @@ import { useMemo, useState } from 'react';
 import { fmtMoney, fmtPeriodo, ultimoDia } from '../domain/format';
 import { ejecucionPresupuestal, previewCierre } from '../domain/engine';
 import {
+  FORMATOS_EXOGENA,
+  construirFormato1001,
+  construirFormato1003,
+  construirFormato1007,
+  construirFormato1008,
+  construirFormato1009,
+  generarExogenaCSV,
+  generarExogenaXML,
+  validarExogenaDIAN,
+  type FilaExogenaAny,
+  type FormatoExogena,
+} from '../domain/exogena';
+import {
   certificadosRetencion,
   descargarArchivo,
   estadoResultados,
   estadoSituacionFinanciera,
+  generarCertificadoRetencionIndividualHTML,
   generarCertificadosRetencionHTML,
   generarEjecucionPresupuestalCSV,
   generarEstadosFinancierosHTML,
-  generarMediosMagneticosXML,
 } from '../domain/reports';
 import { acciones, DATOS, esPeriodoBloqueado, rubrosDe, tienePermiso, unidadesDe, useAuth } from '../store';
 import { CUENTA_MAP } from '../domain/puc';
@@ -24,6 +37,8 @@ export function Cierre(props: VistaProps) {
   const [provision, setProvision] = useState(true);
   const [traslado, setTraslado] = useState(true);
   const [abriendo, setAbriendo] = useState(false);
+  const [formatoExogena, setFormatoExogena] = useState<FormatoExogena>('1001');
+  const [terceroCertId, setTerceroCertId] = useState('');
 
   const preview = useMemo(
     () => previewCierre(estado.comprobantes, empresa, unidadesDe(estado), DATOS.terceros, estado.periodo),
@@ -38,6 +53,31 @@ export function Cierre(props: VistaProps) {
   );
 
   const anio = estado.periodo.split('-')[0];
+  const certFilas = useMemo(
+    () => certificadosRetencion(estado.comprobantes, empresa, DATOS.terceros, anio),
+    [estado.comprobantes, empresa, anio],
+  );
+  const validacionExogena = useMemo(
+    () => validarExogenaDIAN(estado.comprobantes, empresa, DATOS.terceros, anio),
+    [estado.comprobantes, empresa, anio],
+  );
+  const metaFormatoExogena =
+    FORMATOS_EXOGENA.find((f) => f.codigo === formatoExogena) ?? FORMATOS_EXOGENA[0];
+
+  const construirFilasExogena = (): FilaExogenaAny[] => {
+    switch (formatoExogena) {
+      case '1001':
+        return construirFormato1001(estado.comprobantes, empresa, DATOS.terceros, anio);
+      case '1003':
+        return construirFormato1003(estado.comprobantes, empresa, DATOS.terceros, anio);
+      case '1007':
+        return construirFormato1007(estado.comprobantes, empresa, DATOS.terceros, anio);
+      case '1008':
+        return construirFormato1008(estado.comprobantes, empresa, DATOS.terceros, anio);
+      case '1009':
+        return construirFormato1009(estado.comprobantes, empresa, DATOS.terceros, anio);
+    }
+  };
 
   const ejecutar = async () => {
     const res = await acciones.ejecutarCierre(estado.periodo, { depreciacion, provision, traslado });
@@ -65,12 +105,25 @@ export function Cierre(props: VistaProps) {
   const descargarEEFF = () => {
     const esf = estadoSituacionFinanciera(estado.comprobantes, empresa, estado.periodo);
     const er = estadoResultados(estado.comprobantes, empresa, estado.periodo);
+    const anioNum = Number(anio);
+    const periodoComp = Number.isFinite(anioNum) && anioNum > 2000 ? `${anioNum - 1}-12` : undefined;
+    const tieneAnterior =
+      Boolean(periodoComp) &&
+      estado.comprobantes.some((c) => c.empresaId === empresa.id && c.estado !== 'ANULADO' && c.periodo <= periodoComp!);
+    const comparativo =
+      tieneAnterior && periodoComp
+        ? {
+            periodoAnterior: periodoComp,
+            esfAnterior: estadoSituacionFinanciera(estado.comprobantes, empresa, periodoComp),
+            erAnterior: estadoResultados(estado.comprobantes, empresa, periodoComp),
+          }
+        : undefined;
     descargarArchivo(
       `estados-financieros-${empresa.id}-${estado.periodo}.html`,
-      generarEstadosFinancierosHTML(empresa, estado.periodo, esf, er),
+      generarEstadosFinancierosHTML(empresa, estado.periodo, esf, er, comparativo),
       'text/html;charset=utf-8',
     );
-    toast({ tone: 'ok', title: 'Estados financieros descargados' });
+    toast({ tone: 'ok', title: 'Estados financieros descargados', msg: 'Con Notas OT-15 y firmas Ley 222/95' });
   };
 
   const descargarPresupuesto = () => {
@@ -83,24 +136,57 @@ export function Cierre(props: VistaProps) {
     toast({ tone: 'ok', title: 'Ejecución presupuestal exportada' });
   };
 
-  const descargarExogena = () => {
-    const xml = generarMediosMagneticosXML(estado.comprobantes, empresa, DATOS.terceros, anio);
+  const descargarExogenaXML = () => {
+    const filas = construirFilasExogena();
+    const xml = generarExogenaXML(formatoExogena, empresa, anio, filas);
     descargarArchivo(
-      `medios-magneticos-1001-${empresa.id}-${anio}.xml`,
+      `exogena-dian-${formatoExogena}-${empresa.id}-${anio}.xml`,
       xml,
       'application/xml;charset=utf-8',
     );
-    toast({ tone: 'ok', title: 'XML DIAN Formato 1001 generado', msg: `Año ${anio}` });
+    toast({
+      tone: 'ok',
+      title: `XML DIAN Formato ${formatoExogena} generado`,
+      msg: `${filas.length} registro(s) · Año ${anio}`,
+    });
+  };
+
+  const descargarExogenaCSV = () => {
+    const filas = construirFilasExogena();
+    const csv = generarExogenaCSV(formatoExogena, filas);
+    descargarArchivo(
+      `prevalidador-dian-${formatoExogena}-${empresa.id}-${anio}.csv`,
+      csv,
+      'text/csv;charset=utf-8',
+    );
+    toast({
+      tone: 'ok',
+      title: `Prevalidador CSV ${formatoExogena} generado`,
+      msg: `${filas.length} registro(s) · Año ${anio}`,
+    });
   };
 
   const descargarCertificados = () => {
-    const filas = certificadosRetencion(estado.comprobantes, empresa, DATOS.terceros, anio);
     descargarArchivo(
       `certificados-retencion-${empresa.id}-${anio}.html`,
-      generarCertificadosRetencionHTML(empresa, anio, filas),
+      generarCertificadosRetencionHTML(empresa, anio, certFilas),
       'text/html;charset=utf-8',
     );
-    toast({ tone: 'ok', title: 'Certificados de retención generados', msg: `${filas.length} terceros` });
+    toast({ tone: 'ok', title: 'Paquete de certificados generado', msg: `${certFilas.length} terceros (1 por hoja)` });
+  };
+
+  const descargarCertificadoIndividual = () => {
+    const fila = certFilas.find((f) => f.terceroId === terceroCertId) ?? certFilas[0];
+    if (!fila) {
+      toast({ tone: 'info', title: 'Sin retenciones', msg: `No hay retenciones registradas en ${anio}.` });
+      return;
+    }
+    descargarArchivo(
+      `certificado-retencion-${fila.documento}-${anio}.html`,
+      generarCertificadoRetencionIndividualHTML(empresa, anio, fila),
+      'text/html;charset=utf-8',
+    );
+    toast({ tone: 'ok', title: 'Certificado art. 381 E.T. descargado', msg: fila.nombre });
   };
 
   return (
@@ -229,16 +315,16 @@ export function Cierre(props: VistaProps) {
         </Card>
       </div>
 
-      <Card title="Salidas para la asamblea" subtitle="Descarga directa de informes ESAL y tributarios">
+      <Card title="Salidas para la asamblea y cumplimiento DIAN" subtitle="Informes ESAL comparativos, Exógena DIAN y Certificados Art. 381 E.T.">
         <div className="salidas">
           <div>
             <Icon name="scale" size={17} />
             <div style={{ flex: 1 }}>
               <strong>Estados financieros ESAL</strong>
-              <small>Situación financiera y resultados bajo OT-15 CTCP.</small>
+              <small>Comparativo, Notas OT-15 CTCP y firmas Ley 222/95.</small>
               <div style={{ marginTop: 8 }}>
                 <Btn size="xs" icon="download" onClick={descargarEEFF}>
-                  Descargar HTML
+                  Descargar HTML / PDF
                 </Btn>
               </div>
             </div>
@@ -258,11 +344,39 @@ export function Cierre(props: VistaProps) {
           <div>
             <Icon name="file" size={17} />
             <div style={{ flex: 1 }}>
-              <strong>Medios magnéticos DIAN</strong>
-              <small>Borrador XML Formato 1001 por tercero ({anio}).</small>
-              <div style={{ marginTop: 8 }}>
-                <Btn size="xs" icon="download" onClick={descargarExogena}>
-                  Descargar XML
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+                <strong>Información Exógena DIAN ({anio})</strong>
+                <Badge tone={validacionExogena.alertas.some((a) => a.nivel === 'error') ? 'warn' : 'ok'}>
+                  {validacionExogena.resumenPorFormato[formatoExogena]} reg.
+                  {validacionExogena.alertas.length > 0 ? ` · ${validacionExogena.alertas.length} obs.` : ' · Validado'}
+                </Badge>
+              </div>
+              <small>{metaFormatoExogena.descripcion}</small>
+              <select
+                value={formatoExogena}
+                onChange={(e) => setFormatoExogena(e.target.value as FormatoExogena)}
+                style={{ width: '100%', marginTop: 6, fontSize: 12, padding: '4px 6px', borderRadius: 6, border: '1px solid var(--line)' }}
+              >
+                {FORMATOS_EXOGENA.map((f) => (
+                  <option key={f.codigo} value={f.codigo}>
+                    {f.titulo} ({validacionExogena.resumenPorFormato[f.codigo]} reg.)
+                  </option>
+                ))}
+              </select>
+              {validacionExogena.alertas.length > 0 && (
+                <small
+                  style={{ display: 'block', marginTop: 4, color: '#b45309' }}
+                  title={validacionExogena.alertas.map((a) => a.mensaje).join(' | ')}
+                >
+                  {validacionExogena.alertas[0].mensaje}
+                </small>
+              )}
+              <div style={{ marginTop: 8, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <Btn size="xs" icon="download" onClick={descargarExogenaCSV}>
+                  Prevalidador CSV
+                </Btn>
+                <Btn size="xs" variant="outline" icon="file" onClick={descargarExogenaXML}>
+                  XML DIAN
                 </Btn>
               </div>
             </div>
@@ -270,12 +384,30 @@ export function Cierre(props: VistaProps) {
           <div>
             <Icon name="wallet" size={17} />
             <div style={{ flex: 1 }}>
-              <strong>Certificados de retención</strong>
-              <small>Consolidado anual por proveedor ({anio}).</small>
-              <div style={{ marginTop: 8 }}>
+              <strong>Certificados de retención (Art. 381 E.T.)</strong>
+              <small>{certFilas.length} proveedor(es) con retención en {anio} · 1 certificado formal por hoja.</small>
+              {certFilas.length > 0 && (
+                <select
+                  value={terceroCertId || certFilas[0]?.terceroId || ''}
+                  onChange={(e) => setTerceroCertId(e.target.value)}
+                  style={{ width: '100%', marginTop: 6, fontSize: 12, padding: '4px 6px', borderRadius: 6, border: '1px solid var(--line)' }}
+                >
+                  {certFilas.map((f) => (
+                    <option key={f.terceroId} value={f.terceroId}>
+                      {f.nombre} ({fmtMoney(f.totalRetenido)})
+                    </option>
+                  ))}
+                </select>
+              )}
+              <div style={{ marginTop: 8, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 <Btn size="xs" icon="download" onClick={descargarCertificados}>
-                  Descargar HTML
+                  Paquete completo
                 </Btn>
+                {certFilas.length > 0 && (
+                  <Btn size="xs" variant="outline" icon="file" onClick={descargarCertificadoIndividual}>
+                    Individual
+                  </Btn>
+                )}
               </div>
             </div>
           </div>

@@ -1,6 +1,74 @@
-import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import type { ButtonHTMLAttributes, CSSProperties, ReactNode } from 'react';
 import { Icon, type IconName } from './Icon';
 import type { Toast } from '../ui-types';
+
+export function CompanyAvatar({
+  empresa,
+  size = 28,
+  radius = 8,
+  className = '',
+}: {
+  empresa: {
+    sigla?: string;
+    nombreCorto?: string;
+    color?: string;
+    portalLogoUrl?: string;
+    portalColorPrimario?: string;
+  };
+  size?: number;
+  radius?: number;
+  className?: string;
+}) {
+  const logo = (empresa.portalLogoUrl ?? '').trim();
+  const bg = (empresa.portalColorPrimario || empresa.color || '#0F766E').trim();
+  const sigla = (empresa.sigla || empresa.nombreCorto?.slice(0, 3) || 'PH').toUpperCase();
+  const baseStyle: CSSProperties = {
+    width: size,
+    height: size,
+    borderRadius: radius,
+    flexShrink: 0,
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  };
+
+  if (logo) {
+    return (
+      <span
+        className={className}
+        style={{
+          ...baseStyle,
+          background: '#FFFFFF',
+          border: '1px solid #E4E4E7',
+          padding: 2,
+        }}
+      >
+        <img
+          src={logo}
+          alt={empresa.nombreCorto || 'Logo copropiedad'}
+          style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+        />
+      </span>
+    );
+  }
+
+  return (
+    <span
+      className={className}
+      style={{
+        ...baseStyle,
+        background: bg,
+        color: '#FFFFFF',
+        fontSize: Math.max(10, Math.round(size * 0.36)),
+        fontWeight: 800,
+        letterSpacing: '0.02em',
+      }}
+    >
+      {sigla}
+    </span>
+  );
+}
 
 export function Logo({ size = 32 }: { size?: number }) {
   return (
@@ -195,11 +263,13 @@ export function Empty({ icon, title, text, action }: { icon: IconName; title: st
 
 export function ViewHeader({
   icon,
+  avatar,
   title,
   subtitle,
   actions,
 }: {
   icon: IconName;
+  avatar?: ReactNode;
   title: string;
   subtitle?: ReactNode;
   actions?: ReactNode;
@@ -207,9 +277,11 @@ export function ViewHeader({
   return (
     <div className="view-head">
       <div className="view-title">
-        <span className="view-icon">
-          <Icon name={icon} size={19} />
-        </span>
+        {avatar ?? (
+          <span className="view-icon">
+            <Icon name={icon} size={19} />
+          </span>
+        )}
         <div>
           <h1>{title}</h1>
           {subtitle && <p>{subtitle}</p>}

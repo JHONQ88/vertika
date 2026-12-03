@@ -321,9 +321,9 @@ kbd {
   color: #fff;
 }
 .nav-item.is-active {
-  background: rgba(18, 184, 134, 0.18);
+  background: var(--tenant-accent-soft, rgba(18, 184, 134, 0.18));
   color: #fff;
-  box-shadow: inset 3px 0 0 var(--accent);
+  box-shadow: inset 3px 0 0 var(--tenant-accent, var(--accent));
 }
 .nav-badge {
   margin-left: auto;
@@ -444,13 +444,12 @@ kbd {
   cursor: not-allowed;
 }
 .btn-primary {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--tenant-accent, var(--accent));
+  border-color: var(--tenant-accent, var(--accent));
   color: #fff;
 }
 .btn-primary:hover:not(:disabled) {
-  background: var(--accent-strong);
-  border-color: var(--accent-strong);
+  filter: brightness(0.92);
 }
 .btn-danger {
   background: var(--error);
@@ -1626,11 +1625,11 @@ kbd {
   text-align: left;
 }
 .empresa-card:hover {
-  border-color: var(--accent);
+  border-color: var(--tenant-accent, var(--accent));
 }
 .empresa-card.is-active {
-  background: var(--accent-soft);
-  border-color: var(--accent);
+  background: var(--tenant-accent-soft, var(--accent-soft));
+  border-color: var(--tenant-accent, var(--accent));
 }
 .empresa-avatar {
   width: 42px;
