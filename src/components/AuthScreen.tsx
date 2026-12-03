@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { DEMO_MODE_ENABLED } from '../api';
+import { apiEnabled, DEMO_MODE_ENABLED, forgotPasswordApi, resetPasswordApi } from '../api';
 import { acciones, DEMO_PERFILES, useAuth } from '../store';
 import type { ToastData } from '../ui-types';
 import { ToastStack } from './ui';
@@ -11,12 +11,24 @@ export function AuthScreen({
   onAuthenticated?: () => void;
 }) {
   const { user } = useAuth();
+  const [resetToken, setResetToken] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    return new URLSearchParams(window.location.search).get('reset_token') ?? '';
+  });
+  const [modo, setModo] = useState<'login' | 'forgot' | 'reset'>(() => {
+    if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('reset_token')) {
+      return 'reset';
+    }
+    return 'login';
+  });
   const [email, setEmail] = useState(DEMO_MODE_ENABLED ? user.email : '');
   const [password, setPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [verClave, setVerClave] = useState(false);
   const [cargando, setCargando] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [avisoRecuperar, setAvisoRecuperar] = useState(false);
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
 
   const pushToast = (t: ToastData) => {
@@ -31,6 +43,7 @@ export function AuthScreen({
     e.preventDefault();
     setCargando(true);
     setErrorMsg(null);
+    setInfoMsg(null);
     try {
       const res = await acciones.iniciarSesion(email, password);
       if (res.ok) {
@@ -39,6 +52,53 @@ export function AuthScreen({
       } else {
         setErrorMsg(res.error ?? 'No se pudo iniciar sesión.');
       }
+    } finally {
+      setCargando(false);
+    }
+  };
+
+  const handleForgot = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCargando(true);
+    setErrorMsg(null);
+    setInfoMsg(null);
+    try {
+      if (!apiEnabled) {
+        setInfoMsg('En modo demo local la clave es "vertika2026" o usa el acceso rápido abajo.');
+        return;
+      }
+      const res = await forgotPasswordApi(email, window.location.origin);
+      setInfoMsg(res.message);
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'No se pudo enviar la solicitud.');
+    } finally {
+      setCargando(false);
+    }
+  };
+
+  const handleReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setInfoMsg(null);
+    if (newPassword.trim().length < 8) {
+      setErrorMsg('La nueva contraseña debe tener al menos 8 caracteres.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setErrorMsg('Las contraseñas no coinciden.');
+      return;
+    }
+    setCargando(true);
+    try {
+      const res = await resetPasswordApi(resetToken, newPassword);
+      setInfoMsg(res.message);
+      setNewPassword('');
+      setConfirmPassword('');
+      setResetToken('');
+      setModo('login');
+      window.history.replaceState(null, '', window.location.pathname);
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'No se pudo actualizar la contraseña.');
     } finally {
       setCargando(false);
     }
@@ -281,8 +341,20 @@ export function AuthScreen({
 
       <main className="auth-card">
         <header className="auth-header">
-          <h1>Inicia sesión en Vértika</h1>
-          <p>Accede a la gestión contable y tributaria de tus copropiedades.</p>
+          <h1>
+            {modo === 'forgot'
+              ? 'Recuperar contraseña'
+              : modo === 'reset'
+                ? 'Crear nueva contraseña'
+                : 'Inicia sesión en Vértika'}
+          </h1>
+          <p>
+            {modo === 'forgot'
+              ? 'Te enviaremos un enlace seguro a tu correo (válido por 30 minutos).'
+              : modo === 'reset'
+                ? 'Ingresa una nueva contraseña de al menos 8 caracteres para tu cuenta.'
+                : 'Accede a la gestión contable y tributaria de tus copropiedades.'}
+          </p>
         </header>
 
         {errorMsg && (
@@ -302,72 +374,152 @@ export function AuthScreen({
           </div>
         )}
 
-        {avisoRecuperar && (
+        {infoMsg && (
           <div
             style={{
               marginBottom: 16,
               padding: '10px 12px',
               borderRadius: 8,
-              border: '1px solid #CBD5E1',
-              background: '#F8FAFC',
-              color: '#334155',
+              border: '1px solid #99F6E4',
+              background: '#F0FDFA',
+              color: '#115E59',
               fontSize: 12.5,
               lineHeight: 1.45,
             }}
           >
-            Solicita el restablecimiento de tu clave temporal al administrador de tu firma o al soporte de Vértika.
+            {infoMsg}
           </div>
         )}
 
-        <form className="auth-form" onSubmit={(e) => void handleLogin(e)}>
-          <div className="auth-field">
-            <label htmlFor="auth-email">Correo electrónico</label>
-            <input
-              id="auth-email"
-              type="email"
-              placeholder="contador@vertika.co"
-              autoComplete="username"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-          </div>
-
-          <div className="auth-field">
-            <div className="auth-field-row">
-              <label htmlFor="auth-password">Contraseña</label>
-              <button
-                type="button"
-                className="auth-link-subtle"
-                onClick={() => setAvisoRecuperar((v) => !v)}
-              >
-                ¿Olvidaste tu contraseña?
-              </button>
-            </div>
-            <div className="auth-input-wrap">
+        {modo === 'forgot' ? (
+          <form className="auth-form" onSubmit={(e) => void handleForgot(e)}>
+            <div className="auth-field">
+              <label htmlFor="auth-forgot-email">Correo electrónico registrado</label>
               <input
-                id="auth-password"
-                type={verClave ? 'text' : 'password'}
-                placeholder="••••••••"
-                autoComplete="current-password"
+                id="auth-forgot-email"
+                type="email"
+                placeholder="contador@vertika.co"
+                autoComplete="username"
                 required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
               />
-              <button
-                type="button"
-                className="auth-toggle-pw"
-                onClick={() => setVerClave((v) => !v)}
-              >
-                {verClave ? 'Ocultar' : 'Mostrar'}
-              </button>
             </div>
-          </div>
+            <button type="submit" className="auth-btn-primary" disabled={cargando}>
+              {cargando ? 'Enviando enlace…' : 'Enviar enlace de recuperación'}
+            </button>
+            <button
+              type="button"
+              className="auth-link-subtle"
+              style={{ alignSelf: 'center', marginTop: 4 }}
+              onClick={() => {
+                setErrorMsg(null);
+                setInfoMsg(null);
+                setModo('login');
+              }}
+            >
+              ← Volver a iniciar sesión
+            </button>
+          </form>
+        ) : modo === 'reset' ? (
+          <form className="auth-form" onSubmit={(e) => void handleReset(e)}>
+            <div className="auth-field">
+              <label htmlFor="auth-new-pw">Nueva contraseña (mín. 8 caracteres)</label>
+              <input
+                id="auth-new-pw"
+                type="password"
+                placeholder="••••••••"
+                minLength={8}
+                required
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+              />
+            </div>
+            <div className="auth-field">
+              <label htmlFor="auth-confirm-pw">Confirmar nueva contraseña</label>
+              <input
+                id="auth-confirm-pw"
+                type="password"
+                placeholder="••••••••"
+                minLength={8}
+                required
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+              />
+            </div>
+            <button type="submit" className="auth-btn-primary" disabled={cargando}>
+              {cargando ? 'Guardando…' : 'Guardar nueva contraseña'}
+            </button>
+            <button
+              type="button"
+              className="auth-link-subtle"
+              style={{ alignSelf: 'center', marginTop: 4 }}
+              onClick={() => {
+                setErrorMsg(null);
+                setInfoMsg(null);
+                setResetToken('');
+                setModo('login');
+                window.history.replaceState(null, '', window.location.pathname);
+              }}
+            >
+              ← Volver a iniciar sesión
+            </button>
+          </form>
+        ) : (
+          <form className="auth-form" onSubmit={(e) => void handleLogin(e)}>
+            <div className="auth-field">
+              <label htmlFor="auth-email">Correo electrónico</label>
+              <input
+                id="auth-email"
+                type="email"
+                placeholder="contador@vertika.co"
+                autoComplete="username"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </div>
 
-          <button type="submit" className="auth-btn-primary" disabled={cargando}>
-            {cargando ? 'Iniciando sesión…' : 'Iniciar sesión'}
-          </button>
-        </form>
+            <div className="auth-field">
+              <div className="auth-field-row">
+                <label htmlFor="auth-password">Contraseña</label>
+                <button
+                  type="button"
+                  className="auth-link-subtle"
+                  onClick={() => {
+                    setErrorMsg(null);
+                    setInfoMsg(null);
+                    setModo('forgot');
+                  }}
+                >
+                  ¿Olvidaste tu contraseña?
+                </button>
+              </div>
+              <div className="auth-input-wrap">
+                <input
+                  id="auth-password"
+                  type={verClave ? 'text' : 'password'}
+                  placeholder="••••••••"
+                  autoComplete="current-password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="auth-toggle-pw"
+                  onClick={() => setVerClave((v) => !v)}
+                >
+                  {verClave ? 'Ocultar' : 'Mostrar'}
+                </button>
+              </div>
+            </div>
+
+            <button type="submit" className="auth-btn-primary" disabled={cargando}>
+              {cargando ? 'Iniciando sesión…' : 'Iniciar sesión'}
+            </button>
+          </form>
+        )}
 
         {DEMO_MODE_ENABLED && (
           <details className="auth-demo-drawer">

@@ -5,8 +5,8 @@ mod error;
 mod repo;
 
 use auth::{
-    ChangePasswordRequest, CreateContadorRequest, CreateUserRequest, LoginRequest, LoginResponse,
-    Role, UpdateAdminUserRequest,
+    ChangePasswordRequest, CreateContadorRequest, CreateUserRequest, ForgotPasswordRequest,
+    LoginRequest, LoginResponse, ResetPasswordRequest, Role, UpdateAdminUserRequest,
 };
 use axum::{
     extract::{Path, Query, Request as AxumRequest, State},
@@ -152,6 +152,8 @@ fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/api/v1/auth/login", post(auth_login))
+        .route("/api/v1/auth/forgot-password", post(auth_forgot_password))
+        .route("/api/v1/auth/reset-password", post(auth_reset_password))
         .route("/api/v1/auth/me", get(auth_me))
         .route("/api/v1/auth/change-password", post(auth_change_password))
         .route("/api/v1/auth/users", post(auth_create_user))
@@ -383,6 +385,105 @@ async fn auth_change_password(
         .change_password(&ctx.user.id, &req.current_password, &req.new_password)
         .await?;
     Ok(Json(json!({ "ok": true })))
+}
+
+async fn auth_forgot_password(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<ForgotPasswordRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let email = req.email.trim().to_lowercase();
+    if !email.contains('@') {
+        return Err(ApiError::unprocessable("Ingresa un correo electrónico válido."));
+    }
+    let (ip_key, email_key) = auth::login_rate_keys(&headers, &format!("reset:{email}"));
+    state.login_limiter.check(&ip_key, &email_key)?;
+    state.login_limiter.record_failure(&ip_key, &email_key);
+
+    let base_raw = req
+        .reset_base_url
+        .as_deref()
+        .unwrap_or("https://vertika-lac.vercel.app")
+        .trim()
+        .trim_end_matches('/');
+    let base_url = if base_raw.starts_with("https://") || base_raw.starts_with("http://") {
+        base_raw
+    } else {
+        "https://vertika-lac.vercel.app"
+    };
+
+    if let Ok(Some((uid, user_email, user_nombre))) =
+        state.store.find_user_for_password_reset(&email).await
+    {
+        if let Ok(tok) = auth::issue_password_reset_token(&uid, &user_email) {
+            let reset_url = format!("{base_url}/?reset_token={}", repo::url_encode_component(&tok));
+            let resend_key = std::env::var("RESEND_API_KEY")
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            let from_email = std::env::var("RESEND_FROM_EMAIL")
+                .unwrap_or_else(|_| "Vértika <soporte@vertika.co>".into())
+                .trim()
+                .to_string();
+            if !resend_key.is_empty() {
+                if let Ok(client) = reqwest::Client::builder()
+                    .timeout(std::time::Duration::from_secs(10))
+                    .build()
+                {
+                    let html = format!(
+                        "<div style=\"font-family:Inter,Arial,sans-serif;background:#F8F8F7;padding:24px;color:#0F172A;\">\
+                          <div style=\"max-width:520px;margin:0 auto;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:10px;padding:28px;\">\
+                            <div style=\"font-size:12px;color:#108A5E;font-weight:700;letter-spacing:0.04em;\">VÉRTIKA · RECUPERACIÓN DE ACCESO</div>\
+                            <h2 style=\"margin:8px 0 12px;font-size:20px;\">Restablece tu contraseña</h2>\
+                            <p style=\"margin:0 0 14px;font-size:14px;color:#334155;\">Hola {}, recibimos una solicitud para restablecer la contraseña de tu cuenta <strong>{}</strong>.</p>\
+                            <a href=\"{}\" style=\"display:inline-block;background:#108A5E;color:#FFFFFF;text-decoration:none;font-weight:600;padding:12px 18px;border-radius:8px;font-size:14px;\">Crear nueva contraseña</a>\
+                            <p style=\"margin:16px 0 0;font-size:12px;color:#64748B;\">Este enlace vence en 30 minutos. Si no solicitaste este cambio, ignora este correo.</p>\
+                          </div>\
+                        </div>",
+                        esc_html(&user_nombre),
+                        esc_html(&user_email),
+                        esc_html(&reset_url),
+                    );
+                    let _ = client
+                        .post("https://api.resend.com/emails")
+                        .bearer_auth(&resend_key)
+                        .json(&json!({
+                            "from": from_email,
+                            "to": [user_email],
+                            "subject": "Restablece tu contraseña en Vértika",
+                            "html": html,
+                        }))
+                        .send()
+                        .await;
+                }
+            } else {
+                tracing::info!("Recuperación de contraseña solicitada para {user_email} (RESEND_API_KEY no configurado)");
+            }
+        }
+    }
+
+    Ok(Json(json!({
+        "ok": true,
+        "message": "Si el correo está registrado, enviamos un enlace de recuperación válido por 30 minutos."
+    })))
+}
+
+async fn auth_reset_password(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<ResetPasswordRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let claims = auth::verify_password_reset_token(&req.token)?;
+    state
+        .store
+        .reset_password_by_id(&claims.sub, &req.new_password)
+        .await?;
+    let (ip_key, email_key) = auth::login_rate_keys(&headers, &claims.email);
+    state.login_limiter.clear(&ip_key, &email_key);
+    Ok(Json(json!({
+        "ok": true,
+        "message": "Contraseña actualizada. Ya puedes iniciar sesión con tu nueva clave."
+    })))
 }
 
 async fn auth_create_user(
@@ -3903,5 +4004,112 @@ mod tests {
         assert_eq!(hist_res.status(), StatusCode::OK);
         let hist_body = json_body(hist_res).await;
         assert!(!hist_body["dispatches"].as_array().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn password_reset_and_superadmin_password_override_work() {
+        let router = app();
+        let tok_sa = login_as(&router, "superadmin@vertika.co").await;
+
+        // 1. SuperAdmin creates a contador, then overrides password via PATCH /api/v1/admin/users/:id
+        let create_res = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/admin/contadores")
+                    .header("authorization", format!("Bearer {tok_sa}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "email": "recuperable@vertika.co",
+                            "nombre": "Contador Recuperable",
+                            "password": "ClaveInicial123"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(create_res.status(), StatusCode::CREATED);
+        let created = json_body(create_res).await;
+        let uid = created["user"]["id"].as_str().unwrap().to_string();
+
+        let override_res = router
+            .clone()
+            .oneshot(
+                Request::patch(format!("/api/v1/admin/users/{uid}"))
+                    .header("authorization", format!("Bearer {tok_sa}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "password": "ClaveTemporal999" }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(override_res.status(), StatusCode::OK);
+
+        let login_new = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/login")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "email": "recuperable@vertika.co", "password": "ClaveTemporal999" })
+                            .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(login_new.status(), StatusCode::OK);
+
+        // 2. Forgot-password always returns generic 200 without leaking existence
+        let forgot_res = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/forgot-password")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "email": "noexiste@vertika.co" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(forgot_res.status(), StatusCode::OK);
+
+        // 3. Reset-password with signed token updates password and allows login
+        let tok_reset = auth::issue_password_reset_token(&uid, "recuperable@vertika.co").unwrap();
+        let reset_res = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/reset-password")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "token": tok_reset,
+                            "newPassword": "NuevaClaveFinal2026"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(reset_res.status(), StatusCode::OK);
+
+        let login_final = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/login")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "email": "recuperable@vertika.co", "password": "NuevaClaveFinal2026" })
+                            .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(login_final.status(), StatusCode::OK);
     }
 }

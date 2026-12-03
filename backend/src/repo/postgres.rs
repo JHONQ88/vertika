@@ -2656,12 +2656,30 @@ impl PostgresRepo {
             cur_exp
         };
 
+        let next_hash = if let Some(pw) = req.password {
+            let next_pw = pw.trim();
+            if next_pw.is_empty() {
+                None
+            } else {
+                if next_pw.len() < 8 {
+                    return Err(ApiError::unprocessable(
+                        "La nueva contraseña debe tener al menos 8 caracteres.",
+                    ));
+                }
+                let salt = format!("salt-{}", Uuid::new_v4().simple());
+                Some(auth::hash_password(next_pw, &salt))
+            }
+        } else {
+            None
+        };
+
         sqlx::query(
             "UPDATE usuarios
                 SET activo = $2,
                     max_copropiedades = $3,
                     plan_nombre = $4,
-                    expires_at = $5
+                    expires_at = $5,
+                    password_hash = COALESCE($6, password_hash)
               WHERE id = $1",
         )
         .bind(uid)
@@ -2669,10 +2687,54 @@ impl PostgresRepo {
         .bind(next_max)
         .bind(&next_plan)
         .bind(next_exp)
+        .bind(next_hash)
         .execute(&self.db.pool)
         .await?;
 
         self.fetch_admin_contador_item(uid).await
+    }
+
+    pub async fn find_user_for_password_reset(
+        &self,
+        email: &str,
+    ) -> Result<Option<(String, String, String)>, ApiError> {
+        let row = sqlx::query(
+            "SELECT id::text AS uid, email, nombre
+               FROM usuarios
+              WHERE LOWER(email) = LOWER($1) AND activo = TRUE
+              LIMIT 1",
+        )
+        .bind(email.trim())
+        .fetch_optional(&self.db.pool)
+        .await?;
+        Ok(match row {
+            Some(r) => Some((r.try_get("uid")?, r.try_get("email")?, r.try_get("nombre")?)),
+            None => None,
+        })
+    }
+
+    pub async fn reset_password_by_id(
+        &self,
+        user_id: &str,
+        new_password: &str,
+    ) -> Result<(), ApiError> {
+        let next = new_password.trim();
+        if next.len() < 8 {
+            return Err(ApiError::unprocessable(
+                "La nueva contraseña debe tener al menos 8 caracteres.",
+            ));
+        }
+        let salt = format!("salt-{}", Uuid::new_v4().simple());
+        let pwd_hash = auth::hash_password(next, &salt);
+        let res = sqlx::query("UPDATE usuarios SET password_hash = $2 WHERE id::text = $1")
+            .bind(user_id.trim())
+            .bind(pwd_hash)
+            .execute(&self.db.pool)
+            .await?;
+        if res.rows_affected() == 0 {
+            return Err(ApiError::NotFound("Usuario no encontrado.".into()));
+        }
+        Ok(())
     }
 
     pub async fn create_company(

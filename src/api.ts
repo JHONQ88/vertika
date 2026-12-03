@@ -327,6 +327,27 @@ export interface UpdateAdminUserPayload {
   planNombre?: string;
   expiresAt?: string;
   extendDays?: number;
+  password?: string;
+}
+
+export async function forgotPasswordApi(
+  email: string,
+  resetBaseUrl?: string,
+): Promise<{ ok: boolean; message: string }> {
+  return request<{ ok: boolean; message: string }>('/api/v1/auth/forgot-password', {
+    method: 'POST',
+    body: JSON.stringify({ email, resetBaseUrl }),
+  });
+}
+
+export async function resetPasswordApi(
+  token: string,
+  newPassword: string,
+): Promise<{ ok: boolean; message: string }> {
+  return request<{ ok: boolean; message: string }>('/api/v1/auth/reset-password', {
+    method: 'POST',
+    body: JSON.stringify({ token, newPassword }),
+  });
 }
 
 export async function fetchAdminOverviewApi(): Promise<AdminOverviewResponse> {

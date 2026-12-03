@@ -32,6 +32,8 @@ export function AdminPanel({ toast }: { toast: (t: ToastData) => void }) {
   const [error, setError] = useState<string | null>(null);
   const [modalCrear, setModalCrear] = useState(false);
   const [mutandoId, setMutandoId] = useState<string | null>(null);
+  const [resetTarget, setResetTarget] = useState<AdminContadorItem | null>(null);
+  const [resetClave, setResetClave] = useState('');
 
   // Form crear contador
   const [nombre, setNombre] = useState('');
@@ -318,6 +320,17 @@ export function AdminPanel({ toast }: { toast: (t: ToastData) => void }) {
                               )}
                               <Btn
                                 size="xs"
+                                variant="outline"
+                                disabled={busy}
+                                onClick={() => {
+                                  setResetTarget(c);
+                                  setResetClave('');
+                                }}
+                              >
+                                Clave
+                              </Btn>
+                              <Btn
+                                size="xs"
                                 variant={c.activo ? 'danger' : 'primary'}
                                 disabled={busy}
                                 onClick={() =>
@@ -420,6 +433,54 @@ export function AdminPanel({ toast }: { toast: (t: ToastData) => void }) {
             </Btn>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(resetTarget)}
+        onClose={() => setResetTarget(null)}
+        title="Asignar nueva contraseña temporal"
+        subtitle={resetTarget ? `${resetTarget.nombre} · ${resetTarget.email}` : ''}
+        width={440}
+      >
+        {resetTarget && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (resetClave.trim().length < 8) {
+                toast({ tone: 'error', title: 'Clave muy corta', msg: 'Mínimo 8 caracteres.' });
+                return;
+              }
+              await actualizarCuenta(
+                resetTarget,
+                { password: resetClave.trim() },
+                'Contraseña temporal actualizada',
+              );
+              setResetTarget(null);
+              setResetClave('');
+            }}
+            style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+          >
+            <label className="field">
+              <span>Nueva contraseña temporal (mín. 8 caracteres)</span>
+              <input
+                type="password"
+                required
+                minLength={8}
+                value={resetClave}
+                onChange={(e) => setResetClave(e.target.value)}
+                placeholder="••••••••"
+              />
+            </label>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <Btn type="button" variant="ghost" onClick={() => setResetTarget(null)}>
+                Cancelar
+              </Btn>
+              <Btn type="submit" variant="primary" disabled={mutandoId === resetTarget.id}>
+                {mutandoId === resetTarget.id ? 'Guardando…' : 'Guardar contraseña'}
+              </Btn>
+            </div>
+          </form>
+        )}
       </Modal>
     </div>
   );

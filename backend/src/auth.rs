@@ -151,6 +151,25 @@ pub struct UpdateAdminUserRequest {
     /// Convenience shortcut: extend current expiration (or now) by N days.
     #[serde(default, alias = "extend_days")]
     pub extend_days: Option<i32>,
+    /// Optional password reset by SuperAdmin (min 8 chars).
+    #[serde(default)]
+    pub password: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForgotPasswordRequest {
+    pub email: String,
+    #[serde(default, alias = "reset_base_url")]
+    pub reset_base_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResetPasswordRequest {
+    pub token: String,
+    #[serde(alias = "new_password")]
+    pub new_password: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -633,6 +652,64 @@ pub fn issue_portal_token(company_id: &str, unit_id: &str) -> Result<String, Api
     let sig_b64 = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
 
     Ok(format!("{payload_b64}.{sig_b64}"))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PasswordResetClaims {
+    pub sub: String,
+    pub email: String,
+    pub exp: i64,
+}
+
+pub fn issue_password_reset_token(user_id: &str, email: &str) -> Result<String, ApiError> {
+    let claims = PasswordResetClaims {
+        sub: user_id.trim().to_string(),
+        email: email.trim().to_lowercase(),
+        exp: Utc::now().timestamp() + 60 * 30,
+    };
+    let payload_json = serde_json::to_vec(&claims)
+        .map_err(|e| ApiError::Internal(format!("No se pudo serializar token reset: {e}")))?;
+    let payload_b64 = URL_SAFE_NO_PAD.encode(payload_json);
+    let signing_input = format!("prs1.{payload_b64}");
+
+    let mut mac = <HmacSha256 as Mac>::new_from_slice(auth_secret().as_bytes())
+        .map_err(|_| ApiError::Internal("Secreto JWT inválido".into()))?;
+    mac.update(signing_input.as_bytes());
+    let sig_b64 = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
+
+    Ok(format!("{payload_b64}.{sig_b64}"))
+}
+
+pub fn verify_password_reset_token(token: &str) -> Result<PasswordResetClaims, ApiError> {
+    let mut parts = token.trim().split('.');
+    let (Some(payload_b64), Some(sig_b64), None) = (parts.next(), parts.next(), parts.next())
+    else {
+        return Err(ApiError::Unauthorized(
+            "Enlace de recuperación inválido o incompleto.".into(),
+        ));
+    };
+    let sig_bytes = URL_SAFE_NO_PAD
+        .decode(sig_b64)
+        .map_err(|_| ApiError::Unauthorized("Firma de recuperación inválida.".into()))?;
+    let signing_input = format!("prs1.{payload_b64}");
+    let mut mac = <HmacSha256 as Mac>::new_from_slice(auth_secret().as_bytes())
+        .map_err(|_| ApiError::Internal("Secreto JWT inválido".into()))?;
+    mac.update(signing_input.as_bytes());
+    mac.verify_slice(&sig_bytes).map_err(|_| {
+        ApiError::Unauthorized("El enlace de recuperación no es válido o fue alterado.".into())
+    })?;
+
+    let payload_bytes = URL_SAFE_NO_PAD
+        .decode(payload_b64)
+        .map_err(|_| ApiError::Unauthorized("Token de recuperación inválido.".into()))?;
+    let claims: PasswordResetClaims = serde_json::from_slice(&payload_bytes)
+        .map_err(|_| ApiError::Unauthorized("Token de recuperación inválido.".into()))?;
+    if claims.exp < Utc::now().timestamp() {
+        return Err(ApiError::Unauthorized(
+            "El enlace de recuperación expiró (vigencia de 30 minutos). Solicita uno nuevo.".into(),
+        ));
+    }
+    Ok(claims)
 }
 
 pub fn verify_portal_token(token: &str) -> Result<PortalTokenPayload, ApiError> {

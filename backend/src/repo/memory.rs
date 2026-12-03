@@ -519,9 +519,55 @@ impl MemoryRepo {
                 g.users[idx].user.expires_at = Some(parsed.with_timezone(&Utc).to_rfc3339());
             }
         }
+        if let Some(pw) = req.password {
+            let next_pw = pw.trim();
+            if !next_pw.is_empty() {
+                if next_pw.len() < 8 {
+                    return Err(ApiError::unprocessable(
+                        "La nueva contraseña debe tener al menos 8 caracteres.",
+                    ));
+                }
+                let salt = format!("salt-{}", Uuid::new_v4().simple());
+                g.users[idx].password_hash = auth::hash_password(next_pw, &salt);
+            }
+        }
 
         let item = Self::build_admin_item(&g, &g.users[idx]);
         Ok(item)
+    }
+
+    pub async fn find_user_for_password_reset(
+        &self,
+        email: &str,
+    ) -> Result<Option<(String, String, String)>, ApiError> {
+        let needle = email.trim();
+        let g = self.inner.read().await;
+        Ok(g.users
+            .iter()
+            .find(|u| u.activo && u.user.email.eq_ignore_ascii_case(needle))
+            .map(|u| (u.user.id.clone(), u.user.email.clone(), u.user.nombre.clone())))
+    }
+
+    pub async fn reset_password_by_id(
+        &self,
+        user_id: &str,
+        new_password: &str,
+    ) -> Result<(), ApiError> {
+        let next = new_password.trim();
+        if next.len() < 8 {
+            return Err(ApiError::unprocessable(
+                "La nueva contraseña debe tener al menos 8 caracteres.",
+            ));
+        }
+        let mut g = self.inner.write().await;
+        let found = g
+            .users
+            .iter_mut()
+            .find(|u| u.user.id == user_id)
+            .ok_or_else(|| ApiError::NotFound("Usuario no encontrado.".into()))?;
+        let salt = format!("salt-{}", Uuid::new_v4().simple());
+        found.password_hash = auth::hash_password(next, &salt);
+        Ok(())
     }
 
     pub async fn create_company(
