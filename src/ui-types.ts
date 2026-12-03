@@ -77,19 +77,19 @@ export const NAV: NavGroup[] = [
     items: [{ key: 'inicio', label: 'Inicio', icon: 'layers' }],
   },
   {
-    grupo: 'Ingresos y Residentes',
+    grupo: 'Recaudo y Residentes',
     items: [
-      { key: 'cartera', label: 'Cartera y cobros', icon: 'wallet' },
-      { key: 'portal-cobros', label: 'Portal y envíos', icon: 'nfc' },
-      { key: 'unidades', label: 'Unidades y residentes', icon: 'building' },
+      { key: 'cartera', label: 'Cartera y administración', icon: 'wallet' },
+      { key: 'portal-cobros', label: 'Portal y cuentas de cobro', icon: 'nfc' },
+      { key: 'unidades', label: 'Apartamentos y unidades', icon: 'building' },
     ],
   },
   {
     grupo: 'Gastos y Proveedores',
     items: [
       { key: 'proveedores-pagar', label: 'Proveedores por pagar', icon: 'card' },
-      { key: 'bandeja', label: 'Facturas por revisar', icon: 'bot' },
-      { key: 'proveedores', label: 'Directorio de proveedores', icon: 'database' },
+      { key: 'bandeja', label: 'Facturas por contabilizar', icon: 'bot' },
+      { key: 'proveedores', label: 'Terceros y proveedores', icon: 'database' },
     ],
   },
   {
@@ -105,14 +105,14 @@ export const NAV: NavGroup[] = [
   {
     grupo: 'Configuración',
     items: [
-      { key: 'ajustes', label: 'Copropiedad y pagos', icon: 'settings' },
+      { key: 'ajustes', label: 'Configuración del conjunto', icon: 'settings' },
       { key: 'puc', label: 'Plan de cuentas (PUC)', icon: 'book' },
     ],
   },
 ];
 
-const ADMIN_HIDDEN = new Set<ViewKey>(['cierre', 'puc']);
-const READONLY_VIEWS = new Set<ViewKey>([
+const ADMIN_HIDDEN = new Set<ViewKey>(['cierre', 'puc', 'libro']);
+const REVISOR_VIEWS = new Set<ViewKey>([
   'inicio',
   'cartera',
   'proveedores-pagar',
@@ -120,13 +120,27 @@ const READONLY_VIEWS = new Set<ViewKey>([
   'libro',
   'balance',
   'presupuesto',
+  'ajustes',
+]);
+const CONSEJO_VIEWS = new Set<ViewKey>([
+  'inicio',
+  'cartera',
+  'proveedores-pagar',
+  'balance',
+  'presupuesto',
 ]);
 
 export function navParaRol(rol?: string): NavGroup[] {
-  if (rol === 'CONSEJO' || rol === 'REVISOR_FISCAL') {
+  if (rol === 'CONSEJO') {
     return NAV.map((g) => ({
       ...g,
-      items: g.items.filter((it) => READONLY_VIEWS.has(it.key)),
+      items: g.items.filter((it) => CONSEJO_VIEWS.has(it.key)),
+    })).filter((g) => g.items.length > 0);
+  }
+  if (rol === 'REVISOR_FISCAL') {
+    return NAV.map((g) => ({
+      ...g,
+      items: g.items.filter((it) => REVISOR_VIEWS.has(it.key)),
     })).filter((g) => g.items.length > 0);
   }
   if (rol === 'ADMINISTRADOR') {
@@ -141,7 +155,7 @@ export function navParaRol(rol?: string): NavGroup[] {
 export function etiquetaRol(rol?: string): string {
   switch (rol) {
     case 'SUPER_ADMIN':
-      return 'Propietario';
+      return 'Plataforma';
     case 'CONTADOR':
       return 'Contador';
     case 'ADMINISTRADOR':
@@ -149,7 +163,7 @@ export function etiquetaRol(rol?: string): string {
     case 'REVISOR_FISCAL':
       return 'Revisor fiscal';
     case 'CONSEJO':
-      return 'Consejo';
+      return 'Consejo de Admón.';
     default:
       return 'Usuario';
   }

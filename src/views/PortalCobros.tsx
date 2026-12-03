@@ -161,12 +161,12 @@ export function PortalCobros(props: VistaProps) {
     <div className="vista">
       <ViewHeader
         icon="nfc"
-        title="Portal de residentes y envíos"
-        subtitle={`${empresa.nombreCorto} · ${fmtPeriodo(estado.periodo)} · Cobro en línea y comunicaciones`}
+        title="Portal y cuentas de cobro"
+        subtitle={`${empresa.nombreCorto} · ${fmtPeriodo(estado.periodo)} · Pagos en línea y envíos a residentes`}
         actions={
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <Btn size="sm" variant="outline" icon="settings" onClick={() => setView('ajustes')}>
-              Marca blanca y Wompi
+              Personalizar portal y Wompi
             </Btn>
             <Btn size="sm" variant="outline" icon="wallet" onClick={() => setView('cartera')}>
               Ir a Cartera
@@ -176,9 +176,9 @@ export function PortalCobros(props: VistaProps) {
       />
 
       <div className="stat-grid">
-        <Stat label="Unidades registradas" value={conteos.totalUnidades} icon="building" />
+        <Stat label="Apartamentos / unidades" value={conteos.totalUnidades} icon="building" />
         <Stat
-          label="Objetivo del envío"
+          label="Cuentas de cobro a enviar"
           value={conteos.objetivo}
           hint={soloConSaldo ? 'Con saldo mayor a $ 0' : 'Todas las unidades'}
           tone="accent"
@@ -228,7 +228,7 @@ export function PortalCobros(props: VistaProps) {
                 Bre-B: {empresa.llaveBreB || 'Sin configurar'}
               </Badge>
               <Badge tone={empresa.portalLogoUrl || empresa.portalCoverUrl ? 'ok' : 'neutral'}>
-                Marca blanca: {empresa.portalLogoUrl || empresa.portalCoverUrl ? 'Personalizada' : 'Estándar'}
+                Diseño del portal: {empresa.portalLogoUrl || empresa.portalCoverUrl ? 'Personalizado' : 'Estándar'}
               </Badge>
             </div>
 
@@ -310,8 +310,8 @@ export function PortalCobros(props: VistaProps) {
       </div>
 
       <Card
-        title={`Trazabilidad de envíos (${fmtPeriodo(estado.periodo)})`}
-        subtitle="Historial de cuentas de cobro despachadas por correo"
+        title={`Historial de envíos (${fmtPeriodo(estado.periodo)})`}
+        subtitle="Registro de cuentas de cobro enviadas por correo"
       >
         {cargandoHistorial ? (
           <p className="card-note" style={{ margin: 0 }}>Cargando historial…</p>

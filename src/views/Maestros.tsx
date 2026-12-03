@@ -328,13 +328,13 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
     lockedTab === 'unidades'
       ? {
           icon: 'building' as const,
-          title: 'Unidades y residentes',
-          subtitle: `${empresa.nombreCorto} · Apartamentos, coeficientes y propietarios`,
+          title: 'Apartamentos y unidades',
+          subtitle: `${empresa.nombreCorto} · Propietarios, arrendatarios y coeficientes de copropiedad`,
         }
       : lockedTab === 'terceros'
         ? {
             icon: 'database' as const,
-            title: 'Directorio de proveedores y terceros',
+            title: 'Terceros y proveedores',
             subtitle: `${empresa.nombreCorto} · Proveedores, propietarios, arrendatarios y empleados`,
           }
         : lockedTab === 'puc'

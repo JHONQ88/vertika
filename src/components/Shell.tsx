@@ -53,7 +53,7 @@ export function Topbar({
           <Logo size={30} />
           <div className="brand-text">
             <strong>VÉRTIKA</strong>
-            <span>Contabilidad de copropiedades</span>
+            <span>Propiedad horizontal</span>
           </div>
         </div>
         <button

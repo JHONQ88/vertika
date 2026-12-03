@@ -394,9 +394,9 @@ export function Ajustes(props: VistaProps) {
                     marginTop: 4,
                   }}
                 >
-                  <strong style={{ fontSize: 13 }}>Marca blanca del Portal de Residentes</strong>
+                  <strong style={{ fontSize: 13 }}>Personalización del Portal de Residentes</strong>
                   <small style={{ display: 'block', marginTop: 2 }}>
-                    Personaliza el logo, foto de portada, color, mensaje y WhatsApp que ven los residentes al ingresar a pagar.
+                    Configura el logo, foto de la fachada, color, mensaje y WhatsApp que ven los propietarios al entrar a pagar.
                   </small>
                 </div>
 

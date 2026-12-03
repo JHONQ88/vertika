@@ -420,11 +420,11 @@ export function Cartera(props: VistaProps) {
     <div className="vista">
       <ViewHeader
         icon="wallet"
-        title="Cartera y paz y salvo"
+        title="Cartera y administración"
         subtitle={`${empresa.nombreCorto} · ${fmtPeriodo(estado.periodo)}`}
         actions={
           <>
-            <Badge tone={modo === 0 ? 'info' : 'neutral'}>{modo === 0 ? 'Vista: unidades' : 'Vista: antigüedad'}</Badge>
+            <Badge tone={modo === 0 ? 'info' : 'neutral'}>{modo === 0 ? 'Vista: apartamentos' : 'Vista: antigüedad'}</Badge>
             <Btn
               size="sm"
               variant="primary"
@@ -436,10 +436,10 @@ export function Cartera(props: VistaProps) {
                   ? 'Requiere rol Contador o Administrador'
                   : bloqueado
                     ? 'Periodo cerrado o sin abrir'
-                    : 'Liquidar expensas ordinarias del mes'
+                    : 'Generar cobro de cuotas de administración del mes'
               }
             >
-              Causar expensas del mes
+              Cobrar administración del mes
             </Btn>
             <Btn size="sm" variant="outline" icon="nfc" onClick={copiarEnlacePortalGeneral}>
               Portal residentes

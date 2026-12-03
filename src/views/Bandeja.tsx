@@ -316,16 +316,16 @@ export function Bandeja({
               Devolver
             </Btn>
             <Btn variant="outline" icon="spark" onClick={() => onAcarrear(pre)} disabled={bloqueado}>
-              F6 · Acarreo IA
+              F6 · Autocompletar
             </Btn>
             <Btn
               variant="primary"
               icon="check"
               onClick={() => onAprobar(pre.id)}
               disabled={!valid.ok || bloqueado}
-              title={bloqueado ? 'Periodo cerrado' : valid.ok ? 'Asentar (F10)' : 'El asiento no cuadra'}
+              title={bloqueado ? 'Periodo cerrado' : valid.ok ? 'Contabilizar (F10)' : 'El asiento no cuadra'}
             >
-              F10 · Asentar
+              F10 · Contabilizar
             </Btn>
           </div>
         </footer>
