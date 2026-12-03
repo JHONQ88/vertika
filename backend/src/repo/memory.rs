@@ -14,9 +14,10 @@ use crate::domain::{
     PortalCheckoutResponse, PortalCompanyPublicInfo, PortalEmailDispatchItem, PortalEmailTarget,
     PortalIntencionPagoItem, PortalLookupRequest, PortalLookupResponse, PortalLookupUnitMatch,
     PortalUnitLinkItem, PortalUnitStatement, PostEntryResult, RecordPortalDispatchInput,
-    ThirdParty,
-    UpdateCompanySettingsRequest, UpsertThirdPartyRequest, UpsertUnitRequest, VoidEntryResult,
+    ThirdParty, UpdateCompanySettingsRequest, UpsertThirdPartyRequest, UpsertUnitRequest,
+    VoidEntryResult,
 };
+use crate::domain::models::validate_matriz_roles;
 use crate::error::ApiError;
 use crate::repo::{
     build_billing_lines, build_portal_rc_lines, build_pre_entry_document, build_reversal_lines,
@@ -122,6 +123,7 @@ impl MemoryRepo {
                     max_copropiedades: if u.rol == Role::Contador { 5 } else { 1 },
                     plan_nombre: "DEMO".into(),
                     expires_at: None,
+                    token_version: 1,
                 },
                 password_hash: auth::hash_password(DEMO_PASSWORD, u.salt),
                 activo: true,
@@ -151,6 +153,7 @@ impl MemoryRepo {
                 max_copropiedades: 999,
                 plan_nombre: "OWNER".into(),
                 expires_at: None,
+                token_version: 1,
             },
             password_hash: auth::hash_password(DEMO_PASSWORD, DEMO_SUPER_ADMIN.salt),
             activo: true,
@@ -225,6 +228,7 @@ impl MemoryRepo {
         }
         let salt = format!("salt-{}", Uuid::new_v4().simple());
         found.password_hash = auth::hash_password(next, &salt);
+        found.user.token_version += 1;
         Ok(())
     }
 
@@ -287,6 +291,7 @@ impl MemoryRepo {
             max_copropiedades: 1,
             plan_nombre: "USUARIO".into(),
             expires_at: None,
+            token_version: 1,
         };
         let salt = format!("salt-{}", Uuid::new_v4().simple());
         g.users.push(StoredUser {
@@ -366,6 +371,7 @@ impl MemoryRepo {
             max_copropiedades,
             plan_nombre,
             expires_at,
+            token_version: 1,
         };
         let salt = format!("salt-{}", Uuid::new_v4().simple());
         g.users.push(StoredUser {
@@ -487,6 +493,9 @@ impl MemoryRepo {
 
         if let Some(activo) = req.activo {
             g.users[idx].activo = activo;
+            if !activo {
+                g.users[idx].user.token_version += 1;
+            }
         }
         if let Some(max_c) = req.max_copropiedades {
             g.users[idx].user.max_copropiedades = max_c.clamp(1, 500);
@@ -529,6 +538,7 @@ impl MemoryRepo {
                 }
                 let salt = format!("salt-{}", Uuid::new_v4().simple());
                 g.users[idx].password_hash = auth::hash_password(next_pw, &salt);
+                g.users[idx].user.token_version += 1;
             }
         }
 
@@ -567,7 +577,27 @@ impl MemoryRepo {
             .ok_or_else(|| ApiError::NotFound("Usuario no encontrado.".into()))?;
         let salt = format!("salt-{}", Uuid::new_v4().simple());
         found.password_hash = auth::hash_password(next, &salt);
+        found.user.token_version += 1;
         Ok(())
+    }
+
+    pub async fn revoke_user_sessions(&self, user_id: &str) -> Result<(), ApiError> {
+        let mut g = self.inner.write().await;
+        if let Some(found) = g.users.iter_mut().find(|u| u.user.id == user_id) {
+            found.user.token_version += 1;
+        }
+        Ok(())
+    }
+
+    pub async fn verify_user_session(
+        &self,
+        user_id: &str,
+        token_version: i32,
+    ) -> Result<bool, ApiError> {
+        let g = self.inner.read().await;
+        Ok(g.users.iter().any(|u| {
+            u.user.id == user_id && u.activo && u.user.token_version == token_version
+        }))
     }
 
     pub async fn create_company(
@@ -684,6 +714,7 @@ impl MemoryRepo {
             envio_auto_canal_email: true,
             envio_auto_canal_whatsapp: false,
             envio_auto_solo_si_causado: true,
+            matriz_roles: None,
         };
 
         g.datos.companies.push(copropiedad.clone());
@@ -1987,6 +2018,11 @@ impl MemoryRepo {
         }
         if let Some(v) = req.envio_auto_solo_si_causado {
             c.envio_auto_solo_si_causado = v;
+        }
+        if req.reset_matriz_roles == Some(true) {
+            c.matriz_roles = None;
+        } else if let Some(raw_matriz) = req.matriz_roles {
+            c.matriz_roles = Some(validate_matriz_roles(&raw_matriz)?);
         }
         let cid_key = c.id.clone();
         let updated_pub = c.wompi_public_key.clone();

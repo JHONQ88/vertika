@@ -188,7 +188,7 @@ export function setPermisoRol(
   rol: RolConfigurable,
   permiso: PermisoFuncion,
   valor: boolean,
-): void {
+): MatrizRoles {
   const key = companyId || '__default__';
   const actual = getMatrizRoles(key);
   const next: MatrizRoles = {
@@ -205,6 +205,40 @@ export function setPermisoRol(
     // Ignore quota errors
   }
   emit();
+  return next;
+}
+
+export function hydrateMatricesFromCompanies(
+  empresas: Array<{ id: string; matrizRoles?: Partial<MatrizRoles> | null }>,
+): void {
+  let changed = false;
+  for (const emp of empresas) {
+    if (!emp.id) continue;
+    if (emp.matrizRoles === undefined) continue;
+    const next = matrizRolesPorDefecto();
+    if (emp.matrizRoles) {
+      for (const { rol } of ROLES_CONFIGURABLES) {
+        const incoming = emp.matrizRoles[rol];
+        if (incoming) {
+          next[rol] = { ...next[rol], ...incoming };
+        }
+      }
+      try {
+        window.localStorage.setItem(`${STORAGE_PREFIX}${emp.id}`, JSON.stringify(next));
+      } catch {
+        // Ignore quota errors
+      }
+    } else {
+      try {
+        window.localStorage.removeItem(`${STORAGE_PREFIX}${emp.id}`);
+      } catch {
+        // Ignore
+      }
+    }
+    cache.set(emp.id, next);
+    changed = true;
+  }
+  if (changed) emit();
 }
 
 export function restablecerMatrizRoles(companyId: string): void {

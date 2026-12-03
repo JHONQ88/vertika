@@ -9,6 +9,7 @@ import type {
   PreAsiento,
 } from './domain/types';
 import { PERIODOS_CERRADOS, buildSeed } from './domain/seed';
+import { hydrateMatricesFromCompanies } from './domain/roles';
 import { CUENTAS, CUENTA_MAP } from './domain/puc';
 import {
   cartera,
@@ -39,6 +40,7 @@ import {
   fetchPucApi,
   getAuthToken,
   loginApi,
+  logoutApi,
   openNextPeriodApi,
   rejectPreEntryApi,
   resetRemote,
@@ -506,6 +508,9 @@ export const acciones = {
   },
 
   cerrarSesion() {
+    if (apiEnabled && authSession.token) {
+      void logoutApi();
+    }
     const def = defaultAuthSession();
     setAuthSession(def.user, null);
     try {
@@ -1526,6 +1531,12 @@ export const acciones = {
           ...DATOS,
           companies: DATOS.companies.map((c) => (c.id === empresa.id ? updated : c)),
         };
+        hydrateMatricesFromCompanies([
+          {
+            id: updated.id,
+            matrizRoles: patch.resetMatrizRoles ? null : updated.matrizRoles,
+          },
+        ]);
         commitLocal({ ...state });
         return { ok: true, detalle: updated.razonSocial };
       } catch (e: unknown) {
@@ -1685,7 +1696,15 @@ async function bootstrapFromApi() {
   setSyncStatus({ syncing: true, lastError: null });
   try {
     const boot = await fetchBootstrap();
-    if (boot?.datos) DATOS = boot.datos;
+    if (boot?.datos) {
+      DATOS = boot.datos;
+      hydrateMatricesFromCompanies(
+        DATOS.companies.map((c) => ({
+          id: c.id,
+          matrizRoles: c.matrizRoles ?? null,
+        })),
+      );
+    }
     const puc = await fetchPucApi().catch(() => []);
     puc.map(mapBackendAccount).forEach(registerCuentaPuc);
     if (boot?.estado) {

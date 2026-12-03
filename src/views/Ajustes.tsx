@@ -596,6 +596,7 @@ export function Ajustes(props: VistaProps) {
               variant="outline"
               onClick={() => {
                 restablecerMatrizRoles(empresa.id);
+                void acciones.actualizarParametrosEmpresa({ resetMatrizRoles: true });
                 toast({
                   tone: 'ok',
                   title: 'Permisos restablecidos',
@@ -634,7 +635,8 @@ export function Ajustes(props: VistaProps) {
                           checked={matrizRoles[r.rol][perm.key]}
                           disabled={!puedeConfigurarRoles}
                           onChange={(val) => {
-                            setPermisoRol(empresa.id, r.rol, perm.key, val);
+                            const next = setPermisoRol(empresa.id, r.rol, perm.key, val);
+                            void acciones.actualizarParametrosEmpresa({ matrizRoles: next });
                             toast({
                               tone: 'info',
                               title: 'Permiso actualizado',
@@ -651,7 +653,7 @@ export function Ajustes(props: VistaProps) {
           </table>
         </div>
         <p className="card-note" style={{ marginTop: 10, marginBottom: 0 }}>
-          Cada ajuste se aplica de inmediato en la navegación y botones de esta copropiedad (guardado por conjunto).
+          Cada ajuste se aplica de inmediato en la navegación y se sincroniza en PostgreSQL por copropiedad.
         </p>
       </Card>
 

@@ -1,4 +1,8 @@
 use crate::error::ApiError;
+use argon2::{
+    password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
+    Algorithm, Argon2, Params, Version,
+};
 use axum::http::{header, HeaderMap};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use chrono::Utc;
@@ -57,6 +61,10 @@ fn default_plan_nombre() -> String {
     "PRUEBA".into()
 }
 
+fn default_token_version() -> i32 {
+    1
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CompanyRole {
     pub company_id: String,
@@ -86,6 +94,8 @@ pub struct AuthUser {
     pub plan_nombre: String,
     #[serde(default, rename = "expiresAt", alias = "expires_at")]
     pub expires_at: Option<String>,
+    #[serde(default = "default_token_version", skip_serializing)]
+    pub token_version: i32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -225,6 +235,8 @@ struct JwtClaims {
     plan_nombre: String,
     #[serde(default)]
     expires_at: Option<String>,
+    #[serde(default = "default_token_version")]
+    ver: i32,
     exp: i64,
 }
 
@@ -253,6 +265,7 @@ impl AuthContext {
                 max_copropiedades: 5,
                 plan_nombre: "DEMO".into(),
                 expires_at: None,
+                token_version: 1,
             },
         }
     }
@@ -518,7 +531,7 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-pub fn hash_password(password: &str, salt: &str) -> String {
+fn hash_password_legacy_hmac(password: &str, salt: &str) -> String {
     let mut current = Vec::new();
     let mut mac = <HmacSha256 as Mac>::new_from_slice(salt.as_bytes()).expect("hmac key");
     mac.update(password.as_bytes());
@@ -534,14 +547,40 @@ pub fn hash_password(password: &str, salt: &str) -> String {
     format!("hmac-sha256${HASH_ITERATIONS}${salt}${}", to_hex(&current))
 }
 
+fn argon2_hasher() -> Argon2<'static> {
+    let params = Params::new(19_456, 2, 1, None).expect("valid Argon2id OWASP params");
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+}
+
+pub fn hash_password(password: &str, _salt: &str) -> String {
+    let salt = SaltString::generate(&mut OsRng);
+    argon2_hasher()
+        .hash_password(password.as_bytes(), &salt)
+        .expect("Argon2id password hashing")
+        .to_string()
+}
+
 pub fn verify_password(password: &str, stored_hash: &str) -> bool {
+    if stored_hash.starts_with("$argon2") {
+        let Ok(parsed) = PasswordHash::new(stored_hash) else {
+            return false;
+        };
+        return Argon2::default()
+            .verify_password(password.as_bytes(), &parsed)
+            .is_ok();
+    }
+
     let parts: Vec<&str> = stored_hash.split('$').collect();
     if parts.len() != 4 || parts[0] != "hmac-sha256" {
         return false;
     }
     let salt = parts[2];
-    let expected = hash_password(password, salt);
+    let expected = hash_password_legacy_hmac(password, salt);
     constant_time_eq(expected.as_bytes(), stored_hash.as_bytes())
+}
+
+pub fn needs_password_rehash(stored_hash: &str) -> bool {
+    !stored_hash.starts_with("$argon2id$")
 }
 
 pub fn is_expired_iso(expires_at: Option<&str>) -> bool {
@@ -565,6 +604,7 @@ pub fn issue_token(user: &AuthUser) -> Result<String, ApiError> {
         max_copropiedades: user.max_copropiedades,
         plan_nombre: user.plan_nombre.clone(),
         expires_at: user.expires_at.clone(),
+        ver: user.token_version,
         exp: Utc::now().timestamp() + 60 * 60 * 12,
     };
     let payload_json = serde_json::to_vec(&claims)
@@ -621,6 +661,7 @@ pub fn verify_token(token: &str) -> Result<AuthUser, ApiError> {
         max_copropiedades: claims.max_copropiedades,
         plan_nombre: claims.plan_nombre,
         expires_at: claims.expires_at,
+        token_version: claims.ver,
     })
 }
 
@@ -805,3 +846,32 @@ pub const DEMO_USERS: [DemoSeedUser; 4] = [
         salt: "salt-consejo-v1",
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn argon2id_hash_and_legacy_hmac_verification() {
+        let hash = hash_password("ClaveSegura#2026", "ignored");
+        assert!(hash.starts_with("$argon2id$"));
+        assert!(!needs_password_rehash(&hash));
+        assert!(verify_password("ClaveSegura#2026", &hash));
+        assert!(!verify_password("otra-clave", &hash));
+
+        let legacy = hash_password_legacy_hmac("vertika2026", "salt-contador-v1");
+        assert!(legacy.starts_with("hmac-sha256$"));
+        assert!(needs_password_rehash(&legacy));
+        assert!(verify_password("vertika2026", &legacy));
+        assert!(!verify_password("incorrecta", &legacy));
+    }
+
+    #[test]
+    fn jwt_preserves_token_version() {
+        let mut ctx = AuthContext::demo_default();
+        ctx.user.token_version = 7;
+        let tok = issue_token(&ctx.user).expect("issue token");
+        let verified = verify_token(&tok).expect("verify token");
+        assert_eq!(verified.token_version, 7);
+    }
+}

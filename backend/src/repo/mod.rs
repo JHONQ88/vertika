@@ -82,6 +82,24 @@ impl Store {
         }
     }
 
+    pub async fn revoke_user_sessions(&self, user_id: &str) -> Result<(), ApiError> {
+        match self {
+            Store::Memory(r) => r.revoke_user_sessions(user_id).await,
+            Store::Postgres(r) => r.revoke_user_sessions(user_id).await,
+        }
+    }
+
+    pub async fn verify_user_session(
+        &self,
+        user_id: &str,
+        token_version: i32,
+    ) -> Result<bool, ApiError> {
+        match self {
+            Store::Memory(r) => r.verify_user_session(user_id, token_version).await,
+            Store::Postgres(r) => r.verify_user_session(user_id, token_version).await,
+        }
+    }
+
     pub async fn create_user(
         &self,
         req: CreateUserRequest,

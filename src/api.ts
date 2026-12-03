@@ -222,6 +222,23 @@ export async function loginApi(email: string, password: string): Promise<LoginRe
   });
 }
 
+export async function logoutApi(): Promise<void> {
+  if (!apiEnabled) return;
+  const token = getAuthToken();
+  if (!token) return;
+  try {
+    await fetch(`${API_URL}/api/v1/auth/logout`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+    });
+  } catch {
+    // Silencioso si el backend no responde al cerrar sesión
+  }
+}
+
 export async function meApi(): Promise<{ user: AuthUser }> {
   return request<{ user: AuthUser }>('/api/v1/auth/me');
 }
@@ -595,6 +612,8 @@ export interface UpdateCompanySettingsPayload
   > {
   wompiIntegritySecret?: string;
   wompiEventsSecret?: string;
+  matrizRoles?: Copropiedad['matrizRoles'];
+  resetMatrizRoles?: boolean;
 }
 
 export async function updateCompanySettingsApi(

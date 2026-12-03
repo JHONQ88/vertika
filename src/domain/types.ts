@@ -1,3 +1,5 @@
+import type { MatrizRoles } from './roles';
+
 export type Naturaleza = 'D' | 'C';
 
 export type TipoCuenta = 'ACTIVO' | 'PASIVO' | 'PATRIMONIO' | 'INGRESO' | 'GASTO';
@@ -63,6 +65,7 @@ export interface Copropiedad {
   envioAutoCanalEmail?: boolean;
   envioAutoCanalWhatsapp?: boolean;
   envioAutoSoloSiCausado?: boolean;
+  matrizRoles?: Partial<MatrizRoles> | null;
 }
 
 export interface Unidad {

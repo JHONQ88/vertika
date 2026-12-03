@@ -1,4 +1,5 @@
 mod auth;
+mod crypto;
 mod db;
 mod domain;
 mod error;
@@ -60,6 +61,23 @@ impl AppState {
         )
         .expect("Configuración AUTH_SECRET insegura para producción");
 
+        if auth_required && !seed_demo {
+            let cors_empty = std::env::var("CORS_ORIGINS")
+                .unwrap_or_default()
+                .split(',')
+                .all(|s| s.trim().is_empty());
+            if cors_empty {
+                tracing::warn!(
+                    "CORS_ORIGINS está vacío en producción; configúralo con el dominio oficial del frontend."
+                );
+            }
+            if !crypto::has_dedicated_encryption_key() {
+                tracing::warn!(
+                    "APP_ENCRYPTION_KEY no está configurada; los secretos Wompi usarán clave derivada de AUTH_SECRET."
+                );
+            }
+        }
+
         let database_url = std::env::var("DATABASE_URL").ok();
         let store = match database_url {
             Some(url) if !url.trim().is_empty() => {
@@ -117,8 +135,38 @@ async fn security_headers_middleware(req: AxumRequest, next: Next) -> Response {
         header::HeaderName::from_static("referrer-policy"),
         HeaderValue::from_static("strict-origin-when-cross-origin"),
     );
+    headers.insert(
+        header::STRICT_TRANSPORT_SECURITY,
+        HeaderValue::from_static("max-age=31536000; includeSubDomains"),
+    );
+    headers.insert(
+        header::HeaderName::from_static("x-permitted-cross-domain-policies"),
+        HeaderValue::from_static("none"),
+    );
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     res
+}
+
+async fn extract_verified_auth(
+    state: &AppState,
+    headers: &HeaderMap,
+    force_required: bool,
+) -> Result<auth::AuthContext, ApiError> {
+    let required = force_required || state.auth_required;
+    let has_bearer = headers.contains_key(header::AUTHORIZATION);
+    let ctx = auth::extract_auth(headers, required)?;
+    if required || has_bearer {
+        let valid = state
+            .store
+            .verify_user_session(&ctx.user.id, ctx.user.token_version)
+            .await?;
+        if !valid {
+            return Err(ApiError::Unauthorized(
+                "La sesión expiró o fue revocada. Inicia sesión nuevamente.".into(),
+            ));
+        }
+    }
+    Ok(ctx)
 }
 
 fn build_cors_layer() -> CorsLayer {
@@ -154,6 +202,7 @@ fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/api/v1/auth/login", post(auth_login))
+        .route("/api/v1/auth/logout", post(auth_logout))
         .route("/api/v1/auth/forgot-password", post(auth_forgot_password))
         .route("/api/v1/auth/reset-password", post(auth_reset_password))
         .route("/api/v1/auth/me", get(auth_me))
@@ -372,9 +421,21 @@ async fn auth_login(
     Ok(Json(LoginResponse { token, user }))
 }
 
-async fn auth_me(headers: HeaderMap) -> Result<Json<Value>, ApiError> {
-    let ctx = auth::extract_auth(&headers, true)?;
+async fn auth_me(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, true).await?;
     Ok(Json(json!({ "user": ctx.user })))
+}
+
+async fn auth_logout(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, true).await?;
+    state.store.revoke_user_sessions(&ctx.user.id).await?;
+    Ok(Json(json!({ "ok": true })))
 }
 
 async fn auth_change_password(
@@ -382,7 +443,7 @@ async fn auth_change_password(
     headers: HeaderMap,
     Json(req): Json<ChangePasswordRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    let ctx = auth::extract_auth(&headers, true)?;
+    let ctx = extract_verified_auth(&state, &headers, true).await?;
     state
         .store
         .change_password(&ctx.user.id, &req.current_password, &req.new_password)
@@ -494,7 +555,7 @@ async fn auth_create_user(
     headers: HeaderMap,
     Json(mut req): Json<CreateUserRequest>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     if req.rol == Role::SuperAdmin {
         return Err(ApiError::Forbidden(
             "No se pueden crear cuentas SUPER_ADMIN desde la API.".into(),
@@ -547,7 +608,7 @@ async fn create_company(
     headers: HeaderMap,
     Json(req): Json<CreateCompanyRequest>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_any_role(&[Role::Contador])?;
     let res = state
         .store
@@ -560,7 +621,7 @@ async fn admin_overview(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    let ctx = auth::extract_auth(&headers, true)?;
+    let ctx = extract_verified_auth(&state, &headers, true).await?;
     ctx.require_super_admin()?;
     let overview = state.store.admin_overview().await?;
     Ok(Json(json!(overview)))
@@ -571,7 +632,7 @@ async fn admin_create_contador(
     headers: HeaderMap,
     Json(req): Json<CreateContadorRequest>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    let ctx = auth::extract_auth(&headers, true)?;
+    let ctx = extract_verified_auth(&state, &headers, true).await?;
     ctx.require_super_admin()?;
     let user = state.store.create_contador(req, &ctx.user.id).await?;
     Ok((StatusCode::CREATED, Json(json!({ "user": user }))))
@@ -583,7 +644,7 @@ async fn admin_update_user(
     Path(id): Path<String>,
     Json(req): Json<UpdateAdminUserRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    let ctx = auth::extract_auth(&headers, true)?;
+    let ctx = extract_verified_auth(&state, &headers, true).await?;
     ctx.require_super_admin()?;
     let updated = state.store.admin_update_user(&id, req).await?;
     Ok(Json(json!({ "contador": updated })))
@@ -593,7 +654,7 @@ async fn bootstrap(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     let mut bundle = state.store.bootstrap().await?;
     if !ctx.is_super_admin() {
         let allowed = ctx.allowed_company_ids();
@@ -606,7 +667,7 @@ async fn get_state(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     let mut payload = state.store.get_state().await?;
     if !ctx.is_super_admin() {
         let allowed = ctx.allowed_company_ids();
@@ -625,7 +686,7 @@ async fn put_state(
             "PUT /api/v1/state está deshabilitado en producción (SEED_DEMO=false).".into(),
         ));
     }
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     for cid in state.store.all_company_ids().await? {
         ctx.require_company_roles(&cid, &[Role::Contador])?;
     }
@@ -641,7 +702,7 @@ async fn reset_state(
             "El reinicio a datos demo está deshabilitado cuando SEED_DEMO=false.".into(),
         ));
     }
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     for cid in state.store.all_company_ids().await? {
         ctx.require_company_roles(&cid, &[Role::Contador])?;
     }
@@ -653,7 +714,7 @@ async fn puc_catalog(
     headers: HeaderMap,
     Query(q): Query<CompanyQuery>,
 ) -> Result<Json<Vec<LedgerAccount>>, ApiError> {
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     if let Some(cid) = q.company_id.as_deref().filter(|s| !s.trim().is_empty()) {
         ctx.require_company_access(cid)?;
     }
@@ -665,7 +726,7 @@ async fn validate_entry(
     headers: HeaderMap,
     Json(draft): Json<EntryDraft>,
 ) -> Result<(StatusCode, Json<ValidationResult>), ApiError> {
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_access(&draft.company_id)?;
     let puc = state.store.list_puc(Some(&draft.company_id)).await?;
     let result = ledger::validate_entry(&draft, &puc);
@@ -682,7 +743,7 @@ async fn preview_entry(
     headers: HeaderMap,
     Json(draft): Json<EntryDraft>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_access(&draft.company_id)?;
     let puc = state.store.list_puc(Some(&draft.company_id)).await?;
     let result = ledger::validate_entry(&draft, &puc);
@@ -706,7 +767,7 @@ async fn carry_forward(
     headers: HeaderMap,
     Json(pre): Json<PreEntryDraft>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_access(&pre.company_id)?;
     let tps = state
         .store
@@ -732,7 +793,7 @@ async fn balance_preview(
     headers: HeaderMap,
     Json(req): Json<BalanceRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_access(&req.company_id)?;
     let puc = state.store.list_puc(Some(&req.company_id)).await?;
     Ok(Json(ledger::trial_balance_preview(&req, &puc)))
@@ -743,7 +804,7 @@ async fn create_pre_entry(
     headers: HeaderMap,
     Json(req): Json<CreatePreEntryRequest>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(&req.company_id, &[Role::Contador, Role::Administrador])?;
     let out = state
         .store
@@ -761,7 +822,7 @@ async fn update_pre_entry_lines(
     Path(id): Path<String>,
     Json(req): Json<UpdatePreEntryLinesRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     let company_id = state
         .store
         .pre_entry_company_id(&id)
@@ -777,7 +838,7 @@ async fn approve_pre_entry(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     let company_id = state
         .store
         .pre_entry_company_id(&id)
@@ -796,7 +857,7 @@ async fn reject_pre_entry(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     let company_id = state
         .store
         .pre_entry_company_id(&id)
@@ -815,7 +876,7 @@ async fn create_entry(
     headers: HeaderMap,
     Json(req): Json<CreateEntryRequest>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(&req.company_id, &[Role::Contador])?;
     let out = state
         .store
@@ -833,7 +894,7 @@ async fn void_entry(
     Path(id): Path<String>,
     body: Option<Json<VoidEntryRequest>>,
 ) -> Result<Json<Value>, ApiError> {
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     let company_id = state
         .store
         .entry_company_id(&id)
@@ -854,7 +915,7 @@ async fn list_company_entries(
     Path(company_id): Path<String>,
     Query(q): Query<PeriodQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(
         &company_id,
         &[Role::Contador, Role::Administrador, Role::RevisorFiscal, Role::Consejo],
@@ -872,7 +933,7 @@ async fn close_company_period(
     Path((company_id, period)): Path<(String, String)>,
     body: Option<Json<ClosePeriodRequest>>,
 ) -> Result<Json<Value>, ApiError> {
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(&company_id, &[Role::Contador])?;
     let req = body.map(|b| b.0).unwrap_or_default();
     let out = state
@@ -888,7 +949,7 @@ async fn company_trial_balance(
     Path(company_id): Path<String>,
     Query(q): Query<PeriodQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(
         &company_id,
         &[Role::Contador, Role::Administrador, Role::RevisorFiscal, Role::Consejo],
@@ -903,7 +964,7 @@ async fn company_audit(
     headers: HeaderMap,
     Path(company_id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(
         &company_id,
         &[Role::Contador, Role::Administrador, Role::RevisorFiscal, Role::Consejo],
@@ -918,7 +979,7 @@ async fn bill_company_period(
     Path((company_id, period)): Path<(String, String)>,
     body: Option<Json<BillPeriodRequest>>,
 ) -> Result<Json<Value>, ApiError> {
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
     let req = body.map(|b| b.0).unwrap_or_default();
     let out = state
@@ -933,7 +994,7 @@ async fn open_next_company_period(
     headers: HeaderMap,
     Path(company_id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(&company_id, &[Role::Contador])?;
     let out = state
         .store
@@ -948,7 +1009,7 @@ async fn create_unit(
     Path(company_id): Path<String>,
     Json(req): Json<UpsertUnitRequest>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
     let unit = state
         .store
@@ -966,7 +1027,7 @@ async fn update_unit(
     Path((company_id, unit_id)): Path<(String, String)>,
     Json(req): Json<UpsertUnitRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
     let unit = state
         .store
@@ -981,7 +1042,7 @@ async fn create_third_party(
     Path(company_id): Path<String>,
     Json(req): Json<UpsertThirdPartyRequest>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
     let tp = state
         .store
@@ -999,7 +1060,7 @@ async fn update_third_party(
     Path((company_id, tp_id)): Path<(String, String)>,
     Json(req): Json<UpsertThirdPartyRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
     let tp = state
         .store
@@ -1014,7 +1075,7 @@ async fn copy_third_parties(
     Path(company_id): Path<String>,
     Json(req): Json<CopyThirdPartiesRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
     ctx.require_company_access(&req.source_company_id)?;
     let res = state
@@ -1030,7 +1091,7 @@ async fn create_puc_account(
     Path(company_id): Path<String>,
     Json(req): Json<CreatePucAccountRequest>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(&company_id, &[Role::Contador])?;
     let acc = state
         .store
@@ -1048,7 +1109,7 @@ async fn update_rubro_budget(
     Path((company_id, rubro_id)): Path<(String, String)>,
     Json(req): Json<UpdateRubroBudgetRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
     let rubro = state
         .store
@@ -1063,7 +1124,7 @@ async fn update_company_settings(
     Path(company_id): Path<String>,
     Json(req): Json<UpdateCompanySettingsRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
     let company = state
         .store
@@ -1077,7 +1138,7 @@ async fn company_portal_links(
     headers: HeaderMap,
     Path(company_id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
     let links = state.store.list_portal_links(&company_id).await?;
     Ok(Json(json!({ "links": links })))
@@ -1089,7 +1150,7 @@ async fn bulk_import_units(
     Path(company_id): Path<String>,
     Json(req): Json<BulkImportUnitsRequest>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
     let res = state
         .store
@@ -1113,7 +1174,7 @@ async fn list_company_portal_dispatches(
     Path(company_id): Path<String>,
     Query(q): Query<DispatchesQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
     let items = state
         .store
@@ -1155,7 +1216,7 @@ async fn send_company_portal_emails(
     Path(company_id): Path<String>,
     Json(req): Json<SendPortalEmailsRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    let ctx = auth::extract_auth(&headers, state.auth_required)?;
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
 
     let (company, target_periodo, targets) = state
@@ -1649,7 +1710,7 @@ async fn run_scheduled_dispatches(
     let actor = if !expected_secret.is_empty() && !header_secret.is_empty() && header_secret == expected_secret {
         "CRON_AUTO".to_string()
     } else {
-        let ctx = auth::extract_auth(&headers, true)?;
+        let ctx = extract_verified_auth(&state, &headers, true).await?;
         if !ctx.is_super_admin() {
             return Err(ApiError::Unauthorized(
                 "Se requiere X-Cron-Secret válido o sesión de Plataforma.".into(),
@@ -4673,5 +4734,175 @@ mod tests {
         let run2_body = json_body(run2).await;
         assert_eq!(run2_body["simulados"], 0);
         assert_eq!(run2_body["enviados"], 0);
+    }
+
+    #[tokio::test]
+    async fn session_revocation_via_logout_and_password_change_works() {
+        let state = Arc::new(AppState::demo_for_tests_with_auth(true));
+        let router = build_router(state);
+
+        let tok = login_as(&router, "admin@vertika.co").await;
+
+        let ok_me = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/auth/me")
+                    .header("authorization", format!("Bearer {tok}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ok_me.status(), StatusCode::OK);
+
+        let logout_res = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/logout")
+                    .header("authorization", format!("Bearer {tok}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(logout_res.status(), StatusCode::OK);
+
+        let revoked_me = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/auth/me")
+                    .header("authorization", format!("Bearer {tok}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(revoked_me.status(), StatusCode::UNAUTHORIZED);
+
+        // New login works and gets invalidated upon password change
+        let tok2 = login_as(&router, "admin@vertika.co").await;
+        let chg_res = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/change-password")
+                    .header("authorization", format!("Bearer {tok2}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "currentPassword": auth::DEMO_PASSWORD,
+                            "newPassword": "NuevaClaveSegura#2026"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(chg_res.status(), StatusCode::OK);
+
+        let stale_me = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/auth/me")
+                    .header("authorization", format!("Bearer {tok2}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(stale_me.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn role_matrix_settings_persist_validate_and_reset() {
+        let state = Arc::new(AppState::demo_for_tests_with_auth(true));
+        let router = build_router(state);
+
+        let tok = login_as(&router, "contador@vertika.co").await;
+
+        let bad_res = router
+            .clone()
+            .oneshot(
+                Request::patch("/api/v1/companies/altavista/settings")
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "matrizRoles": {
+                                "ROL_INVENTADO": { "ver_cartera": true }
+                            }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        let save_res = router
+            .clone()
+            .oneshot(
+                Request::patch("/api/v1/companies/altavista/settings")
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "matrizRoles": {
+                                "ADMINISTRADOR": {
+                                    "ver_cartera": true,
+                                    "ver_libros": true
+                                }
+                            }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(save_res.status(), StatusCode::OK);
+        let save_body = json_body(save_res).await;
+        assert_eq!(
+            save_body["matrizRoles"]["ADMINISTRADOR"]["ver_libros"],
+            json!(true)
+        );
+
+        let boot_res = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/bootstrap")
+                    .header("authorization", format!("Bearer {tok}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(boot_res.status(), StatusCode::OK);
+        let boot_body = json_body(boot_res).await;
+        let companies = boot_body["datos"]["companies"].as_array().unwrap();
+        let altavista = companies
+            .iter()
+            .find(|c| c["id"] == "altavista")
+            .expect("altavista in bootstrap");
+        assert_eq!(
+            altavista["matrizRoles"]["ADMINISTRADOR"]["ver_libros"],
+            json!(true)
+        );
+
+        let reset_res = router
+            .clone()
+            .oneshot(
+                Request::patch("/api/v1/companies/altavista/settings")
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "resetMatrizRoles": true }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(reset_res.status(), StatusCode::OK);
+        let reset_body = json_body(reset_res).await;
+        assert!(reset_body.get("matrizRoles").is_none());
     }
 }

@@ -92,6 +92,8 @@ pub struct FrontendCopropiedad {
     pub envio_auto_canal_whatsapp: bool,
     #[serde(default = "default_true", rename = "envioAutoSoloSiCausado")]
     pub envio_auto_solo_si_causado: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "matrizRoles")]
+    pub matriz_roles: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -559,6 +561,10 @@ pub struct UpdateCompanySettingsRequest {
     pub envio_auto_canal_whatsapp: Option<bool>,
     #[serde(rename = "envioAutoSoloSiCausado", alias = "envio_auto_solo_si_causado", default)]
     pub envio_auto_solo_si_causado: Option<bool>,
+    #[serde(rename = "matrizRoles", alias = "matriz_roles", default)]
+    pub matriz_roles: Option<Value>,
+    #[serde(rename = "resetMatrizRoles", alias = "reset_matriz_roles", default)]
+    pub reset_matriz_roles: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -903,4 +909,52 @@ pub struct RecordPortalDispatchInput {
     pub estado: String,
     pub proveedor_id: Option<String>,
     pub detalle_error: Option<String>,
+}
+
+const VALID_ROLES_MATRIZ: [&str; 4] = ["CONTADOR", "ADMINISTRADOR", "REVISOR_FISCAL", "CONSEJO"];
+const VALID_PERMISOS_MATRIZ: [&str; 9] = [
+    "ver_cartera",
+    "cobrar_cuotas",
+    "enviar_cobros",
+    "gestionar_unidades",
+    "pagar_proveedores",
+    "contabilizar_facturas",
+    "ver_libros",
+    "cerrar_periodo",
+    "configurar_conjunto",
+];
+
+pub fn validate_matriz_roles(val: &Value) -> Result<Value, crate::error::ApiError> {
+    let obj = val.as_object().ok_or_else(|| {
+        crate::error::ApiError::unprocessable("matrizRoles debe ser un objeto JSON por rol.")
+    })?;
+    let mut cleaned_root = serde_json::Map::new();
+    for (role_key, role_perms) in obj {
+        if !VALID_ROLES_MATRIZ.contains(&role_key.as_str()) {
+            return Err(crate::error::ApiError::unprocessable(format!(
+                "Rol no permitido en matrizRoles: '{role_key}'."
+            )));
+        }
+        let perm_obj = role_perms.as_object().ok_or_else(|| {
+            crate::error::ApiError::unprocessable(format!(
+                "Los permisos de '{role_key}' deben ser un objeto booleano."
+            ))
+        })?;
+        let mut cleaned_perms = serde_json::Map::new();
+        for (perm_key, perm_val) in perm_obj {
+            if !VALID_PERMISOS_MATRIZ.contains(&perm_key.as_str()) {
+                return Err(crate::error::ApiError::unprocessable(format!(
+                    "Permiso no reconocido en matrizRoles: '{perm_key}'."
+                )));
+            }
+            let flag = perm_val.as_bool().ok_or_else(|| {
+                crate::error::ApiError::unprocessable(format!(
+                    "El permiso '{perm_key}' para '{role_key}' debe ser booleano."
+                ))
+            })?;
+            cleaned_perms.insert(perm_key.clone(), Value::Bool(flag));
+        }
+        cleaned_root.insert(role_key.clone(), Value::Object(cleaned_perms));
+    }
+    Ok(Value::Object(cleaned_root))
 }

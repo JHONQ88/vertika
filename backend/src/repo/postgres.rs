@@ -3,7 +3,9 @@ use crate::auth::{
     CreateContadorRequest, CreateUserRequest, Role, UpdateAdminUserRequest, DEMO_PASSWORD,
     DEMO_USERS,
 };
+use crate::crypto;
 use crate::db::Db;
+use crate::domain::models::validate_matriz_roles;
 use crate::domain::{
     demo_puc, ledger, ApproveResult, BillPeriodRequest, BillPeriodResult, BootstrapDatos,
     BulkImportUnitsRequest, BulkImportUnitsResult, ClosePeriodRequest, ClosePeriodResult,
@@ -49,13 +51,57 @@ struct CompanyRow {
 }
 
 impl PostgresRepo {
+    async fn set_rls_bypass_tx(
+        tx: &mut Transaction<'_, Postgres>,
+        enabled: bool,
+    ) -> Result<(), ApiError> {
+        sqlx::query("SELECT set_config('app.rls_bypass', $1, true)")
+            .bind(if enabled { "on" } else { "off" })
+            .execute(&mut **tx)
+            .await?;
+        Ok(())
+    }
+
     pub async fn init(db: Db, seed: Value, seed_demo: bool) -> Result<Self, ApiError> {
         let repo = Self { db, seed };
         if seed_demo {
             repo.seed_relational_if_empty().await?;
         }
         repo.ensure_super_admin_from_env().await?;
+        repo.migrate_wompi_secrets_at_rest().await?;
         Ok(repo)
+    }
+
+    async fn migrate_wompi_secrets_at_rest(&self) -> Result<(), ApiError> {
+        let rows = sqlx::query(
+            "SELECT id, COALESCE(wompi_integrity_secret, '') AS int_sec,
+                    COALESCE(wompi_events_secret, '') AS ev_sec
+               FROM copropiedades
+              WHERE (COALESCE(wompi_integrity_secret, '') <> '' AND wompi_integrity_secret NOT LIKE 'enc:v1:%')
+                 OR (COALESCE(wompi_events_secret, '') <> '' AND wompi_events_secret NOT LIKE 'enc:v1:%')",
+        )
+        .fetch_all(&self.db.pool)
+        .await?;
+
+        for row in rows {
+            let cid: Uuid = row.try_get("id")?;
+            let int_sec: String = row.try_get("int_sec")?;
+            let ev_sec: String = row.try_get("ev_sec")?;
+            let enc_int = crypto::encrypt_secret(&int_sec)?;
+            let enc_ev = crypto::encrypt_secret(&ev_sec)?;
+            sqlx::query(
+                "UPDATE copropiedades
+                    SET wompi_integrity_secret = $2,
+                        wompi_events_secret = $3
+                  WHERE id = $1",
+            )
+            .bind(cid)
+            .bind(enc_int)
+            .bind(enc_ev)
+            .execute(&self.db.pool)
+            .await?;
+        }
+        Ok(())
     }
 
     async fn ensure_super_admin_from_env(&self) -> Result<(), ApiError> {
@@ -177,6 +223,7 @@ impl PostgresRepo {
         tx: &mut Transaction<'_, Postgres>,
         seed: &Value,
     ) -> Result<(), ApiError> {
+        Self::set_rls_bypass_tx(tx, true).await?;
         let (datos, estado) = parse_seed_bundle(seed)?;
         let puc = demo_puc();
 
@@ -508,10 +555,13 @@ impl PostgresRepo {
         .ok_or_else(|| ApiError::NotFound(format!("Copropiedad '{id_or_slug}' no encontrada.")))?;
 
         let uuid: Uuid = row.try_get("id")?;
-        sqlx::query("SELECT set_config('app.current_copropiedad_id', $1, true)")
-            .bind(uuid.to_string())
-            .execute(&mut **tx)
-            .await?;
+        sqlx::query(
+            "SELECT set_config('app.rls_bypass', 'off', true),
+                    set_config('app.current_copropiedad_id', $1, true)",
+        )
+        .bind(uuid.to_string())
+        .execute(&mut **tx)
+        .await?;
 
         Ok(CompanyRow {
             uuid,
@@ -757,7 +807,7 @@ impl PostgresRepo {
     }
 
     async fn load_entries_query(
-        &self,
+        tx: &mut Transaction<'_, Postgres>,
         company_uuid: Option<Uuid>,
         period: Option<&str>,
     ) -> Result<Vec<FrontendComprobante>, ApiError> {
@@ -776,7 +826,7 @@ impl PostgresRepo {
         )
         .bind(company_uuid)
         .bind(period)
-        .fetch_all(&self.db.pool)
+        .fetch_all(&mut **tx)
         .await?;
 
         let line_rows = sqlx::query(
@@ -796,7 +846,7 @@ impl PostgresRepo {
         )
         .bind(company_uuid)
         .bind(period)
-        .fetch_all(&self.db.pool)
+        .fetch_all(&mut **tx)
         .await?;
 
         let mut lines_map: HashMap<Uuid, Vec<FrontendLinea>> = HashMap::new();
@@ -842,6 +892,9 @@ impl PostgresRepo {
     }
 
     async fn load_bundle(&self) -> Result<(BootstrapDatos, FrontendEstadoApp), ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
+
         let comp_rows = sqlx::query(
             "SELECT id, COALESCE(slug, id::text) AS slug, nit, razon_social,
                     COALESCE(nombre_corto, razon_social) AS nombre_corto, sigla, ciudad, direccion,
@@ -864,11 +917,12 @@ impl PostgresRepo {
                     COALESCE(envio_auto_dia_mora, 20::smallint) AS envio_auto_dia_mora,
                     COALESCE(envio_auto_canal_email, TRUE) AS envio_auto_canal_email,
                     COALESCE(envio_auto_canal_whatsapp, FALSE) AS envio_auto_canal_whatsapp,
-                    COALESCE(envio_auto_solo_si_causado, TRUE) AS envio_auto_solo_si_causado
+                    COALESCE(envio_auto_solo_si_causado, TRUE) AS envio_auto_solo_si_causado,
+                    matriz_roles
                FROM copropiedades
               ORDER BY created_at, slug",
         )
-        .fetch_all(&self.db.pool)
+        .fetch_all(&mut *tx)
         .await?;
 
         let mut companies = Vec::with_capacity(comp_rows.len());
@@ -914,6 +968,7 @@ impl PostgresRepo {
                 envio_auto_canal_email: r.try_get("envio_auto_canal_email")?,
                 envio_auto_canal_whatsapp: r.try_get("envio_auto_canal_whatsapp")?,
                 envio_auto_solo_si_causado: r.try_get("envio_auto_solo_si_causado")?,
+                matriz_roles: r.try_get("matriz_roles")?,
             });
         }
 
@@ -923,7 +978,7 @@ impl PostgresRepo {
                JOIN terceros t ON t.id = v.tercero_id
               WHERE v.activo = TRUE",
         )
-        .fetch_all(&self.db.pool)
+        .fetch_all(&mut *tx)
         .await?;
         let mut prop_map: HashMap<Uuid, String> = HashMap::new();
         let mut arr_map: HashMap<Uuid, String> = HashMap::new();
@@ -947,7 +1002,7 @@ impl PostgresRepo {
                JOIN copropiedades co ON co.id = u.copropiedad_id
               ORDER BY COALESCE(co.slug, co.id::text), u.grupo_torre, u.numero_unidad",
         )
-        .fetch_all(&self.db.pool)
+        .fetch_all(&mut *tx)
         .await?;
         let mut units = Vec::with_capacity(unit_rows.len());
         for ur in unit_rows {
@@ -976,7 +1031,7 @@ impl PostgresRepo {
                FROM terceros
               ORDER BY created_at, ext_id",
         )
-        .fetch_all(&self.db.pool)
+        .fetch_all(&mut *tx)
         .await?;
         let mut terceros = Vec::with_capacity(tp_rows.len());
         for tr in tp_rows {
@@ -1007,7 +1062,7 @@ impl PostgresRepo {
                JOIN copropiedades co ON co.id = r.copropiedad_id
               ORDER BY COALESCE(co.slug, co.id::text), r.clave",
         )
-        .fetch_all(&self.db.pool)
+        .fetch_all(&mut *tx)
         .await?;
         let mut rubros = Vec::with_capacity(rub_rows.len());
         for rr in rub_rows {
@@ -1023,7 +1078,7 @@ impl PostgresRepo {
             });
         }
 
-        let comprobantes = self.load_entries_query(None, None).await?;
+        let comprobantes = Self::load_entries_query(&mut tx, None, None).await?;
 
         let pre_rows = sqlx::query(
             "SELECT COALESCE(p.clave_externa, p.id::text) AS ext_id, p.copropiedad_id,
@@ -1040,7 +1095,7 @@ impl PostgresRepo {
               WHERE p.estado = 'PENDIENTE'
               ORDER BY p.fecha, p.created_at",
         )
-        .fetch_all(&self.db.pool)
+        .fetch_all(&mut *tx)
         .await?;
         let mut pre_asientos = Vec::with_capacity(pre_rows.len());
         for pr in pre_rows {
@@ -1070,7 +1125,7 @@ impl PostgresRepo {
         let closed_rows = sqlx::query(
             "SELECT copropiedad_id, periodo FROM periodos_cerrados ORDER BY periodo",
         )
-        .fetch_all(&self.db.pool)
+        .fetch_all(&mut *tx)
         .await?;
         let mut periodos_cerrados: HashMap<String, Vec<String>> = HashMap::new();
         for c in &companies {
@@ -1092,8 +1147,9 @@ impl PostgresRepo {
               ORDER BY created_at DESC
               LIMIT 200",
         )
-        .fetch_all(&self.db.pool)
+        .fetch_all(&mut *tx)
         .await?;
+        tx.commit().await?;
         let default_emp = companies.first().map(|c| c.id.clone()).unwrap_or_default();
         let mut auditoria = Vec::with_capacity(aud_rows.len());
         for ar in aud_rows {
@@ -1168,6 +1224,7 @@ impl PostgresRepo {
 
     pub async fn reset(&self) -> Result<Value, ApiError> {
         let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
         sqlx::query("SELECT set_config('vertika.allow_reset', 'on', true)")
             .execute(&mut *tx)
             .await?;
@@ -1191,20 +1248,22 @@ impl PostgresRepo {
     }
 
     pub async fn list_puc(&self, company_id: Option<&str>) -> Result<Vec<LedgerAccount>, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
         let rows = if let Some(cid_or_slug) = company_id {
+            let company = Self::resolve_company_tx(&mut tx, cid_or_slug).await?;
             sqlx::query(
-                "SELECT p.codigo_cuenta, p.nombre_cuenta, p.tipo_cuenta, p.naturaleza,
-                        p.rubro_presupuesto_key, p.requiere_tercero, p.requiere_unidad,
-                        p.es_efectivo, p.restringida, p.nota
-                   FROM puc_esal_cuentas p
-                   JOIN copropiedades co ON co.id = p.copropiedad_id
-                  WHERE co.slug = $1 OR co.id::text = $1
-                  ORDER BY p.codigo_cuenta",
+                "SELECT codigo_cuenta, nombre_cuenta, tipo_cuenta, naturaleza,
+                        rubro_presupuesto_key, requiere_tercero, requiere_unidad,
+                        es_efectivo, restringida, nota
+                   FROM puc_esal_cuentas
+                  WHERE copropiedad_id = $1
+                  ORDER BY codigo_cuenta",
             )
-            .bind(cid_or_slug)
-            .fetch_all(&self.db.pool)
+            .bind(company.uuid)
+            .fetch_all(&mut *tx)
             .await?
         } else {
+            Self::set_rls_bypass_tx(&mut tx, true).await?;
             sqlx::query(
                 "SELECT DISTINCT ON (codigo_cuenta)
                         codigo_cuenta, nombre_cuenta, tipo_cuenta, naturaleza,
@@ -1213,9 +1272,10 @@ impl PostgresRepo {
                    FROM puc_esal_cuentas
                   ORDER BY codigo_cuenta",
             )
-            .fetch_all(&self.db.pool)
+            .fetch_all(&mut *tx)
             .await?
         };
+        tx.commit().await?;
 
         if rows.is_empty() {
             return Ok(demo_puc());
@@ -1242,17 +1302,31 @@ impl PostgresRepo {
         &self,
         company_id: Option<&str>,
     ) -> Result<Vec<ThirdParty>, ApiError> {
-        let rows = sqlx::query(
-            "SELECT COALESCE(t.clave_externa, t.id::text) AS ext_id, t.nombre,
-                    t.documento, t.dv, t.retefuente_pct, t.reteica_pct, t.reteiva_pct
-               FROM terceros t
-               LEFT JOIN copropiedades co ON co.id = t.copropiedad_id
-              WHERE $1::text IS NULL OR t.copropiedad_id IS NULL OR co.slug = $1 OR co.id::text = $1
-              ORDER BY ext_id",
-        )
-        .bind(company_id)
-        .fetch_all(&self.db.pool)
-        .await?;
+        let mut tx = self.db.pool.begin().await?;
+        let rows = if let Some(cid_or_slug) = company_id {
+            let company = Self::resolve_company_tx(&mut tx, cid_or_slug).await?;
+            sqlx::query(
+                "SELECT COALESCE(clave_externa, id::text) AS ext_id, nombre,
+                        documento, dv, retefuente_pct, reteica_pct, reteiva_pct
+                   FROM terceros
+                  WHERE copropiedad_id IS NULL OR copropiedad_id = $1
+                  ORDER BY ext_id",
+            )
+            .bind(company.uuid)
+            .fetch_all(&mut *tx)
+            .await?
+        } else {
+            Self::set_rls_bypass_tx(&mut tx, true).await?;
+            sqlx::query(
+                "SELECT COALESCE(clave_externa, id::text) AS ext_id, nombre,
+                        documento, dv, retefuente_pct, reteica_pct, reteiva_pct
+                   FROM terceros
+                  ORDER BY ext_id",
+            )
+            .fetch_all(&mut *tx)
+            .await?
+        };
+        tx.commit().await?;
 
         let mut out = Vec::with_capacity(rows.len());
         for r in rows {
@@ -1280,8 +1354,9 @@ impl PostgresRepo {
         lineas: Vec<FrontendLinea>,
     ) -> Result<FrontendPreAsiento, ApiError> {
         let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
         let row = sqlx::query(
-            "SELECT p.id, COALESCE(p.clave_externa, p.id::text) AS ext_id,
+            "SELECT p.id, p.copropiedad_id, COALESCE(p.clave_externa, p.id::text) AS ext_id,
                     COALESCE(co.slug, co.id::text) AS emp_slug,
                     p.periodo, p.tipo_documento, p.fecha, p.agente,
                     COALESCE(p.confianza, 95) AS confianza,
@@ -1301,6 +1376,9 @@ impl PostgresRepo {
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| ApiError::NotFound(format!("Pre-asiento '{pre_id}' no encontrado.")))?;
+
+        let comp_id_uuid: Uuid = row.try_get("copropiedad_id")?;
+        let _company = Self::resolve_company_tx(&mut tx, &comp_id_uuid.to_string()).await?;
 
         let status: String = row.try_get("estado")?;
         if status != "PENDIENTE" {
@@ -1346,6 +1424,7 @@ impl PostgresRepo {
         actor: &str,
     ) -> Result<ApproveResult, ApiError> {
         let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
         let row = sqlx::query(
             "SELECT id, COALESCE(clave_externa, id::text) AS ext_id, copropiedad_id,
                     periodo, tipo_documento, fecha, agente, descripcion, documento_json,
@@ -1430,6 +1509,7 @@ impl PostgresRepo {
         actor: &str,
     ) -> Result<FrontendAuditoria, ApiError> {
         let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
         let row = sqlx::query(
             "SELECT id, copropiedad_id, descripcion, estado
                FROM pre_asientos
@@ -1683,6 +1763,7 @@ impl PostgresRepo {
         actor: &str,
     ) -> Result<VoidEntryResult, ApiError> {
         let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
         let comp_row = sqlx::query(
             "SELECT id, COALESCE(clave_externa, id::text) AS ext_id, copropiedad_id,
                     tipo_documento, consecutivo, periodo, fecha_contable, estado,
@@ -2138,7 +2219,8 @@ impl PostgresRepo {
     pub async fn authenticate(&self, email: &str, password: &str) -> Result<AuthUser, ApiError> {
         let user_row = sqlx::query(
             "SELECT id, email, nombre, password_hash, activo,
-                    is_super_admin, max_copropiedades, plan_nombre, expires_at
+                    is_super_admin, max_copropiedades, plan_nombre, expires_at,
+                    COALESCE(token_version, 1) AS token_version
                FROM usuarios
               WHERE LOWER(email) = LOWER($1)",
         )
@@ -2147,9 +2229,19 @@ impl PostgresRepo {
         .await?
         .ok_or_else(|| ApiError::Unauthorized("Credenciales inválidas.".into()))?;
 
+        let uid: Uuid = user_row.try_get("id")?;
         let stored_hash: String = user_row.try_get("password_hash")?;
         if !auth::verify_password(password, &stored_hash) {
             return Err(ApiError::Unauthorized("Credenciales inválidas.".into()));
+        }
+
+        if auth::needs_password_rehash(&stored_hash) {
+            let upgraded_hash = auth::hash_password(password, "");
+            let _ = sqlx::query("UPDATE usuarios SET password_hash = $2 WHERE id = $1")
+                .bind(uid)
+                .bind(upgraded_hash)
+                .execute(&self.db.pool)
+                .await;
         }
 
         let activo: bool = user_row.try_get("activo")?;
@@ -2169,10 +2261,10 @@ impl PostgresRepo {
             }
         }
 
-        let uid: Uuid = user_row.try_get("id")?;
         let is_super_admin: bool = user_row.try_get("is_super_admin")?;
         let max_copropiedades: i32 = user_row.try_get("max_copropiedades")?;
         let plan_nombre: String = user_row.try_get("plan_nombre")?;
+        let token_version: i32 = user_row.try_get("token_version")?;
 
         let roles = if is_super_admin {
             let comp_rows = sqlx::query(
@@ -2235,6 +2327,7 @@ impl PostgresRepo {
             max_copropiedades,
             plan_nombre,
             expires_at: expires_at_dt.map(|dt| dt.to_rfc3339()),
+            token_version,
         })
     }
 
@@ -2269,11 +2362,16 @@ impl PostgresRepo {
 
         let salt = format!("salt-{}", Uuid::new_v4().simple());
         let next_hash = auth::hash_password(next, &salt);
-        sqlx::query("UPDATE usuarios SET password_hash = $2 WHERE id = $1")
-            .bind(uid)
-            .bind(next_hash)
-            .execute(&self.db.pool)
-            .await?;
+        sqlx::query(
+            "UPDATE usuarios
+                SET password_hash = $2,
+                    token_version = token_version + 1
+              WHERE id = $1",
+        )
+        .bind(uid)
+        .bind(next_hash)
+        .execute(&self.db.pool)
+        .await?;
         Ok(())
     }
 
@@ -2378,6 +2476,7 @@ impl PostgresRepo {
             max_copropiedades: 1,
             plan_nombre: "USUARIO".into(),
             expires_at: None,
+            token_version: 1,
         })
     }
 
@@ -2488,6 +2587,7 @@ impl PostgresRepo {
             max_copropiedades,
             plan_nombre,
             expires_at: expires_at.map(|dt| dt.to_rfc3339()),
+            token_version: 1,
         })
     }
 
@@ -2693,7 +2793,11 @@ impl PostgresRepo {
                     max_copropiedades = $3,
                     plan_nombre = $4,
                     expires_at = $5,
-                    password_hash = COALESCE($6, password_hash)
+                    password_hash = COALESCE($6, password_hash),
+                    token_version = CASE
+                        WHEN $6 IS NOT NULL OR NOT $2 THEN token_version + 1
+                        ELSE token_version
+                    END
               WHERE id = $1",
         )
         .bind(uid)
@@ -2740,15 +2844,53 @@ impl PostgresRepo {
         }
         let salt = format!("salt-{}", Uuid::new_v4().simple());
         let pwd_hash = auth::hash_password(next, &salt);
-        let res = sqlx::query("UPDATE usuarios SET password_hash = $2 WHERE id::text = $1")
-            .bind(user_id.trim())
-            .bind(pwd_hash)
-            .execute(&self.db.pool)
-            .await?;
+        let res = sqlx::query(
+            "UPDATE usuarios
+                SET password_hash = $2,
+                    token_version = token_version + 1
+              WHERE id::text = $1",
+        )
+        .bind(user_id.trim())
+        .bind(pwd_hash)
+        .execute(&self.db.pool)
+        .await?;
         if res.rows_affected() == 0 {
             return Err(ApiError::NotFound("Usuario no encontrado.".into()));
         }
         Ok(())
+    }
+
+    pub async fn revoke_user_sessions(&self, user_id: &str) -> Result<(), ApiError> {
+        sqlx::query(
+            "UPDATE usuarios
+                SET token_version = token_version + 1
+              WHERE id::text = $1",
+        )
+        .bind(user_id.trim())
+        .execute(&self.db.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn verify_user_session(
+        &self,
+        user_id: &str,
+        token_version: i32,
+    ) -> Result<bool, ApiError> {
+        let valid: bool = sqlx::query_scalar(
+            "SELECT EXISTS(
+                SELECT 1
+                  FROM usuarios
+                 WHERE id::text = $1
+                   AND activo = TRUE
+                   AND COALESCE(token_version, 1) = $2
+             )",
+        )
+        .bind(user_id.trim())
+        .bind(token_version)
+        .fetch_one(&self.db.pool)
+        .await?;
+        Ok(valid)
     }
 
     pub async fn create_company(
@@ -2780,7 +2922,8 @@ impl PostgresRepo {
             .await?;
 
         let user_row = sqlx::query(
-            "SELECT id, email, nombre, activo, is_super_admin, max_copropiedades, plan_nombre, expires_at
+            "SELECT id, email, nombre, activo, is_super_admin, max_copropiedades, plan_nombre, expires_at,
+                    COALESCE(token_version, 1) AS token_version
                FROM usuarios
               WHERE id = $1",
         )
@@ -2796,6 +2939,7 @@ impl PostgresRepo {
         let max_copropiedades: i32 = user_row.try_get("max_copropiedades")?;
         let plan_nombre: String = user_row.try_get("plan_nombre")?;
         let expires_at_dt: Option<DateTime<Utc>> = user_row.try_get("expires_at")?;
+        let token_version: i32 = user_row.try_get("token_version")?;
 
         if !is_super_admin {
             let owned_count: i64 = sqlx::query_scalar(
@@ -2899,6 +3043,14 @@ impl PostgresRepo {
         .bind(presupuesto)
         .bind(&periodo)
         .bind(owner_uuid)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            "SELECT set_config('app.rls_bypass', 'off', true),
+                    set_config('app.current_copropiedad_id', $1, true)",
+        )
+        .bind(cid.to_string())
         .execute(&mut *tx)
         .await?;
 
@@ -3010,6 +3162,7 @@ impl PostgresRepo {
             max_copropiedades,
             plan_nombre,
             expires_at: expires_at_dt.map(|dt| dt.to_rfc3339()),
+            token_version,
         };
         let token = auth::issue_token(&updated_user)?;
 
@@ -3047,6 +3200,7 @@ impl PostgresRepo {
             envio_auto_canal_email: true,
             envio_auto_canal_whatsapp: false,
             envio_auto_solo_si_causado: true,
+            matriz_roles: None,
         };
 
         Ok(CreateCompanyResult {
@@ -3115,7 +3269,8 @@ impl PostgresRepo {
                     COALESCE(envio_auto_dia_mora, 20::smallint) AS envio_auto_dia_mora,
                     COALESCE(envio_auto_canal_email, TRUE) AS envio_auto_canal_email,
                     COALESCE(envio_auto_canal_whatsapp, FALSE) AS envio_auto_canal_whatsapp,
-                    COALESCE(envio_auto_solo_si_causado, TRUE) AS envio_auto_solo_si_causado
+                    COALESCE(envio_auto_solo_si_causado, TRUE) AS envio_auto_solo_si_causado,
+                    matriz_roles
                FROM copropiedades
               WHERE id = $1",
         )
@@ -3158,6 +3313,7 @@ impl PostgresRepo {
             envio_auto_canal_email: comp_meta.try_get("envio_auto_canal_email")?,
             envio_auto_canal_whatsapp: comp_meta.try_get("envio_auto_canal_whatsapp")?,
             envio_auto_solo_si_causado: comp_meta.try_get("envio_auto_solo_si_causado")?,
+            matriz_roles: comp_meta.try_get("matriz_roles")?,
         };
 
         let unit_rows = sqlx::query(
@@ -3205,7 +3361,7 @@ impl PostgresRepo {
         }
 
         let overdue = if req.incluir_mora {
-            let prior_entries = self.load_entries_query(Some(company_row.uuid), None).await?;
+            let prior_entries = Self::load_entries_query(&mut tx, Some(company_row.uuid), None).await?;
             compute_unit_overdue_balances(&prior_entries, &company_row.slug, period)
         } else {
             HashMap::new()
@@ -3660,8 +3816,6 @@ impl PostgresRepo {
 
         let mut tx = self.db.pool.begin().await?;
         let target_company = Self::resolve_company_tx(&mut tx, target_company_id).await?;
-        let source_company = Self::resolve_company_tx(&mut tx, source_id).await?;
-
         let existing_docs_vec: Vec<String> = sqlx::query_scalar(
             "SELECT LOWER(TRIM(documento)) FROM terceros WHERE copropiedad_id = $1",
         )
@@ -3671,6 +3825,7 @@ impl PostgresRepo {
         let mut seen_docs: std::collections::HashSet<String> =
             existing_docs_vec.into_iter().collect();
 
+        let source_company = Self::resolve_company_tx(&mut tx, source_id).await?;
         let source_rows = sqlx::query(
             "SELECT COALESCE(clave_externa, id::text) AS ext_id,
                     nombre, tipo, documento, dv, email, telefono, ciudad,
@@ -3682,6 +3837,8 @@ impl PostgresRepo {
         .bind(source_company.uuid)
         .fetch_all(&mut *tx)
         .await?;
+
+        let target_company = Self::resolve_company_tx(&mut tx, target_company_id).await?;
 
         let filter_ids: Option<std::collections::HashSet<String>> = req.third_party_ids.map(|v| {
             v.into_iter()
@@ -3928,11 +4085,24 @@ impl PostgresRepo {
         let int_sec_opt = req
             .wompi_integrity_secret
             .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
+            .filter(|s| !s.is_empty())
+            .map(|s| crypto::encrypt_secret(&s))
+            .transpose()?;
         let ev_sec_opt = req
             .wompi_events_secret
             .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
+            .filter(|s| !s.is_empty())
+            .map(|s| crypto::encrypt_secret(&s))
+            .transpose()?;
+        let reset_matriz = req.reset_matriz_roles.unwrap_or(false);
+        let matriz_roles_opt = if reset_matriz {
+            None
+        } else {
+            req.matriz_roles
+                .as_ref()
+                .map(validate_matriz_roles)
+                .transpose()?
+        };
         let logo_opt = req
             .portal_logo_url
             .as_deref()
@@ -3979,7 +4149,12 @@ impl PostgresRepo {
                     envio_auto_dia_mora = COALESCE($21, envio_auto_dia_mora),
                     envio_auto_canal_email = COALESCE($22, envio_auto_canal_email),
                     envio_auto_canal_whatsapp = COALESCE($23, envio_auto_canal_whatsapp),
-                    envio_auto_solo_si_causado = COALESCE($24, envio_auto_solo_si_causado)
+                    envio_auto_solo_si_causado = COALESCE($24, envio_auto_solo_si_causado),
+                    matriz_roles = CASE
+                        WHEN $25 THEN NULL
+                        WHEN $26::jsonb IS NOT NULL THEN $26::jsonb
+                        ELSE matriz_roles
+                    END
               WHERE id = $1
              RETURNING nit, razon_social, COALESCE(nombre_corto, razon_social) AS nombre_corto,
                        sigla, ciudad, direccion, grupo_niif,
@@ -4002,7 +4177,8 @@ impl PostgresRepo {
                        COALESCE(envio_auto_dia_mora, 20::smallint) AS envio_auto_dia_mora,
                        COALESCE(envio_auto_canal_email, TRUE) AS envio_auto_canal_email,
                        COALESCE(envio_auto_canal_whatsapp, FALSE) AS envio_auto_canal_whatsapp,
-                       COALESCE(envio_auto_solo_si_causado, TRUE) AS envio_auto_solo_si_causado",
+                       COALESCE(envio_auto_solo_si_causado, TRUE) AS envio_auto_solo_si_causado,
+                       matriz_roles",
         )
         .bind(company.uuid)
         .bind(req.razon_social)
@@ -4028,6 +4204,8 @@ impl PostgresRepo {
         .bind(req.envio_auto_canal_email)
         .bind(req.envio_auto_canal_whatsapp)
         .bind(req.envio_auto_solo_si_causado)
+        .bind(reset_matriz)
+        .bind(matriz_roles_opt)
         .fetch_one(&mut *tx)
         .await?;
 
@@ -4072,6 +4250,7 @@ impl PostgresRepo {
             envio_auto_canal_email: r.try_get("envio_auto_canal_email")?,
             envio_auto_canal_whatsapp: r.try_get("envio_auto_canal_whatsapp")?,
             envio_auto_solo_si_causado: r.try_get("envio_auto_solo_si_causado")?,
+            matriz_roles: r.try_get("matriz_roles")?,
         })
     }
 
@@ -4225,7 +4404,6 @@ impl PostgresRepo {
         .bind(company.uuid)
         .fetch_all(&mut *tx)
         .await?;
-        tx.commit().await?;
 
         let mat_filter = req
             .matricula_ultimos4
@@ -4316,8 +4494,10 @@ impl PostgresRepo {
             envio_auto_canal_email: true,
             envio_auto_canal_whatsapp: false,
             envio_auto_solo_si_causado: true,
+            matriz_roles: None,
         };
-        let entries = self.load_entries_query(Some(company.uuid), None).await?;
+        let entries = Self::load_entries_query(&mut tx, Some(company.uuid), None).await?;
+        tx.commit().await?;
 
         let mut units = Vec::with_capacity(matched.len());
         for (u, prop_nombre) in matched {
@@ -4340,13 +4520,12 @@ impl PostgresRepo {
         Ok(PortalLookupResponse { token, units })
     }
 
-    async fn load_portal_company_and_unit(
-        &self,
+    async fn load_portal_company_and_unit_tx(
+        tx: &mut Transaction<'_, Postgres>,
         company_id: &str,
         unit_id: &str,
     ) -> Result<(FrontendCopropiedad, Uuid, FrontendUnidad, String, String, String, Option<String>, String), ApiError> {
-        let mut tx = self.db.pool.begin().await?;
-        let company_row = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let company_row = Self::resolve_company_tx(tx, company_id).await?;
         let comp_meta = sqlx::query(
             "SELECT nit, razon_social, COALESCE(nombre_corto, razon_social) AS nombre_corto,
                     sigla, ciudad, direccion, grupo_niif,
@@ -4368,12 +4547,13 @@ impl PostgresRepo {
               WHERE id = $1",
         )
         .bind(company_row.uuid)
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut **tx)
         .await?;
 
         let saldos_map: HashMap<String, Decimal> =
             serde_json::from_value(company_row.saldos_iniciales.clone()).unwrap_or_default();
-        let integrity_secret: String = comp_meta.try_get("wompi_integrity_secret")?;
+        let raw_integrity_secret: String = comp_meta.try_get("wompi_integrity_secret")?;
+        let integrity_secret = crypto::decrypt_secret(&raw_integrity_secret)?;
         let company_dto = FrontendCopropiedad {
             id: company_row.slug.clone(),
             nit: comp_meta.try_get("nit")?,
@@ -4408,6 +4588,7 @@ impl PostgresRepo {
             envio_auto_canal_email: true,
             envio_auto_canal_whatsapp: false,
             envio_auto_solo_si_causado: true,
+            matriz_roles: None,
         };
 
         let unit_row = sqlx::query(
@@ -4433,7 +4614,7 @@ impl PostgresRepo {
         )
         .bind(company_row.uuid)
         .bind(unit_id.trim())
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut **tx)
         .await?
         .ok_or_else(|| ApiError::NotFound("Unidad no encontrada en esta copropiedad.".into()))?;
 
@@ -4454,7 +4635,6 @@ impl PostgresRepo {
         let prop_doc: String = unit_row.try_get("prop_doc")?;
         let prop_email: String = unit_row.try_get("prop_email")?;
         let arr_nombre: Option<String> = unit_row.try_get("arr_nombre")?;
-        tx.commit().await?;
 
         Ok((
             company_dto,
@@ -4473,9 +4653,10 @@ impl PostgresRepo {
         company_id: &str,
         unit_id: &str,
     ) -> Result<PortalUnitStatement, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
         let (company, company_uuid, unit, prop_nombre, prop_doc, prop_email, arr_nombre, _) =
-            self.load_portal_company_and_unit(company_id, unit_id).await?;
-        let entries = self.load_entries_query(Some(company_uuid), None).await?;
+            Self::load_portal_company_and_unit_tx(&mut tx, company_id, unit_id).await?;
+        let entries = Self::load_entries_query(&mut tx, Some(company_uuid), None).await?;
         let fig = compute_unit_portal_figures(&company, &unit, &entries);
 
         let intent_rows = sqlx::query(
@@ -4489,8 +4670,9 @@ impl PostgresRepo {
         )
         .bind(company_uuid)
         .bind(&unit.id)
-        .fetch_all(&self.db.pool)
+        .fetch_all(&mut *tx)
         .await?;
+        tx.commit().await?;
 
         let mut intenciones = Vec::with_capacity(intent_rows.len());
         for ir in intent_rows {
@@ -4559,9 +4741,10 @@ impl PostgresRepo {
         unit_id: &str,
         req: PortalCheckoutRequest,
     ) -> Result<PortalCheckoutResponse, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
         let (company, company_uuid, unit, _, _, _, _, integrity_secret) =
-            self.load_portal_company_and_unit(company_id, unit_id).await?;
-        let entries = self.load_entries_query(Some(company_uuid), None).await?;
+            Self::load_portal_company_and_unit_tx(&mut tx, company_id, unit_id).await?;
+        let entries = Self::load_entries_query(&mut tx, Some(company_uuid), None).await?;
         let fig = compute_unit_portal_figures(&company, &unit, &entries);
         if fig.saldo_actual <= Decimal::ZERO {
             return Err(ApiError::unprocessable("Esta unidad se encuentra al día ($ 0)."));
@@ -4605,7 +4788,7 @@ impl PostgresRepo {
         )
         .bind(company_uuid)
         .bind(&unit.id)
-        .fetch_one(&self.db.pool)
+        .fetch_one(&mut *tx)
         .await?;
 
         let tercero_uuid: Option<Uuid> = if pagador_ext.is_empty() {
@@ -4615,7 +4798,7 @@ impl PostgresRepo {
                 "SELECT id FROM terceros WHERE clave_externa = $1 OR id::text = $1 LIMIT 1",
             )
             .bind(&pagador_ext)
-            .fetch_optional(&self.db.pool)
+            .fetch_optional(&mut *tx)
             .await?
         };
 
@@ -4634,8 +4817,9 @@ impl PostgresRepo {
         .bind(requested + descuento_aplicado)
         .bind(descuento_aplicado)
         .bind(requested)
-        .execute(&self.db.pool)
+        .execute(&mut *tx)
         .await?;
+        tx.commit().await?;
 
         let cents_str = (requested * Decimal::from(100)).round_dp(0).to_string();
         let amount_in_cents: i64 = cents_str.parse().unwrap_or(0);
@@ -4686,6 +4870,7 @@ impl PostgresRepo {
     ) -> Result<Value, ApiError> {
         let ref_clean = reference.trim();
         let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
         sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
             .bind(format!("wompi-pay:{ref_clean}"))
             .execute(&mut *tx)
@@ -4715,7 +4900,8 @@ impl PostgresRepo {
         .ok_or_else(|| ApiError::NotFound("Intención de pago no encontrada.".into()))?;
 
         let pub_key: String = row.try_get("wompi_public_key")?;
-        let ev_secret: String = row.try_get("wompi_events_secret")?;
+        let raw_ev_secret: String = row.try_get("wompi_events_secret")?;
+        let ev_secret = crypto::decrypt_secret(&raw_ev_secret)?;
         let is_sandbox: bool = row.try_get("wompi_sandbox")?;
 
         if let Some((props, ts, checksum, data_val)) = events_checksum {
@@ -4845,6 +5031,8 @@ impl PostgresRepo {
     }
 
     pub async fn pre_entry_company_id(&self, pre_id: &str) -> Result<Option<String>, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
         let slug: Option<String> = sqlx::query_scalar(
             "SELECT COALESCE(co.slug, co.id::text)
                FROM pre_asientos p
@@ -4853,8 +5041,9 @@ impl PostgresRepo {
               LIMIT 1",
         )
         .bind(pre_id)
-        .fetch_optional(&self.db.pool)
+        .fetch_optional(&mut *tx)
         .await?;
+        tx.commit().await?;
         Ok(slug)
     }
 
@@ -5131,7 +5320,8 @@ impl PostgresRepo {
                     COALESCE(envio_auto_dia_mora, 20::smallint) AS envio_auto_dia_mora,
                     COALESCE(envio_auto_canal_email, TRUE) AS envio_auto_canal_email,
                     COALESCE(envio_auto_canal_whatsapp, FALSE) AS envio_auto_canal_whatsapp,
-                    COALESCE(envio_auto_solo_si_causado, TRUE) AS envio_auto_solo_si_causado
+                    COALESCE(envio_auto_solo_si_causado, TRUE) AS envio_auto_solo_si_causado,
+                    matriz_roles
                FROM copropiedades
               WHERE id = $1",
         )
@@ -5168,6 +5358,7 @@ impl PostgresRepo {
         .bind(company_row.uuid)
         .fetch_all(&mut *tx)
         .await?;
+        let entries = Self::load_entries_query(&mut tx, Some(company_row.uuid), None).await?;
         tx.commit().await?;
 
         let saldos_map: HashMap<String, Decimal> =
@@ -5206,6 +5397,7 @@ impl PostgresRepo {
             envio_auto_canal_email: comp_meta.try_get("envio_auto_canal_email")?,
             envio_auto_canal_whatsapp: comp_meta.try_get("envio_auto_canal_whatsapp")?,
             envio_auto_solo_si_causado: comp_meta.try_get("envio_auto_solo_si_causado")?,
+            matriz_roles: comp_meta.try_get("matriz_roles")?,
         };
         let target_periodo = periodo
             .map(str::trim)
@@ -5213,7 +5405,6 @@ impl PostgresRepo {
             .unwrap_or(&company_dto.periodo_actual)
             .to_string();
 
-        let entries = self.load_entries_query(Some(company_row.uuid), None).await?;
         let filter_set: std::collections::HashSet<&str> =
             unit_ids.iter().map(String::as_str).collect();
         let mut out = Vec::new();
@@ -5430,7 +5621,8 @@ impl PostgresRepo {
                     COALESCE(envio_auto_dia_mora, 20::smallint) AS envio_auto_dia_mora,
                     COALESCE(envio_auto_canal_email, TRUE) AS envio_auto_canal_email,
                     COALESCE(envio_auto_canal_whatsapp, FALSE) AS envio_auto_canal_whatsapp,
-                    COALESCE(envio_auto_solo_si_causado, TRUE) AS envio_auto_solo_si_causado
+                    COALESCE(envio_auto_solo_si_causado, TRUE) AS envio_auto_solo_si_causado,
+                    matriz_roles
                FROM copropiedades
               WHERE COALESCE(envio_auto_activo, FALSE) = TRUE
                 AND ($1::text IS NULL OR slug = $1 OR id::text = $1)
@@ -5479,6 +5671,7 @@ impl PostgresRepo {
                 envio_auto_canal_email: r.try_get("envio_auto_canal_email")?,
                 envio_auto_canal_whatsapp: r.try_get("envio_auto_canal_whatsapp")?,
                 envio_auto_solo_si_causado: r.try_get("envio_auto_solo_si_causado")?,
+                matriz_roles: r.try_get("matriz_roles")?,
             });
         }
         Ok(companies)
@@ -5539,6 +5732,8 @@ impl PostgresRepo {
     }
 
     pub async fn entry_company_id(&self, entry_id: &str) -> Result<Option<String>, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
         let slug: Option<String> = sqlx::query_scalar(
             "SELECT COALESCE(co.slug, co.id::text)
                FROM comprobantes_contables c
@@ -5547,8 +5742,9 @@ impl PostgresRepo {
               LIMIT 1",
         )
         .bind(entry_id)
-        .fetch_optional(&self.db.pool)
+        .fetch_optional(&mut *tx)
         .await?;
+        tx.commit().await?;
         Ok(slug)
     }
 
