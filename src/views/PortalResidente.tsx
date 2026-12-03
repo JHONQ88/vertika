@@ -11,6 +11,7 @@ import {
 } from '../api';
 import { fmtCoef, fmtFecha, fmtMoney, fmtPeriodo } from '../domain/format';
 import { descargarArchivo, generarCuentaDeCobroHTML, generarPazYSalvoHTML } from '../domain/reports';
+import { Icon } from '../components/Icon';
 import { Badge, Btn, Logo, Modal } from '../components/ui';
 
 type TurnstileApi = {
@@ -45,7 +46,11 @@ export function PortalResidente({
   const turnstileWidgetId = useRef<string | null>(null);
   const [buscando, setBuscando] = useState(false);
 
-  // Payment controls
+  // Payment controls & Palomma-style 3-step workspace
+  const [tabPortal, setTabPortal] = useState<'pendientes' | 'pagadas' | 'extracto'>('pendientes');
+  const [mesesSeleccionados, setMesesSeleccionados] = useState<string[]>([]);
+  const [pasoPago, setPasoPago] = useState<1 | 2 | 3>(1);
+  const [metodoPago, setMetodoPago] = useState<'WOMPI_PSE' | 'WOMPI_NEQUI' | 'WOMPI_CARD' | 'BREB'>('WOMPI_PSE');
   const [montoMode, setMontoMode] = useState<'total' | 'parcial'>('total');
   const [montoParcial, setMontoParcial] = useState('');
   const [aplicarDescuento, setAplicarDescuento] = useState(true);
@@ -188,63 +193,24 @@ export function PortalResidente({
   const seleccionarUnidad = (tok: string) => {
     setError(null);
     setAviso(null);
+    setMesesSeleccionados([]);
+    setPasoPago(1);
     setCargando(true);
     setToken(tok);
     window.history.replaceState(null, '', `/pagar/${encodeURIComponent(tok)}`);
   };
 
   const volverASelector = () => {
+    const slugDestino = companySlug || stmt?.companyId;
     setToken('');
     setStmt(null);
     setAviso(null);
     setError(null);
-    if (companySlug) {
-      window.history.replaceState(null, '', `/portal/${encodeURIComponent(companySlug)}`);
-    }
-  };
-
-  const iniciarPago = async () => {
-    if (!stmt || !token) return;
-    setProcesandoPago(true);
-    setError(null);
-    setAviso(null);
-    try {
-      const montoReq =
-        montoMode === 'parcial'
-          ? Math.round(Number(montoParcial) || 0)
-          : undefined;
-      const checkout = await portalCreateCheckoutApi(token, {
-        monto: montoReq,
-        aplicarDescuento: montoMode === 'total' ? aplicarDescuento : false,
-        redirectUrl: window.location.href,
-      });
-
-      if (checkout.checkoutUrl) {
-        window.location.href = checkout.checkoutUrl;
-        return;
-      }
-
-      if (checkout.sandboxSimulable) {
-        const sim = await portalSimulatePaymentApi(token, {
-          referencia: checkout.referencia,
-          montoEnCentavos: checkout.montoEnCentavos,
-        });
-        if (sim.ok) {
-          setAviso(
-            `Pago simulado aprobado (Ref. ${checkout.referencia}). Se asentó automáticamente el Recibo de Caja en la contabilidad del conjunto.`,
-          );
-          await cargarEstado(token);
-        }
-        return;
-      }
-
-      setAviso(
-        `Referencia ${checkout.referencia} generada. Configura las llaves Wompi en Ajustes para habilitar PSE / Nequi en línea o paga usando la Llave Bre-B.`,
-      );
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'No se pudo iniciar el pago.');
-    } finally {
-      setProcesandoPago(false);
+    setMesesSeleccionados([]);
+    setPasoPago(1);
+    setFacturaMesActiva(null);
+    if (slugDestino) {
+      window.history.replaceState(null, '', `/portal/${encodeURIComponent(slugDestino)}`);
     }
   };
 
@@ -341,9 +307,139 @@ export function PortalResidente({
                 : cargosMes > 0
                   ? 'PENDIENTE'
                   : 'SIN_CARGOS';
-        return { mes, movsMes, cargosMes, pagosMes, saldoMes, estadoMes };
+        const refMes = movsMes.find((m) => m.comprobante)?.comprobante || `CUOTA-${mes}`;
+        const fechaUltima = movsMes[0]?.fecha || `${mes}-01`;
+        return { mes, movsMes, cargosMes, pagosMes, saldoMes, estadoMes, refMes, fechaUltima };
       });
   }, [stmt]);
+
+  const facturasPendientes = useMemo(() => {
+    if (!stmt) return [];
+    const base = resumenMensual.filter((r) => r.estadoMes === 'PENDIENTE' || r.estadoMes === 'ABONO');
+    if (base.length > 0) return base;
+    if (stmt.saldoActual > 0) {
+      return [
+        {
+          mes: stmt.periodoActual,
+          movsMes: [],
+          cargosMes: stmt.saldoActual,
+          pagosMes: 0,
+          saldoMes: stmt.saldoActual,
+          estadoMes: 'PENDIENTE' as const,
+          refMes: `CUOTA-${stmt.periodoActual}`,
+          fechaUltima: `${stmt.periodoActual}-01`,
+        },
+      ];
+    }
+    return [];
+  }, [resumenMensual, stmt]);
+
+  const facturasPagadas = useMemo(
+    () => resumenMensual.filter((r) => r.estadoMes === 'PAGADO'),
+    [resumenMensual],
+  );
+
+  const mesesPendientesSet = useMemo(
+    () => new Set(facturasPendientes.map((f) => f.mes)),
+    [facturasPendientes],
+  );
+
+  const seleccionActiva = useMemo(
+    () => mesesSeleccionados.filter((m) => mesesPendientesSet.has(m)),
+    [mesesSeleccionados, mesesPendientesSet],
+  );
+
+  const todasPendientesSeleccionadas =
+    facturasPendientes.length > 0 && seleccionActiva.length >= facturasPendientes.length;
+
+  const totalSeleccionado = useMemo(() => {
+    if (!stmt || seleccionActiva.length === 0) return 0;
+    if (todasPendientesSeleccionadas) return stmt.saldoActual;
+    const sum = facturasPendientes
+      .filter((f) => seleccionActiva.includes(f.mes))
+      .reduce((acc, f) => acc + f.saldoMes, 0);
+    return Math.min(stmt.saldoActual, sum);
+  }, [stmt, seleccionActiva, todasPendientesSeleccionadas, facturasPendientes]);
+
+  const descuentoAplicable = Boolean(
+    stmt &&
+      stmt.descuentoProntoPago > 0 &&
+      todasPendientesSeleccionadas &&
+      montoMode === 'total' &&
+      aplicarDescuento,
+  );
+
+  const valorFinalAPagar = useMemo(() => {
+    if (!stmt) return 0;
+    if (montoMode === 'parcial') {
+      return Math.max(0, Math.round(Number(montoParcial) || 0));
+    }
+    if (descuentoAplicable) return stmt.totalConDescuento;
+    return totalSeleccionado;
+  }, [stmt, montoMode, montoParcial, descuentoAplicable, totalSeleccionado]);
+
+  const toggleMesSeleccion = (mes: string) => {
+    setMesesSeleccionados((prev) => {
+      const next = prev.includes(mes) ? prev.filter((m) => m !== mes) : [...prev, mes];
+      setPasoPago(next.length > 0 ? (pasoPago === 1 ? 2 : pasoPago) : 1);
+      return next;
+    });
+  };
+
+  const seleccionarTodasPendientes = () => {
+    const todas = facturasPendientes.map((f) => f.mes);
+    setMesesSeleccionados(todas);
+    if (todas.length > 0) setPasoPago(2);
+  };
+
+  const iniciarPago = async () => {
+    if (!stmt || !token) return;
+    setProcesandoPago(true);
+    setError(null);
+    setAviso(null);
+    try {
+      const montoReq =
+        montoMode === 'parcial'
+          ? Math.round(Number(montoParcial) || 0)
+          : !todasPendientesSeleccionadas && totalSeleccionado > 0
+            ? Math.round(totalSeleccionado)
+            : undefined;
+      const checkout = await portalCreateCheckoutApi(token, {
+        monto: montoReq,
+        aplicarDescuento: descuentoAplicable,
+        redirectUrl: window.location.href,
+      });
+
+      if (checkout.checkoutUrl) {
+        window.location.href = checkout.checkoutUrl;
+        return;
+      }
+
+      if (checkout.sandboxSimulable) {
+        const sim = await portalSimulatePaymentApi(token, {
+          referencia: checkout.referencia,
+          montoEnCentavos: checkout.montoEnCentavos,
+        });
+        if (sim.ok) {
+          setAviso(
+            `Pago simulado aprobado (Ref. ${checkout.referencia}). Se asentó automáticamente el Recibo de Caja en la contabilidad del conjunto.`,
+          );
+          setMesesSeleccionados([]);
+          setPasoPago(1);
+          await cargarEstado(token);
+        }
+        return;
+      }
+
+      setAviso(
+        `Referencia ${checkout.referencia} generada. Configura las llaves Wompi en Ajustes para habilitar PSE / Nequi en línea o paga usando la Llave Bre-B.`,
+      );
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'No se pudo iniciar el pago.');
+    } finally {
+      setProcesandoPago(false);
+    }
+  };
 
   const facturaMesSeleccionada = useMemo(
     () => (facturaMesActiva ? resumenMensual.find((r) => r.mes === facturaMesActiva) ?? null : null),
@@ -736,17 +832,84 @@ export function PortalResidente({
   }
 
   return (
-    <div style={{ minHeight: '100dvh', background: '#F8F8F7', color: '#111113', padding: '20px 14px 48px' }}>
-      <div style={{ maxWidth: 820, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
-        <header
+    <div style={{ minHeight: '100dvh', background: '#FAFAFA', color: '#111113' }}>
+      <style>{`
+        .portal-hero-row {
+          display: flex;
+          justify-content: space-between;
+          align-items: flex-start;
+          gap: 20px;
+          flex-wrap: wrap;
+        }
+        .portal-grid {
+          display: grid;
+          grid-template-columns: minmax(0, 1.8fr) minmax(300px, 1fr);
+          gap: 20px;
+          align-items: start;
+        }
+        .portal-tab-btn {
+          background: none;
+          border: none;
+          border-bottom: 2px solid transparent;
+          padding: 10px 4px 12px;
+          font-size: 13.5px;
+          font-weight: 500;
+          color: #71717A;
+          cursor: pointer;
+          display: inline-flex;
+          align-items: center;
+          gap: 7px;
+          transition: color 0.15s, border-color 0.15s;
+        }
+        .portal-tab-btn.is-active {
+          color: #161236;
+          font-weight: 600;
+          border-bottom-color: #161236;
+        }
+        .portal-method-btn {
+          text-align: left;
+          padding: 10px 12px;
+          border-radius: 8px;
+          border: 1px solid #E4E4E7;
+          background: #FFFFFF;
+          cursor: pointer;
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 8px;
+          font-size: 13px;
+          color: #111113;
+        }
+        .portal-method-btn.is-selected {
+          border-color: #0F766E;
+          background: #F0FDFA;
+          font-weight: 600;
+        }
+        @media (max-width: 959px) {
+          .portal-grid {
+            grid-template-columns: minmax(0, 1fr);
+          }
+          .portal-salir-label {
+            display: none;
+          }
+        }
+      `}</style>
+
+      <header
+        style={{
+          width: '100%',
+          background: '#FFFFFF',
+          borderBottom: '1px solid #E4E4E7',
+          padding: '12px 20px',
+        }}
+      >
+        <div
           style={{
+            maxWidth: 1180,
+            margin: '0 auto',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            background: '#FFFFFF',
-            border: '1px solid #E4E4E7',
-            borderRadius: 8,
-            padding: '12px 16px',
             gap: 12,
             flexWrap: 'wrap',
           }}
@@ -756,13 +919,13 @@ export function PortalResidente({
               <img
                 src={brandLogoUrl}
                 alt={stmt?.nombreCorto ?? companyInfo?.nombreCorto ?? 'Logo'}
-                style={{ maxHeight: 34, maxWidth: 120, objectFit: 'contain' }}
+                style={{ maxHeight: 36, maxWidth: 140, objectFit: 'contain' }}
               />
             ) : (
-              <Logo size={28} />
+              <Logo size={30} />
             )}
             <div>
-              <strong style={{ display: 'block', fontSize: 15, letterSpacing: '-0.02em' }}>
+              <strong style={{ display: 'block', fontSize: 15, color: '#161236', letterSpacing: '-0.02em' }}>
                 {stmt?.nombreCorto ?? companyInfo?.nombreCorto ?? 'Portal de Residentes y Pagos'}
               </strong>
               <span style={{ fontSize: 12, color: '#52525B' }}>
@@ -774,8 +937,48 @@ export function PortalResidente({
               </span>
             </div>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            {brandWhatsappHref && (
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            {stmt && (
+              <>
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    fontSize: 13.5,
+                    fontWeight: 600,
+                    color: '#161236',
+                  }}
+                >
+                  <Icon name="users" size={16} />
+                  <span className="mono">{stmt.propietarioDocumento || stmt.propietarioNombre}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={volverASelector}
+                  title="Salir del portal"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 7,
+                    background: '#161236',
+                    color: '#FFFFFF',
+                    border: 'none',
+                    borderRadius: 6,
+                    padding: '8px 14px',
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    letterSpacing: '0.03em',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Icon name="logout" size={15} />
+                  <span className="portal-salir-label">SALIR DEL PORTAL</span>
+                </button>
+              </>
+            )}
+            {!stmt && brandWhatsappHref && (
               <a
                 href={brandWhatsappHref}
                 target="_blank"
@@ -783,10 +986,10 @@ export function PortalResidente({
                 style={{
                   border: '1px solid #E4E4E7',
                   borderRadius: 6,
-                  padding: '5px 10px',
-                  fontSize: 12,
+                  padding: '6px 12px',
+                  fontSize: 12.5,
                   color: brandColor,
-                  fontWeight: 500,
+                  fontWeight: 600,
                   textDecoration: 'none',
                   background: '#FFFFFF',
                 }}
@@ -794,14 +997,11 @@ export function PortalResidente({
                 Ayuda WhatsApp
               </a>
             )}
-            {stmt && (
-              <Badge tone={stmt.saldoActual <= 0 ? 'ok' : stmt.estadoCartera === 'EN_MORA' ? 'error' : 'warn'}>
-                {stmt.saldoActual <= 0 ? 'Al día' : stmt.estadoCartera === 'EN_MORA' ? 'En mora' : 'Saldo pendiente'}
-              </Badge>
-            )}
           </div>
-        </header>
+        </div>
+      </header>
 
+      <div style={{ maxWidth: 1180, margin: '0 auto', padding: '24px 16px 56px', display: 'flex', flexDirection: 'column', gap: 18 }}>
         {error && (
           <div
             style={{
@@ -890,12 +1090,10 @@ export function PortalResidente({
                 {mostrarFiltroUnidad ? 'Ocultar filtro de apartamento' : 'Filtrar por apartamento específico'}
               </button>
 
-              {companyInfo?.turnstileSiteKey && (
-                <div ref={turnstileRef} style={{ minHeight: 65 }} />
-              )}
+              {companyInfo?.turnstileSiteKey && <div ref={turnstileRef} style={{ minHeight: 65 }} />}
 
               <Btn type="submit" variant="primary" disabled={buscando}>
-                {buscando ? 'Verificando…' : 'Ingresar al portal'}
+                {buscando ? 'Verificando…' : 'Iniciar sesión'}
               </Btn>
             </form>
           </section>
@@ -980,296 +1178,687 @@ export function PortalResidente({
 
         {stmt && !cargando && (
           <>
-            <section
-              style={{
-                background: '#FFFFFF',
-                border: '1px solid #E4E4E7',
-                borderRadius: 8,
-                padding: 20,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 14,
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
-                <div>
-                  <div style={{ fontSize: 12, color: '#52525B', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                    Unidad {stmt.torre} {stmt.numero} · Coeficiente {fmtCoef(stmt.coeficiente)}
-                  </div>
-                  <h1 style={{ margin: '4px 0 2px', fontSize: 22, letterSpacing: '-0.02em' }}>
-                    {stmt.propietarioNombre}
-                  </h1>
-                  <div style={{ fontSize: 13, color: '#52525B' }}>
-                    Periodo actual: {fmtPeriodo(stmt.periodoActual)}
-                    {stmt.arrendatarioNombre ? ` · Arrendatario: ${stmt.arrendatarioNombre}` : ''}
-                  </div>
-                </div>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <div className="portal-hero-row">
+              <div style={{ flex: '1 1 420px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <h1 style={{ margin: 0, fontSize: 28, fontWeight: 700, color: '#161236', letterSpacing: '-0.025em' }}>
+                  Portal de recaudos
+                </h1>
+                <p style={{ margin: 0, fontSize: 14.5, color: '#52525B' }}>
+                  Acá podrás ver tus cuentas de cobro, descargar tu factura de cada mes y pagar en línea.
+                </p>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
+                  <Badge tone={stmt.saldoActual <= 0 ? 'ok' : stmt.estadoCartera === 'EN_MORA' ? 'error' : 'warn'}>
+                    {stmt.saldoActual <= 0 ? 'Al día' : stmt.estadoCartera === 'EN_MORA' ? 'En mora' : 'Saldo pendiente'}
+                  </Badge>
+                  <span style={{ fontSize: 13, color: '#27272A' }}>
+                    <strong>Unidad {stmt.torre} {stmt.numero}</strong> · {stmt.propietarioNombre} · Coef.{' '}
+                    <span className="mono">{fmtCoef(stmt.coeficiente)}</span>
+                  </span>
                   {matchedUnits.length > 1 && (
-                    <Btn size="sm" variant="ghost" onClick={volverASelector}>
+                    <Btn size="xs" variant="outline" onClick={volverASelector}>
                       Cambiar unidad ({matchedUnits.length})
                     </Btn>
                   )}
-                  <Btn size="sm" variant="outline" icon="download" onClick={descargarCuentaCobro}>
-                    Descargar Cuenta de Cobro
-                  </Btn>
                   {stmt.saldoActual <= 0 && (
-                    <Btn size="sm" variant="primary" icon="check" onClick={descargarPazYSalvo}>
+                    <Btn size="xs" variant="primary" icon="check" onClick={descargarPazYSalvo}>
                       Descargar Paz y Salvo
                     </Btn>
                   )}
                 </div>
               </div>
 
-              <div className="stat-grid">
-                <div className="stat">
-                  <div className="stat-head"><span>Saldo total a pagar</span></div>
-                  <div className="stat-value mono">{fmtMoney(stmt.saldoActual)}</div>
-                  <div className="stat-hint">
-                    {stmt.saldoActual <= 0
-                      ? 'Sin obligaciones pendientes'
-                      : stmt.cuotaMensual > 0 && stmt.saldoActual > stmt.cuotaMensual
-                        ? 'Incluye mes actual y saldos anteriores'
-                        : 'Cuota ordinaria vigente'}
-                  </div>
-                </div>
-                <div className="stat">
-                  <div className="stat-head"><span>Cuota ordinaria mensual</span></div>
-                  <div className="stat-value mono">{fmtMoney(stmt.cuotaMensual)}</div>
-                  <div className="stat-hint">Presupuesto Ley 675</div>
-                </div>
-                <div className="stat">
-                  <div className="stat-head"><span>Pronto pago (día {stmt.diaCorteProntoPago})</span></div>
-                  <div className="stat-value mono">
-                    {stmt.descuentoProntoPago > 0 ? fmtMoney(stmt.totalConDescuento) : 'No aplica'}
-                  </div>
-                  <div className="stat-hint">
-                    {stmt.descuentoProntoPago > 0
-                      ? `Ahorro ${fmtMoney(stmt.descuentoProntoPago)} (${stmt.descuentoProntoPagoPct}%)`
-                      : `Descuento configurado: ${stmt.descuentoProntoPagoPct}%`}
-                  </div>
-                </div>
-              </div>
+              <aside
+                style={{
+                  flex: '0 1 360px',
+                  background: '#FFFFFF',
+                  border: '1px solid #E4E4E7',
+                  borderRadius: 8,
+                  padding: '12px 16px',
+                  fontSize: 12.5,
+                  color: '#3F3F46',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                }}
+              >
+                <strong style={{ color: '#161236', fontSize: 13 }}>¿Necesitas ayuda?</strong>
+                <span style={{ color: '#52525B', lineHeight: 1.45 }}>
+                  Si deseas mayor información sobre tu estado de cuenta o pagos, contáctanos:
+                </span>
+                {brandWhatsappHref && (
+                  <a
+                    href={brandWhatsappHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ color: brandColor, fontWeight: 600, textDecoration: 'none' }}
+                  >
+                    WhatsApp administración: {brandWhatsapp}
+                  </a>
+                )}
+                <span style={{ fontSize: 12, color: '#71717A' }}>
+                  {stmt.razonSocial} · {stmt.ciudad}
+                </span>
+              </aside>
+            </div>
 
-              {stmt.saldoActual > 0 && (
-                <div
+            <div
+              role="tablist"
+              aria-label="Secciones del portal de pagos"
+              style={{
+                display: 'flex',
+                gap: 20,
+                borderBottom: '1px solid #E4E4E7',
+                flexWrap: 'wrap',
+              }}
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tabPortal === 'pendientes'}
+                className={`portal-tab-btn ${tabPortal === 'pendientes' ? 'is-active' : ''}`}
+                onClick={() => setTabPortal('pendientes')}
+              >
+                <Icon name="file" size={15} />
+                <span>Cuentas pendientes ({facturasPendientes.length})</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tabPortal === 'pagadas'}
+                className={`portal-tab-btn ${tabPortal === 'pagadas' ? 'is-active' : ''}`}
+                onClick={() => setTabPortal('pagadas')}
+              >
+                <Icon name="check" size={15} />
+                <span>Facturas pagadas ({facturasPagadas.length})</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tabPortal === 'extracto'}
+                className={`portal-tab-btn ${tabPortal === 'extracto' ? 'is-active' : ''}`}
+                onClick={() => setTabPortal('extracto')}
+              >
+                <Icon name="receipt" size={15} />
+                <span>Estado de cuenta ({stmt.movimientos.length})</span>
+              </button>
+            </div>
+
+            <div className="portal-grid">
+              <section
+                style={{
+                  background: '#FFFFFF',
+                  border: '1px solid #E4E4E7',
+                  borderRadius: 10,
+                  padding: 18,
+                  minHeight: 280,
+                }}
+              >
+                {tabPortal === 'pendientes' && (
+                  <>
+                    {facturasPendientes.length === 0 ? (
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          textAlign: 'center',
+                          padding: '38px 16px',
+                          gap: 10,
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: 48,
+                            height: 48,
+                            borderRadius: 999,
+                            background: '#F0FDFA',
+                            color: '#0F766E',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          <Icon name="check" size={24} />
+                        </div>
+                        <strong style={{ fontSize: 17, color: '#161236' }}>
+                          ¡Estás al día! Aún no tienes cuentas pendientes
+                        </strong>
+                        <p style={{ margin: 0, fontSize: 13.5, color: '#52525B', maxWidth: 380 }}>
+                          Aquí podrás verlas cuando la administración emita la siguiente cuota de administración.
+                        </p>
+                        {stmt.saldoActual <= 0 && (
+                          <Btn size="sm" variant="primary" icon="check" onClick={descargarPazYSalvo}>
+                            Descargar Paz y Salvo
+                          </Btn>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="table-scroll">
+                        <table className="data-table">
+                          <thead>
+                            <tr>
+                              <th>Concepto</th>
+                              <th>Periodo / Ref.</th>
+                              <th>Vencimiento</th>
+                              <th className="num">Valor</th>
+                              <th>Estado</th>
+                              <th>Factura</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {facturasPendientes.map((r) => {
+                              const checked = seleccionActiva.includes(r.mes);
+                              return (
+                                <tr key={r.mes}>
+                                  <td>
+                                    <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}>
+                                      <input
+                                        type="checkbox"
+                                        checked={checked}
+                                        onChange={() => toggleMesSeleccion(r.mes)}
+                                      />
+                                      <div>
+                                        <strong style={{ display: 'block', fontSize: 13 }}>
+                                          Administración {fmtPeriodo(r.mes)}
+                                        </strong>
+                                        <small style={{ color: '#52525B' }}>
+                                          {stmt.torre} {stmt.numero}
+                                        </small>
+                                      </div>
+                                    </label>
+                                  </td>
+                                  <td className="mono" style={{ fontSize: 12.5 }}>{r.refMes}</td>
+                                  <td style={{ fontSize: 12.5, color: '#52525B' }}>
+                                    Día {stmt.diaCorteProntoPago} (pronto pago)
+                                  </td>
+                                  <td className="num mono" style={{ fontWeight: 600 }}>
+                                    {fmtMoney(r.saldoMes)}
+                                  </td>
+                                  <td>
+                                    <Badge tone={r.estadoMes === 'ABONO' ? 'info' : 'warn'}>
+                                      {r.estadoMes === 'ABONO' ? 'Abono parcial' : 'Pendiente'}
+                                    </Badge>
+                                  </td>
+                                  <td>
+                                    <div style={{ display: 'flex', gap: 6 }}>
+                                      <Btn size="xs" variant="outline" icon="file" onClick={() => setFacturaMesActiva(r.mes)}>
+                                        Ver
+                                      </Btn>
+                                      <Btn
+                                        size="xs"
+                                        variant="ghost"
+                                        icon="download"
+                                        title="Descargar factura"
+                                        onClick={() => descargarCuentaCobroMes(r.mes)}
+                                      />
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {tabPortal === 'pagadas' && (
+                  <>
+                    {facturasPagadas.length === 0 ? (
+                      <div style={{ padding: '36px 16px', textAlign: 'center', color: '#52525B', fontSize: 13.5 }}>
+                        Aún no hay facturas pagadas registradas en tu historial.
+                      </div>
+                    ) : (
+                      <div className="table-scroll">
+                        <table className="data-table">
+                          <thead>
+                            <tr>
+                              <th>Concepto</th>
+                              <th>Referencia</th>
+                              <th>Fecha</th>
+                              <th className="num">Valor</th>
+                              <th>Estado</th>
+                              <th>Factura</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {facturasPagadas.map((r) => (
+                              <tr key={r.mes}>
+                                <td>
+                                  <strong style={{ display: 'block', fontSize: 13 }}>
+                                    Administración {fmtPeriodo(r.mes)}
+                                  </strong>
+                                  <small style={{ color: '#52525B' }}>
+                                    {stmt.torre} {stmt.numero}
+                                  </small>
+                                </td>
+                                <td className="mono" style={{ fontSize: 12.5 }}>{r.refMes}</td>
+                                <td className="mono" style={{ fontSize: 12.5 }}>{fmtFecha(r.fechaUltima)}</td>
+                                <td className="num mono" style={{ fontWeight: 600 }}>
+                                  {fmtMoney(r.pagosMes > 0 ? r.pagosMes : r.cargosMes)}
+                                </td>
+                                <td>
+                                  <Badge tone="ok">Pagada</Badge>
+                                </td>
+                                <td>
+                                  <div style={{ display: 'flex', gap: 6 }}>
+                                    <Btn size="xs" variant="outline" icon="file" onClick={() => setFacturaMesActiva(r.mes)}>
+                                      Ver
+                                    </Btn>
+                                    <Btn
+                                      size="xs"
+                                      variant="ghost"
+                                      icon="download"
+                                      title="Descargar factura"
+                                      onClick={() => descargarCuentaCobroMes(r.mes)}
+                                    />
+                                  </div>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {tabPortal === 'extracto' && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                      <div>
+                        <strong style={{ fontSize: 14.5 }}>Movimientos de la unidad</strong>
+                        <div style={{ fontSize: 12.5, color: '#52525B' }}>
+                          Cuota mensual: {fmtMoney(stmt.cuotaMensual)} · Saldo actual: {fmtMoney(stmt.saldoActual)}
+                        </div>
+                      </div>
+                      <Btn size="xs" variant="outline" icon="download" onClick={descargarCuentaCobro}>
+                        Descargar estado de cuenta completo
+                      </Btn>
+                    </div>
+                    <div className="table-scroll">
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th>Fecha</th>
+                            <th>Comprobante</th>
+                            <th>Concepto</th>
+                            <th className="num">Cobro</th>
+                            <th className="num">Pago / Abono</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {stmt.movimientos.length === 0 ? (
+                            <tr>
+                              <td colSpan={5} style={{ color: '#52525B' }}>
+                                Aún no hay movimientos registrados para esta unidad.
+                              </td>
+                            </tr>
+                          ) : (
+                            stmt.movimientos.map((m, i) => (
+                              <tr key={i}>
+                                <td className="mono">{fmtFecha(m.fecha)}</td>
+                                <td className="mono">{m.comprobante}</td>
+                                <td>{m.descripcion}</td>
+                                <td className="num mono">{m.cargo > 0 ? fmtMoney(m.cargo) : '—'}</td>
+                                <td className="num mono" style={{ color: m.abono > 0 ? '#0F766E' : undefined }}>
+                                  {m.abono > 0 ? fmtMoney(m.abono) : '—'}
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+              </section>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <aside
                   style={{
+                    background: '#FFFFFF',
                     border: '1px solid #E4E4E7',
-                    borderRadius: 8,
-                    padding: 16,
-                    background: '#F8F8F7',
+                    borderRadius: 10,
+                    padding: 20,
                     display: 'flex',
                     flexDirection: 'column',
-                    gap: 12,
+                    gap: 16,
                   }}
                 >
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                    <span style={{ fontSize: 12, color: '#52525B', marginRight: 4 }}>Medios habilitados:</span>
-                    {['PSE', 'Nequi', 'Bancolombia', 'Visa / Mastercard', 'Bre-B'].map((medio) => (
-                      <Badge key={medio} tone="neutral">
-                        {medio}
-                      </Badge>
-                    ))}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, textAlign: 'center' }}>
+                    {[
+                      { step: 1 as const, label: 'Seleccionar factura' },
+                      { step: 2 as const, label: 'Método de pago' },
+                      { step: 3 as const, label: 'Confirmación' },
+                    ].map((s) => {
+                      const active = seleccionActiva.length === 0 ? s.step === 1 : pasoPago >= s.step;
+                      return (
+                        <div key={s.step} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+                          <span
+                            style={{
+                              width: 24,
+                              height: 24,
+                              borderRadius: 999,
+                              border: `2px solid ${active ? '#0F766E' : '#CBD5E1'}`,
+                              background: active ? '#F0FDFA' : '#FFFFFF',
+                              color: active ? '#0F766E' : '#94A3B8',
+                              fontSize: 12,
+                              fontWeight: 700,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                            }}
+                          >
+                            {s.step}
+                          </span>
+                          <span style={{ fontSize: 11, color: active ? '#161236' : '#71717A', lineHeight: 1.25 }}>
+                            {s.label}
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
 
-                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-                    <Btn
-                      size="sm"
-                      variant={montoMode === 'total' ? 'primary' : 'outline'}
-                      onClick={() => setMontoMode('total')}
-                    >
-                      Pagar saldo total ({fmtMoney(aplicarDescuento && stmt.descuentoProntoPago > 0 ? stmt.totalConDescuento : stmt.saldoActual)})
-                    </Btn>
-                    <Btn
-                      size="sm"
-                      variant={montoMode === 'parcial' ? 'primary' : 'outline'}
-                      onClick={() => {
-                        setMontoMode('parcial');
-                        if (!montoParcial) setMontoParcial(String(stmt.cuotaMensual || stmt.saldoActual));
+                  {stmt.saldoActual <= 0 ? (
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        textAlign: 'center',
+                        gap: 10,
+                        padding: '12px 4px',
                       }}
                     >
-                      Pagar otro valor (abono)
-                    </Btn>
-                  </div>
-
-                  {montoMode === 'parcial' && (
-                    <label className="field" style={{ maxWidth: 260 }}>
-                      <span>Valor a abonar (COP)</span>
-                      <input
-                        type="number"
-                        min={1000}
-                        max={stmt.saldoActual}
-                        value={montoParcial}
-                        onChange={(e) => setMontoParcial(e.target.value)}
-                      />
-                    </label>
-                  )}
-
-                  {stmt.descuentoProntoPago > 0 && montoMode === 'total' && (
-                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
-                      <input
-                        type="checkbox"
-                        checked={aplicarDescuento}
-                        onChange={(e) => setAplicarDescuento(e.target.checked)}
-                      />
-                      <span>Aplicar descuento de pronto pago (-{fmtMoney(stmt.descuentoProntoPago)})</span>
-                    </label>
-                  )}
-
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                    <span style={{ fontSize: 12, color: '#52525B', marginRight: 4 }}>Medios habilitados:</span>
-                    {['PSE', 'Nequi', 'Bancolombia', 'Visa / Mastercard', 'Bre-B'].map((medio) => (
-                      <Badge key={medio} tone="neutral">
-                        {medio}
-                      </Badge>
-                    ))}
-                  </div>
-
-                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-                    <Btn
-                      variant="primary"
-                      icon="card"
-                      disabled={procesandoPago}
-                      onClick={() => void iniciarPago()}
-                    >
-                      {procesandoPago
-                        ? 'Preparando pago…'
-                        : stmt.wompiConfigurado && stmt.wompiPublicKey
-                          ? 'Pagar en línea (PSE / Nequi / Tarjeta)'
-                          : 'Simular pago en línea (modo pruebas)'}
-                    </Btn>
-                    {stmt.llaveBreB && (
-                      <span style={{ fontSize: 13, color: '#52525B' }}>
-                        O transfiere con <strong>Llave Bre-B:</strong>{' '}
-                        <code className="mono">{stmt.llaveBreB}</code>
+                      <div
+                        style={{
+                          width: 44,
+                          height: 44,
+                          borderRadius: 999,
+                          background: '#F0FDFA',
+                          color: '#0F766E',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <Icon name="check" size={22} />
+                      </div>
+                      <strong style={{ fontSize: 17, color: '#161236' }}>¡Tu inmueble está al día!</strong>
+                      <span className="mono" style={{ fontSize: 14, color: '#0F766E', fontWeight: 600 }}>
+                        Saldo actual: $ 0
                       </span>
-                    )}
-                  </div>
-                </div>
-              )}
-            </section>
+                      <Btn size="sm" variant="primary" icon="check" onClick={descargarPazYSalvo}>
+                        Descargar Paz y Salvo
+                      </Btn>
+                    </div>
+                  ) : seleccionActiva.length === 0 ? (
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        textAlign: 'center',
+                        gap: 10,
+                        padding: '10px 4px',
+                      }}
+                    >
+                      <div style={{ color: '#161236' }}>
+                        <Icon name="receipt" size={38} strokeWidth={1.5} />
+                      </div>
+                      <strong style={{ fontSize: 18, color: '#161236' }}>Paga tus cuentas</strong>
+                      <p style={{ margin: 0, fontSize: 13, color: '#52525B', lineHeight: 1.45 }}>
+                        Selecciona una o más facturas de la tabla para iniciar el pago
+                      </p>
+                      <Btn
+                        size="sm"
+                        variant="primary"
+                        onClick={seleccionarTodasPendientes}
+                        style={{ width: '100%', justifyContent: 'center' }}
+                      >
+                        Seleccionar todo ({fmtMoney(stmt.saldoActual)})
+                      </Btn>
+                    </div>
+                  ) : pasoPago <= 2 ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                      <div
+                        style={{
+                          padding: 12,
+                          borderRadius: 8,
+                          background: '#F8F8F7',
+                          border: '1px solid #E4E4E7',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: 8,
+                        }}
+                      >
+                        <div>
+                          <div style={{ fontSize: 12, color: '#52525B' }}>
+                            {seleccionActiva.length} factura(s) seleccionada(s)
+                          </div>
+                          <strong className="mono" style={{ fontSize: 19, color: '#161236' }}>
+                            {fmtMoney(valorFinalAPagar)}
+                          </strong>
+                        </div>
+                        <Btn
+                          size="xs"
+                          variant="ghost"
+                          onClick={() => {
+                            setMesesSeleccionados([]);
+                            setPasoPago(1);
+                          }}
+                        >
+                          Limpiar
+                        </Btn>
+                      </div>
 
-            <section
-              style={{
-                background: '#FFFFFF',
-                border: '1px solid #E4E4E7',
-                borderRadius: 8,
-                padding: 18,
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
-                <div>
-                  <h3 style={{ margin: '0 0 2px', fontSize: 15 }}>Facturas y estado de cuenta por mes</h3>
-                  <p style={{ margin: 0, fontSize: 12.5, color: '#52525B' }}>
-                    Consulta o descarga tu cuenta de cobro / factura de administración mes a mes
-                  </p>
-                </div>
-              </div>
-              <div className="table-scroll">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Mes</th>
-                      <th className="num">Cobrado</th>
-                      <th className="num">Pagado</th>
-                      <th>Estado</th>
-                      <th>Factura</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {resumenMensual.map((r) => (
-                      <tr key={r.mes}>
-                        <td style={{ fontWeight: 600 }}>{fmtPeriodo(r.mes)}</td>
-                        <td className="num mono">{fmtMoney(r.cargosMes)}</td>
-                        <td className="num mono" style={{ color: r.pagosMes > 0 ? '#0F766E' : undefined }}>
-                          {fmtMoney(r.pagosMes)}
-                        </td>
-                        <td>
-                          <Badge
-                            tone={
-                              r.estadoMes === 'PAGADO'
-                                ? 'ok'
-                                : r.estadoMes === 'ABONO'
-                                  ? 'info'
-                                  : r.estadoMes === 'PENDIENTE'
-                                    ? 'warn'
-                                    : 'neutral'
-                            }
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <Btn
+                          size="xs"
+                          variant={montoMode === 'total' ? 'primary' : 'outline'}
+                          onClick={() => setMontoMode('total')}
+                        >
+                          Pagar total seleccionado
+                        </Btn>
+                        <Btn
+                          size="xs"
+                          variant={montoMode === 'parcial' ? 'primary' : 'outline'}
+                          onClick={() => {
+                            setMontoMode('parcial');
+                            if (!montoParcial) setMontoParcial(String(totalSeleccionado || stmt.cuotaMensual));
+                          }}
+                        >
+                          Otro valor (abono)
+                        </Btn>
+                      </div>
+
+                      {montoMode === 'parcial' && (
+                        <label className="field">
+                          <span>Valor a abonar (COP)</span>
+                          <input
+                            type="number"
+                            min={1000}
+                            max={stmt.saldoActual}
+                            value={montoParcial}
+                            onChange={(e) => setMontoParcial(e.target.value)}
+                          />
+                        </label>
+                      )}
+
+                      {stmt.descuentoProntoPago > 0 && todasPendientesSeleccionadas && montoMode === 'total' && (
+                        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
+                          <input
+                            type="checkbox"
+                            checked={aplicarDescuento}
+                            onChange={(e) => setAplicarDescuento(e.target.checked)}
+                          />
+                          <span>Aplicar pronto pago (-{fmtMoney(stmt.descuentoProntoPago)})</span>
+                        </label>
+                      )}
+
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        <span style={{ fontSize: 12, fontWeight: 600, color: '#52525B' }}>Elige método de pago</span>
+                        {(
+                          [
+                            { id: 'WOMPI_PSE', label: 'PSE (Cualquier banco)' },
+                            { id: 'WOMPI_NEQUI', label: 'Nequi' },
+                            { id: 'WOMPI_CARD', label: 'Tarjeta Visa / Mastercard' },
+                            ...(stmt.llaveBreB
+                              ? [{ id: 'BREB' as const, label: 'Bre-B (Transferencia inmediata)' }]
+                              : []),
+                          ] as Array<{ id: typeof metodoPago; label: string }>
+                        ).map((op) => (
+                          <button
+                            key={op.id}
+                            type="button"
+                            className={`portal-method-btn ${metodoPago === op.id ? 'is-selected' : ''}`}
+                            onClick={() => setMetodoPago(op.id)}
                           >
-                            {r.estadoMes === 'PAGADO'
-                              ? 'Pagado'
-                              : r.estadoMes === 'ABONO'
-                                ? 'Abono parcial'
-                                : r.estadoMes === 'PENDIENTE'
-                                  ? 'Pendiente'
-                                  : 'Sin cargos'}
-                          </Badge>
-                        </td>
-                        <td>
-                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                            <Btn size="xs" variant="outline" icon="file" onClick={() => setFacturaMesActiva(r.mes)}>
-                              Ver factura
-                            </Btn>
-                            <Btn size="xs" variant="ghost" icon="download" onClick={() => descargarCuentaCobroMes(r.mes)}>
-                              Descargar
+                            <span>{op.label}</span>
+                            {metodoPago === op.id && <Icon name="check" size={14} />}
+                          </button>
+                        ))}
+                      </div>
+
+                      <Btn
+                        variant="primary"
+                        onClick={() => setPasoPago(3)}
+                        disabled={valorFinalAPagar <= 0}
+                        style={{ width: '100%', justifyContent: 'center' }}
+                      >
+                        Continuar a confirmación
+                      </Btn>
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                      <strong style={{ fontSize: 15, color: '#161236' }}>Confirmación de pago</strong>
+                      <div
+                        style={{
+                          padding: 12,
+                          borderRadius: 8,
+                          background: '#F8F8F7',
+                          border: '1px solid #E4E4E7',
+                          fontSize: 12.5,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 6,
+                        }}
+                      >
+                        <div>
+                          <span style={{ color: '#52525B' }}>Propietario: </span>
+                          <strong>{stmt.propietarioNombre}</strong>
+                        </div>
+                        <div>
+                          <span style={{ color: '#52525B' }}>Documento: </span>
+                          <span className="mono">{stmt.propietarioDocumento}</span>
+                        </div>
+                        <div>
+                          <span style={{ color: '#52525B' }}>Inmueble: </span>
+                          <strong>
+                            {stmt.torre} {stmt.numero}
+                          </strong>
+                        </div>
+                        <div>
+                          <span style={{ color: '#52525B' }}>Método: </span>
+                          <strong>
+                            {metodoPago === 'WOMPI_PSE'
+                              ? 'PSE'
+                              : metodoPago === 'WOMPI_NEQUI'
+                                ? 'Nequi'
+                                : metodoPago === 'WOMPI_CARD'
+                                  ? 'Tarjeta Visa / Mastercard'
+                                  : 'Bre-B'}
+                          </strong>
+                        </div>
+                        <div style={{ paddingTop: 6, borderTop: '1px solid #E4E4E7' }}>
+                          <span style={{ color: '#52525B' }}>Total a pagar: </span>
+                          <strong className="mono" style={{ fontSize: 17, color: '#161236' }}>
+                            {fmtMoney(valorFinalAPagar)}
+                          </strong>
+                        </div>
+                      </div>
+
+                      {metodoPago === 'BREB' ? (
+                        <div
+                          style={{
+                            padding: 12,
+                            borderRadius: 8,
+                            border: '1px solid #0F766E',
+                            background: '#F0FDFA',
+                            fontSize: 12.5,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 8,
+                          }}
+                        >
+                          <div>
+                            Transfiere desde tu app bancaria usando la <strong>Llave Bre-B</strong>:
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                            <code className="mono" style={{ fontSize: 14, fontWeight: 700 }}>
+                              {stmt.llaveBreB}
+                            </code>
+                            <Btn
+                              size="xs"
+                              variant="outline"
+                              onClick={() => {
+                                void navigator.clipboard?.writeText(stmt.llaveBreB);
+                                setAviso(`Llave Bre-B ${stmt.llaveBreB} copiada.`);
+                              }}
+                            >
+                              Copiar llave
                             </Btn>
                           </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
+                          {brandWhatsappHref && (
+                            <a
+                              href={brandWhatsappHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={{ color: '#0F766E', fontWeight: 600, textDecoration: 'underline' }}
+                            >
+                              Enviar comprobante por WhatsApp
+                            </a>
+                          )}
+                        </div>
+                      ) : (
+                        <Btn
+                          variant="primary"
+                          icon="card"
+                          disabled={procesandoPago}
+                          onClick={() => void iniciarPago()}
+                          style={{ width: '100%', justifyContent: 'center' }}
+                        >
+                          {procesandoPago
+                            ? 'Preparando pasarela…'
+                            : stmt.wompiConfigurado && stmt.wompiPublicKey
+                              ? `Pagar ${fmtMoney(valorFinalAPagar)}`
+                              : `Simular pago ${fmtMoney(valorFinalAPagar)}`}
+                        </Btn>
+                      )}
 
-            <section
-              style={{
-                background: '#FFFFFF',
-                border: '1px solid #E4E4E7',
-                borderRadius: 8,
-                padding: 18,
-              }}
-            >
-              <h3 style={{ margin: '0 0 10px', fontSize: 15 }}>Detalle de cobros y pagos de la unidad</h3>
-              <div className="table-scroll">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Fecha</th>
-                      <th>Comprobante</th>
-                      <th>Concepto</th>
-                      <th className="num">Cobro</th>
-                      <th className="num">Pago / Abono</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {stmt.movimientos.length === 0 ? (
-                      <tr>
-                        <td colSpan={5} style={{ color: '#52525B' }}>
-                          Aún no hay movimientos registrados para esta unidad.
-                        </td>
-                      </tr>
-                    ) : (
-                      stmt.movimientos.map((m, i) => (
-                        <tr key={i}>
-                          <td className="mono">{fmtFecha(m.fecha)}</td>
-                          <td className="mono">{m.comprobante}</td>
-                          <td>{m.descripcion}</td>
-                          <td className="num mono">{m.cargo > 0 ? fmtMoney(m.cargo) : '—'}</td>
-                          <td className="num mono" style={{ color: m.abono > 0 ? '#0F766E' : undefined }}>
-                            {m.abono > 0 ? fmtMoney(m.abono) : '—'}
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
+                      <Btn
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setPasoPago(2)}
+                        style={{ width: '100%', justifyContent: 'center' }}
+                      >
+                        Volver a método de pago
+                      </Btn>
+                    </div>
+                  )}
+                </aside>
+
+                {legalFooter}
               </div>
-            </section>
+            </div>
           </>
         )}
 
-        {legalFooter}
+        {(!stmt || cargando) && legalFooter}
       </div>
       {legalModalNode}
       <Modal
