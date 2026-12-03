@@ -1,0 +1,370 @@
+import { useMemo } from 'react';
+import { cartera, ejecucionPresupuestal } from '../domain/engine';
+import { fmtMoney, fmtPeriodo } from '../domain/format';
+import { DATOS, esPeriodoBloqueado, useAuth } from '../store';
+import { etiquetaRol, type ViewKey, type VistaProps } from '../ui-types';
+import { Badge, Btn, Card, Stat, ViewHeader } from '../components/ui';
+import type { IconName } from '../components/Icon';
+
+export function Inicio(props: VistaProps) {
+  const { empresa, estado, setView } = props;
+  const auth = useAuth();
+  const isSuperAdmin = auth.user.rol === 'SUPER_ADMIN' || !!auth.user.isSuperAdmin;
+  const esLectura = auth.user.rol === 'CONSEJO' || auth.user.rol === 'REVISOR_FISCAL';
+  const bloqueado = esPeriodoBloqueado(estado, estado.periodo);
+  const primerNombre = auth.user.nombre.trim().split(/\s+/)[0] || auth.user.nombre;
+
+  const filasCartera = useMemo(
+    () =>
+      cartera(
+        estado.comprobantes,
+        empresa,
+        DATOS.units.filter((u) => u.empresaId === empresa.id),
+        DATOS.terceros,
+        estado.periodo,
+      ),
+    [estado.comprobantes, empresa, estado.periodo],
+  );
+
+  const resumenCartera = useMemo(() => {
+    const total = filasCartera.reduce((s, f) => s + Math.max(0, f.saldo), 0);
+    const enMora = filasCartera.filter((f) => f.estado === 'EN_MORA');
+    const alDia = filasCartera.filter((f) => f.estado === 'AL_DIA').length;
+    const topDeudores = [...filasCartera]
+      .filter((f) => f.saldo > 0)
+      .sort((a, b) => b.saldo - a.saldo)
+      .slice(0, 5);
+    return { total, enMoraCount: enMora.length, alDia, topDeudores };
+  }, [filasCartera]);
+
+  const resumenProveedores = useMemo(() => {
+    const map = new Map<string, { id: string; nombre: string; doc: string; facturado: number; pagado: number }>();
+    for (const c of estado.comprobantes) {
+      if (c.estado === 'ANULADO' || c.empresaId !== empresa.id) continue;
+      for (const l of c.lineas) {
+        if (l.cuenta !== '220505') continue;
+        const tid = l.terceroId || '__sin_tercero__';
+        const tp = DATOS.terceros.find((t) => t.id === tid);
+        const cur = map.get(tid) ?? {
+          id: tid,
+          nombre: tp?.nombre ?? 'Proveedor sin asignar',
+          doc: tp?.documento ?? '—',
+          facturado: 0,
+          pagado: 0,
+        };
+        cur.facturado += l.credito;
+        cur.pagado += l.debito;
+        map.set(tid, cur);
+      }
+    }
+    const lista = Array.from(map.values())
+      .map((x) => ({ ...x, saldo: x.facturado - x.pagado }))
+      .filter((x) => x.saldo > 0)
+      .sort((a, b) => b.saldo - a.saldo);
+    const total = lista.reduce((s, x) => s + x.saldo, 0);
+    return { total, count: lista.length, top: lista.slice(0, 5) };
+  }, [estado.comprobantes, empresa.id]);
+
+  const disponiblesBancos = useMemo(() => {
+    let total = (empresa.saldosIniciales['111005'] ?? 0) + (empresa.saldosIniciales['110505'] ?? 0);
+    for (const c of estado.comprobantes) {
+      if (c.estado === 'ANULADO' || c.empresaId !== empresa.id) continue;
+      for (const l of c.lineas) {
+        if (l.cuenta === '111005' || l.cuenta === '110505') {
+          total += l.debito - l.credito;
+        }
+      }
+    }
+    return total;
+  }, [estado.comprobantes, empresa]);
+
+  const resumenPresupuesto = useMemo(() => {
+    const rubros = DATOS.rubros.filter((r) => r.empresaId === empresa.id);
+    const filas = ejecucionPresupuestal(estado.comprobantes, empresa, rubros, estado.periodo);
+    const presupuesto = filas.reduce((s, f) => s + f.presupuesto, 0);
+    const ejecutado = filas.reduce((s, f) => s + f.ejecutado, 0);
+    const pct = presupuesto > 0 ? Math.round((ejecutado / presupuesto) * 100) : 0;
+    return { presupuesto, ejecutado, pct };
+  }, [estado.comprobantes, empresa, estado.periodo]);
+
+  const pendientesIa = useMemo(
+    () => estado.preAsientos.filter((p) => p.empresaId === empresa.id).length,
+    [estado.preAsientos, empresa.id],
+  );
+
+  const accionesRapidas: Array<{
+    title: string;
+    desc: string;
+    icon: IconName;
+    view: ViewKey;
+    badge?: string;
+  }> = esLectura
+    ? [
+        {
+          title: 'Revisar cartera morosa',
+          desc: 'Consulta saldos por apartamento y antigüedad',
+          icon: 'wallet',
+          view: 'cartera',
+        },
+        {
+          title: 'Saldos de proveedores',
+          desc: 'Verifica cuánto se adeuda proveedor por proveedor',
+          icon: 'card',
+          view: 'proveedores-pagar',
+        },
+        {
+          title: 'Balance de prueba',
+          desc: 'Estados financieros y partida doble del periodo',
+          icon: 'scale',
+          view: 'balance',
+        },
+        {
+          title: 'Ejecución presupuestal',
+          desc: 'Comparativo de gastos reales vs. presupuesto Ley 675',
+          icon: 'pie',
+          view: 'presupuesto',
+        },
+      ]
+    : [
+        {
+          title: 'Cobrar expensas del mes',
+          desc: 'Liquida cuotas por coeficiente y registra recaudos RC',
+          icon: 'wallet',
+          view: 'cartera',
+        },
+        {
+          title: 'Portal de residentes y envíos',
+          desc: 'Comparte el enlace, exporta links CSV o envía correos',
+          icon: 'nfc',
+          view: 'portal-cobros',
+        },
+        {
+          title: 'Pagar a un proveedor',
+          desc: 'Consulta saldos 220505 y genera egresos CE en 1 clic',
+          icon: 'card',
+          view: 'proveedores-pagar',
+          badge: resumenProveedores.count > 0 ? `${resumenProveedores.count}` : undefined,
+        },
+        {
+          title: 'Revisar facturas pendientes',
+          desc: 'Aprueba o ajusta sugerencias de Eve antes de asentar',
+          icon: 'bot',
+          view: 'bandeja',
+          badge: pendientesIa > 0 ? `${pendientesIa}` : undefined,
+        },
+        {
+          title: 'Unidades y residentes',
+          desc: 'Administra apartamentos o carga 500+ desde Excel/CSV',
+          icon: 'building',
+          view: 'unidades',
+        },
+        {
+          title: 'Marca blanca y Wompi',
+          desc: 'Logo, portada, WhatsApp de soporte y pasarela en línea',
+          icon: 'settings',
+          view: 'ajustes',
+        },
+      ];
+
+  return (
+    <div className="vista">
+      <ViewHeader
+        icon="layers"
+        title={`Hola, ${primerNombre}`}
+        subtitle={`${empresa.nombreCorto} · ${fmtPeriodo(estado.periodo)} · ${etiquetaRol(auth.user.rol)}`}
+        actions={
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <Badge tone={bloqueado ? 'warn' : 'ok'}>
+              {bloqueado ? 'Periodo cerrado' : 'Periodo abierto'}
+            </Badge>
+            {isSuperAdmin && (
+              <Btn size="sm" variant="outline" icon="shield" onClick={() => setView('admin')}>
+                Control de plataforma
+              </Btn>
+            )}
+            {!esLectura && (
+              <Btn size="sm" variant="primary" icon="nfc" onClick={() => setView('portal-cobros')}>
+                Portal y envíos
+              </Btn>
+            )}
+          </div>
+        }
+      />
+
+      <div className="stat-grid">
+        <div onClick={() => setView('cartera')} style={{ cursor: 'pointer' }}>
+          <Stat
+            label="Cartera por cobrar"
+            value={fmtMoney(resumenCartera.total)}
+            hint={`${resumenCartera.enMoraCount} en mora · ${resumenCartera.alDia} al día`}
+            tone={resumenCartera.enMoraCount > 0 ? 'warn' : 'ok'}
+            icon="wallet"
+          />
+        </div>
+        <div onClick={() => setView('proveedores-pagar')} style={{ cursor: 'pointer' }}>
+          <Stat
+            label="Proveedores por pagar"
+            value={fmtMoney(resumenProveedores.total)}
+            hint={
+              resumenProveedores.count > 0
+                ? `${resumenProveedores.count} proveedor(es) con saldo`
+                : 'Sin facturas pendientes'
+            }
+            tone={resumenProveedores.total > 0 ? 'warn' : 'ok'}
+            icon="card"
+          />
+        </div>
+        {esLectura ? (
+          <div onClick={() => setView('balance')} style={{ cursor: 'pointer' }}>
+            <Stat
+              label="Disponible bancos y caja"
+              value={fmtMoney(disponiblesBancos)}
+              hint="Cuentas 111005 y 110505"
+              tone="accent"
+              icon="coins"
+            />
+          </div>
+        ) : (
+          <div onClick={() => setView('bandeja')} style={{ cursor: 'pointer' }}>
+            <Stat
+              label="Facturas por revisar"
+              value={pendientesIa}
+              hint={pendientesIa > 0 ? 'Listas para aprobar en bandeja' : 'Todo al día'}
+              tone={pendientesIa > 0 ? 'accent' : 'ok'}
+              icon="bot"
+            />
+          </div>
+        )}
+        <div onClick={() => setView('presupuesto')} style={{ cursor: 'pointer' }}>
+          <Stat
+            label="Ejecución presupuestal"
+            value={`${resumenPresupuesto.pct}%`}
+            hint={`${fmtMoney(resumenPresupuesto.ejecutado)} de ${fmtMoney(resumenPresupuesto.presupuesto)}`}
+            tone="neutral"
+            icon="pie"
+          />
+        </div>
+      </div>
+
+      <Card
+        title="¿Qué quieres hacer hoy?"
+        subtitle="Accesos directos organizados según tu perfil"
+      >
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+            gap: 10,
+          }}
+        >
+          {accionesRapidas.map((a) => (
+            <button
+              key={a.title}
+              type="button"
+              onClick={() => setView(a.view)}
+              style={{
+                textAlign: 'left',
+                padding: '14px 14px',
+                borderRadius: 8,
+                border: '1px solid var(--line)',
+                background: 'var(--bg)',
+                cursor: 'pointer',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <strong style={{ fontSize: 13.5, color: 'var(--ink)' }}>{a.title}</strong>
+                {a.badge && <Badge tone="info">{a.badge}</Badge>}
+              </div>
+              <span style={{ fontSize: 12, color: 'var(--ink-2)', lineHeight: 1.4 }}>{a.desc}</span>
+            </button>
+          ))}
+        </div>
+      </Card>
+
+      <div className="dos-col">
+        <Card
+          title="Unidades con mayor saldo pendiente"
+          subtitle="Top 5 de cartera en el periodo actual"
+          actions={
+            <Btn size="xs" variant="outline" onClick={() => setView('cartera')}>
+              Ver toda la cartera
+            </Btn>
+          }
+        >
+          {resumenCartera.topDeudores.length === 0 ? (
+            <p className="card-note" style={{ margin: 0 }}>
+              Todas las unidades están al día en este periodo.
+            </p>
+          ) : (
+            <div className="table-scroll">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Unidad</th>
+                    <th>Propietario</th>
+                    <th className="num">Saldo</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {resumenCartera.topDeudores.map((f) => (
+                    <tr key={f.unidad.id}>
+                      <td className="mono">
+                        {f.unidad.torre} {f.unidad.numero}
+                      </td>
+                      <td>{f.propietario?.nombre ?? '—'}</td>
+                      <td className="num mono" style={{ fontWeight: 600 }}>
+                        {fmtMoney(f.saldo)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+
+        <Card
+          title="Proveedores por pagar (220505)"
+          subtitle="Saldos pendientes listos para egreso"
+          actions={
+            <Btn size="xs" variant="outline" onClick={() => setView('proveedores-pagar')}>
+              Ver todos y pagar
+            </Btn>
+          }
+        >
+          {resumenProveedores.top.length === 0 ? (
+            <p className="card-note" style={{ margin: 0 }}>
+              No tienes facturas de proveedores pendientes de pago.
+            </p>
+          ) : (
+            <div className="table-scroll">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Proveedor</th>
+                    <th>NIT / Doc</th>
+                    <th className="num">Pendiente</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {resumenProveedores.top.map((p) => (
+                    <tr key={p.id}>
+                      <td>{p.nombre}</td>
+                      <td className="mono">{p.doc}</td>
+                      <td className="num mono" style={{ fontWeight: 600 }}>
+                        {fmtMoney(p.saldo)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      </div>
+    </div>
+  );
+}

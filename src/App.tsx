@@ -3,7 +3,7 @@ import type { PreAsiento } from './domain/types';
 import { acarrearPreAsiento } from './domain/engine';
 import { acciones, empresaActiva, esPeriodoBloqueado, tieneCopropiedades, tienePermiso, useAuth, useEstado, useSyncStatus, DATOS } from './store';
 import { fmtPeriodo } from './domain/format';
-import { FKeyBar, MobileBottomNav, MobileDrawer, Sidebar, Topbar } from './components/Shell';
+import { MobileBottomNav, MobileDrawer, Sidebar, Topbar } from './components/Shell';
 import { AyudaModal, CommandPalette, EmpresasModal, PeriodosModal } from './components/Overlays';
 import { apiEnabled, DEMO_MODE_ENABLED } from './api';
 import { AuthModal } from './components/AuthModal';
@@ -12,11 +12,14 @@ import { CopilotoEveModal } from './components/CopilotoEveModal';
 import { NuevaCopropiedadModal } from './components/NuevaCopropiedadModal';
 import { Badge, Btn, ToastStack } from './components/ui';
 import { MODO_COUNT, type FiltrosVista, type Toast, type ToastData, type ViewKey, type VistaProps } from './ui-types';
+import { Inicio } from './views/Inicio';
 import { Bandeja } from './views/Bandeja';
 import { Libro } from './views/Libro';
 import { Balance } from './views/Balance';
 import { Presupuesto } from './views/Presupuesto';
 import { Cartera } from './views/Cartera';
+import { PortalCobros } from './views/PortalCobros';
+import { ProveedoresPagar } from './views/ProveedoresPagar';
 import { Comprobantes } from './views/Comprobantes';
 import { Maestros } from './views/Maestros';
 import { Cierre } from './views/Cierre';
@@ -29,19 +32,25 @@ export default function App() {
   const estado = useEstado();
   const syncStatus = useSyncStatus();
   const auth = useAuth();
-  const [view, setView] = useState<ViewKey>('bandeja');
+  const [view, setView] = useState<ViewKey>('inicio');
   const [overlay, setOverlay] = useState<Overlay>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [filtros, setFiltrosState] = useState<FiltrosVista>({});
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [modos, setModos] = useState<Record<ViewKey, number>>({
+    inicio: 0,
     bandeja: 0,
     libro: 0,
     balance: 0,
     presupuesto: 0,
     cartera: 0,
+    'portal-cobros': 0,
+    unidades: 0,
+    'proveedores-pagar': 0,
+    proveedores: 0,
     comprobantes: 0,
     maestros: 0,
+    puc: 0,
     cierre: 0,
     ajustes: 0,
     admin: 0,
@@ -267,6 +276,8 @@ export default function App() {
       );
     }
     switch (view) {
+      case 'inicio':
+        return <Inicio {...vistaProps} />;
       case 'bandeja':
         return (
           <Bandeja
@@ -286,8 +297,18 @@ export default function App() {
         return <Presupuesto {...vistaProps} />;
       case 'cartera':
         return <Cartera {...vistaProps} />;
+      case 'portal-cobros':
+        return <PortalCobros {...vistaProps} />;
+      case 'unidades':
+        return <Maestros {...vistaProps} lockedTab="unidades" />;
+      case 'proveedores-pagar':
+        return <ProveedoresPagar {...vistaProps} />;
+      case 'proveedores':
+        return <Maestros {...vistaProps} lockedTab="terceros" />;
       case 'comprobantes':
         return <Comprobantes {...vistaProps} />;
+      case 'puc':
+        return <Maestros {...vistaProps} lockedTab="puc" />;
       case 'maestros':
         return <Maestros {...vistaProps} />;
       case 'cierre':
@@ -295,7 +316,7 @@ export default function App() {
       case 'ajustes':
         return <Ajustes {...vistaProps} />;
       default:
-        return null;
+        return <Inicio {...vistaProps} />;
     }
   };
 
@@ -343,8 +364,6 @@ export default function App() {
         <main className="main">{renderVista()}</main>
       </div>
 
-      <FKeyBar onKey={onKey} />
-
       <MobileDrawer
         open={mobileNavOpen}
         onClose={() => setMobileNavOpen(false)}
@@ -355,6 +374,7 @@ export default function App() {
         periodo={estado.periodo}
         bloqueado={bloqueado}
         isSuperAdmin={isSuperAdmin}
+        userRole={auth.user.rol}
         puedeCrearEmpresa={puedeCrearEmpresa}
         onEmpresas={() => setOverlay('empresas')}
         onPeriodo={() => setOverlay('periodos')}
@@ -365,6 +385,7 @@ export default function App() {
         view={view}
         setView={irA}
         pendientes={pendientes}
+        userRole={auth.user.rol}
         onOpenMenu={() => setMobileNavOpen(true)}
       />
 

@@ -1,7 +1,7 @@
 import { Icon } from './Icon';
 import { Badge, Logo } from './ui';
 import { fmtPeriodo } from '../domain/format';
-import { NAV, type ViewKey } from '../ui-types';
+import { etiquetaRol, navParaRol, type ViewKey } from '../ui-types';
 import type { SyncStatus } from '../store';
 import type { AuthUser } from '../api';
 
@@ -32,20 +32,6 @@ export function Topbar({
   onCopiloto?: () => void;
   onMenu?: () => void;
 }) {
-  const modeLabel =
-    syncStatus?.mode === 'postgres'
-      ? 'PostgreSQL'
-      : syncStatus?.mode === 'demo-memory'
-        ? 'API memoria'
-        : 'Modo local';
-  const modeTone = syncStatus?.lastError
-    ? 'warn'
-    : syncStatus?.mode === 'postgres'
-      ? 'ok'
-      : syncStatus?.mode === 'demo-memory'
-        ? 'info'
-        : 'neutral';
-
   return (
     <header className="topbar">
       <div className="topbar-left">
@@ -110,10 +96,10 @@ export function Topbar({
       </div>
 
       <div className="topbar-right">
-        {syncStatus && (
-          <span title={syncStatus.lastError ?? `Persistencia: ${modeLabel}`}>
-            <Badge tone={modeTone}>
-              {syncStatus.syncing ? 'Sincronizando…' : syncStatus.lastError ? `${modeLabel} · aviso` : modeLabel}
+        {syncStatus && (syncStatus.syncing || syncStatus.lastError) && (
+          <span title={syncStatus.lastError ?? 'Sincronizando cambios'}>
+            <Badge tone={syncStatus.lastError ? 'warn' : 'info'}>
+              {syncStatus.syncing ? 'Guardando…' : 'Revisar conexión'}
             </Badge>
           </span>
         )}
@@ -122,10 +108,10 @@ export function Topbar({
           className="ia-status"
           onClick={onCopiloto}
           style={{ cursor: 'pointer' }}
-          title="Abrir Copiloto Contable Eve IA"
+          title="Abrir Asistente Eve"
         >
           <span className="pulse" />
-          <span>Copiloto Eve IA</span>
+          <span>Asistente Eve</span>
           {pendientes > 0 && <span className="ia-count">{pendientes}</span>}
         </button>
         <button className="icon-btn" onClick={onAyuda} title="Ayuda (F1)">
@@ -136,7 +122,7 @@ export function Topbar({
           className="user-chip"
           style={{ background: 'transparent', border: 'none', cursor: 'pointer', textAlign: 'left', padding: 0 }}
           onClick={onAuth}
-          title="Cambiar usuario / rol (RBAC)"
+          title="Perfil y equipo"
         >
           <span className="user-avatar">
             {(usuario?.nombre ?? 'LC')
@@ -148,15 +134,13 @@ export function Topbar({
           </span>
           <div className="user-text">
             <strong>{usuario?.nombre ?? 'Lina Castro'}</strong>
-            <small>{usuario?.rol ?? 'CONTADOR'} · Multi-conjunto</small>
+            <small>{etiquetaRol(usuario?.rol)}</small>
           </div>
         </button>
       </div>
     </header>
   );
 }
-
-const CONSEJO_HIDDEN_VIEWS = new Set<ViewKey>(['bandeja', 'cierre', 'ajustes']);
 
 export function Sidebar({
   view,
@@ -177,13 +161,7 @@ export function Sidebar({
   isSuperAdmin?: boolean;
   userRole?: string;
 }) {
-  const navFiltrado =
-    userRole === 'CONSEJO'
-      ? NAV.map((g) => ({
-          ...g,
-          items: g.items.filter((it) => !CONSEJO_HIDDEN_VIEWS.has(it.key)),
-        })).filter((g) => g.items.length > 0)
-      : NAV;
+  const navFiltrado = navParaRol(userRole);
   return (
     <aside className="sidebar">
       <nav>
@@ -253,6 +231,7 @@ export function MobileDrawer({
   periodo,
   bloqueado,
   isSuperAdmin,
+  userRole,
   puedeCrearEmpresa,
   onEmpresas,
   onPeriodo,
@@ -267,12 +246,14 @@ export function MobileDrawer({
   periodo: string;
   bloqueado: boolean;
   isSuperAdmin?: boolean;
+  userRole?: string;
   puedeCrearEmpresa?: boolean;
   onEmpresas: () => void;
   onPeriodo: () => void;
   onNuevaEmpresa: () => void;
 }) {
   if (!open) return null;
+  const navFiltrado = navParaRol(userRole);
   return (
     <div className="mobile-drawer-backdrop" onClick={onClose} role="presentation">
       <aside
@@ -366,7 +347,7 @@ export function MobileDrawer({
               </button>
             </div>
           )}
-          {NAV.map((grupo) => (
+          {navFiltrado.map((grupo) => (
             <div key={grupo.grupo} className="nav-group">
               <small>{grupo.grupo}</small>
               {grupo.items.map((item) => (
@@ -398,19 +379,29 @@ export function MobileBottomNav({
   view,
   setView,
   pendientes,
+  userRole,
   onOpenMenu,
 }: {
   view: ViewKey;
   setView: (v: ViewKey) => void;
   pendientes: number;
+  userRole?: string;
   onOpenMenu: () => void;
 }) {
-  const items: Array<{ key: ViewKey; label: string; icon: 'bot' | 'wallet' | 'scale' | 'pie' }> = [
-    { key: 'bandeja', label: 'Bandeja', icon: 'bot' },
-    { key: 'cartera', label: 'Cartera', icon: 'wallet' },
-    { key: 'balance', label: 'Balance', icon: 'scale' },
-    { key: 'presupuesto', label: 'Presup.', icon: 'pie' },
-  ];
+  const esLectura = userRole === 'CONSEJO' || userRole === 'REVISOR_FISCAL';
+  const items: Array<{ key: ViewKey; label: string; icon: 'layers' | 'wallet' | 'card' | 'bot' | 'scale' }> = esLectura
+    ? [
+        { key: 'inicio', label: 'Inicio', icon: 'layers' },
+        { key: 'cartera', label: 'Cartera', icon: 'wallet' },
+        { key: 'proveedores-pagar', label: 'Por pagar', icon: 'card' },
+        { key: 'balance', label: 'Balance', icon: 'scale' },
+      ]
+    : [
+        { key: 'inicio', label: 'Inicio', icon: 'layers' },
+        { key: 'cartera', label: 'Cartera', icon: 'wallet' },
+        { key: 'proveedores-pagar', label: 'Por pagar', icon: 'card' },
+        { key: 'bandeja', label: 'Revisar', icon: 'bot' },
+      ];
 
   return (
     <nav className="mobile-bottom-nav" aria-label="Accesos principales">

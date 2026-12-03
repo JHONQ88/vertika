@@ -13,13 +13,14 @@ const TIPOS_PUC_EDITABLES: CuentaPuc['tipo'][] = ['ACTIVO', 'PASIVO', 'PATRIMONI
 const TIPOS_UNIDAD: Unidad['tipo'][] = ['APARTAMENTO', 'CASA', 'LOCAL'];
 const ROLES_TERCERO: RolTercero[] = ['PROPIETARIO', 'ARRENDATARIO', 'PROVEEDOR', 'EMPLEADO'];
 
-export function Maestros(props: VistaProps) {
-  const { empresa, estado, toast } = props;
+export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
+  const { empresa, estado, toast, lockedTab } = props;
   const auth = useAuth();
   const puedeEditarMaestros = tienePermiso(auth.user.rol, 'maestros');
   const puedeCrearPuc = tienePermiso(auth.user.rol, 'contabilidad');
 
-  const [tab, setTab] = useState<Tab>('puc');
+  const [internalTab, setInternalTab] = useState<Tab>(lockedTab ?? 'puc');
+  const tab: Tab = lockedTab ?? internalTab;
   const [q, setQ] = useState('');
   const [tipo, setTipo] = useState<string>('TODOS');
   const [guardando, setGuardando] = useState(false);
@@ -323,12 +324,37 @@ export function Maestros(props: VistaProps) {
     }
   };
 
+  const headerMeta =
+    lockedTab === 'unidades'
+      ? {
+          icon: 'building' as const,
+          title: 'Unidades y residentes',
+          subtitle: `${empresa.nombreCorto} · Apartamentos, coeficientes y propietarios`,
+        }
+      : lockedTab === 'terceros'
+        ? {
+            icon: 'database' as const,
+            title: 'Directorio de proveedores y terceros',
+            subtitle: `${empresa.nombreCorto} · Proveedores, propietarios, arrendatarios y empleados`,
+          }
+        : lockedTab === 'puc'
+          ? {
+              icon: 'book' as const,
+              title: 'Plan de cuentas (PUC)',
+              subtitle: `${empresa.nombreCorto} · Catálogo contable ESAL y cuentas personalizadas`,
+            }
+          : {
+              icon: 'database' as const,
+              title: 'Maestros',
+              subtitle: `${empresa.nombreCorto} · PUC ESAL, unidades inmobiliarias y terceros`,
+            };
+
   return (
     <div className="vista">
       <ViewHeader
-        icon="database"
-        title="Maestros"
-        subtitle={`${empresa.nombreCorto} · PUC ESAL, unidades inmobiliarias y terceros`}
+        icon={headerMeta.icon}
+        title={headerMeta.title}
+        subtitle={headerMeta.subtitle}
         actions={
           <>
             {tab === 'puc' && puedeCrearPuc && (
@@ -379,17 +405,19 @@ export function Maestros(props: VistaProps) {
       />
 
       <div className="toolbar">
-        <div className="tabs">
-          <button className={tab === 'puc' ? 'is-active' : ''} onClick={() => setTab('puc')}>
-            PUC ESAL
-          </button>
-          <button className={tab === 'unidades' ? 'is-active' : ''} onClick={() => setTab('unidades')}>
-            Unidades
-          </button>
-          <button className={tab === 'terceros' ? 'is-active' : ''} onClick={() => setTab('terceros')}>
-            Terceros
-          </button>
-        </div>
+        {!lockedTab && (
+          <div className="tabs">
+            <button className={tab === 'puc' ? 'is-active' : ''} onClick={() => setInternalTab('puc')}>
+              PUC ESAL
+            </button>
+            <button className={tab === 'unidades' ? 'is-active' : ''} onClick={() => setInternalTab('unidades')}>
+              Unidades
+            </button>
+            <button className={tab === 'terceros' ? 'is-active' : ''} onClick={() => setInternalTab('terceros')}>
+              Terceros
+            </button>
+          </div>
+        )}
         <div className="search">
           <input value={q} placeholder="Buscar…" onChange={(e) => setQ(e.target.value)} />
         </div>
