@@ -857,7 +857,14 @@ impl PostgresRepo {
                     COALESCE(portal_cover_url, '') AS portal_cover_url,
                     COALESCE(NULLIF(portal_color_primario, ''), '#0F766E') AS portal_color_primario,
                     COALESCE(portal_mensaje_bienvenida, '') AS portal_mensaje_bienvenida,
-                    COALESCE(portal_whatsapp_soporte, '') AS portal_whatsapp_soporte
+                    COALESCE(portal_whatsapp_soporte, '') AS portal_whatsapp_soporte,
+                    COALESCE(envio_auto_activo, FALSE) AS envio_auto_activo,
+                    COALESCE(envio_auto_dia_cuota, 1::smallint) AS envio_auto_dia_cuota,
+                    COALESCE(envio_auto_dias_antes_pronto, 2::smallint) AS envio_auto_dias_antes_pronto,
+                    COALESCE(envio_auto_dia_mora, 20::smallint) AS envio_auto_dia_mora,
+                    COALESCE(envio_auto_canal_email, TRUE) AS envio_auto_canal_email,
+                    COALESCE(envio_auto_canal_whatsapp, FALSE) AS envio_auto_canal_whatsapp,
+                    COALESCE(envio_auto_solo_si_causado, TRUE) AS envio_auto_solo_si_causado
                FROM copropiedades
               ORDER BY created_at, slug",
         )
@@ -900,6 +907,13 @@ impl PostgresRepo {
                 portal_color_primario: r.try_get("portal_color_primario")?,
                 portal_mensaje_bienvenida: r.try_get("portal_mensaje_bienvenida")?,
                 portal_whatsapp_soporte: r.try_get("portal_whatsapp_soporte")?,
+                envio_auto_activo: r.try_get("envio_auto_activo")?,
+                envio_auto_dia_cuota: r.try_get("envio_auto_dia_cuota")?,
+                envio_auto_dias_antes_pronto: r.try_get("envio_auto_dias_antes_pronto")?,
+                envio_auto_dia_mora: r.try_get("envio_auto_dia_mora")?,
+                envio_auto_canal_email: r.try_get("envio_auto_canal_email")?,
+                envio_auto_canal_whatsapp: r.try_get("envio_auto_canal_whatsapp")?,
+                envio_auto_solo_si_causado: r.try_get("envio_auto_solo_si_causado")?,
             });
         }
 
@@ -3026,6 +3040,13 @@ impl PostgresRepo {
             portal_color_primario: "#0F766E".into(),
             portal_mensaje_bienvenida: String::new(),
             portal_whatsapp_soporte: String::new(),
+            envio_auto_activo: false,
+            envio_auto_dia_cuota: 1,
+            envio_auto_dias_antes_pronto: 2,
+            envio_auto_dia_mora: 20,
+            envio_auto_canal_email: true,
+            envio_auto_canal_whatsapp: false,
+            envio_auto_solo_si_causado: true,
         };
 
         Ok(CreateCompanyResult {
@@ -3087,7 +3108,14 @@ impl PostgresRepo {
                     COALESCE(portal_cover_url, '') AS portal_cover_url,
                     COALESCE(NULLIF(portal_color_primario, ''), '#0F766E') AS portal_color_primario,
                     COALESCE(portal_mensaje_bienvenida, '') AS portal_mensaje_bienvenida,
-                    COALESCE(portal_whatsapp_soporte, '') AS portal_whatsapp_soporte
+                    COALESCE(portal_whatsapp_soporte, '') AS portal_whatsapp_soporte,
+                    COALESCE(envio_auto_activo, FALSE) AS envio_auto_activo,
+                    COALESCE(envio_auto_dia_cuota, 1::smallint) AS envio_auto_dia_cuota,
+                    COALESCE(envio_auto_dias_antes_pronto, 2::smallint) AS envio_auto_dias_antes_pronto,
+                    COALESCE(envio_auto_dia_mora, 20::smallint) AS envio_auto_dia_mora,
+                    COALESCE(envio_auto_canal_email, TRUE) AS envio_auto_canal_email,
+                    COALESCE(envio_auto_canal_whatsapp, FALSE) AS envio_auto_canal_whatsapp,
+                    COALESCE(envio_auto_solo_si_causado, TRUE) AS envio_auto_solo_si_causado
                FROM copropiedades
               WHERE id = $1",
         )
@@ -3123,6 +3151,13 @@ impl PostgresRepo {
             portal_color_primario: comp_meta.try_get("portal_color_primario")?,
             portal_mensaje_bienvenida: comp_meta.try_get("portal_mensaje_bienvenida")?,
             portal_whatsapp_soporte: comp_meta.try_get("portal_whatsapp_soporte")?,
+            envio_auto_activo: comp_meta.try_get("envio_auto_activo")?,
+            envio_auto_dia_cuota: comp_meta.try_get("envio_auto_dia_cuota")?,
+            envio_auto_dias_antes_pronto: comp_meta.try_get("envio_auto_dias_antes_pronto")?,
+            envio_auto_dia_mora: comp_meta.try_get("envio_auto_dia_mora")?,
+            envio_auto_canal_email: comp_meta.try_get("envio_auto_canal_email")?,
+            envio_auto_canal_whatsapp: comp_meta.try_get("envio_auto_canal_whatsapp")?,
+            envio_auto_solo_si_causado: comp_meta.try_get("envio_auto_solo_si_causado")?,
         };
 
         let unit_rows = sqlx::query(
@@ -3937,7 +3972,14 @@ impl PostgresRepo {
                     portal_cover_url = COALESCE($14, portal_cover_url),
                     portal_color_primario = COALESCE($15, portal_color_primario),
                     portal_mensaje_bienvenida = COALESCE($16, portal_mensaje_bienvenida),
-                    portal_whatsapp_soporte = COALESCE($17, portal_whatsapp_soporte)
+                    portal_whatsapp_soporte = COALESCE($17, portal_whatsapp_soporte),
+                    envio_auto_activo = COALESCE($18, envio_auto_activo),
+                    envio_auto_dia_cuota = COALESCE($19, envio_auto_dia_cuota),
+                    envio_auto_dias_antes_pronto = COALESCE($20, envio_auto_dias_antes_pronto),
+                    envio_auto_dia_mora = COALESCE($21, envio_auto_dia_mora),
+                    envio_auto_canal_email = COALESCE($22, envio_auto_canal_email),
+                    envio_auto_canal_whatsapp = COALESCE($23, envio_auto_canal_whatsapp),
+                    envio_auto_solo_si_causado = COALESCE($24, envio_auto_solo_si_causado)
               WHERE id = $1
              RETURNING nit, razon_social, COALESCE(nombre_corto, razon_social) AS nombre_corto,
                        sigla, ciudad, direccion, grupo_niif,
@@ -3953,7 +3995,14 @@ impl PostgresRepo {
                        COALESCE(portal_cover_url, '') AS portal_cover_url,
                        COALESCE(NULLIF(portal_color_primario, ''), '#0F766E') AS portal_color_primario,
                        COALESCE(portal_mensaje_bienvenida, '') AS portal_mensaje_bienvenida,
-                       COALESCE(portal_whatsapp_soporte, '') AS portal_whatsapp_soporte",
+                       COALESCE(portal_whatsapp_soporte, '') AS portal_whatsapp_soporte,
+                       COALESCE(envio_auto_activo, FALSE) AS envio_auto_activo,
+                       COALESCE(envio_auto_dia_cuota, 1::smallint) AS envio_auto_dia_cuota,
+                       COALESCE(envio_auto_dias_antes_pronto, 2::smallint) AS envio_auto_dias_antes_pronto,
+                       COALESCE(envio_auto_dia_mora, 20::smallint) AS envio_auto_dia_mora,
+                       COALESCE(envio_auto_canal_email, TRUE) AS envio_auto_canal_email,
+                       COALESCE(envio_auto_canal_whatsapp, FALSE) AS envio_auto_canal_whatsapp,
+                       COALESCE(envio_auto_solo_si_causado, TRUE) AS envio_auto_solo_si_causado",
         )
         .bind(company.uuid)
         .bind(req.razon_social)
@@ -3972,6 +4021,13 @@ impl PostgresRepo {
         .bind(color_opt)
         .bind(welcome_opt)
         .bind(wa_opt)
+        .bind(req.envio_auto_activo)
+        .bind(req.envio_auto_dia_cuota.map(|v| v.clamp(1, 28)))
+        .bind(req.envio_auto_dias_antes_pronto.map(|v| v.clamp(0, 15)))
+        .bind(req.envio_auto_dia_mora.map(|v| v.clamp(0, 28)))
+        .bind(req.envio_auto_canal_email)
+        .bind(req.envio_auto_canal_whatsapp)
+        .bind(req.envio_auto_solo_si_causado)
         .fetch_one(&mut *tx)
         .await?;
 
@@ -4009,6 +4065,13 @@ impl PostgresRepo {
             portal_color_primario: r.try_get("portal_color_primario")?,
             portal_mensaje_bienvenida: r.try_get("portal_mensaje_bienvenida")?,
             portal_whatsapp_soporte: r.try_get("portal_whatsapp_soporte")?,
+            envio_auto_activo: r.try_get("envio_auto_activo")?,
+            envio_auto_dia_cuota: r.try_get("envio_auto_dia_cuota")?,
+            envio_auto_dias_antes_pronto: r.try_get("envio_auto_dias_antes_pronto")?,
+            envio_auto_dia_mora: r.try_get("envio_auto_dia_mora")?,
+            envio_auto_canal_email: r.try_get("envio_auto_canal_email")?,
+            envio_auto_canal_whatsapp: r.try_get("envio_auto_canal_whatsapp")?,
+            envio_auto_solo_si_causado: r.try_get("envio_auto_solo_si_causado")?,
         })
     }
 
@@ -4246,6 +4309,13 @@ impl PostgresRepo {
             portal_color_primario: "#0F766E".into(),
             portal_mensaje_bienvenida: String::new(),
             portal_whatsapp_soporte: String::new(),
+            envio_auto_activo: false,
+            envio_auto_dia_cuota: 1,
+            envio_auto_dias_antes_pronto: 2,
+            envio_auto_dia_mora: 20,
+            envio_auto_canal_email: true,
+            envio_auto_canal_whatsapp: false,
+            envio_auto_solo_si_causado: true,
         };
         let entries = self.load_entries_query(Some(company.uuid), None).await?;
 
@@ -4331,6 +4401,13 @@ impl PostgresRepo {
             portal_color_primario: comp_meta.try_get("portal_color_primario")?,
             portal_mensaje_bienvenida: comp_meta.try_get("portal_mensaje_bienvenida")?,
             portal_whatsapp_soporte: comp_meta.try_get("portal_whatsapp_soporte")?,
+            envio_auto_activo: false,
+            envio_auto_dia_cuota: 1,
+            envio_auto_dias_antes_pronto: 2,
+            envio_auto_dia_mora: 20,
+            envio_auto_canal_email: true,
+            envio_auto_canal_whatsapp: false,
+            envio_auto_solo_si_causado: true,
         };
 
         let unit_row = sqlx::query(
@@ -5047,7 +5124,14 @@ impl PostgresRepo {
                     COALESCE(portal_cover_url, '') AS portal_cover_url,
                     COALESCE(NULLIF(portal_color_primario, ''), '#0F766E') AS portal_color_primario,
                     COALESCE(portal_mensaje_bienvenida, '') AS portal_mensaje_bienvenida,
-                    COALESCE(portal_whatsapp_soporte, '') AS portal_whatsapp_soporte
+                    COALESCE(portal_whatsapp_soporte, '') AS portal_whatsapp_soporte,
+                    COALESCE(envio_auto_activo, FALSE) AS envio_auto_activo,
+                    COALESCE(envio_auto_dia_cuota, 1::smallint) AS envio_auto_dia_cuota,
+                    COALESCE(envio_auto_dias_antes_pronto, 2::smallint) AS envio_auto_dias_antes_pronto,
+                    COALESCE(envio_auto_dia_mora, 20::smallint) AS envio_auto_dia_mora,
+                    COALESCE(envio_auto_canal_email, TRUE) AS envio_auto_canal_email,
+                    COALESCE(envio_auto_canal_whatsapp, FALSE) AS envio_auto_canal_whatsapp,
+                    COALESCE(envio_auto_solo_si_causado, TRUE) AS envio_auto_solo_si_causado
                FROM copropiedades
               WHERE id = $1",
         )
@@ -5066,9 +5150,11 @@ impl PostgresRepo {
                     COALESCE(COALESCE(tp.clave_externa, tp.id::text), '') AS prop_ext,
                     COALESCE(tp.nombre, '') AS prop_nombre,
                     COALESCE(tp.email, '') AS prop_email,
+                    COALESCE(tp.telefono, '') AS prop_telefono,
                     COALESCE(ta.clave_externa, ta.id::text) AS arr_ext,
                     ta.nombre AS arr_nombre,
-                    ta.email AS arr_email
+                    ta.email AS arr_email,
+                    ta.telefono AS arr_telefono
                FROM unidades_inmobiliarias u
                LEFT JOIN vinculos_unidad_tercero vp
                  ON vp.unidad_id = u.id AND vp.rol_en_unidad = 'PROPIETARIO' AND vp.activo = TRUE
@@ -5113,6 +5199,13 @@ impl PostgresRepo {
             portal_color_primario: comp_meta.try_get("portal_color_primario")?,
             portal_mensaje_bienvenida: comp_meta.try_get("portal_mensaje_bienvenida")?,
             portal_whatsapp_soporte: comp_meta.try_get("portal_whatsapp_soporte")?,
+            envio_auto_activo: comp_meta.try_get("envio_auto_activo")?,
+            envio_auto_dia_cuota: comp_meta.try_get("envio_auto_dia_cuota")?,
+            envio_auto_dias_antes_pronto: comp_meta.try_get("envio_auto_dias_antes_pronto")?,
+            envio_auto_dia_mora: comp_meta.try_get("envio_auto_dia_mora")?,
+            envio_auto_canal_email: comp_meta.try_get("envio_auto_canal_email")?,
+            envio_auto_canal_whatsapp: comp_meta.try_get("envio_auto_canal_whatsapp")?,
+            envio_auto_solo_si_causado: comp_meta.try_get("envio_auto_solo_si_causado")?,
         };
         let target_periodo = periodo
             .map(str::trim)
@@ -5148,17 +5241,25 @@ impl PostgresRepo {
             }
             let prop_nombre: String = r.try_get("prop_nombre")?;
             let prop_email: String = r.try_get("prop_email")?;
+            let prop_tel: String = r.try_get("prop_telefono")?;
             let arr_nombre: Option<String> = r.try_get("arr_nombre")?;
             let arr_email: Option<String> = r.try_get("arr_email")?;
-            let (dest_nombre, email) = if let (Some(an), Some(ae)) = (arr_nombre, arr_email) {
+            let arr_tel: Option<String> = r.try_get("arr_telefono")?;
+            let (dest_nombre, email) = if let (Some(an), Some(ae)) = (&arr_nombre, &arr_email) {
                 if !ae.trim().is_empty() {
-                    (an, ae.trim().to_string())
+                    (an.clone(), ae.trim().to_string())
                 } else {
-                    (prop_nombre, prop_email.trim().to_string())
+                    (prop_nombre.clone(), prop_email.trim().to_string())
                 }
             } else {
-                (prop_nombre, prop_email.trim().to_string())
+                (prop_nombre.clone(), prop_email.trim().to_string())
             };
+            let telefono = arr_tel
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| prop_tel.trim().to_string());
             let token = auth::issue_portal_token(&company_dto.id, &unit.id)?;
             out.push(PortalEmailTarget {
                 unit_id: unit.id,
@@ -5170,6 +5271,7 @@ impl PostgresRepo {
                     dest_nombre
                 },
                 email,
+                telefono,
                 saldo_actual: fig.saldo_actual,
                 cuota_mensual: fig.cuota_mensual,
                 descuento_pronto_pago: fig.descuento_pronto_pago,
@@ -5197,14 +5299,14 @@ impl PostgresRepo {
             }
             let row = sqlx::query(
                 "INSERT INTO envios_cobro (
-                    copropiedad_id, unidad_id, periodo, email_destino, canal,
+                    copropiedad_id, unidad_id, periodo, email_destino, canal, regla,
                     estado, proveedor_id, detalle_error, creado_por
                 ) VALUES (
                     $1,
                     (SELECT id FROM unidades_inmobiliarias
                       WHERE copropiedad_id = $1 AND (clave_externa = $2 OR id::text = $2)
                       LIMIT 1),
-                    $3, $4, 'EMAIL', $5, $6, $7, $8
+                    $3, $4, $5, $6, $7, $8, $9, $10
                 )
                 RETURNING id, created_at",
             )
@@ -5212,6 +5314,8 @@ impl PostgresRepo {
             .bind(&it.unit_id)
             .bind(&it.periodo)
             .bind(&it.email_destino)
+            .bind(&it.canal)
+            .bind(&it.regla)
             .bind(&it.estado)
             .bind(&it.proveedor_id)
             .bind(&it.detalle_error)
@@ -5228,6 +5332,8 @@ impl PostgresRepo {
                 torre: it.torre,
                 numero: it.numero,
                 email_destino: it.email_destino,
+                canal: it.canal,
+                regla: it.regla,
                 estado: it.estado,
                 detalle_error: it.detalle_error,
                 created_at: created_at.to_rfc3339(),
@@ -5239,7 +5345,7 @@ impl PostgresRepo {
             &company,
             actor,
             "Envío masivo de cobros",
-            &format!("{} registros ({sent_cnt} enviados por correo)", saved.len()),
+            &format!("{} registros ({sent_cnt} enviados)", saved.len()),
         )
         .await?;
         tx.commit().await?;
@@ -5259,7 +5365,10 @@ impl PostgresRepo {
                     COALESCE(u.clave_externa, u.id::text, '') AS unit_ext_id,
                     COALESCE(u.grupo_torre, '') AS torre,
                     COALESCE(u.numero_unidad, '') AS numero,
-                    e.email_destino, e.estado, e.detalle_error, e.created_at
+                    e.email_destino,
+                    COALESCE(e.canal, 'EMAIL') AS canal,
+                    COALESCE(e.regla, 'MANUAL') AS regla,
+                    e.estado, e.detalle_error, e.created_at
                FROM envios_cobro e
                LEFT JOIN unidades_inmobiliarias u ON u.id = e.unidad_id
               WHERE e.copropiedad_id = $1
@@ -5284,12 +5393,149 @@ impl PostgresRepo {
                 torre: r.try_get("torre")?,
                 numero: r.try_get("numero")?,
                 email_destino: r.try_get("email_destino")?,
+                canal: r.try_get("canal")?,
+                regla: r.try_get("regla")?,
                 estado: r.try_get("estado")?,
                 detalle_error: r.try_get("detalle_error")?,
                 created_at: created_at.to_rfc3339(),
             });
         }
         Ok(out)
+    }
+
+    pub async fn list_auto_dispatch_companies(
+        &self,
+        company_id_filter: Option<&str>,
+    ) -> Result<Vec<FrontendCopropiedad>, ApiError> {
+        let filter = company_id_filter.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+        let rows = sqlx::query(
+            "SELECT id, COALESCE(slug, id::text) AS slug, nit, razon_social,
+                    COALESCE(nombre_corto, razon_social) AS nombre_corto, sigla, ciudad, direccion,
+                    grupo_niif, COALESCE(porcentaje_fondo_imprevistos, 1.0) AS fondo_pct,
+                    tasa_mora_mensual, COALESCE(dia_corte_pronto_pago, 10::smallint) AS dia_corte,
+                    COALESCE(descuento_pronto_pago_pct, 0) AS desc_pct,
+                    COALESCE(llave_bre_b, '') AS llave_bre_b, presupuesto_anual,
+                    periodo_actual, saldos_iniciales, escala, color,
+                    COALESCE(wompi_public_key, '') AS wompi_public_key,
+                    COALESCE(wompi_sandbox, TRUE) AS wompi_sandbox,
+                    (COALESCE(wompi_public_key, '') <> '' AND COALESCE(wompi_integrity_secret, '') <> '') AS wompi_configurado,
+                    COALESCE(portal_logo_url, '') AS portal_logo_url,
+                    COALESCE(portal_cover_url, '') AS portal_cover_url,
+                    COALESCE(NULLIF(portal_color_primario, ''), '#0F766E') AS portal_color_primario,
+                    COALESCE(portal_mensaje_bienvenida, '') AS portal_mensaje_bienvenida,
+                    COALESCE(portal_whatsapp_soporte, '') AS portal_whatsapp_soporte,
+                    COALESCE(envio_auto_activo, FALSE) AS envio_auto_activo,
+                    COALESCE(envio_auto_dia_cuota, 1::smallint) AS envio_auto_dia_cuota,
+                    COALESCE(envio_auto_dias_antes_pronto, 2::smallint) AS envio_auto_dias_antes_pronto,
+                    COALESCE(envio_auto_dia_mora, 20::smallint) AS envio_auto_dia_mora,
+                    COALESCE(envio_auto_canal_email, TRUE) AS envio_auto_canal_email,
+                    COALESCE(envio_auto_canal_whatsapp, FALSE) AS envio_auto_canal_whatsapp,
+                    COALESCE(envio_auto_solo_si_causado, TRUE) AS envio_auto_solo_si_causado
+               FROM copropiedades
+              WHERE COALESCE(envio_auto_activo, FALSE) = TRUE
+                AND ($1::text IS NULL OR slug = $1 OR id::text = $1)
+              ORDER BY created_at, slug",
+        )
+        .bind(filter)
+        .fetch_all(&self.db.pool)
+        .await?;
+
+        let mut companies = Vec::with_capacity(rows.len());
+        for r in rows {
+            let saldos_val: Value = r.try_get("saldos_iniciales")?;
+            let saldos: HashMap<String, Decimal> =
+                serde_json::from_value(saldos_val).unwrap_or_default();
+            companies.push(FrontendCopropiedad {
+                id: r.try_get("slug")?,
+                nit: r.try_get("nit")?,
+                razon_social: r.try_get("razon_social")?,
+                nombre_corto: r.try_get("nombre_corto")?,
+                sigla: r.try_get("sigla")?,
+                ciudad: r.try_get("ciudad")?,
+                direccion: r.try_get("direccion")?,
+                grupo_niif: r.try_get("grupo_niif")?,
+                fondo_imprevistos_pct: r.try_get("fondo_pct")?,
+                tasa_mora_mensual: r.try_get("tasa_mora_mensual")?,
+                dia_corte_pronto_pago: r.try_get("dia_corte")?,
+                descuento_pronto_pago_pct: r.try_get("desc_pct")?,
+                llave_bre_b: r.try_get("llave_bre_b")?,
+                presupuesto_anual: r.try_get("presupuesto_anual")?,
+                periodo_actual: r.try_get::<String, _>("periodo_actual")?.trim().to_string(),
+                saldos_iniciales: saldos,
+                escala: r.try_get("escala")?,
+                color: r.try_get("color")?,
+                wompi_public_key: r.try_get("wompi_public_key")?,
+                wompi_sandbox: r.try_get("wompi_sandbox")?,
+                wompi_configurado: r.try_get("wompi_configurado")?,
+                portal_logo_url: r.try_get("portal_logo_url")?,
+                portal_cover_url: r.try_get("portal_cover_url")?,
+                portal_color_primario: r.try_get("portal_color_primario")?,
+                portal_mensaje_bienvenida: r.try_get("portal_mensaje_bienvenida")?,
+                portal_whatsapp_soporte: r.try_get("portal_whatsapp_soporte")?,
+                envio_auto_activo: r.try_get("envio_auto_activo")?,
+                envio_auto_dia_cuota: r.try_get("envio_auto_dia_cuota")?,
+                envio_auto_dias_antes_pronto: r.try_get("envio_auto_dias_antes_pronto")?,
+                envio_auto_dia_mora: r.try_get("envio_auto_dia_mora")?,
+                envio_auto_canal_email: r.try_get("envio_auto_canal_email")?,
+                envio_auto_canal_whatsapp: r.try_get("envio_auto_canal_whatsapp")?,
+                envio_auto_solo_si_causado: r.try_get("envio_auto_solo_si_causado")?,
+            });
+        }
+        Ok(companies)
+    }
+
+    pub async fn has_billing_entry_for_period(
+        &self,
+        company_id: &str,
+        periodo: &str,
+    ) -> Result<bool, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let has_cc: bool = sqlx::query_scalar(
+            "SELECT EXISTS(
+                SELECT 1
+                  FROM comprobantes_contables
+                 WHERE copropiedad_id = $1
+                   AND periodo = $2
+                   AND estado <> 'ANULADO'
+                   AND tipo_documento = 'CC'
+             )",
+        )
+        .bind(company.uuid)
+        .bind(periodo)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(has_cc)
+    }
+
+    pub async fn list_dispatched_unit_ids(
+        &self,
+        company_id: &str,
+        periodo: &str,
+        regla: &str,
+        canal: &str,
+    ) -> Result<std::collections::HashSet<String>, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let ids: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT COALESCE(u.clave_externa, u.id::text)
+               FROM envios_cobro e
+               JOIN unidades_inmobiliarias u ON u.id = e.unidad_id
+              WHERE e.copropiedad_id = $1
+                AND e.periodo = $2
+                AND COALESCE(e.regla, 'MANUAL') = $3
+                AND COALESCE(e.canal, 'EMAIL') = $4
+                AND e.estado IN ('ENVIADO', 'SIMULADO')",
+        )
+        .bind(company.uuid)
+        .bind(periodo)
+        .bind(regla)
+        .bind(canal)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(ids.into_iter().collect())
     }
 
     pub async fn entry_company_id(&self, entry_id: &str) -> Result<Option<String>, ApiError> {

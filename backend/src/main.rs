@@ -16,13 +16,15 @@ use axum::{
     routing::{get, patch, post, put},
     Json, Router,
 };
+use chrono::Datelike;
 use db::Db;
 use domain::{
     ledger::{self, EntryDraft, PreEntryDraft},
     BalanceRequest, BillPeriodRequest, BulkImportUnitsRequest, ClosePeriodRequest,
     CopyThirdPartiesRequest, CreateCompanyRequest, CreateEntryRequest, CreatePreEntryRequest,
-    CreatePucAccountRequest, Health, LedgerAccount, PortalCheckoutRequest, PortalLookupRequest,
-    RecordPortalDispatchInput, SendPortalEmailsRequest, SendPortalEmailsResult,
+    CreatePucAccountRequest, FrontendCopropiedad, Health, LedgerAccount, PortalCheckoutRequest,
+    PortalEmailTarget, PortalLookupRequest, RecordPortalDispatchInput,
+    RunScheduledDispatchesRequest, SendPortalEmailsRequest, SendPortalEmailsResult,
     UpdateCompanySettingsRequest, UpdatePreEntryLinesRequest, UpdateRubroBudgetRequest,
     UpsertThirdPartyRequest, UpsertUnitRequest, ValidationResult, VoidEntryRequest,
 };
@@ -237,6 +239,7 @@ fn build_router(state: Arc<AppState>) -> Router {
             "/api/v1/companies/:company_id/portal-links/dispatches",
             get(list_company_portal_dispatches),
         )
+        .route("/api/v1/cron/run-dispatches", post(run_scheduled_dispatches))
         // Portal público de propietarios/inquilinos y Webhook Wompi
         .route("/api/v1/portal/company/:slug", get(portal_company_info))
         .route("/api/v1/portal/lookup", post(portal_lookup))
@@ -1165,17 +1168,7 @@ async fn send_company_portal_emails(
         )
         .await?;
 
-    let base_url = req
-        .portal_base_url
-        .trim()
-        .trim_end_matches('/')
-        .to_string();
-    let effective_base = if base_url.starts_with("https://") || base_url.starts_with("http://") {
-        base_url
-    } else {
-        "https://vertika-lac.vercel.app".to_string()
-    };
-
+    let effective_base = normalize_portal_base_url(&req.portal_base_url);
     let resend_key = std::env::var("RESEND_API_KEY")
         .unwrap_or_default()
         .trim()
@@ -1198,173 +1191,18 @@ async fn send_company_portal_emails(
         None
     };
 
-    let brand_color = if company.portal_color_primario.trim().is_empty() {
-        "#0F766E"
-    } else {
-        company.portal_color_primario.trim()
-    };
-
-    let mut env_inputs = Vec::with_capacity(targets.len());
-    let mut enviados = 0usize;
-    let mut simulados = 0usize;
-    let mut omitidos_sin_correo = 0usize;
-    let mut errores = 0usize;
-
-    for (idx, t) in targets.iter().enumerate() {
-        let email = t.email.trim();
-        if email.is_empty() || !email.contains('@') {
-            omitidos_sin_correo += 1;
-            env_inputs.push(RecordPortalDispatchInput {
-                periodo: target_periodo.clone(),
-                unit_id: t.unit_id.clone(),
-                torre: t.torre.clone(),
-                numero: t.numero.clone(),
-                email_destino: String::new(),
-                estado: "OMITIDO".into(),
-                proveedor_id: None,
-                detalle_error: Some("Sin correo registrado para la unidad.".into()),
-            });
-            continue;
-        }
-
-        let pay_url = format!(
-            "{}/pagar/{}",
-            effective_base,
-            repo::url_encode_component(&t.token)
-        );
-
-        if let Some(http) = &client {
-            if idx > 0 {
-                tokio::time::sleep(std::time::Duration::from_millis(80)).await;
-            }
-            let subject = format!(
-                "Cuenta de cobro {} · {} {} · {}",
-                target_periodo, t.torre, t.numero, company.nombre_corto
-            );
-            let pronto_block = if t.descuento_pronto_pago > rust_decimal::Decimal::ZERO {
-                format!(
-                    "<p style=\"margin:6px 0;font-size:14px;color:#0F766E;\"><strong>Pronto pago (hasta día {}): {}</strong> (ahorro {})</p>",
-                    company.dia_corte_pronto_pago,
-                    format_cop_amount(t.total_con_descuento),
-                    format_cop_amount(t.descuento_pronto_pago)
-                )
-            } else {
-                String::new()
-            };
-            let bre_block = if !company.llave_bre_b.trim().is_empty() {
-                format!(
-                    "<p style=\"margin:12px 0 0;font-size:13px;color:#52525B;\">También puedes transferir con <strong>Llave Bre-B:</strong> <code>{}</code></p>",
-                    esc_html(company.llave_bre_b.trim())
-                )
-            } else {
-                String::new()
-            };
-            let html = format!(
-                "<div style=\"font-family:Inter,Arial,sans-serif;background:#F8F8F7;padding:24px;color:#111113;\">\
-                  <div style=\"max-width:560px;margin:0 auto;background:#FFFFFF;border:1px solid #E4E4E7;border-radius:8px;padding:24px;\">\
-                    <div style=\"font-size:12px;color:#52525B;text-transform:uppercase;\">{} · NIT {}</div>\
-                    <h2 style=\"margin:6px 0 12px;font-size:20px;\">Cuenta de cobro {} · {} {}</h2>\
-                    <p style=\"margin:0 0 12px;font-size:14px;\">Hola {},</p>\
-                    <p style=\"margin:0 0 12px;font-size:14px;\">Ya está disponible tu estado de cuenta de administración correspondiente al periodo <strong>{}</strong>:</p>\
-                    <div style=\"background:#F8F8F7;border:1px solid #E4E4E7;border-radius:8px;padding:14px;margin:14px 0;\">\
-                      <div style=\"font-size:12px;color:#52525B;\">Saldo total a pagar</div>\
-                      <div style=\"font-size:24px;font-weight:700;\">{}</div>\
-                      <div style=\"font-size:13px;color:#52525B;margin-top:4px;\">Cuota mensual: {}</div>\
-                      {}\
-                    </div>\
-                    <a href=\"{}\" style=\"display:inline-block;background:{};color:#FFFFFF;text-decoration:none;font-weight:600;padding:12px 18px;border-radius:6px;font-size:14px;\">Ver cuenta de cobro y pagar en línea</a>\
-                    {}\
-                  </div>\
-                </div>",
-                esc_html(&company.razon_social),
-                esc_html(&company.nit),
-                esc_html(&target_periodo),
-                esc_html(&t.torre),
-                esc_html(&t.numero),
-                esc_html(&t.destinatario_nombre),
-                esc_html(&target_periodo),
-                format_cop_amount(t.saldo_actual),
-                format_cop_amount(t.cuota_mensual),
-                pronto_block,
-                esc_html(&pay_url),
-                esc_html(brand_color),
-                bre_block
-            );
-
-            let resp = http
-                .post("https://api.resend.com/emails")
-                .bearer_auth(&resend_key)
-                .json(&json!({
-                    "from": from_email,
-                    "to": [email],
-                    "subject": subject,
-                    "html": html,
-                }))
-                .send()
-                .await;
-
-            match resp {
-                Ok(r) if r.status().is_success() => {
-                    let body_val: Value = r.json().await.unwrap_or_else(|_| json!({}));
-                    let prov_id = body_val
-                        .get("id")
-                        .and_then(|v| v.as_str())
-                        .map(str::to_string);
-                    enviados += 1;
-                    env_inputs.push(RecordPortalDispatchInput {
-                        periodo: target_periodo.clone(),
-                        unit_id: t.unit_id.clone(),
-                        torre: t.torre.clone(),
-                        numero: t.numero.clone(),
-                        email_destino: email.to_string(),
-                        estado: "ENVIADO".into(),
-                        proveedor_id: prov_id,
-                        detalle_error: None,
-                    });
-                }
-                Ok(r) => {
-                    let status = r.status();
-                    let err_txt = r.text().await.unwrap_or_default();
-                    errores += 1;
-                    env_inputs.push(RecordPortalDispatchInput {
-                        periodo: target_periodo.clone(),
-                        unit_id: t.unit_id.clone(),
-                        torre: t.torre.clone(),
-                        numero: t.numero.clone(),
-                        email_destino: email.to_string(),
-                        estado: "ERROR".into(),
-                        proveedor_id: None,
-                        detalle_error: Some(format!("Resend HTTP {status}: {}", err_txt.chars().take(180).collect::<String>())),
-                    });
-                }
-                Err(err) => {
-                    errores += 1;
-                    env_inputs.push(RecordPortalDispatchInput {
-                        periodo: target_periodo.clone(),
-                        unit_id: t.unit_id.clone(),
-                        torre: t.torre.clone(),
-                        numero: t.numero.clone(),
-                        email_destino: email.to_string(),
-                        estado: "ERROR".into(),
-                        proveedor_id: None,
-                        detalle_error: Some(err.to_string().chars().take(180).collect()),
-                    });
-                }
-            }
-        } else {
-            simulados += 1;
-            env_inputs.push(RecordPortalDispatchInput {
-                periodo: target_periodo.clone(),
-                unit_id: t.unit_id.clone(),
-                torre: t.torre.clone(),
-                numero: t.numero.clone(),
-                email_destino: email.to_string(),
-                estado: "SIMULADO".into(),
-                proveedor_id: None,
-                detalle_error: Some(format!("Link listo: {pay_url}")),
-            });
-        }
-    }
+    let (env_inputs, enviados, simulados, omitidos_sin_correo, errores) =
+        dispatch_email_targets(
+            &company,
+            &target_periodo,
+            "MANUAL",
+            &targets,
+            &effective_base,
+            &from_email,
+            &resend_key,
+            client.as_ref(),
+        )
+        .await;
 
     let detalles = if req.dry_run {
         let now = chrono::Utc::now().to_rfc3339();
@@ -1378,6 +1216,8 @@ async fn send_company_portal_emails(
                 torre: it.torre,
                 numero: it.numero,
                 email_destino: it.email_destino,
+                canal: it.canal,
+                regla: it.regla,
                 estado: it.estado,
                 detalle_error: it.detalle_error,
                 created_at: now.clone(),
@@ -1399,6 +1239,620 @@ async fn send_company_portal_emails(
         detalles,
     };
     Ok(Json(serde_json::to_value(result).unwrap_or_else(|_| json!({}))))
+}
+
+fn normalize_portal_base_url(raw: &str) -> String {
+    let base_url = raw.trim().trim_end_matches('/').to_string();
+    if base_url.starts_with("https://") || base_url.starts_with("http://") {
+        base_url
+    } else {
+        "https://vertika-lac.vercel.app".to_string()
+    }
+}
+
+fn normalize_co_whatsapp_phone(raw: &str) -> String {
+    let digits: String = raw.chars().filter(|c| c.is_ascii_digit()).collect();
+    if digits.len() == 10 {
+        format!("57{digits}")
+    } else {
+        digits
+    }
+}
+
+fn email_subject_for_rule(regla: &str, periodo: &str, t: &PortalEmailTarget, company: &FrontendCopropiedad) -> String {
+    match regla {
+        "PRONTO_PAGO" => format!(
+            "Recordatorio pronto pago (día {}) {} · {} {} · {}",
+            company.dia_corte_pronto_pago, periodo, t.torre, t.numero, company.nombre_corto
+        ),
+        "MORA" => format!(
+            "Recordatorio saldo pendiente {} · {} {} · {}",
+            periodo, t.torre, t.numero, company.nombre_corto
+        ),
+        _ => format!(
+            "Cuenta de cobro {} · {} {} · {}",
+            periodo, t.torre, t.numero, company.nombre_corto
+        ),
+    }
+}
+
+fn build_portal_email_html(
+    company: &FrontendCopropiedad,
+    target_periodo: &str,
+    t: &PortalEmailTarget,
+    pay_url: &str,
+) -> String {
+    let brand_color = if company.portal_color_primario.trim().is_empty() {
+        "#0F766E"
+    } else {
+        company.portal_color_primario.trim()
+    };
+    let pronto_block = if t.descuento_pronto_pago > rust_decimal::Decimal::ZERO {
+        format!(
+            "<p style=\"margin:6px 0;font-size:14px;color:#0F766E;\"><strong>Pronto pago (hasta día {}): {}</strong> (ahorro {})</p>",
+            company.dia_corte_pronto_pago,
+            format_cop_amount(t.total_con_descuento),
+            format_cop_amount(t.descuento_pronto_pago)
+        )
+    } else {
+        String::new()
+    };
+    let bre_block = if !company.llave_bre_b.trim().is_empty() {
+        format!(
+            "<p style=\"margin:12px 0 0;font-size:13px;color:#52525B;\">También puedes transferir con <strong>Llave Bre-B:</strong> <code>{}</code></p>",
+            esc_html(company.llave_bre_b.trim())
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        "<div style=\"font-family:Inter,Arial,sans-serif;background:#F8F8F7;padding:24px;color:#111113;\">\
+          <div style=\"max-width:560px;margin:0 auto;background:#FFFFFF;border:1px solid #E4E4E7;border-radius:8px;padding:24px;\">\
+            <div style=\"font-size:12px;color:#52525B;text-transform:uppercase;\">{} · NIT {}</div>\
+            <h2 style=\"margin:6px 0 12px;font-size:20px;\">Cuenta de cobro {} · {} {}</h2>\
+            <p style=\"margin:0 0 12px;font-size:14px;\">Hola {},</p>\
+            <p style=\"margin:0 0 12px;font-size:14px;\">Ya está disponible tu estado de cuenta de administración correspondiente al periodo <strong>{}</strong>:</p>\
+            <div style=\"background:#F8F8F7;border:1px solid #E4E4E7;border-radius:8px;padding:14px;margin:14px 0;\">\
+              <div style=\"font-size:12px;color:#52525B;\">Saldo total a pagar</div>\
+              <div style=\"font-size:24px;font-weight:700;\">{}</div>\
+              <div style=\"font-size:13px;color:#52525B;margin-top:4px;\">Cuota mensual: {}</div>\
+              {}\
+            </div>\
+            <a href=\"{}\" style=\"display:inline-block;background:{};color:#FFFFFF;text-decoration:none;font-weight:600;padding:12px 18px;border-radius:6px;font-size:14px;\">Ver cuenta de cobro y pagar en línea</a>\
+            {}\
+          </div>\
+        </div>",
+        esc_html(&company.razon_social),
+        esc_html(&company.nit),
+        esc_html(target_periodo),
+        esc_html(&t.torre),
+        esc_html(&t.numero),
+        esc_html(&t.destinatario_nombre),
+        esc_html(target_periodo),
+        format_cop_amount(t.saldo_actual),
+        format_cop_amount(t.cuota_mensual),
+        pronto_block,
+        esc_html(pay_url),
+        esc_html(brand_color),
+        bre_block
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn dispatch_email_targets(
+    company: &FrontendCopropiedad,
+    target_periodo: &str,
+    regla: &str,
+    targets: &[PortalEmailTarget],
+    effective_base: &str,
+    from_email: &str,
+    resend_key: &str,
+    client: Option<&reqwest::Client>,
+) -> (Vec<RecordPortalDispatchInput>, usize, usize, usize, usize) {
+    let mut env_inputs = Vec::with_capacity(targets.len());
+    let mut enviados = 0usize;
+    let mut simulados = 0usize;
+    let mut omitidos_sin_correo = 0usize;
+    let mut errores = 0usize;
+
+    for (idx, t) in targets.iter().enumerate() {
+        let email = t.email.trim();
+        if email.is_empty() || !email.contains('@') {
+            omitidos_sin_correo += 1;
+            env_inputs.push(RecordPortalDispatchInput {
+                periodo: target_periodo.to_string(),
+                unit_id: t.unit_id.clone(),
+                torre: t.torre.clone(),
+                numero: t.numero.clone(),
+                email_destino: String::new(),
+                canal: "EMAIL".into(),
+                regla: regla.to_string(),
+                estado: "OMITIDO".into(),
+                proveedor_id: None,
+                detalle_error: Some("Sin correo registrado para la unidad.".into()),
+            });
+            continue;
+        }
+
+        let pay_url = format!(
+            "{}/pagar/{}",
+            effective_base,
+            repo::url_encode_component(&t.token)
+        );
+
+        if let Some(http) = client {
+            if idx > 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+            }
+            let subject = email_subject_for_rule(regla, target_periodo, t, company);
+            let html = build_portal_email_html(company, target_periodo, t, &pay_url);
+
+            let resp = http
+                .post("https://api.resend.com/emails")
+                .bearer_auth(resend_key)
+                .json(&json!({
+                    "from": from_email,
+                    "to": [email],
+                    "subject": subject,
+                    "html": html,
+                }))
+                .send()
+                .await;
+
+            match resp {
+                Ok(r) if r.status().is_success() => {
+                    let body_val: Value = r.json().await.unwrap_or_else(|_| json!({}));
+                    let prov_id = body_val
+                        .get("id")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string);
+                    enviados += 1;
+                    env_inputs.push(RecordPortalDispatchInput {
+                        periodo: target_periodo.to_string(),
+                        unit_id: t.unit_id.clone(),
+                        torre: t.torre.clone(),
+                        numero: t.numero.clone(),
+                        email_destino: email.to_string(),
+                        canal: "EMAIL".into(),
+                        regla: regla.to_string(),
+                        estado: "ENVIADO".into(),
+                        proveedor_id: prov_id,
+                        detalle_error: None,
+                    });
+                }
+                Ok(r) => {
+                    let status = r.status();
+                    let err_txt = r.text().await.unwrap_or_default();
+                    errores += 1;
+                    env_inputs.push(RecordPortalDispatchInput {
+                        periodo: target_periodo.to_string(),
+                        unit_id: t.unit_id.clone(),
+                        torre: t.torre.clone(),
+                        numero: t.numero.clone(),
+                        email_destino: email.to_string(),
+                        canal: "EMAIL".into(),
+                        regla: regla.to_string(),
+                        estado: "ERROR".into(),
+                        proveedor_id: None,
+                        detalle_error: Some(format!(
+                            "Resend HTTP {status}: {}",
+                            err_txt.chars().take(180).collect::<String>()
+                        )),
+                    });
+                }
+                Err(err) => {
+                    errores += 1;
+                    env_inputs.push(RecordPortalDispatchInput {
+                        periodo: target_periodo.to_string(),
+                        unit_id: t.unit_id.clone(),
+                        torre: t.torre.clone(),
+                        numero: t.numero.clone(),
+                        email_destino: email.to_string(),
+                        canal: "EMAIL".into(),
+                        regla: regla.to_string(),
+                        estado: "ERROR".into(),
+                        proveedor_id: None,
+                        detalle_error: Some(err.to_string().chars().take(180).collect()),
+                    });
+                }
+            }
+        } else {
+            simulados += 1;
+            env_inputs.push(RecordPortalDispatchInput {
+                periodo: target_periodo.to_string(),
+                unit_id: t.unit_id.clone(),
+                torre: t.torre.clone(),
+                numero: t.numero.clone(),
+                email_destino: email.to_string(),
+                canal: "EMAIL".into(),
+                regla: regla.to_string(),
+                estado: "SIMULADO".into(),
+                proveedor_id: None,
+                detalle_error: Some(format!("Link listo: {pay_url}")),
+            });
+        }
+    }
+
+    (env_inputs, enviados, simulados, omitidos_sin_correo, errores)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn dispatch_whatsapp_targets(
+    company: &FrontendCopropiedad,
+    target_periodo: &str,
+    regla: &str,
+    targets: &[PortalEmailTarget],
+    effective_base: &str,
+    wa_token: &str,
+    wa_phone_id: &str,
+    template_name: &str,
+    client: Option<&reqwest::Client>,
+) -> (Vec<RecordPortalDispatchInput>, usize, usize, usize, usize) {
+    let mut env_inputs = Vec::with_capacity(targets.len());
+    let mut enviados = 0usize;
+    let mut simulados = 0usize;
+    let mut omitidos = 0usize;
+    let mut errores = 0usize;
+
+    for (idx, t) in targets.iter().enumerate() {
+        let phone = normalize_co_whatsapp_phone(&t.telefono);
+        if phone.len() < 10 {
+            omitidos += 1;
+            env_inputs.push(RecordPortalDispatchInput {
+                periodo: target_periodo.to_string(),
+                unit_id: t.unit_id.clone(),
+                torre: t.torre.clone(),
+                numero: t.numero.clone(),
+                email_destino: t.telefono.trim().to_string(),
+                canal: "WHATSAPP".into(),
+                regla: regla.to_string(),
+                estado: "OMITIDO".into(),
+                proveedor_id: None,
+                detalle_error: Some("Sin teléfono WhatsApp válido para la unidad.".into()),
+            });
+            continue;
+        }
+
+        let pay_url = format!(
+            "{}/pagar/{}",
+            effective_base,
+            repo::url_encode_component(&t.token)
+        );
+
+        if let Some(http) = client {
+            if idx > 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+            }
+            let unidad_label = format!("{} {}", t.torre, t.numero);
+            let url = format!("https://graph.facebook.com/v21.0/{wa_phone_id}/messages");
+            let resp = http
+                .post(&url)
+                .bearer_auth(wa_token)
+                .json(&json!({
+                    "messaging_product": "whatsapp",
+                    "to": phone,
+                    "type": "template",
+                    "template": {
+                        "name": template_name,
+                        "language": { "code": "es_CO" },
+                        "components": [{
+                            "type": "body",
+                            "parameters": [
+                                { "type": "text", "text": t.destinatario_nombre },
+                                { "type": "text", "text": company.nombre_corto },
+                                { "type": "text", "text": unidad_label },
+                                { "type": "text", "text": target_periodo },
+                                { "type": "text", "text": format_cop_amount(t.saldo_actual) },
+                                { "type": "text", "text": pay_url }
+                            ]
+                        }]
+                    }
+                }))
+                .send()
+                .await;
+
+            match resp {
+                Ok(r) if r.status().is_success() => {
+                    let body_val: Value = r.json().await.unwrap_or_else(|_| json!({}));
+                    let prov_id = body_val
+                        .get("messages")
+                        .and_then(|m| m.as_array())
+                        .and_then(|arr| arr.first())
+                        .and_then(|item| item.get("id"))
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string);
+                    enviados += 1;
+                    env_inputs.push(RecordPortalDispatchInput {
+                        periodo: target_periodo.to_string(),
+                        unit_id: t.unit_id.clone(),
+                        torre: t.torre.clone(),
+                        numero: t.numero.clone(),
+                        email_destino: phone,
+                        canal: "WHATSAPP".into(),
+                        regla: regla.to_string(),
+                        estado: "ENVIADO".into(),
+                        proveedor_id: prov_id,
+                        detalle_error: None,
+                    });
+                }
+                Ok(r) => {
+                    let status = r.status();
+                    let err_txt = r.text().await.unwrap_or_default();
+                    errores += 1;
+                    env_inputs.push(RecordPortalDispatchInput {
+                        periodo: target_periodo.to_string(),
+                        unit_id: t.unit_id.clone(),
+                        torre: t.torre.clone(),
+                        numero: t.numero.clone(),
+                        email_destino: phone,
+                        canal: "WHATSAPP".into(),
+                        regla: regla.to_string(),
+                        estado: "ERROR".into(),
+                        proveedor_id: None,
+                        detalle_error: Some(format!(
+                            "WhatsApp HTTP {status}: {}",
+                            err_txt.chars().take(180).collect::<String>()
+                        )),
+                    });
+                }
+                Err(err) => {
+                    errores += 1;
+                    env_inputs.push(RecordPortalDispatchInput {
+                        periodo: target_periodo.to_string(),
+                        unit_id: t.unit_id.clone(),
+                        torre: t.torre.clone(),
+                        numero: t.numero.clone(),
+                        email_destino: phone,
+                        canal: "WHATSAPP".into(),
+                        regla: regla.to_string(),
+                        estado: "ERROR".into(),
+                        proveedor_id: None,
+                        detalle_error: Some(err.to_string().chars().take(180).collect()),
+                    });
+                }
+            }
+        } else {
+            simulados += 1;
+            env_inputs.push(RecordPortalDispatchInput {
+                periodo: target_periodo.to_string(),
+                unit_id: t.unit_id.clone(),
+                torre: t.torre.clone(),
+                numero: t.numero.clone(),
+                email_destino: phone,
+                canal: "WHATSAPP".into(),
+                regla: regla.to_string(),
+                estado: "SIMULADO".into(),
+                proveedor_id: None,
+                detalle_error: Some(format!(
+                    "WhatsApp Cloud API listo (configura WHATSAPP_TOKEN y WHATSAPP_PHONE_NUMBER_ID) · Link: {pay_url}"
+                )),
+            });
+        }
+    }
+
+    (env_inputs, enviados, simulados, omitidos, errores)
+}
+
+async fn run_scheduled_dispatches(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<RunScheduledDispatchesRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let expected_secret = std::env::var("CRON_SECRET").unwrap_or_default().trim().to_string();
+    let header_secret = headers
+        .get("x-cron-secret")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+
+    let actor = if !expected_secret.is_empty() && !header_secret.is_empty() && header_secret == expected_secret {
+        "CRON_AUTO".to_string()
+    } else {
+        let ctx = auth::extract_auth(&headers, true)?;
+        if !ctx.is_super_admin() {
+            return Err(ApiError::Unauthorized(
+                "Se requiere X-Cron-Secret válido o sesión de Plataforma.".into(),
+            ));
+        }
+        ctx.actor_label()
+    };
+
+    let fecha_obj = if let Some(raw) = req.fecha.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d").map_err(|_| {
+            ApiError::BadRequest(format!("Fecha inválida '{raw}'; usa formato YYYY-MM-DD."))
+        })?
+    } else {
+        (chrono::Utc::now() - chrono::Duration::hours(5)).date_naive()
+    };
+
+    let periodo = format!("{:04}-{:02}", fecha_obj.year(), fecha_obj.month());
+    let day = fecha_obj.day() as i16;
+    let effective_base = normalize_portal_base_url(
+        req.portal_base_url
+            .as_deref()
+            .unwrap_or("https://vertika-lac.vercel.app"),
+    );
+
+    let resend_key = std::env::var("RESEND_API_KEY").unwrap_or_default().trim().to_string();
+    let from_email = std::env::var("RESEND_FROM_EMAIL")
+        .unwrap_or_else(|_| "Vértika Cobros <cobros@vertika.co>".into())
+        .trim()
+        .to_string();
+    let wa_token = std::env::var("WHATSAPP_TOKEN").unwrap_or_default().trim().to_string();
+    let wa_phone_id = std::env::var("WHATSAPP_PHONE_NUMBER_ID")
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let wa_template = std::env::var("WHATSAPP_TEMPLATE_NAME")
+        .unwrap_or_else(|_| "vertika_cuenta_cobro".into())
+        .trim()
+        .to_string();
+
+    let live_email = !req.dry_run && !resend_key.is_empty();
+    let live_wa = !req.dry_run && !wa_token.is_empty() && !wa_phone_id.is_empty();
+    let http_client = if live_email || live_wa {
+        Some(
+            reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(12))
+                .build()
+                .map_err(|_| ApiError::Internal("No fue posible inicializar cliente HTTP.".into()))?,
+        )
+    } else {
+        None
+    };
+
+    let companies = state
+        .store
+        .list_auto_dispatch_companies(req.company_id.as_deref())
+        .await?;
+
+    let mut total_enviados = 0usize;
+    let mut total_simulados = 0usize;
+    let mut total_omitidos = 0usize;
+    let mut total_errores = 0usize;
+    let mut omitidos_sin_causacion = 0usize;
+    let mut empresas_procesadas = Vec::new();
+
+    for company in companies {
+        if !company.envio_auto_activo {
+            continue;
+        }
+        let mut reglas: Vec<&'static str> = Vec::new();
+        if day == company.envio_auto_dia_cuota {
+            reglas.push("CUOTA_MES");
+        }
+        if company.envio_auto_dias_antes_pronto > 0 {
+            let dia_pronto = (company.dia_corte_pronto_pago - company.envio_auto_dias_antes_pronto).max(1);
+            if day == dia_pronto {
+                reglas.push("PRONTO_PAGO");
+            }
+        }
+        if company.envio_auto_dia_mora > 0 && day == company.envio_auto_dia_mora {
+            reglas.push("MORA");
+        }
+        if reglas.is_empty() {
+            continue;
+        }
+
+        if company.envio_auto_solo_si_causado
+            && !state
+                .store
+                .has_billing_entry_for_period(&company.id, &periodo)
+                .await?
+        {
+            omitidos_sin_causacion += 1;
+            empresas_procesadas.push(json!({
+                "companyId": company.id,
+                "periodo": periodo,
+                "reglas": reglas,
+                "omitido": true,
+                "motivo": "Periodo sin causación CC registrada",
+            }));
+            continue;
+        }
+
+        let (_comp, target_periodo, targets) = state
+            .store
+            .list_portal_email_targets(&company.id, Some(&periodo), true, &[])
+            .await?;
+
+        for regla in &reglas {
+            if company.envio_auto_canal_email {
+                let already = state
+                    .store
+                    .list_dispatched_unit_ids(&company.id, &target_periodo, regla, "EMAIL")
+                    .await?;
+                let pendientes: Vec<PortalEmailTarget> = targets
+                    .iter()
+                    .filter(|t| !already.contains(&t.unit_id))
+                    .cloned()
+                    .collect();
+                if !pendientes.is_empty() {
+                    let (inputs, env, sim, omi, err) = dispatch_email_targets(
+                        &company,
+                        &target_periodo,
+                        regla,
+                        &pendientes,
+                        &effective_base,
+                        &from_email,
+                        &resend_key,
+                        if live_email { http_client.as_ref() } else { None },
+                    )
+                    .await;
+                    total_enviados += env;
+                    total_simulados += sim;
+                    total_omitidos += omi;
+                    total_errores += err;
+                    if !req.dry_run {
+                        let _ = state
+                            .store
+                            .record_portal_dispatches(&company.id, inputs, &actor)
+                            .await?;
+                    }
+                }
+            }
+
+            if company.envio_auto_canal_whatsapp {
+                let already = state
+                    .store
+                    .list_dispatched_unit_ids(&company.id, &target_periodo, regla, "WHATSAPP")
+                    .await?;
+                let pendientes: Vec<PortalEmailTarget> = targets
+                    .iter()
+                    .filter(|t| !already.contains(&t.unit_id))
+                    .cloned()
+                    .collect();
+                if !pendientes.is_empty() {
+                    let (inputs, env, sim, omi, err) = dispatch_whatsapp_targets(
+                        &company,
+                        &target_periodo,
+                        regla,
+                        &pendientes,
+                        &effective_base,
+                        &wa_token,
+                        &wa_phone_id,
+                        &wa_template,
+                        if live_wa { http_client.as_ref() } else { None },
+                    )
+                    .await;
+                    total_enviados += env;
+                    total_simulados += sim;
+                    total_omitidos += omi;
+                    total_errores += err;
+                    if !req.dry_run {
+                        let _ = state
+                            .store
+                            .record_portal_dispatches(&company.id, inputs, &actor)
+                            .await?;
+                    }
+                }
+            }
+        }
+
+        empresas_procesadas.push(json!({
+            "companyId": company.id,
+            "periodo": target_periodo,
+            "reglas": reglas,
+            "omitido": false,
+            "unidadesConSaldo": targets.len(),
+        }));
+    }
+
+    Ok(Json(json!({
+        "ok": true,
+        "fecha": fecha_obj.format("%Y-%m-%d").to_string(),
+        "periodo": periodo,
+        "dryRun": req.dry_run,
+        "modoEmail": if live_email { "RESEND" } else { "SIMULADO" },
+        "modoWhatsapp": if live_wa { "WHATSAPP_CLOUD_API" } else { "SIMULADO" },
+        "enviados": total_enviados,
+        "simulados": total_simulados,
+        "omitidos": total_omitidos,
+        "errores": total_errores,
+        "omitidosSinCausacion": omitidos_sin_causacion,
+        "empresas": empresas_procesadas,
+    })))
 }
 
 async fn portal_company_info(
@@ -4111,5 +4565,113 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(login_final.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn auto_dispatch_settings_cron_guard_and_idempotency() {
+        let router = app();
+        let tok_contador = login_as(&router, "contador@vertika.co").await;
+        let tok_sa = login_as(&router, "superadmin@vertika.co").await;
+
+        // 1. Configure auto-dispatch on Altavista (day 5 = CUOTA_MES, email + whatsapp)
+        let cfg_res = router
+            .clone()
+            .oneshot(
+                Request::patch("/api/v1/companies/altavista/settings")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "envioAutoActivo": true,
+                            "envioAutoDiaCuota": 5,
+                            "envioAutoDiasAntesPronto": 2,
+                            "envioAutoDiaMora": 20,
+                            "envioAutoCanalEmail": true,
+                            "envioAutoCanalWhatsapp": true,
+                            "envioAutoSoloSiCausado": true
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cfg_res.status(), StatusCode::OK);
+        let cfg_body = json_body(cfg_res).await;
+        assert_eq!(cfg_body["envioAutoActivo"], true);
+        assert_eq!(cfg_body["envioAutoDiaCuota"], 5);
+        assert_eq!(cfg_body["envioAutoCanalWhatsapp"], true);
+
+        // 2. Reject invalid secret / non-superadmin caller
+        let unauth = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/cron/run-dispatches")
+                    .header("content-type", "application/json")
+                    .header("x-cron-secret", "secreto-invalido")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .body(Body::from(json!({ "fecha": "2026-03-05" }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+        // 3. Guard: skip when period has no CC billing entry yet (2026-12-05)
+        let skipped_res = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/cron/run-dispatches")
+                    .header("authorization", format!("Bearer {tok_sa}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "fecha": "2026-12-05", "companyId": "altavista" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(skipped_res.status(), StatusCode::OK);
+        let skipped_body = json_body(skipped_res).await;
+        assert_eq!(skipped_body["omitidosSinCausacion"], 1);
+        assert_eq!(skipped_body["simulados"], 0);
+
+        // 4. First run on 2026-11-05 (period 2026-11 has CC entry in seed): simulates email + whatsapp
+        let run1 = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/cron/run-dispatches")
+                    .header("authorization", format!("Bearer {tok_sa}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "fecha": "2026-11-05", "companyId": "altavista" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(run1.status(), StatusCode::OK);
+        let run1_body = json_body(run1).await;
+        let first_sim = run1_body["simulados"].as_u64().unwrap();
+        assert!(first_sim > 0);
+
+        // 5. Re-running on same date/period is idempotent (0 new dispatches)
+        let run2 = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/cron/run-dispatches")
+                    .header("authorization", format!("Bearer {tok_sa}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "fecha": "2026-11-05", "companyId": "altavista" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(run2.status(), StatusCode::OK);
+        let run2_body = json_body(run2).await;
+        assert_eq!(run2_body["simulados"], 0);
+        assert_eq!(run2_body["enviados"], 0);
     }
 }

@@ -11,6 +11,26 @@ fn default_portal_color() -> String {
     "#0F766E".into()
 }
 
+fn default_dia_cuota() -> i16 {
+    1
+}
+
+fn default_dias_antes_pronto() -> i16 {
+    2
+}
+
+fn default_dia_mora() -> i16 {
+    20
+}
+
+fn default_canal_email() -> String {
+    "EMAIL".into()
+}
+
+fn default_regla_manual() -> String {
+    "MANUAL".into()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FrontendCopropiedad {
     pub id: String,
@@ -58,6 +78,20 @@ pub struct FrontendCopropiedad {
     pub portal_mensaje_bienvenida: String,
     #[serde(default, rename = "portalWhatsappSoporte")]
     pub portal_whatsapp_soporte: String,
+    #[serde(default, rename = "envioAutoActivo")]
+    pub envio_auto_activo: bool,
+    #[serde(default = "default_dia_cuota", rename = "envioAutoDiaCuota")]
+    pub envio_auto_dia_cuota: i16,
+    #[serde(default = "default_dias_antes_pronto", rename = "envioAutoDiasAntesPronto")]
+    pub envio_auto_dias_antes_pronto: i16,
+    #[serde(default = "default_dia_mora", rename = "envioAutoDiaMora")]
+    pub envio_auto_dia_mora: i16,
+    #[serde(default = "default_true", rename = "envioAutoCanalEmail")]
+    pub envio_auto_canal_email: bool,
+    #[serde(default, rename = "envioAutoCanalWhatsapp")]
+    pub envio_auto_canal_whatsapp: bool,
+    #[serde(default = "default_true", rename = "envioAutoSoloSiCausado")]
+    pub envio_auto_solo_si_causado: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -511,6 +545,20 @@ pub struct UpdateCompanySettingsRequest {
     pub portal_mensaje_bienvenida: Option<String>,
     #[serde(rename = "portalWhatsappSoporte", alias = "portal_whatsapp_soporte", default)]
     pub portal_whatsapp_soporte: Option<String>,
+    #[serde(rename = "envioAutoActivo", alias = "envio_auto_activo", default)]
+    pub envio_auto_activo: Option<bool>,
+    #[serde(rename = "envioAutoDiaCuota", alias = "envio_auto_dia_cuota", default)]
+    pub envio_auto_dia_cuota: Option<i16>,
+    #[serde(rename = "envioAutoDiasAntesPronto", alias = "envio_auto_dias_antes_pronto", default)]
+    pub envio_auto_dias_antes_pronto: Option<i16>,
+    #[serde(rename = "envioAutoDiaMora", alias = "envio_auto_dia_mora", default)]
+    pub envio_auto_dia_mora: Option<i16>,
+    #[serde(rename = "envioAutoCanalEmail", alias = "envio_auto_canal_email", default)]
+    pub envio_auto_canal_email: Option<bool>,
+    #[serde(rename = "envioAutoCanalWhatsapp", alias = "envio_auto_canal_whatsapp", default)]
+    pub envio_auto_canal_whatsapp: Option<bool>,
+    #[serde(rename = "envioAutoSoloSiCausado", alias = "envio_auto_solo_si_causado", default)]
+    pub envio_auto_solo_si_causado: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -795,9 +843,26 @@ pub struct PortalEmailDispatchItem {
     pub torre: String,
     pub numero: String,
     pub email_destino: String,
+    #[serde(default = "default_canal_email")]
+    pub canal: String,
+    #[serde(default = "default_regla_manual")]
+    pub regla: String,
     pub estado: String,
     pub detalle_error: Option<String>,
     pub created_at: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunScheduledDispatchesRequest {
+    #[serde(default)]
+    pub fecha: Option<String>,
+    #[serde(default, alias = "dry_run")]
+    pub dry_run: bool,
+    #[serde(default, alias = "company_id")]
+    pub company_id: Option<String>,
+    #[serde(default, alias = "portal_base_url")]
+    pub portal_base_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -818,6 +883,7 @@ pub struct PortalEmailTarget {
     pub numero: String,
     pub destinatario_nombre: String,
     pub email: String,
+    pub telefono: String,
     pub saldo_actual: Decimal,
     pub cuota_mensual: Decimal,
     pub descuento_pronto_pago: Decimal,
@@ -832,6 +898,8 @@ pub struct RecordPortalDispatchInput {
     pub torre: String,
     pub numero: String,
     pub email_destino: String,
+    pub canal: String,
+    pub regla: String,
     pub estado: String,
     pub proveedor_id: Option<String>,
     pub detalle_error: Option<String>,

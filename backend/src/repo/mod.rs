@@ -546,6 +546,46 @@ impl Store {
         }
     }
 
+    pub async fn list_auto_dispatch_companies(
+        &self,
+        company_id_filter: Option<&str>,
+    ) -> Result<Vec<FrontendCopropiedad>, ApiError> {
+        match self {
+            Store::Memory(r) => r.list_auto_dispatch_companies(company_id_filter).await,
+            Store::Postgres(r) => r.list_auto_dispatch_companies(company_id_filter).await,
+        }
+    }
+
+    pub async fn has_billing_entry_for_period(
+        &self,
+        company_id: &str,
+        periodo: &str,
+    ) -> Result<bool, ApiError> {
+        match self {
+            Store::Memory(r) => r.has_billing_entry_for_period(company_id, periodo).await,
+            Store::Postgres(r) => r.has_billing_entry_for_period(company_id, periodo).await,
+        }
+    }
+
+    pub async fn list_dispatched_unit_ids(
+        &self,
+        company_id: &str,
+        periodo: &str,
+        regla: &str,
+        canal: &str,
+    ) -> Result<std::collections::HashSet<String>, ApiError> {
+        match self {
+            Store::Memory(r) => {
+                r.list_dispatched_unit_ids(company_id, periodo, regla, canal)
+                    .await
+            }
+            Store::Postgres(r) => {
+                r.list_dispatched_unit_ids(company_id, periodo, regla, canal)
+                    .await
+            }
+        }
+    }
+
     pub async fn list_entries(
         &self,
         company_id: &str,

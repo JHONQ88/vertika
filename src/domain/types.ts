@@ -56,6 +56,13 @@ export interface Copropiedad {
   portalColorPrimario?: string;
   portalMensajeBienvenida?: string;
   portalWhatsappSoporte?: string;
+  envioAutoActivo?: boolean;
+  envioAutoDiaCuota?: number;
+  envioAutoDiasAntesPronto?: number;
+  envioAutoDiaMora?: number;
+  envioAutoCanalEmail?: boolean;
+  envioAutoCanalWhatsapp?: boolean;
+  envioAutoSoloSiCausado?: boolean;
 }
 
 export interface Unidad {

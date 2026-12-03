@@ -584,6 +584,13 @@ export interface UpdateCompanySettingsPayload
       | 'portalColorPrimario'
       | 'portalMensajeBienvenida'
       | 'portalWhatsappSoporte'
+      | 'envioAutoActivo'
+      | 'envioAutoDiaCuota'
+      | 'envioAutoDiasAntesPronto'
+      | 'envioAutoDiaMora'
+      | 'envioAutoCanalEmail'
+      | 'envioAutoCanalWhatsapp'
+      | 'envioAutoSoloSiCausado'
     >
   > {
   wompiIntegritySecret?: string;
@@ -805,6 +812,8 @@ export interface PortalEmailDispatchItem {
   torre: string;
   numero: string;
   emailDestino: string;
+  canal?: string;
+  regla?: string;
   estado: string;
   detalleError?: string | null;
   createdAt: string;

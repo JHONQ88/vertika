@@ -677,6 +677,13 @@ impl MemoryRepo {
             portal_color_primario: "#0F766E".into(),
             portal_mensaje_bienvenida: String::new(),
             portal_whatsapp_soporte: String::new(),
+            envio_auto_activo: false,
+            envio_auto_dia_cuota: 1,
+            envio_auto_dias_antes_pronto: 2,
+            envio_auto_dia_mora: 20,
+            envio_auto_canal_email: true,
+            envio_auto_canal_whatsapp: false,
+            envio_auto_solo_si_causado: true,
         };
 
         g.datos.companies.push(copropiedad.clone());
@@ -1960,6 +1967,27 @@ impl MemoryRepo {
         if let Some(v) = req.portal_whatsapp_soporte {
             c.portal_whatsapp_soporte = v.trim().chars().take(40).collect();
         }
+        if let Some(v) = req.envio_auto_activo {
+            c.envio_auto_activo = v;
+        }
+        if let Some(v) = req.envio_auto_dia_cuota {
+            c.envio_auto_dia_cuota = v.clamp(1, 28);
+        }
+        if let Some(v) = req.envio_auto_dias_antes_pronto {
+            c.envio_auto_dias_antes_pronto = v.clamp(0, 15);
+        }
+        if let Some(v) = req.envio_auto_dia_mora {
+            c.envio_auto_dia_mora = v.clamp(0, 28);
+        }
+        if let Some(v) = req.envio_auto_canal_email {
+            c.envio_auto_canal_email = v;
+        }
+        if let Some(v) = req.envio_auto_canal_whatsapp {
+            c.envio_auto_canal_whatsapp = v;
+        }
+        if let Some(v) = req.envio_auto_solo_si_causado {
+            c.envio_auto_solo_si_causado = v;
+        }
         let cid_key = c.id.clone();
         let updated_pub = c.wompi_public_key.clone();
         let entry = g.wompi_secrets.entry(cid_key).or_default();
@@ -2683,6 +2711,11 @@ impl MemoryRepo {
                 (_, Some(p)) => (p.nombre.clone(), String::new()),
                 _ => ("Propietario".into(), String::new()),
             };
+            let telefono = match (arr, prop) {
+                (Some(a), _) if !a.telefono.trim().is_empty() => a.telefono.trim().to_string(),
+                (_, Some(p)) if !p.telefono.trim().is_empty() => p.telefono.trim().to_string(),
+                _ => String::new(),
+            };
             let token = auth::issue_portal_token(&company.id, &u.id)?;
             out.push(PortalEmailTarget {
                 unit_id: u.id.clone(),
@@ -2690,6 +2723,7 @@ impl MemoryRepo {
                 numero: u.numero.clone(),
                 destinatario_nombre: dest_nombre,
                 email,
+                telefono,
                 saldo_actual: fig.saldo_actual,
                 cuota_mensual: fig.cuota_mensual,
                 descuento_pronto_pago: fig.descuento_pronto_pago,
@@ -2722,6 +2756,8 @@ impl MemoryRepo {
                 torre: it.torre,
                 numero: it.numero,
                 email_destino: it.email_destino,
+                canal: it.canal,
+                regla: it.regla,
                 estado: it.estado,
                 detalle_error: it.detalle_error,
                 created_at: now.clone(),
@@ -2757,6 +2793,55 @@ impl MemoryRepo {
             })
             .take(150)
             .map(|(_, item)| item.clone())
+            .collect())
+    }
+
+    pub async fn list_auto_dispatch_companies(
+        &self,
+        company_id_filter: Option<&str>,
+    ) -> Result<Vec<FrontendCopropiedad>, ApiError> {
+        let g = self.inner.read().await;
+        let filter = company_id_filter.map(str::trim).filter(|s| !s.is_empty());
+        Ok(g.datos
+            .companies
+            .iter()
+            .filter(|c| c.envio_auto_activo && filter.is_none_or(|fid| c.id == fid))
+            .cloned()
+            .collect())
+    }
+
+    pub async fn has_billing_entry_for_period(
+        &self,
+        company_id: &str,
+        periodo: &str,
+    ) -> Result<bool, ApiError> {
+        let g = self.inner.read().await;
+        Ok(g.estado.comprobantes.iter().any(|c| {
+            c.empresa_id == company_id
+                && c.periodo == periodo
+                && c.estado != "ANULADO"
+                && c.tipo == "CC"
+        }))
+    }
+
+    pub async fn list_dispatched_unit_ids(
+        &self,
+        company_id: &str,
+        periodo: &str,
+        regla: &str,
+        canal: &str,
+    ) -> Result<std::collections::HashSet<String>, ApiError> {
+        let g = self.inner.read().await;
+        Ok(g.email_dispatches
+            .iter()
+            .filter(|(cid, it)| {
+                cid == company_id
+                    && it.periodo == periodo
+                    && it.regla == regla
+                    && it.canal == canal
+                    && (it.estado == "ENVIADO" || it.estado == "SIMULADO")
+            })
+            .map(|(_, it)| it.unit_id.clone())
             .collect())
     }
 

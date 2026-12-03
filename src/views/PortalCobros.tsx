@@ -13,12 +13,214 @@ import { cuotaMensual } from '../domain/seed';
 import { descargarArchivo } from '../domain/reports';
 import { fmtMoney, fmtPeriodo } from '../domain/format';
 import { puedeFuncion, useMatrizRoles } from '../domain/roles';
-import { DATOS, tienePermiso, useAuth } from '../store';
-import type { VistaProps } from '../ui-types';
+import { acciones, DATOS, tienePermiso, useAuth } from '../store';
+import type { Copropiedad } from '../domain/types';
+import type { ToastData, VistaProps } from '../ui-types';
 import { Badge, Btn, Card, Stat, Toggle, ViewHeader } from '../components/ui';
 
 const normalizar = (s: string) =>
   s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+function etiquetaReglaDispatch(regla?: string): string {
+  switch (regla) {
+    case 'CUOTA_MES':
+      return 'Cobro del mes';
+    case 'PRONTO_PAGO':
+      return 'Pronto pago';
+    case 'MORA':
+      return 'Recordatorio mora';
+    default:
+      return 'Manual';
+  }
+}
+
+function ProgramacionEnviosCard({
+  empresa,
+  puedeGestionar,
+  toast,
+}: {
+  empresa: Copropiedad;
+  puedeGestionar: boolean;
+  toast: (t: ToastData) => void;
+}) {
+  const [activo, setActivo] = useState(Boolean(empresa.envioAutoActivo));
+  const [diaCuota, setDiaCuota] = useState(String(empresa.envioAutoDiaCuota ?? 1));
+  const [diasAntesPronto, setDiasAntesPronto] = useState(String(empresa.envioAutoDiasAntesPronto ?? 2));
+  const [diaMora, setDiaMora] = useState(String(empresa.envioAutoDiaMora ?? 20));
+  const [canalEmail, setCanalEmail] = useState(empresa.envioAutoCanalEmail ?? true);
+  const [canalWhatsapp, setCanalWhatsapp] = useState(Boolean(empresa.envioAutoCanalWhatsapp));
+  const [soloSiCausado, setSoloSiCausado] = useState(empresa.envioAutoSoloSiCausado ?? true);
+  const [guardando, setGuardando] = useState(false);
+
+  const diaCuotaNum = Math.min(28, Math.max(1, Math.round(Number(diaCuota) || 1)));
+  const diasAntesNum = Math.min(15, Math.max(0, Math.round(Number(diasAntesPronto) || 0)));
+  const diaMoraNum = Math.min(28, Math.max(0, Math.round(Number(diaMora) || 0)));
+  const diaCalculadoPronto = Math.max(1, empresa.diaCorteProntoPago - diasAntesNum);
+
+  const guardarProgramacion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setGuardando(true);
+    try {
+      const res = await acciones.actualizarParametrosEmpresa({
+        envioAutoActivo: activo,
+        envioAutoDiaCuota: diaCuotaNum,
+        envioAutoDiasAntesPronto: diasAntesNum,
+        envioAutoDiaMora: diaMoraNum,
+        envioAutoCanalEmail: canalEmail,
+        envioAutoCanalWhatsapp: canalWhatsapp,
+        envioAutoSoloSiCausado: soloSiCausado,
+      });
+      if (res.ok) {
+        toast({
+          tone: 'ok',
+          title: activo ? 'Programación automática guardada' : 'Envío automático pausado',
+          msg: `${empresa.nombreCorto} · Cobro día ${diaCuotaNum}${diaMoraNum > 0 ? ` · Mora día ${diaMoraNum}` : ''}`,
+        });
+      } else {
+        toast({ tone: 'error', title: 'No se pudo guardar', msg: res.error });
+      }
+    } finally {
+      setGuardando(false);
+    }
+  };
+
+  return (
+    <Card
+      title="Programación de envíos automáticos"
+      subtitle="Configura los 3 hitos mensuales de cobro y recordatorio para esta copropiedad (8:00 a.m. COT)"
+      actions={
+        <Badge tone={activo ? 'ok' : 'neutral'}>
+          {activo ? 'Programación activa' : 'En pausa'}
+        </Badge>
+      }
+    >
+      <form onSubmit={(e) => void guardarProgramacion(e)} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 12,
+            flexWrap: 'wrap',
+            padding: '10px 12px',
+            borderRadius: 8,
+            border: '1px solid var(--line)',
+            background: 'var(--bg)',
+          }}
+        >
+          <div>
+            <strong style={{ display: 'block', fontSize: 13.5 }}>Activar envío automático programado</strong>
+            <small style={{ color: 'var(--ink-2)', fontSize: 12 }}>
+              Dispara automáticamente a las unidades con saldo pendiente sin duplicar envíos en el mismo mes.
+            </small>
+          </div>
+          <Toggle checked={activo} disabled={!puedeGestionar} onChange={setActivo} />
+        </div>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+            gap: 12,
+          }}
+        >
+          <label className="field">
+            <span>Día de cobro del mes (1–28)</span>
+            <input
+              type="number"
+              min={1}
+              max={28}
+              disabled={!puedeGestionar}
+              value={diaCuota}
+              onChange={(e) => setDiaCuota(e.target.value)}
+            />
+          </label>
+
+          <label className="field">
+            <span>Recordatorio pronto pago (días antes)</span>
+            <input
+              type="number"
+              min={0}
+              max={15}
+              disabled={!puedeGestionar}
+              value={diasAntesPronto}
+              onChange={(e) => setDiasAntesPronto(e.target.value)}
+            />
+            <small style={{ color: 'var(--ink-2)', fontSize: 11.5 }}>
+              {diasAntesNum === 0
+                ? 'Desactivado (0)'
+                : `Corte día ${empresa.diaCorteProntoPago} → se envía el día ${diaCalculadoPronto}`}
+            </small>
+          </label>
+
+          <label className="field">
+            <span>Recordatorio de mora (día del mes)</span>
+            <input
+              type="number"
+              min={0}
+              max={28}
+              disabled={!puedeGestionar}
+              value={diaMora}
+              onChange={(e) => setDiaMora(e.target.value)}
+            />
+            <small style={{ color: 'var(--ink-2)', fontSize: 11.5 }}>
+              {diaMoraNum === 0 ? 'Desactivado (0)' : `Solo a saldos pendientes el día ${diaMoraNum}`}
+            </small>
+          </label>
+        </div>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+            gap: 10,
+          }}
+        >
+          <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 13 }}>
+            <span>Enviar por Correo (Resend)</span>
+            <Toggle checked={canalEmail} disabled={!puedeGestionar} onChange={setCanalEmail} />
+          </label>
+
+          <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 13 }}>
+            <span>Enviar por WhatsApp (Meta Cloud API)</span>
+            <Toggle checked={canalWhatsapp} disabled={!puedeGestionar} onChange={setCanalWhatsapp} />
+          </label>
+
+          <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 13 }}>
+            <span>Solo si el mes ya está causado (CC)</span>
+            <Toggle checked={soloSiCausado} disabled={!puedeGestionar} onChange={setSoloSiCausado} />
+          </label>
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+            <Badge tone="info">Cobro: día {diaCuotaNum}</Badge>
+            <Badge tone={diasAntesNum > 0 ? 'info' : 'neutral'}>
+              {diasAntesNum > 0 ? `Pronto pago: día ${diaCalculadoPronto}` : 'Pronto pago: off'}
+            </Badge>
+            <Badge tone={diaMoraNum > 0 ? 'warn' : 'neutral'}>
+              {diaMoraNum > 0 ? `Mora: día ${diaMoraNum}` : 'Mora: off'}
+            </Badge>
+            <Badge tone={canalEmail || canalWhatsapp ? 'ok' : 'warn'}>
+              {canalEmail && canalWhatsapp
+                ? 'Correo + WhatsApp'
+                : canalEmail
+                  ? 'Solo Correo'
+                  : canalWhatsapp
+                    ? 'Solo WhatsApp'
+                    : 'Sin canales activos'}
+            </Badge>
+          </div>
+          {puedeGestionar && (
+            <Btn size="sm" variant="primary" icon="check" type="submit" disabled={guardando}>
+              {guardando ? 'Guardando…' : 'Guardar programación'}
+            </Btn>
+          )}
+        </div>
+      </form>
+    </Card>
+  );
+}
 
 export function PortalCobros(props: VistaProps) {
   const { empresa, estado, setView, toast } = props;
@@ -353,6 +555,13 @@ export function PortalCobros(props: VistaProps) {
         </Card>
       </div>
 
+      <ProgramacionEnviosCard
+        key={`${empresa.id}-${empresa.envioAutoActivo}-${empresa.envioAutoDiaCuota}-${empresa.envioAutoDiasAntesPronto}-${empresa.envioAutoDiaMora}-${empresa.envioAutoCanalEmail}-${empresa.envioAutoCanalWhatsapp}-${empresa.envioAutoSoloSiCausado}`}
+        empresa={empresa}
+        puedeGestionar={puedeGestionar}
+        toast={toast}
+      />
+
       <Card
         title="Notificación y link de pago por WhatsApp"
         subtitle="Envía en 1 clic el estado de cuenta y factura mensual a cada propietario"
@@ -468,7 +677,7 @@ export function PortalCobros(props: VistaProps) {
 
       <Card
         title={`Historial de envíos (${fmtPeriodo(estado.periodo)})`}
-        subtitle="Registro de cuentas de cobro enviadas por correo"
+        subtitle="Registro de cuentas de cobro manuales y programadas (Correo y WhatsApp)"
       >
         {cargandoHistorial ? (
           <p className="card-note" style={{ margin: 0 }}>Cargando historial…</p>
@@ -482,7 +691,9 @@ export function PortalCobros(props: VistaProps) {
               <thead>
                 <tr>
                   <th>Unidad</th>
-                  <th>Correo destino</th>
+                  <th>Destino</th>
+                  <th>Canal</th>
+                  <th>Regla</th>
                   <th>Estado</th>
                   <th>Detalle</th>
                 </tr>
@@ -492,6 +703,12 @@ export function PortalCobros(props: VistaProps) {
                   <tr key={h.id}>
                     <td className="mono">{h.torre} {h.numero}</td>
                     <td>{h.emailDestino || '—'}</td>
+                    <td>
+                      <Badge tone={h.canal === 'WHATSAPP' ? 'ok' : 'info'}>
+                        {h.canal === 'WHATSAPP' ? 'WhatsApp' : 'Correo'}
+                      </Badge>
+                    </td>
+                    <td style={{ fontSize: 12.5 }}>{etiquetaReglaDispatch(h.regla)}</td>
                     <td>
                       <Badge tone={h.estado === 'ENVIADO' ? 'ok' : h.estado === 'ERROR' ? 'error' : 'info'}>
                         {h.estado}

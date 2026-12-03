@@ -1,0 +1,34 @@
+name: Envíos automáticos de cobro
+
+on:
+  schedule:
+    # 08:00 a.m. hora Colombia (UTC-5) todos los días
+    - cron: '0 13 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Ejecutar en modo vista previa (sin guardar envíos ni disparar correos)'
+        required: false
+        default: 'false'
+        type: boolean
+
+jobs:
+  dispatch-daily:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Disparar cron de cobros en backend Vértika
+        env:
+          VERTIKA_API_URL: ${{ secrets.VERTIKA_API_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
+        run: |
+          if [ -z "$VERTIKA_API_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "Faltan secrets VERTIKA_API_URL o CRON_SECRET en GitHub Actions. Omitiendo ejecución."
+            exit 0
+          fi
+          BASE_URL="${VERTIKA_API_URL%/}"
+          curl -fsS -X POST "${BASE_URL}/api/v1/cron/run-dispatches" \
+            -H "Content-Type: application/json" \
+            -H "X-Cron-Secret: ${CRON_SECRET}" \
+            -d "{\"dryRun\": ${DRY_RUN}}"
+          echo ""
