@@ -239,8 +239,11 @@ function hastaPeriodoIncluido(p: string, limite: string | 'todos'): boolean {
 }
 
 // ── Ejecución presupuestal ─────────────────────────────────────────────────
+export type AlcancePresupuesto = 'mensual' | 'acumulado' | 'anual';
+
 export interface FilaEjecucion {
   rubro: Rubro;
+  presupuestoAnual: number;
   presupuesto: number;
   ejecutado: number;
   disponible: number;
@@ -254,18 +257,22 @@ export function ejecucionPresupuestal(
   empresa: Copropiedad,
   rubros: Rubro[],
   periodo: string,
+  alcance: AlcancePresupuesto = 'anual',
 ): FilaEjecucion[] {
   const anio = periodo.split('-')[0];
-  const mes = Number(periodo.split('-')[1]);
-  const esperadoPct = (mes / 12) * 100;
+  const mes = Math.max(1, Math.min(12, Number(periodo.split('-')[1]) || 1));
+  const esperadoPct = alcance === 'anual' ? (mes / 12) * 100 : 100;
 
   return rubros
     .map((rubro) => {
       let ejecutado = 0;
       for (const c of comprobantes) {
         if (!estaActivo(c) || c.empresaId !== empresa.id) continue;
-        if (!c.periodo.startsWith(anio)) continue;
-        if (c.periodo > periodo) continue;
+        if (alcance === 'mensual') {
+          if (c.periodo !== periodo) continue;
+        } else {
+          if (!c.periodo.startsWith(anio) || c.periodo > periodo) continue;
+        }
         for (const l of c.lineas) {
           const cuenta = CUENTA_MAP[l.cuenta];
           if (!cuenta || cuenta.tipo !== 'GASTO') continue;
@@ -274,14 +281,31 @@ export function ejecucionPresupuestal(
           ejecutado += l.debito - l.credito;
         }
       }
-      const pct = rubro.presupuestoAnual > 0 ? (ejecutado / rubro.presupuestoAnual) * 100 : 0;
+      const presupuesto =
+        alcance === 'mensual'
+          ? round100(rubro.presupuestoAnual / 12)
+          : alcance === 'acumulado'
+            ? round100((rubro.presupuestoAnual / 12) * mes)
+            : rubro.presupuestoAnual;
+      const pct = presupuesto > 0 ? (ejecutado / presupuesto) * 100 : 0;
       const estado: FilaEjecucion['estado'] =
-        pct >= 100 ? 'critico' : pct >= 90 || pct > esperadoPct + 15 ? 'alerta' : 'normal';
+        alcance === 'anual'
+          ? pct >= 100
+            ? 'critico'
+            : pct >= 90 || pct > esperadoPct + 15
+              ? 'alerta'
+              : 'normal'
+          : pct > 100
+            ? 'critico'
+            : pct >= 90
+              ? 'alerta'
+              : 'normal';
       return {
         rubro,
-        presupuesto: rubro.presupuestoAnual,
+        presupuestoAnual: rubro.presupuestoAnual,
+        presupuesto,
         ejecutado: round100(ejecutado),
-        disponible: round100(rubro.presupuestoAnual - ejecutado),
+        disponible: round100(presupuesto - ejecutado),
         pct: Math.round(pct * 10) / 10,
         esperadoPct,
         estado,
