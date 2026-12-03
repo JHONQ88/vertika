@@ -13,10 +13,12 @@ const ROLES_EQUIPO: Array<{ value: UserRole; label: string }> = [
 export function AuthModal({
   open,
   onClose,
+  onSignOut,
   toast,
 }: {
   open: boolean;
   onClose: () => void;
+  onSignOut: () => void;
   toast: (t: ToastData) => void;
 }) {
   const { user, token } = useAuth();
@@ -125,9 +127,9 @@ export function AuthModal({
     <Modal
       open={open}
       onClose={onClose}
-      title="Sesión y control de acceso (RBAC)"
-      subtitle="Cambia de rol, autentícate con JWT o gestiona usuarios y contraseñas"
-      width={620}
+      title="Perfil y equipo de trabajo"
+      subtitle="Gestiona tu contraseña, cambia de cuenta o administra usuarios de la copropiedad"
+      width={600}
     >
       <div className="campos" style={{ marginBottom: 14 }}>
         <div className="campo">
@@ -136,20 +138,56 @@ export function AuthModal({
           <small>{user.email}</small>
         </div>
         <div className="campo">
-          <small>Rol y sesión</small>
+          <small>Perfil activo</small>
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 4 }}>
             <Badge tone={user.rol === 'CONTADOR' ? 'ok' : user.rol === 'ADMINISTRADOR' ? 'info' : 'neutral'}>
               {user.rol}
             </Badge>
-            <Badge tone={token ? 'ok' : 'neutral'}>{token ? 'JWT activo' : 'Demo local'}</Badge>
+            <Badge tone={token ? 'ok' : 'neutral'}>{token ? 'Sesión verificada' : 'Modo demo'}</Badge>
           </div>
         </div>
       </div>
 
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
+        {apiEnabled && token && (
+          <Btn
+            type="button"
+            variant={panelExtra === 'password' ? 'primary' : 'outline'}
+            size="sm"
+            onClick={() => setPanelExtra(panelExtra === 'password' ? 'none' : 'password')}
+          >
+            Cambiar contraseña
+          </Btn>
+        )}
+        {apiEnabled && puedeCrearUsuarios && (
+          <Btn
+            type="button"
+            variant={panelExtra === 'usuario' ? 'primary' : 'outline'}
+            size="sm"
+            onClick={() => setPanelExtra(panelExtra === 'usuario' ? 'none' : 'usuario')}
+          >
+            Nuevo usuario
+          </Btn>
+        )}
+        <Btn
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            onClose();
+            onSignOut();
+          }}
+        >
+          Cerrar sesión / Cambiar de cuenta
+        </Btn>
+      </div>
+
       {DEMO_MODE_ENABLED && (
-        <>
-          <h3 style={{ margin: '0 0 8px', fontSize: 13 }}>Perfiles rápidos (entorno demo)</h3>
-          <div className="empresas" style={{ marginBottom: 16 }}>
+        <details style={{ marginBottom: 12 }}>
+          <summary style={{ fontSize: 12.5, color: 'var(--ink-2)', cursor: 'pointer', marginBottom: 8 }}>
+            Cambio rápido de perfil (entorno demo)
+          </summary>
+          <div className="empresas">
             {DEMO_PERFILES.map((p) => {
               const activo = user.rol === p.rol;
               return (
@@ -173,74 +211,40 @@ export function AuthModal({
               );
             })}
           </div>
-        </>
+        </details>
       )}
 
-      <form onSubmit={(e) => void loginManual(e)}>
-        <h3 style={{ margin: '0 0 8px', fontSize: 13 }}>Iniciar sesión con correo y contraseña</h3>
-        <div className="campos" style={{ marginBottom: 12 }}>
-          <label className="campo">
-            <small>Correo</small>
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              style={{ width: '100%', marginTop: 4 }}
-            />
-          </label>
-          <label className="campo">
-            <small>Contraseña</small>
-            <input
-              type="password"
-              required
-              value={password}
-              placeholder="vertika2026"
-              onChange={(e) => setPassword(e.target.value)}
-              style={{ width: '100%', marginTop: 4 }}
-            />
-          </label>
-        </div>
-        <div className="cierre-acciones" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <Btn
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                acciones.cerrarSesion();
-                toast({ tone: 'info', title: 'Sesión restablecida al contador demo' });
-                onClose();
-              }}
-            >
-              Restablecer perfil
+      {!apiEnabled && (
+        <form onSubmit={(e) => void loginManual(e)} style={{ paddingTop: 12, borderTop: '1px solid var(--line)' }}>
+          <h3 style={{ margin: '0 0 8px', fontSize: 13 }}>Cambiar cuenta local</h3>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxWidth: 380 }}>
+            <label className="campo">
+              <small>Correo electrónico</small>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                style={{ width: '100%', marginTop: 4 }}
+              />
+            </label>
+            <label className="campo">
+              <small>Contraseña</small>
+              <input
+                type="password"
+                required
+                value={password}
+                placeholder="••••••••"
+                onChange={(e) => setPassword(e.target.value)}
+                style={{ width: '100%', marginTop: 4 }}
+              />
+            </label>
+            <Btn type="submit" variant="primary" size="sm" disabled={cargando} style={{ width: '100%' }}>
+              {cargando ? 'Iniciando sesión…' : 'Iniciar sesión'}
             </Btn>
-            {apiEnabled && token && (
-              <Btn
-                type="button"
-                variant={panelExtra === 'password' ? 'primary' : 'ghost'}
-                size="sm"
-                onClick={() => setPanelExtra(panelExtra === 'password' ? 'none' : 'password')}
-              >
-                Cambiar contraseña
-              </Btn>
-            )}
-            {apiEnabled && puedeCrearUsuarios && (
-              <Btn
-                type="button"
-                variant={panelExtra === 'usuario' ? 'primary' : 'ghost'}
-                size="sm"
-                onClick={() => setPanelExtra(panelExtra === 'usuario' ? 'none' : 'usuario')}
-              >
-                Nuevo usuario
-              </Btn>
-            )}
           </div>
-          <Btn type="submit" variant="primary" size="sm" disabled={cargando}>
-            {cargando ? 'Ingresando…' : 'Iniciar sesión'}
-          </Btn>
-        </div>
-      </form>
+        </form>
+      )}
 
       {panelExtra === 'password' && (
         <form

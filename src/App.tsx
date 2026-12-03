@@ -5,7 +5,9 @@ import { acciones, empresaActiva, esPeriodoBloqueado, tieneCopropiedades, tieneP
 import { fmtPeriodo } from './domain/format';
 import { FKeyBar, MobileBottomNav, MobileDrawer, Sidebar, Topbar } from './components/Shell';
 import { AyudaModal, CommandPalette, EmpresasModal, PeriodosModal } from './components/Overlays';
+import { apiEnabled, DEMO_MODE_ENABLED } from './api';
 import { AuthModal } from './components/AuthModal';
+import { AuthScreen } from './components/AuthScreen';
 import { CopilotoEveModal } from './components/CopilotoEveModal';
 import { NuevaCopropiedadModal } from './components/NuevaCopropiedadModal';
 import { Badge, Btn, ToastStack } from './components/ui';
@@ -45,6 +47,7 @@ export default function App() {
     admin: 0,
   });
   const [preSeleccionado, setPreSeleccionado] = useState<string | null>(null);
+  const [authLocked, setAuthLocked] = useState(false);
 
   const isSuperAdmin = auth.user.rol === 'SUPER_ADMIN' || !!auth.user.isSuperAdmin;
   const puedeCrearEmpresa = tienePermiso(auth.user.rol, 'contabilidad');
@@ -296,6 +299,19 @@ export default function App() {
     }
   };
 
+  const requierePantallaLogin = authLocked || (apiEnabled && !DEMO_MODE_ENABLED && !auth.token);
+
+  if (requierePantallaLogin) {
+    return (
+      <AuthScreen
+        onAuthenticated={() => {
+          setAuthLocked(false);
+          setOverlay(null);
+        }}
+      />
+    );
+  }
+
   return (
     <div className="app">
       <Topbar
@@ -381,7 +397,15 @@ export default function App() {
       )}
       {overlay === 'periodos' && <PeriodosModal estado={estado} onClose={() => setOverlay(null)} />}
       {overlay === 'ayuda' && <AyudaModal onClose={() => setOverlay(null)} />}
-      <AuthModal open={overlay === 'auth'} onClose={() => setOverlay(null)} toast={toast} />
+      <AuthModal
+        open={overlay === 'auth'}
+        onClose={() => setOverlay(null)}
+        onSignOut={() => {
+          acciones.cerrarSesion();
+          setAuthLocked(true);
+        }}
+        toast={toast}
+      />
       <NuevaCopropiedadModal
         open={overlay === 'nueva-empresa'}
         onClose={() => setOverlay(null)}

@@ -1,0 +1,409 @@
+import { useState } from 'react';
+import { DEMO_MODE_ENABLED } from '../api';
+import { acciones, DEMO_PERFILES, useAuth } from '../store';
+import type { ToastData } from '../ui-types';
+import { ToastStack } from './ui';
+import type { Toast } from '../ui-types';
+
+export function AuthScreen({
+  onAuthenticated,
+}: {
+  onAuthenticated?: () => void;
+}) {
+  const { user } = useAuth();
+  const [email, setEmail] = useState(DEMO_MODE_ENABLED ? user.email : '');
+  const [password, setPassword] = useState('');
+  const [verClave, setVerClave] = useState(false);
+  const [cargando, setCargando] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [avisoRecuperar, setAvisoRecuperar] = useState(false);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+
+  const pushToast = (t: ToastData) => {
+    const id = Date.now() + Math.floor(Math.random() * 1000);
+    setToasts((prev) => [...prev, { ...t, id }].slice(-3));
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((x) => x.id !== id));
+    }, 4200);
+  };
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCargando(true);
+    setErrorMsg(null);
+    try {
+      const res = await acciones.iniciarSesion(email, password);
+      if (res.ok) {
+        setPassword('');
+        onAuthenticated?.();
+      } else {
+        setErrorMsg(res.error ?? 'No se pudo iniciar sesión.');
+      }
+    } finally {
+      setCargando(false);
+    }
+  };
+
+  const entrarDemo = async (rol: (typeof DEMO_PERFILES)[number]['rol']) => {
+    setCargando(true);
+    setErrorMsg(null);
+    try {
+      const res = await acciones.cambiarRolDemo(rol);
+      if (res.ok) {
+        onAuthenticated?.();
+      } else {
+        setErrorMsg(res.error ?? 'No se pudo cambiar el perfil demo.');
+      }
+    } finally {
+      setCargando(false);
+    }
+  };
+
+  return (
+    <div className="auth-screen">
+      <style>{`
+        .auth-screen {
+          position: fixed;
+          inset: 0;
+          z-index: 9999;
+          min-height: 100dvh;
+          background-color: #0F172A;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          padding: 24px 16px;
+          overflow-y: auto;
+        }
+        .auth-brand {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          margin-bottom: 24px;
+          color: #F8FAFC;
+        }
+        .auth-brand-badge {
+          width: 36px;
+          height: 36px;
+          border-radius: 8px;
+          background: #108A5E;
+          display: grid;
+          place-items: center;
+          font-weight: 700;
+          font-size: 18px;
+          color: #FFFFFF;
+        }
+        .auth-brand-name {
+          display: block;
+          font-weight: 700;
+          letter-spacing: 0.04em;
+          font-size: 15px;
+        }
+        .auth-brand-sub {
+          display: block;
+          font-size: 12px;
+          color: #94A3B8;
+        }
+        .auth-card {
+          width: 100%;
+          max-width: 400px;
+          background: #FFFFFF;
+          border-radius: 12px;
+          padding: 32px;
+          box-shadow: 0 20px 40px rgba(0, 0, 0, 0.35);
+          animation: authCardEnter 200ms cubic-bezier(0.22, 1, 0.36, 1);
+          color: #0F172A;
+        }
+        @keyframes authCardEnter {
+          from { opacity: 0; transform: scale(0.97) translateY(4px); }
+          to { opacity: 1; transform: scale(1) translateY(0); }
+        }
+        .auth-header h1 {
+          margin: 0 0 6px;
+          font-size: 20px;
+          font-weight: 650;
+          letter-spacing: -0.02em;
+          color: #0F172A;
+        }
+        .auth-header p {
+          margin: 0 0 22px;
+          font-size: 13.5px;
+          line-height: 1.45;
+          color: #475569;
+        }
+        .auth-form {
+          display: flex;
+          flex-direction: column;
+          gap: 16px;
+        }
+        .auth-field {
+          display: flex;
+          flex-direction: column;
+          gap: 6px;
+        }
+        .auth-field-row {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 8px;
+        }
+        .auth-field label {
+          font-size: 13px;
+          font-weight: 500;
+          color: #1E293B;
+        }
+        .auth-link-subtle {
+          background: none;
+          border: none;
+          padding: 0;
+          font-size: 12px;
+          color: #108A5E;
+          cursor: pointer;
+        }
+        .auth-link-subtle:hover {
+          text-decoration: underline;
+        }
+        .auth-input-wrap {
+          position: relative;
+          display: flex;
+          align-items: center;
+        }
+        .auth-field input {
+          width: 100%;
+          height: 40px;
+          padding: 0 12px;
+          border: 1px solid #CBD5E1;
+          border-radius: 8px;
+          font-size: 14px;
+          color: #0F172A;
+          background: #FFFFFF;
+          transition: border-color 150ms ease, box-shadow 150ms ease;
+        }
+        .auth-input-wrap input {
+          padding-right: 68px;
+        }
+        .auth-field input:focus {
+          outline: none;
+          border-color: #108A5E;
+          box-shadow: 0 0 0 3px rgba(16, 138, 94, 0.14);
+        }
+        .auth-toggle-pw {
+          position: absolute;
+          right: 8px;
+          background: none;
+          border: none;
+          padding: 4px 6px;
+          font-size: 12px;
+          font-weight: 500;
+          color: #475569;
+          cursor: pointer;
+          border-radius: 4px;
+        }
+        .auth-toggle-pw:hover {
+          color: #0F172A;
+          background: #F1F5F9;
+        }
+        .auth-btn-primary {
+          margin-top: 4px;
+          height: 42px;
+          width: 100%;
+          border: none;
+          border-radius: 8px;
+          background: #108A5E;
+          color: #FFFFFF;
+          font-size: 14px;
+          font-weight: 600;
+          cursor: pointer;
+          transition: background-color 150ms ease, transform 120ms ease;
+        }
+        .auth-btn-primary:hover:not(:disabled) {
+          background: #0D744F;
+        }
+        .auth-btn-primary:active:not(:disabled) {
+          transform: scale(0.99);
+        }
+        .auth-btn-primary:disabled {
+          opacity: 0.72;
+          cursor: wait;
+        }
+        .auth-demo-drawer {
+          margin-top: 20px;
+          padding-top: 16px;
+          border-top: 1px solid #E2E8F0;
+          font-size: 12px;
+          color: #64748B;
+        }
+        .auth-demo-drawer summary {
+          cursor: pointer;
+          user-select: none;
+          font-weight: 500;
+        }
+        .auth-demo-actions {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 8px;
+          margin-top: 10px;
+        }
+        .auth-btn-ghost {
+          height: 32px;
+          padding: 0 10px;
+          border: 1px solid #E2E8F0;
+          border-radius: 6px;
+          background: #F8FAFC;
+          color: #334155;
+          font-size: 12px;
+          cursor: pointer;
+          text-align: center;
+        }
+        .auth-btn-ghost:hover:not(:disabled) {
+          background: #F1F5F9;
+        }
+        .auth-footer {
+          margin-top: 20px;
+          font-size: 12px;
+          color: #64748B;
+          text-align: center;
+        }
+        @media (max-width: 440px) {
+          .auth-card {
+            padding: 24px 20px;
+          }
+        }
+      `}</style>
+
+      <div className="auth-brand">
+        <div className="auth-brand-badge">V</div>
+        <div>
+          <span className="auth-brand-name">VÉRTIKA</span>
+          <span className="auth-brand-sub">Contabilidad de copropiedades</span>
+        </div>
+      </div>
+
+      <main className="auth-card">
+        <header className="auth-header">
+          <h1>Inicia sesión en Vértika</h1>
+          <p>Accede a la gestión contable y tributaria de tus copropiedades.</p>
+        </header>
+
+        {errorMsg && (
+          <div
+            role="alert"
+            style={{
+              marginBottom: 16,
+              padding: '10px 12px',
+              borderRadius: 8,
+              border: '1px solid #FCA5A5',
+              background: '#FEF2F2',
+              color: '#991B1B',
+              fontSize: 13,
+            }}
+          >
+            {errorMsg}
+          </div>
+        )}
+
+        {avisoRecuperar && (
+          <div
+            style={{
+              marginBottom: 16,
+              padding: '10px 12px',
+              borderRadius: 8,
+              border: '1px solid #CBD5E1',
+              background: '#F8FAFC',
+              color: '#334155',
+              fontSize: 12.5,
+              lineHeight: 1.45,
+            }}
+          >
+            Solicita el restablecimiento de tu clave temporal al administrador de tu firma o al soporte de Vértika.
+          </div>
+        )}
+
+        <form className="auth-form" onSubmit={(e) => void handleLogin(e)}>
+          <div className="auth-field">
+            <label htmlFor="auth-email">Correo electrónico</label>
+            <input
+              id="auth-email"
+              type="email"
+              placeholder="contador@vertika.co"
+              autoComplete="username"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+          </div>
+
+          <div className="auth-field">
+            <div className="auth-field-row">
+              <label htmlFor="auth-password">Contraseña</label>
+              <button
+                type="button"
+                className="auth-link-subtle"
+                onClick={() => setAvisoRecuperar((v) => !v)}
+              >
+                ¿Olvidaste tu contraseña?
+              </button>
+            </div>
+            <div className="auth-input-wrap">
+              <input
+                id="auth-password"
+                type={verClave ? 'text' : 'password'}
+                placeholder="••••••••"
+                autoComplete="current-password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+              <button
+                type="button"
+                className="auth-toggle-pw"
+                onClick={() => setVerClave((v) => !v)}
+              >
+                {verClave ? 'Ocultar' : 'Mostrar'}
+              </button>
+            </div>
+          </div>
+
+          <button type="submit" className="auth-btn-primary" disabled={cargando}>
+            {cargando ? 'Iniciando sesión…' : 'Iniciar sesión'}
+          </button>
+        </form>
+
+        {DEMO_MODE_ENABLED && (
+          <details className="auth-demo-drawer">
+            <summary>Acceso rápido de demostración</summary>
+            <div className="auth-demo-actions">
+              {DEMO_PERFILES.map((p) => (
+                <button
+                  key={p.rol}
+                  type="button"
+                  className="auth-btn-ghost"
+                  disabled={cargando}
+                  onClick={() => void entrarDemo(p.rol)}
+                >
+                  {p.etiqueta}
+                </button>
+              ))}
+              <button
+                type="button"
+                className="auth-btn-ghost"
+                style={{ gridColumn: '1 / -1' }}
+                disabled={cargando}
+                onClick={() => {
+                  acciones.cerrarSesion();
+                  pushToast({ tone: 'info', title: 'Perfil demo restablecido' });
+                  onAuthenticated?.();
+                }}
+              >
+                Restablecer entorno demo
+              </button>
+            </div>
+          </details>
+        )}
+      </main>
+
+      <footer className="auth-footer">NIIF Grupo 2 · Validación XML DIAN</footer>
+      <ToastStack toasts={toasts} />
+    </div>
+  );
+}
