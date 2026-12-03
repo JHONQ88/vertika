@@ -9,7 +9,7 @@ import type {
   Unidad,
 } from './types';
 import { CUENTAS, CUENTA_MAP } from './puc';
-import { diasVencido, fmtMoney } from './format';
+import { diasVencido, fmtMoney, ultimoDia } from './format';
 
 const round100 = (n: number) => Math.round(n / 100) * 100;
 const estaActivo = (c: Comprobante) => c.estado !== 'ANULADO';
@@ -291,6 +291,66 @@ export function ejecucionPresupuestal(
 }
 
 // ── Cartera ────────────────────────────────────────────────────────────────
+export interface EdadesSaldo {
+  d0_30: number;
+  d31_60: number;
+  d61_90: number;
+  d90Mas: number;
+  diasMax: number;
+}
+
+function isoToDayNumber(fechaISO: string): number {
+  const parts = fechaISO.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return 0;
+  return Math.floor(Date.UTC(parts[0], parts[1] - 1, parts[2]) / 86_400_000);
+}
+
+/**
+ * Distribuye un saldo por cobrar o por pagar en los rangos estándar (0-30, 31-60, 61-90, +90 días)
+ * aplicando los abonos/pagos en orden FIFO (primero a los cargos más antiguos).
+ */
+export function calcularEdadesFIFO(
+  cargos: Array<{ fecha: string; monto: number }>,
+  totalPagado: number,
+  fechaCorteISO: string,
+): EdadesSaldo {
+  const corteDay = isoToDayNumber(fechaCorteISO);
+  const ordenados = [...cargos]
+    .filter((c) => c.monto > 0.01)
+    .sort((a, b) => a.fecha.localeCompare(b.fecha));
+
+  let porAplicar = Math.max(0, totalPagado);
+  let d0_30 = 0;
+  let d31_60 = 0;
+  let d61_90 = 0;
+  let d90Mas = 0;
+  let diasMax = 0;
+
+  for (const c of ordenados) {
+    let pendiente = c.monto;
+    if (porAplicar > 0.01) {
+      const cubierto = Math.min(pendiente, porAplicar);
+      pendiente -= cubierto;
+      porAplicar -= cubierto;
+    }
+    if (pendiente <= 0.01) continue;
+    const dias = Math.max(0, corteDay - isoToDayNumber(c.fecha));
+    if (dias > diasMax) diasMax = dias;
+    if (dias <= 30) d0_30 += pendiente;
+    else if (dias <= 60) d31_60 += pendiente;
+    else if (dias <= 90) d61_90 += pendiente;
+    else d90Mas += pendiente;
+  }
+
+  return {
+    d0_30: round100(d0_30),
+    d31_60: round100(d31_60),
+    d61_90: round100(d61_90),
+    d90Mas: round100(d90Mas),
+    diasMax,
+  };
+}
+
 export interface FilaCartera {
   unidad: Unidad;
   propietario: Tercero | undefined;
@@ -304,6 +364,7 @@ export interface FilaCartera {
   diasVencido: number;
   periodoMasAntiguo: string | null;
   estado: 'AL_DIA' | 'EN_MORA' | 'CONGELADA' | 'POR_VENCER';
+  edades: EdadesSaldo;
 }
 
 export const CUENTAS_CARTERA = ['130505', '130510', '130515', '130520'];
@@ -315,6 +376,7 @@ export function cartera(
   terceros: Tercero[],
   periodo: string,
 ): FilaCartera[] {
+  const fechaCorte = ultimoDia(periodo);
   const periodos = Array.from(
     new Set(
       comprobantes
@@ -329,6 +391,7 @@ export function cartera(
     let saldoPorPeriodo = 0;
     let periodoMasAntiguo: string | null = null;
     let mesesMora = 0;
+    const cargosUnit: Array<{ fecha: string; monto: number }> = [];
 
     for (const p of periodos) {
       let cargo = 0;
@@ -340,6 +403,7 @@ export function cartera(
           if (!CUENTAS_CARTERA.includes(l.cuenta)) continue;
           cargo += l.debito;
           abono += l.credito;
+          if (l.debito > 0) cargosUnit.push({ fecha: c.fecha, monto: l.debito });
         }
       }
       cargado += cargo;
@@ -359,6 +423,11 @@ export function cartera(
       periodoMasAntiguo = null;
       mesesMora = 0;
     }
+    const edades =
+      saldo > 0.01
+        ? calcularEdadesFIFO(cargosUnit, pagado, fechaCorte)
+        : { d0_30: 0, d31_60: 0, d61_90: 0, d90Mas: 0, diasMax: 0 };
+
     let estado: FilaCartera['estado'] = 'AL_DIA';
     if (saldo > 0.01) {
       if (unidad.carteraCongelada) estado = 'CONGELADA';
@@ -376,11 +445,83 @@ export function cartera(
       pagado: round100(pagado),
       saldo,
       mesesMora,
-      diasVencido: saldo > 0.01 && periodoMasAntiguo ? mesesMora * 30 + 10 : 0,
+      diasVencido: saldo > 0.01 ? edades.diasMax : 0,
       periodoMasAntiguo,
       estado,
+      edades,
     };
   });
+}
+
+export interface FilaProveedorPagar {
+  terceroId: string;
+  nombre: string;
+  documento: string;
+  facturado: number;
+  pagado: number;
+  saldo: number;
+  edades: EdadesSaldo;
+}
+
+/** Agrupa cuentas por pagar (220505) por proveedor hasta el periodo indicado con edades FIFO. */
+export function cuentasPorPagar(
+  comprobantes: Comprobante[],
+  empresaId: string,
+  terceros: Tercero[],
+  periodo: string,
+): FilaProveedorPagar[] {
+  const fechaCorte = ultimoDia(periodo);
+  const map = new Map<
+    string,
+    {
+      terceroId: string;
+      nombre: string;
+      documento: string;
+      facturado: number;
+      pagado: number;
+      facturas: Array<{ fecha: string; monto: number }>;
+    }
+  >();
+
+  for (const c of comprobantes) {
+    if (!estaActivo(c) || c.empresaId !== empresaId || c.periodo > periodo) continue;
+    for (const l of c.lineas) {
+      if (l.cuenta !== '220505') continue;
+      const tid = l.terceroId || '__sin_tercero__';
+      const tp = terceros.find((t) => t.id === tid);
+      const cur = map.get(tid) ?? {
+        terceroId: tid,
+        nombre: tp?.nombre ?? 'Proveedor sin asignar',
+        documento: tp?.documento ?? '—',
+        facturado: 0,
+        pagado: 0,
+        facturas: [],
+      };
+      cur.facturado += l.credito;
+      cur.pagado += l.debito;
+      if (l.credito > 0) cur.facturas.push({ fecha: c.fecha, monto: l.credito });
+      map.set(tid, cur);
+    }
+  }
+
+  return Array.from(map.values())
+    .map((x) => {
+      const saldo = round100(x.facturado - x.pagado);
+      const edades =
+        saldo > 0.01
+          ? calcularEdadesFIFO(x.facturas, x.pagado, fechaCorte)
+          : { d0_30: 0, d31_60: 0, d61_90: 0, d90Mas: 0, diasMax: 0 };
+      return {
+        terceroId: x.terceroId,
+        nombre: x.nombre,
+        documento: x.documento,
+        facturado: round100(x.facturado),
+        pagado: round100(x.pagado),
+        saldo,
+        edades,
+      };
+    })
+    .sort((a, b) => b.saldo - a.saldo);
 }
 
 // ── Cierre mensual ─────────────────────────────────────────────────────────

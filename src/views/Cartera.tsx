@@ -21,9 +21,10 @@ const norm = (s: string) =>
   s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 export function Cartera(props: VistaProps) {
-  const { empresa, estado, filtros, setFiltros, modo, toast } = props;
+  const { empresa, estado, filtros, setFiltros, modo, setModo, toast } = props;
   const auth = useAuth();
   const [q, setQ] = useState('');
+  const [rangoEdad, setRangoEdad] = useState<'ALL' | '0-30' | '31-60' | '61-90' | '90+'>('ALL');
   const [modalCausar, setModalCausar] = useState(false);
   const [incluirMora, setIncluirMora] = useState(true);
   const [causando, setCausando] = useState(false);
@@ -61,7 +62,7 @@ export function Cartera(props: VistaProps) {
     [estado.comprobantes, empresa, estado.periodo],
   );
 
-  const filtradas = useMemo(() => {
+  const filtradasBase = useMemo(() => {
     let out = filas;
     if (filtros.unidadId) out = out.filter((f) => f.unidad.id === filtros.unidadId);
     const needle = norm(q.trim());
@@ -75,35 +76,77 @@ export function Cartera(props: VistaProps) {
     return out;
   }, [filas, filtros.unidadId, q]);
 
+  const resumenEdades = useMemo(() => {
+    const buckets = [
+      { key: '0-30' as const, label: '0 a 30 días', total: 0, n: 0 },
+      { key: '31-60' as const, label: '31 a 60 días', total: 0, n: 0 },
+      { key: '61-90' as const, label: '61 a 90 días', total: 0, n: 0 },
+      { key: '90+' as const, label: 'Más de 90 días', total: 0, n: 0 },
+    ];
+    for (const f of filtradasBase) {
+      if (f.edades.d0_30 > 0) {
+        buckets[0].total += f.edades.d0_30;
+        buckets[0].n += 1;
+      }
+      if (f.edades.d31_60 > 0) {
+        buckets[1].total += f.edades.d31_60;
+        buckets[1].n += 1;
+      }
+      if (f.edades.d61_90 > 0) {
+        buckets[2].total += f.edades.d61_90;
+        buckets[2].n += 1;
+      }
+      if (f.edades.d90Mas > 0) {
+        buckets[3].total += f.edades.d90Mas;
+        buckets[3].n += 1;
+      }
+    }
+    return buckets;
+  }, [filtradasBase]);
+
+  const filtradas = useMemo(() => {
+    if (rangoEdad === 'ALL') return filtradasBase;
+    if (rangoEdad === '0-30') return filtradasBase.filter((f) => f.edades.d0_30 > 0);
+    if (rangoEdad === '31-60') return filtradasBase.filter((f) => f.edades.d31_60 > 0);
+    if (rangoEdad === '61-90') return filtradasBase.filter((f) => f.edades.d61_90 > 0);
+    return filtradasBase.filter((f) => f.edades.d90Mas > 0);
+  }, [filtradasBase, rangoEdad]);
+
   const totales = useMemo(() => {
     const saldo = filtradas.reduce((s, f) => s + f.saldo, 0);
     const vencida = filtradas.filter((f) => f.estado === 'EN_MORA').reduce((s, f) => s + f.saldo, 0);
     const alDia = filtradas.filter((f) => f.estado === 'AL_DIA').length;
     const congeladas = filtradas.filter((f) => f.estado === 'CONGELADA').length;
     const mora = filtradas.filter((f) => f.estado === 'EN_MORA').length;
-    return { saldo, vencida, alDia, congeladas, mora };
+    const d0_30 = filtradas.reduce((s, f) => s + f.edades.d0_30, 0);
+    const d31_60 = filtradas.reduce((s, f) => s + f.edades.d31_60, 0);
+    const d61_90 = filtradas.reduce((s, f) => s + f.edades.d61_90, 0);
+    const d90Mas = filtradas.reduce((s, f) => s + f.edades.d90Mas, 0);
+    return { saldo, vencida, alDia, congeladas, mora, d0_30, d31_60, d61_90, d90Mas };
   }, [filtradas]);
 
-  const antiguedad = useMemo(() => {
-    const buckets = [
-      { key: '1-30', label: '1 a 30 días', min: 1, max: 30, total: 0, n: 0 },
-      { key: '31-60', label: '31 a 60 días', min: 31, max: 60, total: 0, n: 0 },
-      { key: '61-90', label: '61 a 90 días', min: 61, max: 90, total: 0, n: 0 },
-      { key: '90+', label: 'Más de 90 días', min: 91, max: 9999, total: 0, n: 0 },
-    ];
-    for (const f of filtradas) {
-      if (f.saldo <= 0) continue;
-      const b = buckets.find((x) => f.diasVencido >= x.min && f.diasVencido <= x.max);
-      if (b) {
-        b.total += f.saldo;
-        b.n += 1;
-      }
-    }
-    return buckets;
-  }, [filtradas]);
+  const totalCarteraBase = useMemo(
+    () => filtradasBase.reduce((s, f) => s + f.saldo, 0),
+    [filtradasBase],
+  );
 
   const exportar = () => {
-    const encabezado = ['Unidad', 'Coeficiente', 'Propietario', 'Arrendatario', 'Cuota', 'Cargado', 'Pagado', 'Saldo', 'Días vencido', 'Estado'];
+    const encabezado = [
+      'Unidad',
+      'Coeficiente',
+      'Propietario',
+      'Arrendatario',
+      'Cuota',
+      'Cargado',
+      'Pagado',
+      '0-30 días',
+      '31-60 días',
+      '61-90 días',
+      '+90 días',
+      'Saldo',
+      'Antigüedad máx (días)',
+      'Estado',
+    ];
     const lineas = filtradas.map((f) => [
       `${f.unidad.torre} ${f.unidad.numero}`,
       f.coeficiente,
@@ -112,6 +155,10 @@ export function Cartera(props: VistaProps) {
       cuotaMensual(empresa, f.unidad),
       f.cargado,
       f.pagado,
+      f.edades.d0_30,
+      f.edades.d31_60,
+      f.edades.d61_90,
+      f.edades.d90Mas,
       f.saldo,
       f.diasVencido,
       f.estado,
@@ -475,16 +522,42 @@ export function Cartera(props: VistaProps) {
         <Stat label="Unidades en mora" value={totales.mora} tone={totales.mora > 0 ? 'warn' : 'neutral'} icon="clock" />
       </div>
 
-      <div className="toolbar">
-        <div className="search">
-          <input value={q} placeholder="Buscar por unidad, propietario o matrícula…" onChange={(e) => setQ(e.target.value)} />
+      <div className="toolbar" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flex: 1, minWidth: 220 }}>
+          <div className="search" style={{ flex: 1 }}>
+            <input value={q} placeholder="Buscar por unidad, propietario o matrícula…" onChange={(e) => setQ(e.target.value)} />
+          </div>
+          {filtros.unidadId && (
+            <Chip
+              label={`Unidad ${filtros.unidadId}`}
+              onClear={() => setFiltros({ unidadId: undefined })}
+            />
+          )}
         </div>
-        {filtros.unidadId && (
-          <Chip
-            label={`Unidad ${filtros.unidadId}`}
-            onClear={() => setFiltros({ unidadId: undefined })}
-          />
-        )}
+        <div style={{ display: 'flex', gap: 6 }}>
+          <Btn size="xs" variant={modo === 0 ? 'primary' : 'outline'} onClick={() => setModo(0)}>
+            Detalle
+          </Btn>
+          <Btn size="xs" variant={modo === 1 ? 'primary' : 'outline'} onClick={() => setModo(1)}>
+            Por edades
+          </Btn>
+        </div>
+      </div>
+
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+        <Btn size="xs" variant={rangoEdad === 'ALL' ? 'primary' : 'outline'} onClick={() => setRangoEdad('ALL')}>
+          Todas ({filtradasBase.length})
+        </Btn>
+        {resumenEdades.map((b) => (
+          <Btn
+            key={b.key}
+            size="xs"
+            variant={rangoEdad === b.key ? 'primary' : 'outline'}
+            onClick={() => setRangoEdad(rangoEdad === b.key ? 'ALL' : b.key)}
+          >
+            {b.label} · {fmtMoney(b.total)} ({b.n})
+          </Btn>
+        ))}
       </div>
 
       {filtradas.length === 0 ? (
@@ -565,37 +638,96 @@ export function Cartera(props: VistaProps) {
           </table>
         </div>
       ) : (
-        <div className="table-wrap">
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Rango de antigüedad</th>
-                <th className="num">Unidades</th>
-                <th className="num">Saldo</th>
-                <th className="w-48">Participación</th>
-              </tr>
-            </thead>
-            <tbody>
-              {antiguedad.map((b) => (
-                <tr key={b.key}>
-                  <td>{b.label}</td>
-                  <td className="num">{b.n}</td>
-                  <td className="num">{fmtMoney(b.total)}</td>
-                  <td>
-                    <div className="progress-cell">
-                      <div className="progress">
-                        <div
-                          className={`progress-bar ${b.key === '90+' ? 'progress-error' : b.key === '61-90' ? 'progress-warn' : 'progress-ok'}`}
-                          style={{ width: `${totales.saldo > 0 ? (b.total / totales.saldo) * 100 : 0}%` }}
-                        />
-                      </div>
-                      <small>{totales.saldo > 0 ? `${((b.total / totales.saldo) * 100).toFixed(1)}%` : '0%'}</small>
-                    </div>
-                  </td>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Rango de edad (FIFO)</th>
+                  <th className="num">Unidades</th>
+                  <th className="num">Saldo en rango</th>
+                  <th className="w-48">Participación</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {resumenEdades.map((b) => (
+                  <tr key={b.key}>
+                    <td>{b.label}</td>
+                    <td className="num">{b.n}</td>
+                    <td className="num mono">{fmtMoney(b.total)}</td>
+                    <td>
+                      <div className="progress-cell">
+                        <div className="progress">
+                          <div
+                            className={`progress-bar ${b.key === '90+' ? 'progress-error' : b.key === '61-90' ? 'progress-warn' : 'progress-ok'}`}
+                            style={{ width: `${totalCarteraBase > 0 ? (b.total / totalCarteraBase) * 100 : 0}%` }}
+                          />
+                        </div>
+                        <small>{totalCarteraBase > 0 ? `${((b.total / totalCarteraBase) * 100).toFixed(1)}%` : '0%'}</small>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Unidad</th>
+                  <th>Propietario</th>
+                  <th className="num">0–30 días</th>
+                  <th className="num">31–60 días</th>
+                  <th className="num">61–90 días</th>
+                  <th className="num">+90 días</th>
+                  <th className="num">Saldo total</th>
+                  <th>Estado</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtradas.map((f) => (
+                  <tr key={f.unidad.id}>
+                    <td className="mono">
+                      <strong>
+                        {f.unidad.torre} {f.unidad.numero}
+                      </strong>
+                    </td>
+                    <td>{f.propietario?.nombre ?? '—'}</td>
+                    <td className="num mono">{f.edades.d0_30 > 0 ? fmtMoney(f.edades.d0_30) : '—'}</td>
+                    <td className="num mono">{f.edades.d31_60 > 0 ? fmtMoney(f.edades.d31_60) : '—'}</td>
+                    <td className="num mono" style={{ color: f.edades.d61_90 > 0 ? '#b45309' : undefined }}>
+                      {f.edades.d61_90 > 0 ? fmtMoney(f.edades.d61_90) : '—'}
+                    </td>
+                    <td className="num mono" style={{ color: f.edades.d90Mas > 0 ? '#b91c1c' : undefined, fontWeight: f.edades.d90Mas > 0 ? 700 : undefined }}>
+                      {f.edades.d90Mas > 0 ? fmtMoney(f.edades.d90Mas) : '—'}
+                    </td>
+                    <td className={`num mono ${f.saldo > 0 ? 'text-warn' : 'text-ok'}`} style={{ fontWeight: 700 }}>
+                      {fmtMoney(f.saldo)}
+                    </td>
+                    <td>
+                      {f.estado === 'AL_DIA' && <Badge tone="ok">Paz y salvo</Badge>}
+                      {f.estado === 'EN_MORA' && <Badge tone="error">En mora</Badge>}
+                      {f.estado === 'POR_VENCER' && <Badge tone="warn">Por vencer</Badge>}
+                      {f.estado === 'CONGELADA' && <Badge tone="info">Congelada</Badge>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr style={{ fontWeight: 700, background: 'var(--bg)' }}>
+                  <td colSpan={2}>TOTAL GENERAL ({filtradas.length} unidades)</td>
+                  <td className="num mono">{fmtMoney(totales.d0_30)}</td>
+                  <td className="num mono">{fmtMoney(totales.d31_60)}</td>
+                  <td className="num mono">{fmtMoney(totales.d61_90)}</td>
+                  <td className="num mono">{fmtMoney(totales.d90Mas)}</td>
+                  <td className="num mono">{fmtMoney(totales.saldo)}</td>
+                  <td />
+                </tr>
+              </tfoot>
+            </table>
+          </div>
         </div>
       )}
 

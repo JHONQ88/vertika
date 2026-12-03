@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
+import { cuentasPorPagar } from '../domain/engine';
 import { fmtMoney, fmtPeriodo, hoyISO } from '../domain/format';
+import { descargarArchivo } from '../domain/reports';
 import { acciones, DATOS, esPeriodoBloqueado, tienePermiso, useAuth } from '../store';
 import type { VistaProps } from '../ui-types';
 import { Badge, Btn, Empty, Modal, Stat, ViewHeader } from '../components/ui';
@@ -11,6 +13,8 @@ export function ProveedoresPagar(props: VistaProps) {
   const bloqueado = esPeriodoBloqueado(estado, estado.periodo);
 
   const [q, setQ] = useState('');
+  const [vistaEdades, setVistaEdades] = useState(false);
+  const [rangoEdad, setRangoEdad] = useState<'ALL' | '0-30' | '31-60' | '61-90' | '90+'>('ALL');
   const [ceTarget, setCeTarget] = useState<{
     terceroId: string;
     nombre: string;
@@ -23,47 +27,96 @@ export function ProveedoresPagar(props: VistaProps) {
   const [ceRef, setCeRef] = useState('');
   const [ceGuardando, setCeGuardando] = useState(false);
 
-  const proveedores = useMemo(() => {
-    const map = new Map<
-      string,
-      { terceroId: string; nombre: string; documento: string; facturado: number; pagado: number }
-    >();
-    for (const c of estado.comprobantes) {
-      if (c.estado === 'ANULADO' || c.empresaId !== empresa.id) continue;
-      for (const l of c.lineas) {
-        if (l.cuenta !== '220505') continue;
-        const tid = l.terceroId || '__sin_tercero__';
-        const tp = DATOS.terceros.find((t) => t.id === tid);
-        const cur = map.get(tid) ?? {
-          terceroId: tid,
-          nombre: tp?.nombre ?? 'Proveedor sin asignar',
-          documento: tp?.documento ?? '—',
-          facturado: 0,
-          pagado: 0,
-        };
-        cur.facturado += l.credito;
-        cur.pagado += l.debito;
-        map.set(tid, cur);
-      }
-    }
-    return Array.from(map.values())
-      .map((x) => ({ ...x, saldo: x.facturado - x.pagado }))
-      .sort((a, b) => b.saldo - a.saldo);
-  }, [estado.comprobantes, empresa.id]);
+  const proveedores = useMemo(
+    () => cuentasPorPagar(estado.comprobantes, empresa.id, DATOS.terceros, estado.periodo),
+    [estado.comprobantes, empresa.id, estado.periodo],
+  );
 
-  const filtrados = useMemo(() => {
+  const filtradosBase = useMemo(() => {
     const needle = q.trim().toLowerCase();
     if (!needle) return proveedores;
     return proveedores.filter((p) => `${p.nombre} ${p.documento}`.toLowerCase().includes(needle));
   }, [proveedores, q]);
 
+  const resumenEdades = useMemo(() => {
+    const buckets = [
+      { key: '0-30' as const, label: '0 a 30 días', total: 0, n: 0 },
+      { key: '31-60' as const, label: '31 a 60 días', total: 0, n: 0 },
+      { key: '61-90' as const, label: '61 a 90 días', total: 0, n: 0 },
+      { key: '90+' as const, label: 'Más de 90 días', total: 0, n: 0 },
+    ];
+    for (const p of filtradosBase) {
+      if (p.edades.d0_30 > 0) {
+        buckets[0].total += p.edades.d0_30;
+        buckets[0].n += 1;
+      }
+      if (p.edades.d31_60 > 0) {
+        buckets[1].total += p.edades.d31_60;
+        buckets[1].n += 1;
+      }
+      if (p.edades.d61_90 > 0) {
+        buckets[2].total += p.edades.d61_90;
+        buckets[2].n += 1;
+      }
+      if (p.edades.d90Mas > 0) {
+        buckets[3].total += p.edades.d90Mas;
+        buckets[3].n += 1;
+      }
+    }
+    return buckets;
+  }, [filtradosBase]);
+
+  const filtrados = useMemo(() => {
+    if (rangoEdad === 'ALL') return filtradosBase;
+    if (rangoEdad === '0-30') return filtradosBase.filter((p) => p.edades.d0_30 > 0);
+    if (rangoEdad === '31-60') return filtradosBase.filter((p) => p.edades.d31_60 > 0);
+    if (rangoEdad === '61-90') return filtradosBase.filter((p) => p.edades.d61_90 > 0);
+    return filtradosBase.filter((p) => p.edades.d90Mas > 0);
+  }, [filtradosBase, rangoEdad]);
+
   const totales = useMemo(() => {
-    const facturado = proveedores.reduce((s, p) => s + p.facturado, 0);
-    const pagado = proveedores.reduce((s, p) => s + p.pagado, 0);
-    const pendiente = proveedores.reduce((s, p) => s + Math.max(0, p.saldo), 0);
-    const conSaldo = proveedores.filter((p) => p.saldo > 0).length;
-    return { facturado, pagado, pendiente, conSaldo };
-  }, [proveedores]);
+    const facturado = filtrados.reduce((s, p) => s + p.facturado, 0);
+    const pagado = filtrados.reduce((s, p) => s + p.pagado, 0);
+    const pendiente = filtrados.reduce((s, p) => s + Math.max(0, p.saldo), 0);
+    const conSaldo = filtrados.filter((p) => p.saldo > 0).length;
+    const d0_30 = filtrados.reduce((s, p) => s + p.edades.d0_30, 0);
+    const d31_60 = filtrados.reduce((s, p) => s + p.edades.d31_60, 0);
+    const d61_90 = filtrados.reduce((s, p) => s + p.edades.d61_90, 0);
+    const d90Mas = filtrados.reduce((s, p) => s + p.edades.d90Mas, 0);
+    return { facturado, pagado, pendiente, conSaldo, d0_30, d31_60, d61_90, d90Mas };
+  }, [filtrados]);
+
+  const exportarCsv = () => {
+    const encabezado = [
+      'Proveedor',
+      'NIT',
+      'Facturado',
+      'Pagado',
+      '0-30 días',
+      '31-60 días',
+      '61-90 días',
+      '+90 días',
+      'Saldo pendiente',
+      'Antigüedad máx (días)',
+    ];
+    const lineas = filtrados.map((p) => [
+      p.nombre,
+      p.documento,
+      p.facturado,
+      p.pagado,
+      p.edades.d0_30,
+      p.edades.d31_60,
+      p.edades.d61_90,
+      p.edades.d90Mas,
+      p.saldo,
+      p.edades.diasMax,
+    ]);
+    const csv = [encabezado, ...lineas]
+      .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))
+      .join('\n');
+    descargarArchivo(`proveedores-edades-${empresa.id}-${estado.periodo}.csv`, `\uFEFF${csv}`, 'text/csv;charset=utf-8');
+    toast({ tone: 'ok', title: 'Cuentas por pagar exportadas', msg: `${filtrados.length} proveedor(es)` });
+  };
 
   const abrirPago = (p: (typeof proveedores)[number]) => {
     setCeTarget({
@@ -134,9 +187,14 @@ export function ProveedoresPagar(props: VistaProps) {
         title="Proveedores por pagar"
         subtitle={`${empresa.nombreCorto} · ${fmtPeriodo(estado.periodo)} · Cuenta 220505`}
         actions={
-          <Btn size="sm" variant="outline" icon="database" onClick={() => setView('proveedores')}>
-            Directorio de proveedores
-          </Btn>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <Btn size="sm" variant="outline" icon="download" onClick={exportarCsv} disabled={filtrados.length === 0}>
+              Exportar CSV
+            </Btn>
+            <Btn size="sm" variant="outline" icon="database" onClick={() => setView('proveedores')}>
+              Directorio de proveedores
+            </Btn>
+          </div>
         }
       />
 
@@ -150,30 +208,54 @@ export function ProveedoresPagar(props: VistaProps) {
         <Stat
           label="Proveedores pendientes"
           value={totales.conSaldo}
-          tone={totales.conSaldo > 0 ? 'accent' : 'ok'}
+          tone={totales.conSaldo > 0 ? 'neutral' : 'ok'}
           icon="building"
         />
         <Stat label="Total facturado (Crédito)" value={fmtMoney(totales.facturado)} icon="file" />
         <Stat label="Total pagado (Débito)" value={fmtMoney(totales.pagado)} tone="ok" icon="check" />
       </div>
 
-      <div className="toolbar">
-        <div className="search">
+      <div className="toolbar" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+        <div className="search" style={{ flex: 1, minWidth: 220 }}>
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="Buscar proveedor por nombre o NIT…"
           />
         </div>
+        <div style={{ display: 'flex', gap: 6 }}>
+          <Btn size="xs" variant={!vistaEdades ? 'primary' : 'outline'} onClick={() => setVistaEdades(false)}>
+            Resumen
+          </Btn>
+          <Btn size="xs" variant={vistaEdades ? 'primary' : 'outline'} onClick={() => setVistaEdades(true)}>
+            Por edades
+          </Btn>
+        </div>
+      </div>
+
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+        <Btn size="xs" variant={rangoEdad === 'ALL' ? 'primary' : 'outline'} onClick={() => setRangoEdad('ALL')}>
+          Todos ({filtradosBase.length})
+        </Btn>
+        {resumenEdades.map((b) => (
+          <Btn
+            key={b.key}
+            size="xs"
+            variant={rangoEdad === b.key ? 'primary' : 'outline'}
+            onClick={() => setRangoEdad(rangoEdad === b.key ? 'ALL' : b.key)}
+          >
+            {b.label} · {fmtMoney(b.total)} ({b.n})
+          </Btn>
+        ))}
       </div>
 
       {filtrados.length === 0 ? (
         <Empty
           icon="card"
           title="Sin cuentas por pagar"
-          text="Cuando causes facturas de proveedores en la cuenta 220505 aparecerán agrupadas aquí listas para pagar."
+          text="Cuando causes facturas de proveedores aparecerán agrupadas aquí listas para pagar."
         />
-      ) : (
+      ) : !vistaEdades ? (
         <div className="table-wrap">
           <table className="table">
             <thead>
@@ -183,6 +265,7 @@ export function ProveedoresPagar(props: VistaProps) {
                 <th className="num">Facturado</th>
                 <th className="num">Pagado</th>
                 <th className="num">Saldo pendiente</th>
+                <th>Antigüedad</th>
                 <th>Acciones</th>
               </tr>
             </thead>
@@ -198,6 +281,15 @@ export function ProveedoresPagar(props: VistaProps) {
                     style={{ fontWeight: 700, color: p.saldo > 0 ? '#b45309' : '#0f766e' }}
                   >
                     {fmtMoney(p.saldo)}
+                  </td>
+                  <td>
+                    {p.saldo > 0 ? (
+                      <Badge tone={p.edades.diasMax > 60 ? 'error' : p.edades.diasMax > 30 ? 'warn' : 'neutral'}>
+                        {p.edades.diasMax} días
+                      </Badge>
+                    ) : (
+                      '—'
+                    )}
                   </td>
                   <td>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -238,6 +330,70 @@ export function ProveedoresPagar(props: VistaProps) {
                 </tr>
               ))}
             </tbody>
+          </table>
+        </div>
+      ) : (
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Proveedor</th>
+                <th>NIT / Documento</th>
+                <th className="num">0–30 días</th>
+                <th className="num">31–60 días</th>
+                <th className="num">61–90 días</th>
+                <th className="num">+90 días</th>
+                <th className="num">Saldo pendiente</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtrados.map((p) => (
+                <tr key={p.terceroId}>
+                  <td style={{ fontWeight: 600 }}>{p.nombre}</td>
+                  <td className="mono">{p.documento}</td>
+                  <td className="num mono">{p.edades.d0_30 > 0 ? fmtMoney(p.edades.d0_30) : '—'}</td>
+                  <td className="num mono">{p.edades.d31_60 > 0 ? fmtMoney(p.edades.d31_60) : '—'}</td>
+                  <td className="num mono" style={{ color: p.edades.d61_90 > 0 ? '#b45309' : undefined }}>
+                    {p.edades.d61_90 > 0 ? fmtMoney(p.edades.d61_90) : '—'}
+                  </td>
+                  <td
+                    className="num mono"
+                    style={{ color: p.edades.d90Mas > 0 ? '#b91c1c' : undefined, fontWeight: p.edades.d90Mas > 0 ? 700 : undefined }}
+                  >
+                    {p.edades.d90Mas > 0 ? fmtMoney(p.edades.d90Mas) : '—'}
+                  </td>
+                  <td className="num mono" style={{ fontWeight: 700, color: p.saldo > 0 ? '#b45309' : '#0f766e' }}>
+                    {fmtMoney(p.saldo)}
+                  </td>
+                  <td>
+                    {p.saldo > 0 ? (
+                      <Btn
+                        size="xs"
+                        variant="primary"
+                        disabled={!puedePagar || bloqueado}
+                        onClick={() => abrirPago(p)}
+                      >
+                        Pagar (CE)
+                      </Btn>
+                    ) : (
+                      <Badge tone="ok">Al día</Badge>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr style={{ fontWeight: 700, background: 'var(--bg)' }}>
+                <td colSpan={2}>TOTAL GENERAL ({filtrados.length} proveedores)</td>
+                <td className="num mono">{fmtMoney(totales.d0_30)}</td>
+                <td className="num mono">{fmtMoney(totales.d31_60)}</td>
+                <td className="num mono">{fmtMoney(totales.d61_90)}</td>
+                <td className="num mono">{fmtMoney(totales.d90Mas)}</td>
+                <td className="num mono">{fmtMoney(totales.pendiente)}</td>
+                <td />
+              </tr>
+            </tfoot>
           </table>
         </div>
       )}
@@ -287,7 +443,7 @@ export function ProveedoresPagar(props: VistaProps) {
                 Cancelar
               </Btn>
               <Btn type="submit" variant="primary" disabled={ceGuardando}>
-                {ceGuardando ? 'Asentando…' : 'Asentar Comprobante de Egreso (CE)'}
+                {ceGuardando ? 'Contabilizando…' : 'Contabilizar Egreso (CE)'}
               </Btn>
             </div>
           </form>

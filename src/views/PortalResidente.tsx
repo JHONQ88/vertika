@@ -505,6 +505,7 @@ export function PortalResidente({
         diasVencido: 0,
         periodoMasAntiguo: null,
         estado: 'AL_DIA',
+        edades: { d0_30: 0, d31_60: 0, d61_90: 0, d90Mas: 0, diasMax: 0 },
       },
       stmt.periodoActual,
     );
