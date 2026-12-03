@@ -128,7 +128,7 @@ export default function App() {
         return;
       }
       acciones.cambiarLineasPreAsiento(pre.id, res.lineas);
-      toast({ tone: 'ok', title: 'Acarreo IA aplicado', msg: res.detalle });
+      toast({ tone: 'ok', title: 'Retenciones autocompletadas', msg: res.detalle });
     },
     [auth.user.rol, toast],
   );
@@ -144,13 +144,13 @@ export default function App() {
           ? estado.preAsientos.find((p) => p.id === preSeleccionado)
           : estado.preAsientos.find((p) => p.empresaId === empresa.id && p.periodo === estado.periodo);
         if (view === 'bandeja' && objetivo) acarrear(objetivo);
-        else toast({ tone: 'info', title: 'F6 · Acarreo IA', msg: 'Ubícate en la bandeja de pre-asientos para usarlo.' });
+        else toast({ tone: 'info', title: 'F6 · Autocompletar', msg: 'Ubícate en Facturas por contabilizar para usarlo.' });
       } else if (k === 'F10') {
         const id =
           preSeleccionado ??
           estado.preAsientos.find((p) => p.empresaId === empresa.id && p.periodo === estado.periodo)?.id;
         if (view === 'bandeja' && id) void aprobar(id);
-        else toast({ tone: 'info', title: 'F10 · Asentar', msg: 'Ubícate en la bandeja de pre-asientos para asentar.' });
+        else toast({ tone: 'info', title: 'F10 · Contabilizar', msg: 'Ubícate en Facturas por contabilizar para aprobar.' });
       } else if (k === 'F11') {
         const count = MODO_COUNT[view] || 1;
         setModos((prev) => ({ ...prev, [view]: ((prev[view] ?? 0) + 1) % count }));

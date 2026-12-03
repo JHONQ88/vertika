@@ -335,7 +335,7 @@ export function AuthScreen({
         <div className="auth-brand-badge">V</div>
         <div>
           <span className="auth-brand-name">VÉRTIKA</span>
-          <span className="auth-brand-sub">Contabilidad de copropiedades</span>
+          <span className="auth-brand-sub">Propiedad horizontal</span>
         </div>
       </div>
 
@@ -353,7 +353,7 @@ export function AuthScreen({
               ? 'Te enviaremos un enlace seguro a tu correo (válido por 30 minutos).'
               : modo === 'reset'
                 ? 'Ingresa una nueva contraseña de al menos 8 caracteres para tu cuenta.'
-                : 'Accede a la gestión contable y tributaria de tus copropiedades.'}
+                : 'Accede a la administración, recaudo y contabilidad de tus copropiedades.'}
           </p>
         </header>
 

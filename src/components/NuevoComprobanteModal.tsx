@@ -75,7 +75,7 @@ export function NuevoComprobanteModal({
       if (res.ok) {
         toast({
           tone: 'ok',
-          title: 'Comprobante asentado',
+          title: 'Comprobante contabilizado',
           msg: `${res.detalle} · ${fmtPeriodo(periodo)}`,
         });
         setDescripcion('');
@@ -83,7 +83,7 @@ export function NuevoComprobanteModal({
         setLineas([nuevaLinea('519510'), nuevaLinea('220505')]);
         onClose();
       } else {
-        toast({ tone: 'error', title: 'No se pudo asentar', msg: res.error });
+        toast({ tone: 'error', title: 'No se pudo contabilizar', msg: res.error });
       }
     } finally {
       setGuardando(false);
@@ -280,7 +280,7 @@ export function NuevoComprobanteModal({
               Cancelar
             </Btn>
             <Btn type="submit" variant="primary" icon="check" disabled={!valid.ok || !descripcion.trim() || guardando}>
-              {guardando ? 'Asentando…' : 'Asentar comprobante'}
+              {guardando ? 'Contabilizando…' : 'Contabilizar comprobante'}
             </Btn>
           </div>
         </div>

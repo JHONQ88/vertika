@@ -95,11 +95,43 @@ export function CommandPalette({
 
     salida.push(
       {
+        id: 'a-cartera',
+        grupo: 'Acciones',
+        titulo: 'Ir a Cartera y administración',
+        icon: 'wallet',
+        keywords: 'cartera administracion cuotas cobro recibo caja',
+        run: () => onNavigate('cartera', {}),
+      },
+      {
+        id: 'a-portal-cobros',
+        grupo: 'Acciones',
+        titulo: 'Ir a Portal y cobros por WhatsApp',
+        icon: 'card',
+        keywords: 'portal cobros whatsapp programacion envios wompi',
+        run: () => onNavigate('portal-cobros', {}),
+      },
+      {
+        id: 'a-proveedores-pagar',
+        grupo: 'Acciones',
+        titulo: 'Ir a Proveedores por pagar',
+        icon: 'card',
+        keywords: 'proveedores pagar cuentas egreso 220505',
+        run: () => onNavigate('proveedores-pagar', {}),
+      },
+      {
+        id: 'a-unidades',
+        grupo: 'Acciones',
+        titulo: 'Ir a Apartamentos y unidades',
+        icon: 'building',
+        keywords: 'apartamentos unidades inmuebles coeficientes csv excel',
+        run: () => onNavigate('unidades', {}),
+      },
+      {
         id: 'a-bandeja',
         grupo: 'Acciones',
-        titulo: 'Ir a la bandeja de pre-asientos',
+        titulo: 'Ir a Facturas por contabilizar',
         icon: 'bot',
-        keywords: 'bandeja pre asientos ia',
+        keywords: 'bandeja facturas contabilizar pre asientos ia',
         run: () => onNavigate('bandeja', {}),
       },
       {
@@ -381,17 +413,17 @@ export function PeriodosModal({
 const ATAJOS: Array<{ k: string; label: string; desc: string }> = [
   { k: 'F1', label: 'Ayuda', desc: 'Abre esta guía de atajos y flujo de trabajo.' },
   { k: 'F2', label: 'Buscador de maestros', desc: 'Cuentas PUC, unidades, terceros y comprobantes.' },
-  { k: 'F3', label: 'Cambiar de conjunto', desc: 'Salta entre los conjuntos del contador.' },
+  { k: 'F3', label: 'Cambiar de conjunto', desc: 'Salta entre las copropiedades configuradas.' },
   { k: 'F4', label: 'Cambiar de periodo', desc: 'Mes/año contable y bloqueo de cierres.' },
-  { k: 'F6', label: 'Acarreo IA', desc: 'Autocompleta retenciones y contrapartida según el NIT.' },
-  { k: 'F10', label: 'Asentar', desc: 'Valida y contabiliza el pre-asiento seleccionado.' },
+  { k: 'F6', label: 'Autocompletar', desc: 'Autocompleta retenciones y contrapartida según el NIT.' },
+  { k: 'F10', label: 'Contabilizar', desc: 'Valida y contabiliza el pre-asiento seleccionado.' },
   { k: 'F11', label: 'Cambiar vista', desc: 'Alterna modos de visualización en tablas.' },
   { k: 'Ctrl K', label: 'Búsqueda global', desc: 'Equivalente a F2.' },
 ];
 
 export function AyudaModal({ onClose }: { onClose: () => void }) {
   return (
-    <Modal open onClose={onClose} title="Consola del contador · Ayuda" subtitle="Contaí en la nube, con IA y sin digitación" width={760}>
+    <Modal open onClose={onClose} title="Vértika · Guía y atajos" subtitle="Propiedad horizontal, recaudo en línea y contabilidad Ley 675" width={760}>
       <div className="ayuda">
         <section>
           <h3>Atajos de teclado</h3>
@@ -418,7 +450,7 @@ export function AyudaModal({ onClose }: { onClose: () => void }) {
               <strong>El motor determinista propone el asiento.</strong> Cuentas del PUC ESAL, retenciones y rubro presupuestal.
             </li>
             <li>
-              <strong>El contador revisa y asienta con F10.</strong> La partida doble se valida antes de guardar; nada se puede contabilizar descuadrado.
+              <strong>El contador revisa y contabiliza con F10.</strong> La partida doble se valida antes de guardar; nada se puede contabilizar descuadrado.
             </li>
             <li>
               <strong>El cierre se ejecuta en un clic.</strong> Depreciación, provisión de cartera y traslado al fondo de imprevistos.

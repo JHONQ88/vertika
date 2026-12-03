@@ -221,8 +221,8 @@ export function CargarFacturaModal({
       if (res.ok && res.preAsiento) {
         toast({
           tone: 'ok',
-          title: 'Factura radicada en Bandeja',
-          msg: `${numFinal} lista para revisar y asentar con F10`,
+          title: 'Factura radicada para contabilizar',
+          msg: `${numFinal} lista para revisar y contabilizar con F10`,
         });
         onCreado(res.preAsiento.id);
         onClose();

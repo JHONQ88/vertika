@@ -392,6 +392,7 @@ export function MobileBottomNav({
   onOpenMenu: () => void;
 }) {
   const esLectura = userRole === 'CONSEJO' || userRole === 'REVISOR_FISCAL';
+  const esAdmin = userRole === 'ADMINISTRADOR';
   const items: Array<{ key: ViewKey; label: string; icon: 'layers' | 'wallet' | 'card' | 'bot' | 'scale' }> = esLectura
     ? [
         { key: 'inicio', label: 'Inicio', icon: 'layers' },
@@ -399,12 +400,19 @@ export function MobileBottomNav({
         { key: 'proveedores-pagar', label: 'Por pagar', icon: 'card' },
         { key: 'balance', label: 'Balance', icon: 'scale' },
       ]
-    : [
-        { key: 'inicio', label: 'Inicio', icon: 'layers' },
-        { key: 'cartera', label: 'Cartera', icon: 'wallet' },
-        { key: 'proveedores-pagar', label: 'Por pagar', icon: 'card' },
-        { key: 'bandeja', label: 'Revisar', icon: 'bot' },
-      ];
+    : esAdmin
+      ? [
+          { key: 'inicio', label: 'Inicio', icon: 'layers' },
+          { key: 'cartera', label: 'Cartera', icon: 'wallet' },
+          { key: 'portal-cobros', label: 'Cobros', icon: 'card' },
+          { key: 'proveedores-pagar', label: 'Por pagar', icon: 'wallet' },
+        ]
+      : [
+          { key: 'inicio', label: 'Inicio', icon: 'layers' },
+          { key: 'cartera', label: 'Cartera', icon: 'wallet' },
+          { key: 'proveedores-pagar', label: 'Por pagar', icon: 'card' },
+          { key: 'bandeja', label: 'Contabilizar', icon: 'bot' },
+        ];
 
   return (
     <nav className="mobile-bottom-nav" aria-label="Accesos principales">
@@ -439,8 +447,8 @@ const TECLAS: Array<{ k: string; label: string }> = [
   { k: 'F2', label: 'Buscar' },
   { k: 'F3', label: 'Conjunto' },
   { k: 'F4', label: 'Periodo' },
-  { k: 'F6', label: 'Acarreo IA' },
-  { k: 'F10', label: 'Asentar' },
+  { k: 'F6', label: 'Autocompletar' },
+  { k: 'F10', label: 'Contabilizar' },
   { k: 'F11', label: 'Vistas' },
 ];
 
