@@ -8,7 +8,7 @@ import type { AuthUser } from '../api';
 
 export function Topbar({
   empresa,
-  pendientes,
+  pendientes: _pendientes,
   periodo,
   bloqueado,
   syncStatus,
@@ -113,7 +113,6 @@ export function Topbar({
         >
           <span className="pulse" />
           <span>Asistente Eve</span>
-          {pendientes > 0 && <span className="ia-count">{pendientes}</span>}
         </button>
         <button className="icon-btn" onClick={onAyuda} title="Ayuda (F1)">
           <Icon name="help" size={18} />

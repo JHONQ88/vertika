@@ -101,198 +101,63 @@ export function Inicio(props: VistaProps) {
 
   type AccionRapida = {
     title: string;
-    desc: string;
     icon: IconName;
     view: ViewKey;
     permiso?: PermisoFuncion;
-    badge?: string;
   };
 
   const accionesBase: AccionRapida[] = esConsejo
     ? [
-        {
-          title: 'Revisar cartera morosa',
-          desc: 'Consulta saldos por apartamento y antigüedad',
-          icon: 'wallet',
-          view: 'cartera',
-          permiso: 'ver_cartera',
-        },
-        {
-          title: 'Saldos de proveedores',
-          desc: 'Verifica cuánto se adeuda proveedor por proveedor',
-          icon: 'card',
-          view: 'proveedores-pagar',
-        },
-        {
-          title: 'Balance de prueba',
-          desc: 'Estados financieros y partida doble del periodo',
-          icon: 'scale',
-          view: 'balance',
-        },
-        {
-          title: 'Ejecución presupuestal',
-          desc: 'Comparativo de gastos reales vs. presupuesto Ley 675',
-          icon: 'pie',
-          view: 'presupuesto',
-        },
+        { title: 'Ver Cartera morosa', icon: 'wallet', view: 'cartera', permiso: 'ver_cartera' },
+        { title: 'Ejecución presupuestal', icon: 'pie', view: 'presupuesto' },
+        { title: 'Balance de prueba', icon: 'scale', view: 'balance' },
       ]
     : esRevisor
       ? [
-          {
-            title: 'Libro auxiliar (auditoría)',
-            desc: 'Audita movimientos detallados por cuenta y tercero',
-            icon: 'book',
-            view: 'libro',
-            permiso: 'ver_libros',
-          },
-          {
-            title: 'Revisar comprobantes',
-            desc: 'Verifica soportes contables, consecutivos y anexos',
-            icon: 'file',
-            view: 'comprobantes',
-          },
-          {
-            title: 'Balance de prueba',
-            desc: 'Estados financieros y partida doble del periodo',
-            icon: 'scale',
-            view: 'balance',
-          },
-          {
-            title: 'Revisar cartera morosa',
-            desc: 'Consulta saldos por apartamento y antigüedad',
-            icon: 'wallet',
-            view: 'cartera',
-            permiso: 'ver_cartera',
-          },
-          {
-            title: 'Ejecución presupuestal',
-            desc: 'Comparativo de gastos reales vs. presupuesto Ley 675',
-            icon: 'pie',
-            view: 'presupuesto',
-          },
-          {
-            title: 'Bitácora de auditoría',
-            desc: 'Consulta eventos críticos y trazabilidad del conjunto',
-            icon: 'shield',
-            view: 'ajustes',
-          },
+          { title: 'Abrir Libro auxiliar', icon: 'book', view: 'libro', permiso: 'ver_libros' },
+          { title: 'Ver Balance de prueba', icon: 'scale', view: 'balance' },
+          { title: 'Revisar Auditoría', icon: 'shield', view: 'ajustes' },
         ]
       : esAdmin
         ? [
-            {
-              title: 'Cobrar administración del mes',
-              desc: 'Genera las cuotas por coeficiente y registra pagos (RC)',
-              icon: 'wallet',
-              view: 'cartera',
-              permiso: 'cobrar_cuotas',
-            },
-            {
-              title: 'Enviar links por WhatsApp y correo',
-              desc: 'Despacha el estado de cuenta y factura a cada propietario',
-              icon: 'card',
-              view: 'portal-cobros',
-              permiso: 'enviar_cobros',
-            },
-            {
-              title: 'Pagar a un proveedor',
-              desc: 'Consulta saldos 220505 y genera egresos (CE) en 1 clic',
-              icon: 'card',
-              view: 'proveedores-pagar',
-              permiso: 'pagar_proveedores',
-              badge: resumenProveedores.count > 0 ? `${resumenProveedores.count}` : undefined,
-            },
-            {
-              title: 'Apartamentos y unidades',
-              desc: 'Administra inmuebles o sube 500+ desde Excel/CSV',
-              icon: 'building',
-              view: 'unidades',
-              permiso: 'gestionar_unidades',
-            },
-            {
-              title: 'Personalizar portal y pasarela',
-              desc: 'Logo, WhatsApp de soporte, Wompi y matriz de permisos',
-              icon: 'settings',
-              view: 'ajustes',
-              permiso: 'configurar_conjunto',
-            },
+            { title: 'Cobrar administración del mes', icon: 'wallet', view: 'cartera', permiso: 'cobrar_cuotas' },
+            { title: 'Enviar cobros (WhatsApp)', icon: 'card', view: 'portal-cobros', permiso: 'enviar_cobros' },
+            { title: 'Pagar proveedor', icon: 'card', view: 'proveedores-pagar', permiso: 'pagar_proveedores' },
           ]
         : [
             {
-              title: 'Facturas por contabilizar',
-              desc: 'Revisa retenciones y contabiliza facturas sugeridas por Eve',
+              title: pendientesIa > 0 ? `Revisar facturas pendientes (${pendientesIa})` : 'Facturas por contabilizar',
               icon: 'bot',
               view: 'bandeja',
               permiso: 'contabilizar_facturas',
-              badge: pendientesIa > 0 ? `${pendientesIa}` : undefined,
             },
-            {
-              title: 'Libro auxiliar y comprobantes',
-              desc: 'Consulta movimientos detallados por cuenta y tercero',
-              icon: 'book',
-              view: 'libro',
-              permiso: 'ver_libros',
-            },
-            {
-              title: 'Balance de prueba',
-              desc: 'Estados financieros y partida doble del periodo',
-              icon: 'scale',
-              view: 'balance',
-            },
-            {
-              title: 'Cierre mensual',
-              desc: 'Cuadra resultados y bloquea el periodo bajo Ley 675',
-              icon: 'lock',
-              view: 'cierre',
-              permiso: 'cerrar_periodo',
-            },
-            {
-              title: 'Cobrar administración del mes',
-              desc: 'Genera las cuotas por coeficiente y registra pagos (RC)',
-              icon: 'wallet',
-              view: 'cartera',
-              permiso: 'cobrar_cuotas',
-            },
-            {
-              title: 'Portal y cobros por WhatsApp',
-              desc: 'Comparte enlaces firmados y cuentas de cobro a propietarios',
-              icon: 'card',
-              view: 'portal-cobros',
-              permiso: 'enviar_cobros',
-            },
+            { title: 'Enviar cobros (WhatsApp)', icon: 'card', view: 'portal-cobros', permiso: 'enviar_cobros' },
+            { title: 'Ejecutar cierre mensual', icon: 'lock', view: 'cierre', permiso: 'cerrar_periodo' },
           ];
 
   const accionesRapidas = accionesBase.filter((a) => !a.permiso || puedeFuncion(rol, a.permiso, empresa.id));
-  const puedeEnviarCobros = puedeFuncion(rol, 'enviar_cobros', empresa.id);
   const subtituloPerfil = esAdmin
-    ? 'Panel operativo de administración y recaudo'
+    ? 'Operación diaria de administración y recaudo'
     : esContador
-      ? 'Consola contable, retenciones y cierre mensual'
+      ? 'Contabilidad, retenciones y cierre mensual'
       : esRevisor
         ? 'Revisoría fiscal · Auditoría de solo lectura'
         : 'Consejo de administración · Seguimiento ejecutivo';
+  const tituloSaludo =
+    isSuperAdmin || primerNombre.toLowerCase() === 'propietario'
+      ? `Resumen · ${empresa.nombreCorto}`
+      : `Hola, ${primerNombre}`;
 
   return (
     <div className="vista">
       <ViewHeader
         icon="layers"
-        title={`Hola, ${primerNombre}`}
+        title={tituloSaludo}
         subtitle={`${empresa.nombreCorto} · ${fmtPeriodo(estado.periodo)} · ${etiquetaRol(rol)} · ${subtituloPerfil}`}
         actions={
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-            <Badge tone={bloqueado ? 'warn' : 'ok'}>
-              {bloqueado ? 'Periodo cerrado' : 'Periodo abierto'}
-            </Badge>
-            {isSuperAdmin && (
-              <Btn size="sm" variant="outline" icon="shield" onClick={() => setView('admin')}>
-                Control de plataforma
-              </Btn>
-            )}
-            {puedeEnviarCobros && (
-              <Btn size="sm" variant="primary" icon="card" onClick={() => setView('portal-cobros')}>
-                Enviar cobros (WhatsApp)
-              </Btn>
-            )}
-          </div>
+          <Badge tone={bloqueado ? 'warn' : 'ok'}>
+            {bloqueado ? 'Periodo cerrado' : 'Periodo abierto'}
+          </Badge>
         }
       />
 
@@ -303,8 +168,8 @@ export function Inicio(props: VistaProps) {
               <Stat
                 label="Facturas por contabilizar"
                 value={pendientesIa}
-                hint={pendientesIa > 0 ? 'Listas para aprobar en bandeja' : 'Todo al día'}
-                tone={pendientesIa > 0 ? 'accent' : 'ok'}
+                hint={pendientesIa > 0 ? 'Listas para revisar' : 'Todo al día'}
+                tone="neutral"
                 icon="bot"
               />
             </div>
@@ -334,8 +199,8 @@ export function Inicio(props: VistaProps) {
               <Stat
                 label="Disponible bancos y caja"
                 value={fmtMoney(disponiblesBancos)}
-                hint="Cuentas 111005 y 110505"
-                tone="accent"
+                hint="Bancos y caja disponibles"
+                tone="neutral"
                 icon="coins"
               />
             </div>
@@ -368,8 +233,8 @@ export function Inicio(props: VistaProps) {
               <Stat
                 label="Disponible bancos y caja"
                 value={fmtMoney(disponiblesBancos)}
-                hint="Cuentas 111005 y 110505"
-                tone="accent"
+                hint="Bancos y caja disponibles"
+                tone="neutral"
                 icon="coins"
               />
             </div>
@@ -386,43 +251,36 @@ export function Inicio(props: VistaProps) {
         )}
       </div>
 
-      <Card
-        title="¿Qué quieres hacer hoy?"
-        subtitle="Accesos directos organizados según tu perfil"
-      >
+      {accionesRapidas.length > 0 && (
         <div
           style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
             gap: 10,
+            flexWrap: 'wrap',
+            padding: '10px 14px',
+            background: '#FFFFFF',
+            border: '1px solid var(--line)',
+            borderRadius: 'var(--radius)',
           }}
         >
-          {accionesRapidas.map((a) => (
-            <button
-              key={a.title}
-              type="button"
-              onClick={() => setView(a.view)}
-              style={{
-                textAlign: 'left',
-                padding: '14px 14px',
-                borderRadius: 8,
-                border: '1px solid var(--line)',
-                background: 'var(--bg)',
-                cursor: 'pointer',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 4,
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                <strong style={{ fontSize: 13.5, color: 'var(--ink)' }}>{a.title}</strong>
-                {a.badge && <Badge tone="info">{a.badge}</Badge>}
-              </div>
-              <span style={{ fontSize: 12, color: 'var(--ink-2)', lineHeight: 1.4 }}>{a.desc}</span>
-            </button>
-          ))}
+          <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)' }}>Accesos rápidos</span>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {accionesRapidas.map((a, idx) => (
+              <Btn
+                key={a.title}
+                size="sm"
+                variant={idx === 0 ? 'primary' : 'outline'}
+                icon={a.icon}
+                onClick={() => setView(a.view)}
+              >
+                {a.title}
+              </Btn>
+            ))}
+          </div>
         </div>
-      </Card>
+      )}
 
       <div className="dos-col">
         <Card
@@ -467,7 +325,7 @@ export function Inicio(props: VistaProps) {
         </Card>
 
         <Card
-          title="Proveedores por pagar (220505)"
+          title="Proveedores por pagar"
           subtitle="Saldos pendientes listos para egreso"
           actions={
             <Btn size="xs" variant="outline" onClick={() => setView('proveedores-pagar')}>

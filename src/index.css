@@ -287,12 +287,13 @@ kbd {
   color: #c7d2e0;
   display: flex;
   flex-direction: column;
-  padding: 14px 10px;
+  overflow-y: auto;
+  padding: 10px 10px;
 }
 
 .nav-group small {
   display: block;
-  padding: 12px 10px 4px;
+  padding: 8px 10px 3px;
   font-size: 10px;
   text-transform: uppercase;
   letter-spacing: 0.8px;
@@ -305,14 +306,14 @@ kbd {
   display: flex;
   gap: 10px;
   align-items: center;
-  padding: 8px 10px;
+  padding: 6px 10px;
   border: none;
   background: transparent;
   border-radius: 8px;
   color: #c7d2e0;
   font-size: 12.5px;
   cursor: pointer;
-  margin-bottom: 2px;
+  margin-bottom: 1px;
   transition: background 0.15s, color 0.15s;
 }
 .nav-item:hover {
@@ -647,21 +648,23 @@ kbd {
   color: var(--muted);
   margin-top: 3px;
 }
-.stat-ok .stat-top,
-.stat-ok .stat-value {
+.stat-ok .stat-top svg {
   color: var(--accent-strong);
 }
-.stat-warn .stat-top,
+.stat-warn .stat-top svg {
+  color: #b45309;
+}
 .stat-warn .stat-value {
-  color: var(--warn);
+  color: #b45309;
 }
-.stat-error .stat-top,
+.stat-error .stat-top svg {
+  color: #b91c1c;
+}
 .stat-error .stat-value {
-  color: var(--error);
+  color: #b91c1c;
 }
-.stat-accent .stat-top,
-.stat-accent .stat-value {
-  color: #6d28d9;
+.stat-accent .stat-top svg {
+  color: var(--accent);
 }
 
 .progress {
