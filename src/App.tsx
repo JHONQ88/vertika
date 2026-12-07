@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type CSSProperties } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState, type CSSProperties } from 'react';
 import type { PreAsiento } from './domain/types';
 import { acarrearPreAsiento } from './domain/engine';
 import { hexToSoftBg, normalizeBrandHex } from './lib/imageUpload';
@@ -9,25 +9,28 @@ import { AyudaModal, CommandPalette, EmpresasModal, PeriodosModal } from './comp
 import { apiEnabled, DEMO_MODE_ENABLED } from './api';
 import { AuthModal } from './components/AuthModal';
 import { AuthScreen } from './components/AuthScreen';
-import { CopilotoEveModal } from './components/CopilotoEveModal';
 import { NuevaCopropiedadModal } from './components/NuevaCopropiedadModal';
 import { Badge, Btn, ToastStack } from './components/ui';
 import { MODO_COUNT, vistaPermitidaParaRol, type FiltrosVista, type Toast, type ToastData, type ViewKey, type VistaProps } from './ui-types';
 import { Inicio } from './views/Inicio';
-import { Bandeja } from './views/Bandeja';
-import { Libro } from './views/Libro';
-import { Balance } from './views/Balance';
-import { Presupuesto } from './views/Presupuesto';
-import { Cartera } from './views/Cartera';
-import { PortalCobros } from './views/PortalCobros';
-import { ProveedoresPagar } from './views/ProveedoresPagar';
-import { Comprobantes } from './views/Comprobantes';
-import { Maestros } from './views/Maestros';
-import { Cierre } from './views/Cierre';
-import { Auditoria } from './views/Auditoria';
-import { Ajustes } from './views/Ajustes';
-import { AdminPanel } from './views/AdminPanel';
-import { OperacionPh } from './views/OperacionPh';
+
+const CopilotoEveModal = lazy(() =>
+  import('./components/CopilotoEveModal').then((m) => ({ default: m.CopilotoEveModal })),
+);
+const Bandeja = lazy(() => import('./views/Bandeja').then((m) => ({ default: m.Bandeja })));
+const Libro = lazy(() => import('./views/Libro').then((m) => ({ default: m.Libro })));
+const Balance = lazy(() => import('./views/Balance').then((m) => ({ default: m.Balance })));
+const Presupuesto = lazy(() => import('./views/Presupuesto').then((m) => ({ default: m.Presupuesto })));
+const Cartera = lazy(() => import('./views/Cartera').then((m) => ({ default: m.Cartera })));
+const PortalCobros = lazy(() => import('./views/PortalCobros').then((m) => ({ default: m.PortalCobros })));
+const ProveedoresPagar = lazy(() => import('./views/ProveedoresPagar').then((m) => ({ default: m.ProveedoresPagar })));
+const Comprobantes = lazy(() => import('./views/Comprobantes').then((m) => ({ default: m.Comprobantes })));
+const Maestros = lazy(() => import('./views/Maestros').then((m) => ({ default: m.Maestros })));
+const Cierre = lazy(() => import('./views/Cierre').then((m) => ({ default: m.Cierre })));
+const Auditoria = lazy(() => import('./views/Auditoria').then((m) => ({ default: m.Auditoria })));
+const Ajustes = lazy(() => import('./views/Ajustes').then((m) => ({ default: m.Ajustes })));
+const AdminPanel = lazy(() => import('./views/AdminPanel').then((m) => ({ default: m.AdminPanel })));
+const OperacionPh = lazy(() => import('./views/OperacionPh').then((m) => ({ default: m.OperacionPh })));
 
 type Overlay = 'palette' | 'empresas' | 'periodos' | 'ayuda' | 'auth' | 'eve' | 'nueva-empresa' | null;
 
@@ -401,7 +404,11 @@ export default function App() {
           isSuperAdmin={isSuperAdmin}
           userRole={auth.user.rol}
         />
-        <main className="main">{renderVista()}</main>
+        <main className="main">
+          <Suspense fallback={<div className="vista"><div className="card">Cargando módulo…</div></div>}>
+            {renderVista()}
+          </Suspense>
+        </main>
       </div>
 
       <MobileDrawer
@@ -473,12 +480,14 @@ export default function App() {
         toast={toast}
       />
       {overlay === 'eve' && (
-        <CopilotoEveModal
-          empresa={empresa}
-          periodo={estado.periodo}
-          vistaActual={view}
-          onClose={() => setOverlay(null)}
-        />
+        <Suspense fallback={null}>
+          <CopilotoEveModal
+            empresa={empresa}
+            periodo={estado.periodo}
+            vistaActual={view}
+            onClose={() => setOverlay(null)}
+          />
+        </Suspense>
       )}
 
       <ToastStack toasts={toasts} />

@@ -8,6 +8,7 @@ import {
   parseOperacionPhSheets,
   parseOperacionPhTexto,
   parseRubrosPresupuestoTexto,
+  parseSaldosInicialesCsv,
 } from '../src/domain/csvImport';
 
 describe('Módulo 05 · Importación Operación P.H., PQRS, Blindaje y Presupuesto', () => {
@@ -86,5 +87,38 @@ describe('Módulo 05 · Importación Operación P.H., PQRS, Blindaje y Presupues
     assert.equal(rubros.rows.length, 3);
     assert.equal(rubros.rows[0].presupuestoAnual, 16_800_000 * 12);
     assert.equal(rubros.totalMensual, 16_800_000 + 1_150_000 + 1_850_000);
+  });
+
+  it('interpreta valores monetarios COP con separador de miles en operación, rubros y saldos iniciales', () => {
+    const op = parseOperacionPhTexto([
+      'PLAN DE MANTENIMIENTO PREVENTIVO DE INFRAESTRUCTURA',
+      'ID Equipo / Área;Activo / Infraestructura;Ubicación;Proveedor Responsable;Frecuencia;Último Mantenimiento;Próximo Mantenimiento;Costo Mensual;Estado Operativo',
+      'ASC-09;Ascensor Torre B;Torre B;Andinos;Mensual;2026-11-01;2026-12-01;$ 1.800.000;Óptimo',
+      '',
+      'AGENDA Y RESERVAS DE ZONAS COMUNES',
+      'N° Reserva;Fecha Evento;Horario;Zona Común Solicitada;Unidad;Solicitante;Valor Alquiler;Depósito Garantía;Estado Reserva',
+      'RES-901;2026-12-24;14:00 - 20:00;Salón Social;T1-101;Ana;$ 80.000;$ 250.000;Confirmada',
+    ].join('\r\n'));
+    assert.equal(op.errors.length, 0);
+    assert.equal(op.mantenimientos[0].costoMensual, 1800000);
+    assert.equal(op.reservas[0].valorAlquiler, 80000);
+    assert.equal(op.reservas[0].depositoGarantia, 250000);
+
+    const rubrosCop = parseRubrosPresupuestoTexto([
+      'Código Rubro;Concepto / Rubro Presupuestal;Proveedor / Contratista;Centro de Costo;Cuenta PUC;Presupuesto Mensual',
+      '5145-09;Jardinería;Verde;Infraestructura;514510;$ 450.000',
+    ].join('\r\n'));
+    assert.equal(rubrosCop.errors.length, 0);
+    assert.equal(rubrosCop.rows[0].presupuestoMensual, 450000);
+    assert.equal(rubrosCop.rows[0].presupuestoAnual, 450000 * 12);
+
+    const saldosCop = parseSaldosInicialesCsv([
+      'cuenta;terceroDocumento;unidad;descripcion;debito;credito',
+      '111005;;;Banco inicial;$ 450.000;0',
+      '310505;;;Patrimonio inicial;0;$ 450.000',
+    ].join('\r\n'));
+    assert.equal(saldosCop.errors.length, 0);
+    assert.equal(saldosCop.rows[0].debito, 450000);
+    assert.equal(saldosCop.rows[1].credito, 450000);
   });
 });

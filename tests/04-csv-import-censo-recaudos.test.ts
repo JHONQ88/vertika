@@ -11,6 +11,7 @@ import {
   normalizeCodigoTorre,
   normalizeHeader,
   parseCensoIntegralTexto,
+  parseColombianMoney,
   parseColombianNumber,
   parsePucCsv,
   parseRecaudosBancariosTexto,
@@ -33,6 +34,17 @@ describe('Módulo 04 · Importación CSV/Excel: Censo, Recaudos, Terceros, Saldo
     assert.equal(parseColombianNumber('1.250000'), 1.25);
     assert.equal(parseColombianNumber('1,250.50'), 1250.5);
     assert.equal(parseColombianNumber('-35.000'), -35);
+  });
+
+  it('interpreta montos COP formateados con parseColombianMoney sin confundir miles con decimales', () => {
+    assert.equal(parseColombianMoney('$ 450.000'), 450000);
+    assert.equal(parseColombianMoney('$ 80.000'), 80000);
+    assert.equal(parseColombianMoney('-35.000'), -35000);
+    assert.equal(parseColombianMoney('$ 1.250.500,50'), 1250500.5);
+    assert.equal(parseColombianMoney('450,000'), 450000);
+    assert.equal(parseColombianMoney('1,250.50'), 1250.5);
+    assert.equal(parseColombianMoney('250000.50'), 250000.5);
+    assert.equal(parseColombianMoney(''), 0);
   });
 
   it('cruza códigos de unidad sin ambigüedad cuando existen varias torres', () => {
@@ -80,6 +92,15 @@ describe('Módulo 04 · Importación CSV/Excel: Censo, Recaudos, Terceros, Saldo
     assert.equal(rec.rows.length, 3);
     assert.equal(rec.totalRecaudado, 246300 + 251900 + 246900);
     assert.equal(rec.rows[2].descuentoProntoPago, 5000);
+
+    const recFormateado = parseRecaudosBancariosTexto([
+      'N° Recibo Caja;Fecha Pago;Código Unidad;Torre;Apto;Pagador;Canal de Pago;Referencia Bancaria;Valor Recaudado;Descuento Pronto Pago',
+      'RC-9001;2026-12-06;T1-101;Torre 1;101;Propietario;PSE;REF-9001;$ 450.000;$ 5.000',
+    ].join('\r\n'));
+    assert.equal(recFormateado.errors.length, 0);
+    assert.equal(recFormateado.rows[0].valorRecaudado, 450000);
+    assert.equal(recFormateado.rows[0].descuentoProntoPago, 5000);
+    assert.equal(recFormateado.totalRecaudado, 450000);
 
     const ter = parseTercerosCsv(PLANTILLA_TERCEROS_CSV);
     assert.equal(ter.errors.length, 0);

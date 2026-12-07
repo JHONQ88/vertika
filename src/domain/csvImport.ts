@@ -611,6 +611,29 @@ export function parseColombianNumber(raw: string | undefined): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+export function parseColombianMoney(raw: string | undefined): number {
+  if (!raw) return 0;
+  let s = raw.replace(/[^0-9.,-]/g, '').trim();
+  if (!s) return 0;
+  const lastComma = s.lastIndexOf(',');
+  const lastDot = s.lastIndexOf('.');
+  if (lastComma > lastDot) {
+    if (lastDot === -1 && /^-?\d{1,3}(,\d{3})+$/.test(s)) {
+      s = s.replace(/,/g, '');
+    } else {
+      s = s.replace(/\./g, '').replace(',', '.');
+    }
+  } else if (lastDot > lastComma) {
+    if (lastComma === -1 && /^-?\d{1,3}(\.\d{3})+$/.test(s)) {
+      s = s.replace(/\./g, '');
+    } else {
+      s = s.replace(/,/g, '');
+    }
+  }
+  const n = Number(s);
+  return Number.isFinite(n) ? n : 0;
+}
+
 function pick(row: Record<string, string>, keys: string[]): string {
   for (const k of keys) {
     if (row[k] !== undefined && row[k] !== '') return row[k];
@@ -1085,7 +1108,7 @@ export function parseOperacionPhSheets(
         errors.push(`Mantenimiento #${idx + 1}: falta ID de equipo o nombre del activo.`);
         return null;
       }
-      const costo = Math.max(0, Math.round(parseColombianNumber(pick(r, ['costomensual', 'costo']))));
+      const costo = Math.max(0, Math.round(parseColombianMoney(pick(r, ['costomensual', 'costo']))));
       return {
         codigoEquipo,
         activo,
@@ -1118,8 +1141,8 @@ export function parseOperacionPhSheets(
         zonaComun,
         unidadCodigo: cleanSentinel(pick(r, ['unidad', 'codigounidad', 'apto'])).toUpperCase(),
         solicitante: cleanSentinel(pick(r, ['solicitante', 'residente'])),
-        valorAlquiler: Math.max(0, Math.round(parseColombianNumber(pick(r, ['valoralquiler', 'alquiler', 'valor'])))),
-        depositoGarantia: Math.max(0, Math.round(parseColombianNumber(pick(r, ['depositogarantia', 'deposito'])))),
+        valorAlquiler: Math.max(0, Math.round(parseColombianMoney(pick(r, ['valoralquiler', 'alquiler', 'valor'])))),
+        depositoGarantia: Math.max(0, Math.round(parseColombianMoney(pick(r, ['depositogarantia', 'deposito'])))),
         estadoReserva: estadoRaw,
         depositoDevuelto: estadoRaw.toUpperCase().includes('DEVUELT'),
         observaciones: cleanSentinel(pick(r, ['observaciones', 'nota'])),
@@ -1351,11 +1374,11 @@ export function parseRecaudosBancariosSheets(
     }
     const codigoUnidad = deriveCodigoUnidad(torre, numero, explicit);
     const valorRecaudado = Math.round(
-      parseColombianNumber(pick(r, ['valorrecaudado', 'valor', 'monto'])),
+      parseColombianMoney(pick(r, ['valorrecaudado', 'valor', 'monto'])),
     );
     const descuentoProntoPago = Math.max(
       0,
-      Math.round(parseColombianNumber(pick(r, ['descuentoprontopago', 'descuento']))),
+      Math.round(parseColombianMoney(pick(r, ['descuentoprontopago', 'descuento']))),
     );
     if (!codigoUnidad && !numero) {
       errors.push(`Recaudo #${idx + 1}: falta la unidad o apartamento.`);
@@ -1514,8 +1537,8 @@ export function parseRubrosPresupuestoSheets(
       errors.push(`Rubro #${idx + 1}: falta el concepto o nombre del rubro.`);
       return;
     }
-    const mensualRaw = Math.round(parseColombianNumber(pick(r, ['presupuestomensual', 'mensual'])));
-    const anualRaw = Math.round(parseColombianNumber(pick(r, ['presupuestoanual', 'anual', 'presupuesto'])));
+    const mensualRaw = Math.round(parseColombianMoney(pick(r, ['presupuestomensual', 'mensual'])));
+    const anualRaw = Math.round(parseColombianMoney(pick(r, ['presupuestoanual', 'anual', 'presupuesto'])));
     const presupuestoAnual = anualRaw > 0 ? anualRaw : Math.max(0, mensualRaw * 12);
     const presupuestoMensual = mensualRaw > 0 ? mensualRaw : Math.round(presupuestoAnual / 12);
     if (presupuestoAnual <= 0) {
@@ -1594,8 +1617,8 @@ function parseBlindajeSectionFromMatrix(
         const nombre = cleanSentinel(pick(r, ['nombre', 'objeto']));
         const codigo = cleanSentinel(pick(r, ['codigo', 'codigocontrato'])) || `CTR-${idx + 1}`;
         if (!nombre || /^TOTAL/i.test(nombre)) return;
-        const vAnual = Math.round(parseColombianNumber(pick(r, ['valoranual'])));
-        const vMensual = Math.round(parseColombianNumber(pick(r, ['valormensual'])));
+        const vAnual = Math.round(parseColombianMoney(pick(r, ['valoranual'])));
+        const vMensual = Math.round(parseColombianMoney(pick(r, ['valormensual'])));
         contratos.push({
           codigo: codigo.toUpperCase(),
           tipo: cleanSentinel(pick(r, ['tipo'])) || 'CONTRATO_MANTENIMIENTO',
@@ -1683,8 +1706,8 @@ export function parseSaldosInicialesCsv(raw: string): { rows: SaldoInicialCsvRow
   objs.forEach((r, idx) => {
     const line = idx + 2;
     const cuenta = pick(r, ['cuenta', 'codigo', 'codigocuenta', 'puc']).replace(/[^0-9]/g, '');
-    const debito = Math.round(parseColombianNumber(pick(r, ['debito', 'debe', 'db'])));
-    const credito = Math.round(parseColombianNumber(pick(r, ['credito', 'haber', 'cr'])));
+    const debito = Math.round(parseColombianMoney(pick(r, ['debito', 'debe', 'db'])));
+    const credito = Math.round(parseColombianMoney(pick(r, ['credito', 'haber', 'cr'])));
     if (!cuenta) {
       errors.push(`Fila ${line}: falta el código de cuenta PUC.`);
       return;
