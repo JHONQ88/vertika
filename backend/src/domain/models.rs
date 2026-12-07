@@ -1888,3 +1888,87 @@ pub fn normalize_tipo_documento(raw: Option<&str>, dv: Option<&str>) -> String {
         "13".to_string()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn compute_dian_dv_and_normalize_tipo_documento_work() {
+        assert_eq!(compute_dian_dv("800.197.268"), Some("4".into()));
+        assert_eq!(compute_dian_dv("890903938"), Some("8".into()));
+        assert_eq!(compute_dian_dv("899999068"), Some("1".into()));
+        assert_eq!(compute_dian_dv("1234"), None);
+        assert_eq!(compute_dian_dv("abc"), None);
+
+        assert_eq!(normalize_tipo_documento(Some("31"), None), "31");
+        assert_eq!(normalize_tipo_documento(Some("22"), Some("1")), "22");
+        assert_eq!(normalize_tipo_documento(Some("99"), Some("4")), "31");
+        assert_eq!(normalize_tipo_documento(None, None), "13");
+    }
+
+    #[test]
+    fn unit_and_domain_normalizers_cover_ph_variants() {
+        assert_eq!(normalize_torre_abbrev("Torre 4"), "T4");
+        assert_eq!(normalize_torre_abbrev("Bloque C"), "BC");
+        assert_eq!(derive_codigo_unidad("Torre 1", "302", ""), "T1-302");
+        assert_eq!(derive_codigo_unidad("Torre 1", "302", "b1-302"), "B1-302");
+
+        assert_eq!(normalize_tipo_ocupacion("Desocupado", false), "DESOCUPADO");
+        assert_eq!(normalize_tipo_ocupacion("", true), "ARRENDADO");
+        assert_eq!(
+            normalize_tipo_ocupacion("Propietario", false),
+            "PROPIETARIO_RESIDENTE"
+        );
+
+        assert_eq!(normalize_vehiculo_estado("Suspendido mora"), "SUSPENDIDO");
+        assert_eq!(normalize_vehiculo_estado("Inactivo"), "INACTIVO");
+        assert_eq!(normalize_vehiculo_estado("Activo"), "ACTIVO");
+
+        assert_eq!(normalize_vacunacion("Vencido"), "VENCIDO");
+        assert_eq!(normalize_vacunacion("Pendiente actualizar"), "PENDIENTE_ACTUALIZAR");
+        assert_eq!(normalize_vacunacion("Al día"), "VIGENTE");
+
+        assert_eq!(normalize_gestion_cobro("Abogado externo"), "ABOGADO_EXTERNO");
+        assert_eq!(normalize_gestion_cobro("Carta prejurídico"), "CARTA_PREJURIDICO");
+        assert_eq!(normalize_gestion_cobro("Acuerdo consejo"), "ACUERDO_CONSEJO");
+        assert_eq!(normalize_gestion_cobro("Recordatorio"), "RECORDATORIO_PREVENTIVO");
+        assert_eq!(normalize_gestion_cobro(""), "SIN_NOVEDAD");
+
+        assert_eq!(normalize_contrato_tipo("Póliza todo riesgo"), "POLIZA_TODO_RIESGO");
+        assert_eq!(normalize_contrato_tipo("Vigilancia 24/7"), "CONTRATO_VIGILANCIA");
+        assert_eq!(normalize_contrato_tipo("Aseo y cafetería"), "CONTRATO_ASEO");
+        assert_eq!(normalize_contrato_tipo("Revisoría fiscal"), "CONTRATO_SERVICIOS");
+        assert_eq!(normalize_contrato_tipo("Ascensores"), "CONTRATO_MANTENIMIENTO");
+
+        assert_eq!(normalize_contrato_estado("Vencido"), "VENCIDO");
+        assert_eq!(normalize_contrato_estado("Por renovar"), "POR_RENOVAR");
+        assert_eq!(normalize_contrato_estado("Terminado"), "TERMINADO");
+        assert_eq!(normalize_contrato_estado("Vigente"), "VIGENTE");
+    }
+
+    #[test]
+    fn validate_matriz_roles_accepts_valid_and_rejects_invalid_entries() {
+        let mut all_perms = serde_json::Map::new();
+        for p in VALID_PERMISOS_MATRIZ {
+            all_perms.insert((*p).to_string(), Value::Bool(true));
+        }
+        let valid = json!({
+            "CONTADOR": Value::Object(all_perms.clone()),
+            "ADMINISTRADOR": { "ver_operacion": true, "gestionar_operacion": true },
+            "REVISOR_FISCAL": { "ver_libros": true, "ver_auditoria": true },
+            "CONSEJO": { "ver_cartera": true, "ver_auditoria": true }
+        });
+        assert!(validate_matriz_roles(&valid).is_ok());
+
+        let bad_role = json!({ "SUPER_ADMIN": { "ver_cartera": true } });
+        assert!(validate_matriz_roles(&bad_role).is_err());
+
+        let bad_perm = json!({ "CONTADOR": { "permiso_inexistente": true } });
+        assert!(validate_matriz_roles(&bad_perm).is_err());
+
+        let bad_type = json!({ "CONTADOR": { "ver_cartera": "si" } });
+        assert!(validate_matriz_roles(&bad_type).is_err());
+    }
+}

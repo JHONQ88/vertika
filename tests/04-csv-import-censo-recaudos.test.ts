@@ -1,0 +1,102 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  PLANTILLA_PUC_CSV,
+  PLANTILLA_RECAUDOS_CSV,
+  PLANTILLA_SALDOS_CSV,
+  PLANTILLA_TERCEROS_CSV,
+  PLANTILLA_UNIDADES_CSV,
+  deriveCodigoUnidad,
+  matchUnidadCodigo,
+  normalizeCodigoTorre,
+  normalizeHeader,
+  parseCensoIntegralTexto,
+  parseColombianNumber,
+  parsePucCsv,
+  parseRecaudosBancariosTexto,
+  parseSaldosInicialesCsv,
+  parseTercerosCsv,
+  parseUnidadesCsv,
+} from '../src/domain/csvImport';
+import type { Unidad } from '../src/domain/types';
+
+describe('Módulo 04 · Importación CSV/Excel: Censo, Recaudos, Terceros, Saldos y PUC', () => {
+  it('normaliza encabezados, torres, códigos de unidad y números colombianos', () => {
+    assert.equal(normalizeHeader('\uFEFF Área (m²) '), 'aream2');
+    assert.equal(normalizeCodigoTorre('Torre 3'), 'T3');
+    assert.equal(normalizeCodigoTorre('Bloque B'), 'BB');
+    assert.equal(deriveCodigoUnidad('Torre 2', '401'), 'T2-401');
+    assert.equal(deriveCodigoUnidad('Torre 2', '401', 'B2-401'), 'B2-401');
+
+    assert.equal(parseColombianNumber('$ 1.250.500,50'), 1250500.5);
+    assert.equal(parseColombianNumber('1.450.000'), 1450000);
+    assert.equal(parseColombianNumber('1.250000'), 1.25);
+    assert.equal(parseColombianNumber('1,250.50'), 1250.5);
+    assert.equal(parseColombianNumber('-35.000'), -35);
+  });
+
+  it('cruza códigos de unidad sin ambigüedad cuando existen varias torres', () => {
+    const unidades: Unidad[] = [
+      { id: 'u1', empresaId: 'e1', torre: 'Torre 1', numero: '101', codigoUnidad: 'T1-101', tipo: 'APARTAMENTO', area: 65, coeficiente: 1, propietarioId: 'p1' },
+      { id: 'u2', empresaId: 'e1', torre: 'Torre 2', numero: '101', codigoUnidad: 'T2-101', tipo: 'APARTAMENTO', area: 65, coeficiente: 1, propietarioId: 'p2' },
+      { id: 'u3', empresaId: 'e1', torre: 'Torre 2', numero: '905', codigoUnidad: 'T2-905', tipo: 'APARTAMENTO', area: 65, coeficiente: 1, propietarioId: 'p3' },
+    ];
+    assert.equal(matchUnidadCodigo(unidades, 'T1-101')?.id, 'u1');
+    assert.equal(matchUnidadCodigo(unidades, 'Torre 2-101')?.id, 'u2');
+    assert.equal(matchUnidadCodigo(unidades, '905')?.id, 'u3');
+    assert.equal(matchUnidadCodigo(unidades, '101'), undefined);
+  });
+
+  it('importa censo integral (unidades, vehículos y mascotas) y omite filas TOTAL', () => {
+    const unidadesRes = parseUnidadesCsv(PLANTILLA_UNIDADES_CSV);
+    assert.equal(unidadesRes.errors.length, 0);
+    assert.equal(unidadesRes.rows.length, 3);
+    assert.equal(unidadesRes.rows[1].tipoOcupacion, 'ARRENDADO');
+    assert.equal(unidadesRes.rows[2].tipoOcupacion, 'DESOCUPADO');
+
+    const censoRaw = [
+      'CENSO GENERAL DE UNIDADES',
+      PLANTILLA_UNIDADES_CSV,
+      'TOTAL;;;;;;3.520000;;;;;;;;;;;;;',
+      'PARQUEADEROS Y PARQUE AUTOMOTOR',
+      'Torre;Apto;Celda Parqueadero;Placa Automóvil;Placa Motocicleta;Tag Vehicular RFID;Estado Autorización',
+      'Torre 1;101;P-001;ABC123;N/A;TAG-001;Activo',
+      'Torre 2;201;P-099;N/A;N/A;N/A;Activo',
+      'CENSO DE MASCOTAS',
+      'Torre;Apto;Tenedor Responsable;Cantidad y Especie / Raza;Carnet Vacunación;Cumple Manual Convivencia',
+      'Torre 1;101;Ana María Torres;1 Perro Golden;Vigente;SI',
+    ].join('\r\n');
+    const censo = parseCensoIntegralTexto(censoRaw);
+    assert.equal(censo.unidades.length, 3);
+    assert.equal(censo.vehiculos.length, 1);
+    assert.equal(censo.mascotas.length, 1);
+    assert.equal(censo.vehiculos[0].placaAuto, 'ABC123');
+    assert.equal(censo.mascotas[0].carnetVacunacion, 'VIGENTE');
+  });
+
+  it('parsea recaudos bancarios, terceros, saldos iniciales y catálogo PUC personalizado', () => {
+    const rec = parseRecaudosBancariosTexto(PLANTILLA_RECAUDOS_CSV);
+    assert.equal(rec.errors.length, 0);
+    assert.equal(rec.rows.length, 3);
+    assert.equal(rec.totalRecaudado, 246300 + 251900 + 246900);
+    assert.equal(rec.rows[2].descuentoProntoPago, 5000);
+
+    const ter = parseTercerosCsv(PLANTILLA_TERCEROS_CSV);
+    assert.equal(ter.errors.length, 0);
+    assert.equal(ter.rows.length, 3);
+    assert.equal(ter.rows[2].noObligado, true);
+
+    const sal = parseSaldosInicialesCsv(PLANTILLA_SALDOS_CSV);
+    assert.equal(sal.errors.length, 0);
+    assert.equal(sal.rows.length, 6);
+    const sumD = sal.rows.reduce((s, r) => s + r.debito, 0);
+    const sumC = sal.rows.reduce((s, r) => s + r.credito, 0);
+    assert.equal(sumD, sumC);
+
+    const puc = parsePucCsv(PLANTILLA_PUC_CSV);
+    assert.equal(puc.errors.length, 0);
+    assert.equal(puc.rows.length, 4);
+    assert.equal(puc.rows[0].tipo, 'GASTO');
+    assert.equal(puc.rows[0].requiereTercero, true);
+  });
+});

@@ -21,6 +21,7 @@ backend/.env
 # Scripts de verificación generados
 scripts/*.mjs
 scripts/*.cjs
+.tmp-tests/
 
 # Editor directories and files
 .vscode/*
