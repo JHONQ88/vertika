@@ -1,6 +1,68 @@
 import type { CuentaPuc, MascotaUnidad, Tercero, TipoOcupacion, Unidad, VehiculoUnidad } from './types';
 
-export type CsvImportKind = 'unidades' | 'terceros' | 'saldos' | 'puc' | 'operacion' | 'recaudos';
+export type CsvImportKind =
+  | 'unidades'
+  | 'terceros'
+  | 'saldos'
+  | 'puc'
+  | 'operacion'
+  | 'recaudos'
+  | 'rubros'
+  | 'blindaje';
+
+export interface RubroPresupuestoCsvRow {
+  key: string;
+  nombre: string;
+  centro: string;
+  cuenta: string;
+  presupuestoMensual: number;
+  presupuestoAnual: number;
+  proveedorNombre: string;
+}
+
+export interface RubrosParseResult {
+  rows: RubroPresupuestoCsvRow[];
+  totalMensual: number;
+  totalAnual: number;
+  sheetsOmitidas: string[];
+  errors: string[];
+}
+
+export interface ContratoPolizaCsvRow {
+  codigo: string;
+  tipo: string;
+  nombre: string;
+  proveedorNombre: string;
+  numeroDocumento: string;
+  fechaInicio: string;
+  fechaVencimiento: string;
+  diasPreaviso: number;
+  valorAnual: number;
+  valorMensual: number;
+  estado: string;
+  pilaVerificadaPeriodo: string;
+  observaciones: string;
+}
+
+export interface PersonalOperativoCsvRow {
+  documento: string;
+  nombre: string;
+  cargo: string;
+  empresaContratista: string;
+  puestoAsignado: string;
+  turnoHabitual: string;
+  telefono: string;
+  estadoArl: string;
+  fechaVerificacionPila: string;
+  observaciones: string;
+}
+
+export interface BlindajePhParseResult {
+  contratos: ContratoPolizaCsvRow[];
+  personal: PersonalOperativoCsvRow[];
+  sheetsOmitidas: string[];
+  errors: string[];
+}
 
 export interface RecaudoBancarioCsvRow {
   codigoUnidad: string;
@@ -214,6 +276,25 @@ export const PLANTILLA_RECAUDOS_CSV = [
   'RC-4504;2026-12-04;T1-202;Torre 1;202;Sandra Andrea Mejía Castaño;Transferencia Bancolombia;REF-62733674;246900;5000',
 ].join('\r\n');
 
+export const PLANTILLA_RUBROS_CSV = [
+  'Código Rubro;Concepto / Rubro Presupuestal;Proveedor / Contratista;Centro de Costo;Cuenta PUC;Presupuesto Mensual',
+  '5105-01;Servicio de Vigilancia y Portería 24/7;Seguridad Atlas S.A.S.;Portería y seguridad;513505;16800000',
+  '5145-03;Mantenimiento Piscina y Químicos;Acuaclean Oriente;Infraestructura;514510;1150000',
+  '5130-01;Póliza Seguro Todo Riesgo Áreas Comunes;Seguros Suramericana S.A.;Administración;513010;1850000',
+].join('\r\n');
+
+export const PLANTILLA_BLINDAJE_CSV = [
+  'CONTRATOS Y PÓLIZAS DE LA COPROPIEDAD',
+  'Código;Tipo;Nombre;Aseguradora / Proveedor;N° Póliza / Contrato;Fecha Inicio;Fecha Vencimiento;Días Preaviso;Valor Anual;Valor Mensual;Estado',
+  'POL-ART15;POLIZA_TODO_RIESGO;Póliza Todo Riesgo Bienes Comunes (Art. 15);Seguros Suramericana S.A.;POL-90122;2026-01-01;2027-01-15;30;22200000;1850000;POR_RENOVAR',
+  'CTR-VIG01;CONTRATO_VIGILANCIA;Servicio de Vigilancia 24/7;Seguridad Privada del Oriente Ltda.;CTR-2026-01;2026-01-01;2026-12-31;30;201600000;16800000;VIGENTE',
+  '',
+  'DIRECTORIO DE PERSONAL OPERATIVO, VIGILANCIA Y ASEO (ARL / PILA)',
+  'Nombre Completo;Cédula;Cargo;Empresa Contratista;Puesto Asignado;Turno Habitual;Teléfono Contacto;Estado ARL / Seguridad Social',
+  'Jhon Fredy Alzate;71384920;Guarda de Seguridad;Seguridad Privada del Oriente Ltda.;Portería Principal;Diurno (06:00 - 18:00);3114589012;Al Día - Sura ARL',
+  'Luz Marina Castaño;43892104;Operaria de Aseo;Aseos Integrales Antioquia S.A.S.;Torres 1 a 4;Lunes a Sábado (07:00 - 16:00);3153407712;Al Día - Positiva ARL',
+].join('\r\n');
+
 export function descargarPlantillaCsv(filename: string, content: string): void {
   const bom = '\uFEFF';
   const blob = new Blob([bom + content], { type: 'text/csv;charset=utf-8;' });
@@ -363,6 +444,26 @@ const KNOWN_RECAUDOS_HEADERS = new Set([
   'torre', 'apto', 'apartamento', 'pagador', 'canalpago', 'canaldepago', 'canal',
   'referenciabancaria', 'referencia', 'valorrecaudado', 'valor', 'monto', 'descuentoprontopago',
   'descuento',
+]);
+
+const KNOWN_RUBROS_HEADERS = new Set([
+  'codigorubro', 'codigo', 'clave', 'concepto', 'conceptoorubropresupuestal', 'conceptorubropresupuestal',
+  'rubropresupuestal', 'nombre', 'rubro', 'proveedor', 'proveedorcontratista', 'contratista',
+  'presupuestomensual', 'presupuestoanual', 'presupuesto', 'ejecutadomes', 'cuentapuc', 'cuenta',
+  'centrodecosto', 'centrocosto', 'centro',
+]);
+
+const KNOWN_CONTRATOS_HEADERS = new Set([
+  'codigo', 'codigocontrato', 'tipo', 'nombre', 'objeto', 'aseguradora', 'aseguradoraproveedor',
+  'proveedor', 'contratista', 'npolizacontrato', 'nopolizacontrato', 'numeropoliza', 'numerocontrato',
+  'numerodocumento', 'fechainicio', 'fechavencimiento', 'vencimiento', 'diaspreaviso', 'valoranual',
+  'valormensual', 'estado',
+]);
+
+const KNOWN_PERSONAL_HEADERS = new Set([
+  'nombrecompleto', 'nombre', 'cedula', 'documento', 'cargo', 'empresacontratista', 'contratista',
+  'empresa', 'puestoasignado', 'puesto', 'turnohabitual', 'turno', 'telefonocontacto', 'telefono',
+  'estadoarlseguridadsocial', 'estadoarl', 'arl', 'seguridadsocial',
 ]);
 
 const KNOWN_GENERIC_HEADERS = new Set([
@@ -1163,6 +1264,270 @@ export function parseRecaudosBancariosTexto(raw: string): RecaudosParseResult {
       );
     });
   return parseRecaudosBancariosSheets([{ sheet: 'Recaudos CSV', data: rawToMatrix(lines.join('\n')) }]);
+}
+
+function inferirCuentaYCentroRubro(
+  codigoRaw: string,
+  nombre: string,
+  cuentaExplicit: string,
+  centroExplicit: string,
+): { cuenta: string; centro: string } {
+  const n = nombre
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  const cleanExplicit = cuentaExplicit.replace(/[^0-9]/g, '');
+  const cod = codigoRaw.toUpperCase();
+
+  let cuenta = cleanExplicit.length >= 4 ? cleanExplicit : '';
+  let centro = centroExplicit.trim();
+
+  if (!cuenta) {
+    if (n.includes('vigilanc') || n.includes('porteria') || cod.startsWith('5105-01')) {
+      cuenta = '513505';
+    } else if (n.includes('aseo') || n.includes('jardin') || n.includes('todero') || cod.startsWith('5105-02')) {
+      cuenta = n.includes('insumo') || n.includes('papel') ? '519530' : '513510';
+    } else if (n.includes('administrac') || cod.startsWith('5110-01')) {
+      cuenta = '510506';
+    } else if (n.includes('honorario') || n.includes('contab') || n.includes('revisor') || cod.startsWith('5110-02')) {
+      cuenta = '511005';
+    } else if (n.includes('energia') || n.includes('electr') || cod.startsWith('5135-01')) {
+      cuenta = '513525';
+    } else if (n.includes('acueducto') || n.includes('alcantarill') || n.includes('agua') || cod.startsWith('5135-02')) {
+      cuenta = '513530';
+    } else if (n.includes('internet') || n.includes('citofon') || n.includes('cctv') || cod.startsWith('5135-03')) {
+      cuenta = '513535';
+    } else if (n.includes('ascensor') || cod.startsWith('5145-01')) {
+      cuenta = '514505';
+    } else if (n.includes('poliza') || n.includes('seguro') || cod.startsWith('5130')) {
+      cuenta = '513010';
+    } else if (n.includes('imprevist') || cod.startsWith('5305')) {
+      cuenta = '519905';
+    } else if (n.includes('manten') || n.includes('motobomb') || n.includes('piscin') || cod.startsWith('5145')) {
+      cuenta = '514510';
+    } else if (n.includes('asamblea') || n.includes('legal')) {
+      cuenta = '519510';
+    } else if (n.includes('financier') || n.includes('banc')) {
+      cuenta = '519505';
+    } else {
+      cuenta = '519530';
+    }
+  }
+
+  if (!centro) {
+    if (cuenta === '513505') centro = 'Portería y seguridad';
+    else if (cuenta === '514505' || cuenta === '514510') centro = 'Infraestructura';
+    else if (cuenta.startsWith('5135')) centro = 'Zonas comunes';
+    else if (cuenta === '519505') centro = 'Tesorería';
+    else centro = 'Administración';
+  }
+
+  return { cuenta, centro };
+}
+
+export function parseRubrosPresupuestoSheets(
+  sheets: Array<{ sheet: string; data: unknown[][] }>,
+): RubrosParseResult {
+  const objs: Record<string, string>[] = [];
+  const sheetsOmitidas: string[] = [];
+
+  for (const s of sheets) {
+    const matrix = s.data.map((row) => row.map(cellToString));
+    const hIdx = findHeaderRowIndex(matrix, KNOWN_RUBROS_HEADERS);
+    if (hIdx >= 0) {
+      const cols = matrix[hIdx].map(normalizeHeader);
+      const esRubros =
+        cols.some(
+          (c) =>
+            c.includes('rubropresupuestal') ||
+            c === 'codigorubro' ||
+            c.includes('presupuestomensual') ||
+            c.includes('presupuestoanual'),
+        ) && cols.some((c) => c.includes('concepto') || c.includes('rubro') || c === 'nombre');
+      if (esRubros) {
+        objs.push(...matrixToObjects(matrix, KNOWN_RUBROS_HEADERS));
+        continue;
+      }
+    }
+    sheetsOmitidas.push(`${s.sheet} (omitida: no corresponde a Presupuesto)`);
+  }
+
+  const rows: RubroPresupuestoCsvRow[] = [];
+  const errors: string[] = [];
+  let totalMensual = 0;
+  let totalAnual = 0;
+
+  objs.forEach((r, idx) => {
+    const keyRaw = cleanSentinel(pick(r, ['codigorubro', 'codigo', 'clave']));
+    const nombre = cleanSentinel(
+      pick(r, ['conceptorubropresupuestal', 'conceptoorubropresupuestal', 'rubropresupuestal', 'concepto', 'nombre', 'rubro']),
+    );
+    if (!keyRaw && (!nombre || /^TOTAL/i.test(nombre))) {
+      return;
+    }
+    if (!nombre) {
+      errors.push(`Rubro #${idx + 1}: falta el concepto o nombre del rubro.`);
+      return;
+    }
+    const mensualRaw = Math.round(parseColombianNumber(pick(r, ['presupuestomensual', 'mensual'])));
+    const anualRaw = Math.round(parseColombianNumber(pick(r, ['presupuestoanual', 'anual', 'presupuesto'])));
+    const presupuestoAnual = anualRaw > 0 ? anualRaw : Math.max(0, mensualRaw * 12);
+    const presupuestoMensual = mensualRaw > 0 ? mensualRaw : Math.round(presupuestoAnual / 12);
+    if (presupuestoAnual <= 0) {
+      errors.push(`Rubro #${idx + 1} (${nombre}): valor presupuestado inválido.`);
+      return;
+    }
+    const proveedorNombre = cleanSentinel(pick(r, ['proveedorcontratista', 'proveedor', 'contratista']));
+    const cuentaExp = cleanSentinel(pick(r, ['cuentapuc', 'cuenta']));
+    const centroExp = cleanSentinel(pick(r, ['centrodecosto', 'centrocosto', 'centro']));
+    const { cuenta, centro } = inferirCuentaYCentroRubro(keyRaw, nombre, cuentaExp, centroExp);
+    const key = (keyRaw || `RUB-${idx + 1}`).toUpperCase();
+
+    totalMensual += presupuestoMensual;
+    totalAnual += presupuestoAnual;
+    rows.push({
+      key,
+      nombre,
+      centro,
+      cuenta,
+      presupuestoMensual,
+      presupuestoAnual,
+      proveedorNombre,
+    });
+  });
+
+  if (rows.length === 0 && errors.length === 0) {
+    errors.push('No se encontró una tabla de Presupuesto (Código Rubro, Concepto / Rubro Presupuestal, Presupuesto Mensual o Anual).');
+  }
+
+  return { rows, totalMensual, totalAnual, sheetsOmitidas, errors };
+}
+
+export function parseRubrosPresupuestoTexto(raw: string): RubrosParseResult {
+  return parseRubrosPresupuestoSheets([{ sheet: 'Presupuesto CSV', data: rawToMatrix(raw) }]);
+}
+
+function parseBlindajeSectionFromMatrix(
+  sheetName: string,
+  matrix: string[][],
+  contratos: ContratoPolizaCsvRow[],
+  personal: PersonalOperativoCsvRow[],
+  sheetsOmitidas: string[],
+) {
+  const hPer = findHeaderRowIndex(matrix, KNOWN_PERSONAL_HEADERS);
+  if (hPer >= 0) {
+    const cols = matrix[hPer].map(normalizeHeader);
+    if (cols.some((c) => c.includes('arl') || c.includes('empresacontratista') || c.includes('turnohabitual') || c === 'cedula')) {
+      const objs = matrixToObjects(matrix, KNOWN_PERSONAL_HEADERS);
+      objs.forEach((r, idx) => {
+        const nombre = cleanSentinel(pick(r, ['nombrecompleto', 'nombre']));
+        const documento = cleanSentinel(pick(r, ['cedula', 'documento'])).replace(/\./g, '');
+        if (!nombre || /^TOTAL/i.test(nombre)) return;
+        personal.push({
+          documento: documento || `SIN-DOC-${idx + 1}`,
+          nombre,
+          cargo: cleanSentinel(pick(r, ['cargo'])),
+          empresaContratista: cleanSentinel(pick(r, ['empresacontratista', 'contratista', 'empresa'])),
+          puestoAsignado: cleanSentinel(pick(r, ['puestoasignado', 'puesto'])),
+          turnoHabitual: cleanSentinel(pick(r, ['turnohabitual', 'turno'])),
+          telefono: cleanSentinel(pick(r, ['telefonocontacto', 'telefono'])),
+          estadoArl: cleanSentinel(pick(r, ['estadoarlseguridadsocial', 'estadoarl', 'arl', 'seguridadsocial'])) || 'Al Día',
+          fechaVerificacionPila: '',
+          observaciones: '',
+        });
+      });
+      return;
+    }
+  }
+
+  const hCtr = findHeaderRowIndex(matrix, KNOWN_CONTRATOS_HEADERS);
+  if (hCtr >= 0) {
+    const cols = matrix[hCtr].map(normalizeHeader);
+    if (cols.some((c) => c.includes('vencimiento') || c.includes('poliza') || c.includes('diaspreaviso') || c.includes('valoranual'))) {
+      const objs = matrixToObjects(matrix, KNOWN_CONTRATOS_HEADERS);
+      objs.forEach((r, idx) => {
+        const nombre = cleanSentinel(pick(r, ['nombre', 'objeto']));
+        const codigo = cleanSentinel(pick(r, ['codigo', 'codigocontrato'])) || `CTR-${idx + 1}`;
+        if (!nombre || /^TOTAL/i.test(nombre)) return;
+        const vAnual = Math.round(parseColombianNumber(pick(r, ['valoranual'])));
+        const vMensual = Math.round(parseColombianNumber(pick(r, ['valormensual'])));
+        contratos.push({
+          codigo: codigo.toUpperCase(),
+          tipo: cleanSentinel(pick(r, ['tipo'])) || 'CONTRATO_MANTENIMIENTO',
+          nombre,
+          proveedorNombre: cleanSentinel(pick(r, ['aseguradoraproveedor', 'aseguradora', 'proveedor', 'contratista'])),
+          numeroDocumento: cleanSentinel(pick(r, ['npolizacontrato', 'nopolizacontrato', 'numeropoliza', 'numerocontrato', 'numerodocumento'])),
+          fechaInicio: cleanSentinel(pick(r, ['fechainicio'])),
+          fechaVencimiento: cleanSentinel(pick(r, ['fechavencimiento', 'vencimiento'])),
+          diasPreaviso: Math.max(1, Math.round(parseColombianNumber(pick(r, ['diaspreaviso'])) || 30)),
+          valorAnual: vAnual > 0 ? vAnual : vMensual * 12,
+          valorMensual: vMensual > 0 ? vMensual : Math.round(vAnual / 12),
+          estado: cleanSentinel(pick(r, ['estado'])) || 'VIGENTE',
+          pilaVerificadaPeriodo: cleanSentinel(pick(r, ['pilaverificadaperiodo', 'pila'])),
+          observaciones: cleanSentinel(pick(r, ['observaciones', 'notas'])),
+        });
+      });
+      return;
+    }
+  }
+
+  sheetsOmitidas.push(`${sheetName} (omitida: no es Contratos/Pólizas ni Personal/ARL)`);
+}
+
+export function parseBlindajePhSheets(
+  sheets: Array<{ sheet: string; data: unknown[][] }>,
+): BlindajePhParseResult {
+  const contratos: ContratoPolizaCsvRow[] = [];
+  const personal: PersonalOperativoCsvRow[] = [];
+  const sheetsOmitidas: string[] = [];
+  const errors: string[] = [];
+
+  for (const s of sheets) {
+    const matrix = s.data.map((row) => row.map(cellToString));
+    parseBlindajeSectionFromMatrix(s.sheet, matrix, contratos, personal, sheetsOmitidas);
+  }
+
+  if (contratos.length === 0 && personal.length === 0) {
+    errors.push('No se detectaron tablas de Contratos/Pólizas ni de Personal Operativo/ARL (ej. hoja Turnos_Personal_Operativo).');
+  }
+
+  return { contratos, personal, sheetsOmitidas, errors };
+}
+
+export function parseBlindajePhTexto(raw: string): BlindajePhParseResult {
+  const lines = raw
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .split('\n');
+  const contratos: ContratoPolizaCsvRow[] = [];
+  const personal: PersonalOperativoCsvRow[] = [];
+  const sheetsOmitidas: string[] = [];
+  const errors: string[] = [];
+
+  const blocks: string[][] = [];
+  let cur: string[] = [];
+  for (const l of lines) {
+    if (!l.trim()) {
+      if (cur.length > 0) {
+        blocks.push(cur);
+        cur = [];
+      }
+      continue;
+    }
+    cur.push(l);
+  }
+  if (cur.length > 0) blocks.push(cur);
+
+  blocks.forEach((blk, idx) => {
+    parseBlindajeSectionFromMatrix(`Bloque ${idx + 1}`, rawToMatrix(blk.join('\n')), contratos, personal, sheetsOmitidas);
+  });
+
+  if (contratos.length === 0 && personal.length === 0) {
+    errors.push('No se detectaron registros de Contratos/Pólizas o Personal/ARL en el texto.');
+  }
+
+  return { contratos, personal, sheetsOmitidas, errors };
 }
 
 export function parseSaldosInicialesCsv(raw: string): { rows: SaldoInicialCsvRow[]; errors: string[] } {

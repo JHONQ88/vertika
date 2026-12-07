@@ -1,5 +1,6 @@
 import type {
   Comprobante,
+  ContratoPolizaPh,
   Copropiedad,
   Documento,
   EstadoApp,
@@ -8,6 +9,7 @@ import type {
   Linea,
   MantenimientoPh,
   MascotaUnidad,
+  PersonalOperativoPh,
   PqrsPh,
   PreAsiento,
   ReservaZonaPh,
@@ -602,14 +604,71 @@ export async function createPucAccountApi(
   });
 }
 
+export interface UpdateRubroPayload {
+  presupuestoAnual: number;
+  key?: string;
+  nombre?: string;
+  centro?: string;
+  cuenta?: string;
+  proveedorNombre?: string;
+  proveedorId?: string | null;
+}
+
+export interface UpsertRubroPayload {
+  key: string;
+  nombre: string;
+  centro: string;
+  cuenta: string;
+  presupuestoAnual: number;
+  proveedorNombre: string;
+  proveedorId?: string | null;
+}
+
+export interface BulkImportRubrosPayload {
+  rubros: UpsertRubroPayload[];
+  reemplazarExistentes?: boolean;
+}
+
+export interface BulkImportRubrosResult {
+  created: number;
+  updated: number;
+  rubros: Rubro[];
+  auditoria: EventoAuditoria;
+}
+
 export async function updateRubroBudgetApi(
   companyId: string,
   rubroId: string,
-  presupuestoAnual: number,
+  payload: number | UpdateRubroPayload,
 ): Promise<Rubro> {
+  const body = typeof payload === 'number' ? { presupuestoAnual: payload } : payload;
   return request<Rubro>(
     `/api/v1/companies/${encodeURIComponent(companyId)}/rubros/${encodeURIComponent(rubroId)}`,
-    { method: 'PUT', body: JSON.stringify({ presupuestoAnual }) },
+    { method: 'PUT', body: JSON.stringify(body) },
+  );
+}
+
+export async function createRubroApi(companyId: string, payload: UpsertRubroPayload): Promise<Rubro> {
+  return request<Rubro>(`/api/v1/companies/${encodeURIComponent(companyId)}/rubros`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteRubroApi(companyId: string, rubroId: string): Promise<void> {
+  await request<{ ok: boolean }>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/rubros/${encodeURIComponent(rubroId)}`,
+    { method: 'DELETE' },
+  );
+}
+
+export async function bulkImportRubrosApi(
+  companyId: string,
+  payload: BulkImportRubrosPayload,
+): Promise<BulkImportRubrosResult> {
+  return request<BulkImportRubrosResult>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/rubros/import`,
+    { method: 'POST', body: JSON.stringify(payload) },
   );
 }
 
@@ -1264,6 +1323,118 @@ export async function bulkImportRecaudosApi(
 ): Promise<BulkImportRecaudosResult> {
   return request<BulkImportRecaudosResult>(
     `/api/v1/companies/${encodeURIComponent(companyId)}/recaudos/import`,
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+}
+
+export interface UpsertContratoPolizaPayload {
+  codigo: string;
+  tipo: string;
+  nombre: string;
+  proveedorNombre: string;
+  proveedorId?: string | null;
+  numeroDocumento: string;
+  fechaInicio: string;
+  fechaVencimiento: string;
+  diasPreaviso: number;
+  valorAnual: number;
+  valorMensual: number;
+  estado: string;
+  pilaVerificadaPeriodo: string;
+  observaciones?: string;
+}
+
+export interface UpsertPersonalOperativoPayload {
+  documento: string;
+  nombre: string;
+  cargo: string;
+  empresaContratista: string;
+  proveedorId?: string | null;
+  puestoAsignado: string;
+  turnoHabitual: string;
+  telefono: string;
+  estadoArl: string;
+  fechaVerificacionPila: string;
+  observaciones?: string;
+}
+
+export interface BulkImportBlindajePayload {
+  contratos: UpsertContratoPolizaPayload[];
+  personal: UpsertPersonalOperativoPayload[];
+}
+
+export interface BulkImportBlindajeResult {
+  contratosCreated: number;
+  contratosUpdated: number;
+  personalCreated: number;
+  personalUpdated: number;
+  contratos: ContratoPolizaPh[];
+  personal: PersonalOperativoPh[];
+  auditoria: EventoAuditoria;
+}
+
+export async function createContratoPolizaApi(
+  companyId: string,
+  payload: UpsertContratoPolizaPayload,
+): Promise<ContratoPolizaPh> {
+  return request<ContratoPolizaPh>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/contratos`,
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+}
+
+export async function updateContratoPolizaApi(
+  companyId: string,
+  itemId: string,
+  payload: UpsertContratoPolizaPayload,
+): Promise<ContratoPolizaPh> {
+  return request<ContratoPolizaPh>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/contratos/${encodeURIComponent(itemId)}`,
+    { method: 'PUT', body: JSON.stringify(payload) },
+  );
+}
+
+export async function deleteContratoPolizaApi(companyId: string, itemId: string): Promise<void> {
+  await request<{ ok: boolean }>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/contratos/${encodeURIComponent(itemId)}`,
+    { method: 'DELETE' },
+  );
+}
+
+export async function createPersonalOperativoApi(
+  companyId: string,
+  payload: UpsertPersonalOperativoPayload,
+): Promise<PersonalOperativoPh> {
+  return request<PersonalOperativoPh>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/personal`,
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+}
+
+export async function updatePersonalOperativoApi(
+  companyId: string,
+  itemId: string,
+  payload: UpsertPersonalOperativoPayload,
+): Promise<PersonalOperativoPh> {
+  return request<PersonalOperativoPh>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/personal/${encodeURIComponent(itemId)}`,
+    { method: 'PUT', body: JSON.stringify(payload) },
+  );
+}
+
+export async function deletePersonalOperativoApi(companyId: string, itemId: string): Promise<void> {
+  await request<{ ok: boolean }>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/personal/${encodeURIComponent(itemId)}`,
+    { method: 'DELETE' },
+  );
+}
+
+export async function bulkImportBlindajeApi(
+  companyId: string,
+  payload: BulkImportBlindajePayload,
+): Promise<BulkImportBlindajeResult> {
+  return request<BulkImportBlindajeResult>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/blindaje/import`,
     { method: 'POST', body: JSON.stringify(payload) },
   );
 }

@@ -20,12 +20,15 @@ use crate::domain::{
     ThirdParty, UpdateCompanySettingsRequest, UpdateUnitCobroRequest, UpsertMantenimientoRequest,
     UpsertMascotaRequest, UpsertPqrsRequest, UpsertReservaZonaRequest, UpsertThirdPartyRequest,
     UpsertUnitRequest, UpsertVehiculoRequest, VoidEntryResult, BulkImportRecaudosRequest,
-    BulkImportRecaudosResult,
+    BulkImportRecaudosResult, FrontendContratoPolizaPh, FrontendPersonalOperativoPh,
+    UpdateRubroBudgetRequest, UpsertRubroRequest, BulkImportRubrosRequest,
+    BulkImportRubrosResult, UpsertContratoPolizaRequest, UpsertPersonalOperativoRequest,
+    BulkImportBlindajeRequest, BulkImportBlindajeResult,
 };
 use crate::domain::models::{
-    compute_dian_dv, derive_codigo_unidad, normalize_gestion_cobro, normalize_tipo_documento,
-    normalize_tipo_ocupacion, normalize_torre_abbrev, normalize_vacunacion,
-    normalize_vehiculo_estado, validate_matriz_roles,
+    compute_dian_dv, derive_codigo_unidad, normalize_contrato_estado, normalize_contrato_tipo,
+    normalize_gestion_cobro, normalize_tipo_documento, normalize_tipo_ocupacion,
+    normalize_torre_abbrev, normalize_vacunacion, normalize_vehiculo_estado, validate_matriz_roles,
 };
 use crate::error::ApiError;
 use crate::repo::{
@@ -106,7 +109,85 @@ impl MemoryRepo {
     }
 
     fn build_data(seed: &Value) -> Result<MemoryData, ApiError> {
-        let (datos, estado) = parse_seed_bundle(seed)?;
+        let (mut datos, estado) = parse_seed_bundle(seed)?;
+        if datos.contratos.is_empty() {
+            for cid in datos.companies.iter().map(|c| c.id.clone()).collect::<Vec<_>>() {
+                datos.contratos.extend([
+                    FrontendContratoPolizaPh {
+                        id: format!("ctr-{cid}-pol15"),
+                        empresa_id: cid.clone(),
+                        codigo: "POL-ART15".into(),
+                        tipo: "POLIZA_TODO_RIESGO".into(),
+                        nombre: "Póliza Todo Riesgo Bienes Comunes (Art. 15 Ley 675)".into(),
+                        proveedor_nombre: "Aseguradora del Norte S.A.".into(),
+                        proveedor_id: Some("prov-seguros".into()),
+                        numero_documento: format!("POL-675-{}", cid.to_ascii_uppercase()),
+                        fecha_inicio: "2026-01-01".into(),
+                        fecha_vencimiento: "2027-01-10".into(),
+                        dias_preaviso: 30,
+                        valor_anual: Decimal::from(14_400_000),
+                        valor_mensual: Decimal::from(1_200_000),
+                        estado: "POR_RENOVAR".into(),
+                        pila_verificada_periodo: "".into(),
+                        observaciones: "Amparo incendio, terremoto, sustracción y responsabilidad civil extracontractual.".into(),
+                    },
+                    FrontendContratoPolizaPh {
+                        id: format!("ctr-{cid}-vig"),
+                        empresa_id: cid.clone(),
+                        codigo: "CTR-VIG01".into(),
+                        tipo: "CONTRATO_VIGILANCIA".into(),
+                        nombre: "Servicio Vigilancia y Portería 24/7".into(),
+                        proveedor_nombre: "Seguridad Atlas S.A.S.".into(),
+                        proveedor_id: Some("prov-atlas".into()),
+                        numero_documento: "CTR-2026-001".into(),
+                        fecha_inicio: "2026-01-01".into(),
+                        fecha_vencimiento: "2026-12-31".into(),
+                        dias_preaviso: 30,
+                        valor_anual: Decimal::from(201_600_000),
+                        valor_mensual: Decimal::from(16_800_000),
+                        estado: "VIGENTE".into(),
+                        pila_verificada_periodo: "2026-11".into(),
+                        observaciones: "2 puestos 24h con planilla PILA mensual.".into(),
+                    },
+                ]);
+            }
+        }
+        if datos.personal_operativo.is_empty() {
+            for cid in datos.companies.iter().map(|c| c.id.clone()).collect::<Vec<_>>() {
+                datos.personal_operativo.extend([
+                    FrontendPersonalOperativoPh {
+                        id: format!("per-{cid}-1"),
+                        empresa_id: cid.clone(),
+                        documento: format!("71384920-{}", cid.chars().take(3).collect::<String>()),
+                        nombre: "Jhon Fredy Alzate".into(),
+                        cargo: "Guarda de Seguridad".into(),
+                        empresa_contratista: "Seguridad Atlas S.A.S.".into(),
+                        proveedor_id: Some("prov-atlas".into()),
+                        puesto_asignado: "Portería Principal".into(),
+                        turno_habitual: "Diurno (06:00 - 18:00)".into(),
+                        telefono: "3114589012".into(),
+                        estado_arl: "Al Día - Sura ARL".into(),
+                        fecha_verificacion_pila: "2026-11-05".into(),
+                        observaciones: "".into(),
+                    },
+                    FrontendPersonalOperativoPh {
+                        id: format!("per-{cid}-2"),
+                        empresa_id: cid,
+                        documento: format!("43892104-{}", "per"),
+                        nombre: "Luz Marina Castaño".into(),
+                        cargo: "Operaria de Aseo".into(),
+                        empresa_contratista: "Limpieza Total S.A.S.".into(),
+                        proveedor_id: Some("prov-limpieza".into()),
+                        puesto_asignado: "Zonas Comunes".into(),
+                        turno_habitual: "Lunes a Sábado (07:00 - 16:00)".into(),
+                        telefono: "3153407712".into(),
+                        estado_arl: "Pendiente verificación mes".into(),
+                        fecha_verificacion_pila: "2026-10-08".into(),
+                        observaciones: "Solicitar planilla PILA del mes antes del egreso.".into(),
+                    },
+                ]);
+            }
+        }
         let pre_status = estado
             .pre_asientos
             .iter()
@@ -2035,27 +2116,7 @@ impl MemoryRepo {
         Ok(acc)
     }
 
-    pub async fn update_rubro_budget(
-        &self,
-        company_id: &str,
-        rubro_id: &str,
-        presupuesto_anual: Decimal,
-        actor: &str,
-    ) -> Result<FrontendRubro, ApiError> {
-        let mut g = self.inner.write().await;
-        Self::find_company(&g.datos, company_id)?;
-        if presupuesto_anual < Decimal::ZERO {
-            return Err(ApiError::unprocessable("El presupuesto anual no puede ser negativo."));
-        }
-        let idx = g
-            .datos
-            .rubros
-            .iter()
-            .position(|r| r.empresa_id == company_id && r.id == rubro_id)
-            .ok_or_else(|| ApiError::NotFound(format!("Rubro '{rubro_id}' no encontrado.")))?;
-        g.datos.rubros[idx].presupuesto_anual = presupuesto_anual;
-        let updated = g.datos.rubros[idx].clone();
-
+    fn sync_company_presupuesto_anual_mem(g: &mut MemoryData, company_id: &str) {
         let total: Decimal = g
             .datos
             .rubros
@@ -2066,6 +2127,58 @@ impl MemoryRepo {
         if let Some(c) = g.datos.companies.iter_mut().find(|c| c.id == company_id) {
             c.presupuesto_anual = total;
         }
+    }
+
+    pub async fn update_rubro_budget(
+        &self,
+        company_id: &str,
+        rubro_id: &str,
+        req: UpdateRubroBudgetRequest,
+        actor: &str,
+    ) -> Result<FrontendRubro, ApiError> {
+        let mut g = self.inner.write().await;
+        Self::find_company(&g.datos, company_id)?;
+        if req.presupuesto_anual < Decimal::ZERO {
+            return Err(ApiError::unprocessable("El presupuesto anual no puede ser negativo."));
+        }
+        let resolved_prov = match (&req.proveedor_id, &req.proveedor_nombre) {
+            (Some(pid), _) if !pid.trim().is_empty() => Some(pid.trim().to_string()),
+            (_, Some(pname)) if !pname.trim().is_empty() => {
+                Self::resolve_operacion_provider_mem(&g.datos.terceros, company_id, &None, pname)
+            }
+            _ => None,
+        };
+        let idx = g
+            .datos
+            .rubros
+            .iter()
+            .position(|r| r.empresa_id == company_id && r.id == rubro_id)
+            .ok_or_else(|| ApiError::NotFound(format!("Rubro '{rubro_id}' no encontrado.")))?;
+        g.datos.rubros[idx].presupuesto_anual = req.presupuesto_anual;
+        if let Some(k) = req.key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            g.datos.rubros[idx].key = k.to_ascii_uppercase();
+        }
+        if let Some(n) = req.nombre.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            g.datos.rubros[idx].nombre = n.to_string();
+        }
+        if let Some(c) = req.centro.as_deref().map(str::trim) {
+            if !c.is_empty() {
+                g.datos.rubros[idx].centro = c.to_string();
+            }
+        }
+        if let Some(cta) = req.cuenta.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            g.datos.rubros[idx].cuenta = cta.to_string();
+        }
+        if let Some(pname) = req.proveedor_nombre.as_deref() {
+            g.datos.rubros[idx].proveedor_nombre = pname.trim().to_string();
+            if resolved_prov.is_some() || pname.trim().is_empty() {
+                g.datos.rubros[idx].proveedor_id = resolved_prov;
+            }
+        } else if let Some(pid) = resolved_prov {
+            g.datos.rubros[idx].proveedor_id = Some(pid);
+        }
+        let updated = g.datos.rubros[idx].clone();
+        Self::sync_company_presupuesto_anual_mem(&mut g, company_id);
         let ev = Self::make_audit(
             company_id,
             actor,
@@ -2075,6 +2188,175 @@ impl MemoryRepo {
         g.estado.auditoria.insert(0, ev);
         g.estado.auditoria.truncate(200);
         Ok(updated)
+    }
+
+    pub async fn create_rubro(
+        &self,
+        company_id: &str,
+        req: UpsertRubroRequest,
+        actor: &str,
+    ) -> Result<FrontendRubro, ApiError> {
+        let key = req.key.trim().to_ascii_uppercase();
+        let nombre = req.nombre.trim().to_string();
+        let cuenta = req.cuenta.trim().to_string();
+        if key.is_empty() || nombre.is_empty() || cuenta.is_empty() {
+            return Err(ApiError::unprocessable("Clave, nombre y cuenta PUC son obligatorios."));
+        }
+        if req.presupuesto_anual < Decimal::ZERO {
+            return Err(ApiError::unprocessable("El presupuesto anual no puede ser negativo."));
+        }
+        let mut g = self.inner.write().await;
+        Self::find_company(&g.datos, company_id)?;
+        if g.datos
+            .rubros
+            .iter()
+            .any(|r| r.empresa_id == company_id && r.key.eq_ignore_ascii_case(&key))
+        {
+            return Err(ApiError::Conflict(format!("Ya existe un rubro con código '{key}'.")));
+        }
+        let prov_id = Self::resolve_operacion_provider_mem(
+            &g.datos.terceros,
+            company_id,
+            &req.proveedor_id,
+            &req.proveedor_nombre,
+        );
+        let item = FrontendRubro {
+            id: format!("rub-{}", Uuid::new_v4().simple()),
+            empresa_id: company_id.to_string(),
+            key,
+            nombre: nombre.clone(),
+            centro: if req.centro.trim().is_empty() {
+                "Administración".into()
+            } else {
+                req.centro.trim().to_string()
+            },
+            presupuesto_anual: req.presupuesto_anual,
+            cuenta,
+            proveedor_nombre: req.proveedor_nombre.trim().to_string(),
+            proveedor_id: prov_id,
+        };
+        g.datos.rubros.push(item.clone());
+        Self::sync_company_presupuesto_anual_mem(&mut g, company_id);
+        let ev = Self::make_audit(
+            company_id,
+            actor,
+            "Creó rubro presupuestal",
+            format!("{nombre} · {}", item.presupuesto_anual),
+        );
+        g.estado.auditoria.insert(0, ev);
+        g.estado.auditoria.truncate(200);
+        Ok(item)
+    }
+
+    pub async fn delete_rubro(
+        &self,
+        company_id: &str,
+        rubro_id: &str,
+        actor: &str,
+    ) -> Result<(), ApiError> {
+        let mut g = self.inner.write().await;
+        Self::find_company(&g.datos, company_id)?;
+        let pos = g
+            .datos
+            .rubros
+            .iter()
+            .position(|r| r.empresa_id == company_id && r.id == rubro_id)
+            .ok_or_else(|| ApiError::NotFound(format!("Rubro '{rubro_id}' no encontrado.")))?;
+        let nombre = g.datos.rubros[pos].nombre.clone();
+        g.datos.rubros.remove(pos);
+        Self::sync_company_presupuesto_anual_mem(&mut g, company_id);
+        let ev = Self::make_audit(company_id, actor, "Eliminó rubro presupuestal", nombre);
+        g.estado.auditoria.insert(0, ev);
+        g.estado.auditoria.truncate(200);
+        Ok(())
+    }
+
+    pub async fn bulk_import_rubros(
+        &self,
+        company_id: &str,
+        req: BulkImportRubrosRequest,
+        actor: &str,
+    ) -> Result<BulkImportRubrosResult, ApiError> {
+        if req.rubros.is_empty() {
+            return Err(ApiError::unprocessable("No hay rubros presupuestales para importar."));
+        }
+        let mut g = self.inner.write().await;
+        Self::find_company(&g.datos, company_id)?;
+
+        if req.reemplazar_existentes {
+            g.datos.rubros.retain(|r| r.empresa_id != company_id);
+        }
+
+        let mut created = 0usize;
+        let mut updated = 0usize;
+        for row in req.rubros {
+            let key = row.key.trim().to_ascii_uppercase();
+            let nombre = row.nombre.trim().to_string();
+            let cuenta = row.cuenta.trim().to_string();
+            if key.is_empty() || nombre.is_empty() || cuenta.is_empty() || row.presupuesto_anual < Decimal::ZERO {
+                continue;
+            }
+            let prov_id = Self::resolve_operacion_provider_mem(
+                &g.datos.terceros,
+                company_id,
+                &row.proveedor_id,
+                &row.proveedor_nombre,
+            );
+            let centro = if row.centro.trim().is_empty() {
+                "Administración".into()
+            } else {
+                row.centro.trim().to_string()
+            };
+            if let Some(pos) = g
+                .datos
+                .rubros
+                .iter()
+                .position(|r| r.empresa_id == company_id && r.key.eq_ignore_ascii_case(&key))
+            {
+                g.datos.rubros[pos].nombre = nombre;
+                g.datos.rubros[pos].centro = centro;
+                g.datos.rubros[pos].cuenta = cuenta;
+                g.datos.rubros[pos].presupuesto_anual = row.presupuesto_anual;
+                g.datos.rubros[pos].proveedor_nombre = row.proveedor_nombre.trim().to_string();
+                g.datos.rubros[pos].proveedor_id = prov_id;
+                updated += 1;
+            } else {
+                g.datos.rubros.push(FrontendRubro {
+                    id: format!("rub-{}", Uuid::new_v4().simple()),
+                    empresa_id: company_id.to_string(),
+                    key,
+                    nombre,
+                    centro,
+                    presupuesto_anual: row.presupuesto_anual,
+                    cuenta,
+                    proveedor_nombre: row.proveedor_nombre.trim().to_string(),
+                    proveedor_id: prov_id,
+                });
+                created += 1;
+            }
+        }
+        Self::sync_company_presupuesto_anual_mem(&mut g, company_id);
+        let rubros: Vec<FrontendRubro> = g
+            .datos
+            .rubros
+            .iter()
+            .filter(|r| r.empresa_id == company_id)
+            .cloned()
+            .collect();
+        let auditoria = Self::make_audit(
+            company_id,
+            actor,
+            "Importó presupuesto flexible",
+            format!("{created} rubros creados · {updated} actualizados"),
+        );
+        g.estado.auditoria.insert(0, auditoria.clone());
+        g.estado.auditoria.truncate(200);
+        Ok(BulkImportRubrosResult {
+            created,
+            updated,
+            rubros,
+            auditoria,
+        })
     }
 
     pub async fn update_company_settings(
@@ -3969,6 +4251,312 @@ impl MemoryRepo {
         g.estado.auditoria.insert(0, ev);
         g.estado.auditoria.truncate(200);
         Ok(updated)
+    }
+
+    fn build_contrato_mem(
+        datos: &BootstrapDatos,
+        company_id: &str,
+        id: String,
+        req: &UpsertContratoPolizaRequest,
+    ) -> FrontendContratoPolizaPh {
+        let proveedor_id = Self::resolve_operacion_provider_mem(
+            &datos.terceros,
+            company_id,
+            &req.proveedor_id,
+            &req.proveedor_nombre,
+        );
+        FrontendContratoPolizaPh {
+            id,
+            empresa_id: company_id.to_string(),
+            codigo: req.codigo.trim().to_ascii_uppercase(),
+            tipo: normalize_contrato_tipo(&req.tipo),
+            nombre: req.nombre.trim().to_string(),
+            proveedor_nombre: req.proveedor_nombre.trim().to_string(),
+            proveedor_id,
+            numero_documento: req.numero_documento.trim().to_string(),
+            fecha_inicio: req.fecha_inicio.trim().to_string(),
+            fecha_vencimiento: req.fecha_vencimiento.trim().to_string(),
+            dias_preaviso: if req.dias_preaviso <= 0 { 30 } else { req.dias_preaviso },
+            valor_anual: req.valor_anual.max(Decimal::ZERO),
+            valor_mensual: req.valor_mensual.max(Decimal::ZERO),
+            estado: normalize_contrato_estado(&req.estado),
+            pila_verificada_periodo: req.pila_verificada_periodo.trim().to_string(),
+            observaciones: req.observaciones.trim().to_string(),
+        }
+    }
+
+    fn build_personal_mem(
+        datos: &BootstrapDatos,
+        company_id: &str,
+        id: String,
+        req: &UpsertPersonalOperativoRequest,
+    ) -> FrontendPersonalOperativoPh {
+        let proveedor_id = Self::resolve_operacion_provider_mem(
+            &datos.terceros,
+            company_id,
+            &req.proveedor_id,
+            &req.empresa_contratista,
+        );
+        FrontendPersonalOperativoPh {
+            id,
+            empresa_id: company_id.to_string(),
+            documento: req.documento.trim().to_string(),
+            nombre: req.nombre.trim().to_string(),
+            cargo: req.cargo.trim().to_string(),
+            empresa_contratista: req.empresa_contratista.trim().to_string(),
+            proveedor_id,
+            puesto_asignado: req.puesto_asignado.trim().to_string(),
+            turno_habitual: req.turno_habitual.trim().to_string(),
+            telefono: req.telefono.trim().to_string(),
+            estado_arl: if req.estado_arl.trim().is_empty() {
+                "Al Día".into()
+            } else {
+                req.estado_arl.trim().to_string()
+            },
+            fecha_verificacion_pila: req.fecha_verificacion_pila.trim().to_string(),
+            observaciones: req.observaciones.trim().to_string(),
+        }
+    }
+
+    pub async fn create_contrato_poliza(
+        &self,
+        company_id: &str,
+        req: UpsertContratoPolizaRequest,
+        actor: &str,
+    ) -> Result<FrontendContratoPolizaPh, ApiError> {
+        let codigo = req.codigo.trim().to_ascii_uppercase();
+        if codigo.is_empty() || req.nombre.trim().is_empty() {
+            return Err(ApiError::unprocessable("Código y nombre del contrato/póliza son obligatorios."));
+        }
+        let mut g = self.inner.write().await;
+        Self::find_company(&g.datos, company_id)?;
+        if g.datos
+            .contratos
+            .iter()
+            .any(|c| c.empresa_id == company_id && c.codigo.eq_ignore_ascii_case(&codigo))
+        {
+            return Err(ApiError::Conflict(format!("Ya existe un contrato o póliza con código '{codigo}'.")));
+        }
+        let item = Self::build_contrato_mem(&g.datos, company_id, format!("ctr-{}", Uuid::new_v4().simple()), &req);
+        g.datos.contratos.push(item.clone());
+        let ev = Self::make_audit(company_id, actor, "Registró contrato/póliza", format!("{} · {}", item.codigo, item.nombre));
+        g.estado.auditoria.insert(0, ev);
+        g.estado.auditoria.truncate(200);
+        Ok(item)
+    }
+
+    pub async fn update_contrato_poliza(
+        &self,
+        company_id: &str,
+        item_id: &str,
+        req: UpsertContratoPolizaRequest,
+        actor: &str,
+    ) -> Result<FrontendContratoPolizaPh, ApiError> {
+        if req.codigo.trim().is_empty() || req.nombre.trim().is_empty() {
+            return Err(ApiError::unprocessable("Código y nombre del contrato/póliza son obligatorios."));
+        }
+        let mut g = self.inner.write().await;
+        Self::find_company(&g.datos, company_id)?;
+        let pos = g
+            .datos
+            .contratos
+            .iter()
+            .position(|c| c.empresa_id == company_id && c.id == item_id)
+            .ok_or_else(|| ApiError::NotFound("Contrato/póliza no encontrado.".into()))?;
+        let item = Self::build_contrato_mem(&g.datos, company_id, item_id.into(), &req);
+        g.datos.contratos[pos] = item.clone();
+        let ev = Self::make_audit(company_id, actor, "Actualizó contrato/póliza", format!("{} · {}", item.codigo, item.estado));
+        g.estado.auditoria.insert(0, ev);
+        g.estado.auditoria.truncate(200);
+        Ok(item)
+    }
+
+    pub async fn delete_contrato_poliza(
+        &self,
+        company_id: &str,
+        item_id: &str,
+        actor: &str,
+    ) -> Result<(), ApiError> {
+        let mut g = self.inner.write().await;
+        Self::find_company(&g.datos, company_id)?;
+        let pos = g
+            .datos
+            .contratos
+            .iter()
+            .position(|c| c.empresa_id == company_id && c.id == item_id)
+            .ok_or_else(|| ApiError::NotFound("Contrato/póliza no encontrado.".into()))?;
+        let codigo = g.datos.contratos[pos].codigo.clone();
+        g.datos.contratos.remove(pos);
+        let ev = Self::make_audit(company_id, actor, "Eliminó contrato/póliza", codigo);
+        g.estado.auditoria.insert(0, ev);
+        g.estado.auditoria.truncate(200);
+        Ok(())
+    }
+
+    pub async fn create_personal_operativo(
+        &self,
+        company_id: &str,
+        req: UpsertPersonalOperativoRequest,
+        actor: &str,
+    ) -> Result<FrontendPersonalOperativoPh, ApiError> {
+        let doc = req.documento.trim().to_string();
+        if doc.is_empty() || req.nombre.trim().is_empty() {
+            return Err(ApiError::unprocessable("Documento y nombre del operario son obligatorios."));
+        }
+        let mut g = self.inner.write().await;
+        Self::find_company(&g.datos, company_id)?;
+        if g.datos
+            .personal_operativo
+            .iter()
+            .any(|p| p.empresa_id == company_id && p.documento.eq_ignore_ascii_case(&doc))
+        {
+            return Err(ApiError::Conflict(format!("Ya existe un operario con cédula/documento '{doc}'.")));
+        }
+        let item = Self::build_personal_mem(&g.datos, company_id, format!("per-{}", Uuid::new_v4().simple()), &req);
+        g.datos.personal_operativo.push(item.clone());
+        let ev = Self::make_audit(company_id, actor, "Registró personal operativo", format!("{} · {}", item.nombre, item.estado_arl));
+        g.estado.auditoria.insert(0, ev);
+        g.estado.auditoria.truncate(200);
+        Ok(item)
+    }
+
+    pub async fn update_personal_operativo(
+        &self,
+        company_id: &str,
+        item_id: &str,
+        req: UpsertPersonalOperativoRequest,
+        actor: &str,
+    ) -> Result<FrontendPersonalOperativoPh, ApiError> {
+        if req.documento.trim().is_empty() || req.nombre.trim().is_empty() {
+            return Err(ApiError::unprocessable("Documento y nombre del operario son obligatorios."));
+        }
+        let mut g = self.inner.write().await;
+        Self::find_company(&g.datos, company_id)?;
+        let pos = g
+            .datos
+            .personal_operativo
+            .iter()
+            .position(|p| p.empresa_id == company_id && p.id == item_id)
+            .ok_or_else(|| ApiError::NotFound("Registro de personal no encontrado.".into()))?;
+        let item = Self::build_personal_mem(&g.datos, company_id, item_id.into(), &req);
+        g.datos.personal_operativo[pos] = item.clone();
+        let ev = Self::make_audit(company_id, actor, "Actualizó personal/ARL", format!("{} · {}", item.nombre, item.estado_arl));
+        g.estado.auditoria.insert(0, ev);
+        g.estado.auditoria.truncate(200);
+        Ok(item)
+    }
+
+    pub async fn delete_personal_operativo(
+        &self,
+        company_id: &str,
+        item_id: &str,
+        actor: &str,
+    ) -> Result<(), ApiError> {
+        let mut g = self.inner.write().await;
+        Self::find_company(&g.datos, company_id)?;
+        let pos = g
+            .datos
+            .personal_operativo
+            .iter()
+            .position(|p| p.empresa_id == company_id && p.id == item_id)
+            .ok_or_else(|| ApiError::NotFound("Registro de personal no encontrado.".into()))?;
+        let nombre = g.datos.personal_operativo[pos].nombre.clone();
+        g.datos.personal_operativo.remove(pos);
+        let ev = Self::make_audit(company_id, actor, "Eliminó personal operativo", nombre);
+        g.estado.auditoria.insert(0, ev);
+        g.estado.auditoria.truncate(200);
+        Ok(())
+    }
+
+    pub async fn bulk_import_blindaje(
+        &self,
+        company_id: &str,
+        req: BulkImportBlindajeRequest,
+        actor: &str,
+    ) -> Result<BulkImportBlindajeResult, ApiError> {
+        if req.contratos.is_empty() && req.personal.is_empty() {
+            return Err(ApiError::unprocessable("No hay contratos, pólizas o personal operativo para importar."));
+        }
+        let mut g = self.inner.write().await;
+        Self::find_company(&g.datos, company_id)?;
+        let mut contratos_created = 0usize;
+        let mut contratos_updated = 0usize;
+        let mut personal_created = 0usize;
+        let mut personal_updated = 0usize;
+
+        for c in &req.contratos {
+            let codigo = c.codigo.trim().to_ascii_uppercase();
+            if codigo.is_empty() || c.nombre.trim().is_empty() {
+                continue;
+            }
+            if let Some(pos) = g
+                .datos
+                .contratos
+                .iter()
+                .position(|x| x.empresa_id == company_id && x.codigo.eq_ignore_ascii_case(&codigo))
+            {
+                let id = g.datos.contratos[pos].id.clone();
+                g.datos.contratos[pos] = Self::build_contrato_mem(&g.datos, company_id, id, c);
+                contratos_updated += 1;
+            } else {
+                let item = Self::build_contrato_mem(&g.datos, company_id, format!("ctr-{}", Uuid::new_v4().simple()), c);
+                g.datos.contratos.push(item);
+                contratos_created += 1;
+            }
+        }
+
+        for p in &req.personal {
+            let doc = p.documento.trim().to_string();
+            if doc.is_empty() || p.nombre.trim().is_empty() {
+                continue;
+            }
+            if let Some(pos) = g
+                .datos
+                .personal_operativo
+                .iter()
+                .position(|x| x.empresa_id == company_id && x.documento.eq_ignore_ascii_case(&doc))
+            {
+                let id = g.datos.personal_operativo[pos].id.clone();
+                g.datos.personal_operativo[pos] = Self::build_personal_mem(&g.datos, company_id, id, p);
+                personal_updated += 1;
+            } else {
+                let item = Self::build_personal_mem(&g.datos, company_id, format!("per-{}", Uuid::new_v4().simple()), p);
+                g.datos.personal_operativo.push(item);
+                personal_created += 1;
+            }
+        }
+
+        let contratos: Vec<FrontendContratoPolizaPh> = g
+            .datos
+            .contratos
+            .iter()
+            .filter(|c| c.empresa_id == company_id)
+            .cloned()
+            .collect();
+        let personal: Vec<FrontendPersonalOperativoPh> = g
+            .datos
+            .personal_operativo
+            .iter()
+            .filter(|p| p.empresa_id == company_id)
+            .cloned()
+            .collect();
+        let auditoria = Self::make_audit(
+            company_id,
+            actor,
+            "Importó contratos y personal/ARL",
+            format!("{} contratos · {} operarios", contratos_created + contratos_updated, personal_created + personal_updated),
+        );
+        g.estado.auditoria.insert(0, auditoria.clone());
+        g.estado.auditoria.truncate(200);
+        Ok(BulkImportBlindajeResult {
+            contratos_created,
+            contratos_updated,
+            personal_created,
+            personal_updated,
+            contratos,
+            personal,
+            auditoria,
+        })
     }
 
     pub async fn bulk_import_recaudos(

@@ -276,7 +276,22 @@ export function ejecucionPresupuestal(
         for (const l of c.lineas) {
           const cuenta = CUENTA_MAP[l.cuenta];
           if (!cuenta || cuenta.tipo !== 'GASTO') continue;
-          const aplica = l.rubroId ? l.rubroId === rubro.id : cuenta.rubroKey === rubro.key;
+          let aplica = false;
+          if (l.rubroId) {
+            aplica = l.rubroId === rubro.id;
+          } else if (cuenta.rubroKey && rubros.some((r) => r.key === cuenta.rubroKey)) {
+            aplica = cuenta.rubroKey === rubro.key;
+          } else {
+            const candidatos = rubros.filter((r) => r.cuenta === l.cuenta);
+            if (candidatos.length === 1) {
+              aplica = candidatos[0].id === rubro.id;
+            } else if (candidatos.length > 1) {
+              const porProv = l.terceroId
+                ? candidatos.find((r) => r.proveedorId && r.proveedorId === l.terceroId)
+                : undefined;
+              aplica = (porProv ?? candidatos[0]).id === rubro.id;
+            }
+          }
           if (!aplica) continue;
           ejecutado += l.debito - l.credito;
         }

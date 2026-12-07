@@ -51,6 +51,7 @@ export default function App() {
     mantenimiento: 0,
     reservas: 0,
     pqrs: 0,
+    contratos: 0,
     'proveedores-pagar': 0,
     proveedores: 0,
     comprobantes: 0,
@@ -312,6 +313,8 @@ export default function App() {
         return <OperacionPh {...vistaProps} lockedTab="reservas" />;
       case 'pqrs':
         return <OperacionPh {...vistaProps} lockedTab="pqrs" />;
+      case 'contratos':
+        return <OperacionPh {...vistaProps} lockedTab="blindaje" />;
       case 'proveedores-pagar':
         return <ProveedoresPagar {...vistaProps} />;
       case 'proveedores':

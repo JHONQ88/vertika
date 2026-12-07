@@ -3,9 +3,20 @@ import { fmtMoney, fmtPct, fmtPeriodo } from '../domain/format';
 import { ejecucionPresupuestal, resumenPeriodo, type AlcancePresupuesto } from '../domain/engine';
 import { descargarArchivo, generarEjecucionPresupuestalCSV } from '../domain/reports';
 import { puedeFuncion, useMatrizRoles } from '../domain/roles';
-import { acciones, rubrosDe, unidadesDe, DATOS, tienePermiso, useAuth } from '../store';
+import { CUENTAS } from '../domain/puc';
+import {
+  acciones,
+  DATOS,
+  rubrosDe,
+  tercerosDe,
+  tienePermiso,
+  unidadesDe,
+  useAuth,
+} from '../store';
+import type { Rubro } from '../domain/types';
 import type { VistaProps } from '../ui-types';
-import { Badge, Btn, Card, Empty, ProgressBar, Stat, ViewHeader } from '../components/ui';
+import { ImportarCsvModal } from '../components/ImportarCsvModal';
+import { Badge, Btn, Card, Empty, Modal, ProgressBar, Stat, ViewHeader } from '../components/ui';
 
 export function Presupuesto(props: VistaProps) {
   const { empresa, estado, setFiltros, setView, toast } = props;
@@ -20,6 +31,24 @@ export function Presupuesto(props: VistaProps) {
   const [soloAlertas, setSoloAlertas] = useState(false);
   const [editState, setEditState] = useState<{ id: string; valor: string } | null>(null);
   const [guardandoId, setGuardandoId] = useState<string | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [rubroModalOpen, setRubroModalOpen] = useState(false);
+  const [rubroEditId, setRubroEditId] = useState<string | null>(null);
+  const [rubroForm, setRubroForm] = useState({
+    key: '',
+    nombre: '',
+    centro: 'Administración',
+    cuenta: '514510',
+    presupuestoAnual: 12_000_000,
+    proveedorNombre: '',
+  });
+  const [guardandoModal, setGuardandoModal] = useState(false);
+
+  const cuentasGasto = useMemo(() => CUENTAS.filter((c) => c.tipo === 'GASTO'), []);
+  const proveedores = useMemo(
+    () => tercerosDe(estado).filter((t) => t.tipo === 'PROVEEDOR'),
+    [estado],
+  );
 
   const periodosDisponibles = useMemo(() => {
     const set = new Set<string>([estado.periodo, empresa.periodoActual]);
@@ -85,6 +114,86 @@ export function Presupuesto(props: VistaProps) {
     }
   };
 
+  const abrirModalRubro = (r?: Rubro) => {
+    if (r) {
+      setRubroEditId(r.id);
+      setRubroForm({
+        key: r.key,
+        nombre: r.nombre,
+        centro: r.centro,
+        cuenta: r.cuenta,
+        presupuestoAnual: r.presupuestoAnual,
+        proveedorNombre: r.proveedorNombre ?? '',
+      });
+    } else {
+      setRubroEditId(null);
+      setRubroForm({
+        key: `RUB-${rubros.length + 1}`,
+        nombre: '',
+        centro: 'Infraestructura',
+        cuenta: '514510',
+        presupuestoAnual: 12_000_000,
+        proveedorNombre: '',
+      });
+    }
+    setRubroModalOpen(true);
+  };
+
+  const guardarModalRubro = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rubroForm.key.trim() || !rubroForm.nombre.trim()) {
+      toast({ tone: 'error', title: 'Datos incompletos', msg: 'Código y nombre del rubro son obligatorios.' });
+      return;
+    }
+    const provMatch = proveedores.find(
+      (p) => p.nombre.trim().toLowerCase() === rubroForm.proveedorNombre.trim().toLowerCase(),
+    );
+    setGuardandoModal(true);
+    try {
+      const res = rubroEditId
+        ? await acciones.actualizarPresupuestoRubro(rubroEditId, {
+            key: rubroForm.key.trim().toUpperCase(),
+            nombre: rubroForm.nombre.trim(),
+            centro: rubroForm.centro.trim() || 'Administración',
+            cuenta: rubroForm.cuenta,
+            presupuestoAnual: rubroForm.presupuestoAnual,
+            proveedorNombre: rubroForm.proveedorNombre.trim(),
+            proveedorId: provMatch?.id ?? null,
+          })
+        : await acciones.crearRubro({
+            key: rubroForm.key.trim().toUpperCase(),
+            nombre: rubroForm.nombre.trim(),
+            centro: rubroForm.centro.trim() || 'Administración',
+            cuenta: rubroForm.cuenta,
+            presupuestoAnual: rubroForm.presupuestoAnual,
+            proveedorNombre: rubroForm.proveedorNombre.trim(),
+            proveedorId: provMatch?.id ?? null,
+          });
+      if (res.ok) {
+        toast({
+          tone: 'ok',
+          title: rubroEditId ? 'Rubro actualizado' : 'Rubro creado',
+          msg: `${rubroForm.nombre} · ${fmtMoney(rubroForm.presupuestoAnual)}`,
+        });
+        setRubroModalOpen(false);
+      } else {
+        toast({ tone: 'error', title: 'No se pudo guardar el rubro', msg: res.error });
+      }
+    } finally {
+      setGuardandoModal(false);
+    }
+  };
+
+  const borrarRubro = async (r: Rubro) => {
+    if (!window.confirm(`¿Eliminar el rubro "${r.nombre}" (${r.key})?`)) return;
+    const res = await acciones.eliminarRubro(r.id);
+    if (res.ok) {
+      toast({ tone: 'ok', title: 'Rubro eliminado', msg: r.nombre });
+    } else {
+      toast({ tone: 'error', title: 'No se pudo eliminar', msg: res.error });
+    }
+  };
+
   const exportarCsv = () => {
     descargarArchivo(
       `ejecucion-presupuestal-${empresa.id}-${periodoActivo}-${alcance}.csv`,
@@ -133,6 +242,16 @@ export function Presupuesto(props: VistaProps) {
             >
               Exportar CSV
             </Btn>
+            {puedeEditar && (
+              <>
+                <Btn size="sm" variant="outline" icon="file" onClick={() => setImportOpen(true)}>
+                  Importar Excel / CSV
+                </Btn>
+                <Btn size="sm" variant="primary" icon="plus" onClick={() => abrirModalRubro()}>
+                  Nuevo rubro
+                </Btn>
+              </>
+            )}
           </div>
         }
       />
@@ -277,7 +396,10 @@ export function Presupuesto(props: VistaProps) {
                       ) : (
                         <strong>{f.rubro.nombre}</strong>
                       )}
-                      <small className="mono">{f.rubro.cuenta}</small>
+                      <small className="mono">
+                        {f.rubro.key} · {f.rubro.cuenta}
+                        {f.rubro.proveedorNombre ? ` · Prov: ${f.rubro.proveedorNombre}` : ''}
+                      </small>
                     </td>
                     <td className="celda-desc">{f.rubro.centro}</td>
                     <td className="num mono">
@@ -325,14 +447,32 @@ export function Presupuesto(props: VistaProps) {
                             </Btn>
                           </div>
                         ) : (
-                          <Btn
-                            size="xs"
-                            variant="ghost"
-                            title="Editar presupuesto anual de este rubro"
-                            onClick={() => setEditState({ id: f.rubro.id, valor: String(f.presupuestoAnual) })}
-                          >
-                            Editar anual
-                          </Btn>
+                          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                            <Btn
+                              size="xs"
+                              variant="ghost"
+                              title="Editar presupuesto anual de este rubro"
+                              onClick={() => setEditState({ id: f.rubro.id, valor: String(f.presupuestoAnual) })}
+                            >
+                              Ajustar $
+                            </Btn>
+                            <Btn
+                              size="xs"
+                              variant="outline"
+                              title="Editar detalle y proveedor"
+                              onClick={() => abrirModalRubro(f.rubro)}
+                            >
+                              Editar
+                            </Btn>
+                            <Btn
+                              size="xs"
+                              variant="ghost"
+                              title="Eliminar rubro"
+                              onClick={() => void borrarRubro(f.rubro)}
+                            >
+                              ✕
+                            </Btn>
+                          </div>
                         )}
                       </td>
                     )}
@@ -388,6 +528,110 @@ export function Presupuesto(props: VistaProps) {
           </small>
         </div>
       </Card>
+
+      <Modal
+        open={rubroModalOpen}
+        onClose={() => !guardandoModal && setRubroModalOpen(false)}
+        title={rubroEditId ? 'Editar rubro presupuestal' : 'Nuevo rubro presupuestal'}
+        subtitle={`${empresa.nombreCorto} · Asigna cuenta PUC ESAL y proveedor habitual`}
+        width={560}
+      >
+        <form onSubmit={(e) => void guardarModalRubro(e)} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
+            <label className="field">
+              <span>Código rubro *</span>
+              <input
+                value={rubroForm.key}
+                onChange={(e) => setRubroForm({ ...rubroForm, key: e.target.value })}
+                placeholder="Ej. 5145-03 o PISC"
+                required
+              />
+            </label>
+            <label className="field">
+              <span>Centro de costo</span>
+              <input
+                value={rubroForm.centro}
+                onChange={(e) => setRubroForm({ ...rubroForm, centro: e.target.value })}
+                placeholder="Infraestructura / Zonas comunes"
+              />
+            </label>
+          </div>
+          <label className="field">
+            <span>Concepto / Nombre del rubro *</span>
+            <input
+              value={rubroForm.nombre}
+              onChange={(e) => setRubroForm({ ...rubroForm, nombre: e.target.value })}
+              placeholder="Ej. Mantenimiento Piscina y Químicos"
+              required
+            />
+          </label>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 10 }}>
+            <label className="field">
+              <span>Cuenta PUC ESAL *</span>
+              <select
+                value={rubroForm.cuenta}
+                onChange={(e) => setRubroForm({ ...rubroForm, cuenta: e.target.value })}
+              >
+                {cuentasGasto.map((c) => (
+                  <option key={c.codigo} value={c.codigo}>
+                    {c.codigo} · {c.nombre}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              <span>Presupuesto anual (COP) *</span>
+              <input
+                type="number"
+                min={0}
+                step={10000}
+                value={rubroForm.presupuestoAnual}
+                onChange={(e) =>
+                  setRubroForm({
+                    ...rubroForm,
+                    presupuestoAnual: Math.max(0, Math.round(Number(e.target.value) || 0)),
+                  })
+                }
+                required
+              />
+              <small style={{ color: 'var(--muted)' }}>
+                Equivale a {fmtMoney(Math.round(rubroForm.presupuestoAnual / 12))} / mes
+              </small>
+            </label>
+          </div>
+          <label className="field">
+            <span>Proveedor / Contratista habitual</span>
+            <input
+              list="vertika-prov-rubros-list"
+              value={rubroForm.proveedorNombre}
+              onChange={(e) => setRubroForm({ ...rubroForm, proveedorNombre: e.target.value })}
+              placeholder="Opcional · Ej. Acuaclean Oriente"
+            />
+            <datalist id="vertika-prov-rubros-list">
+              {proveedores.map((p) => (
+                <option key={p.id} value={p.nombre} />
+              ))}
+            </datalist>
+          </label>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
+            <Btn type="button" variant="ghost" onClick={() => setRubroModalOpen(false)} disabled={guardandoModal}>
+              Cancelar
+            </Btn>
+            <Btn type="submit" variant="primary" disabled={guardandoModal}>
+              {guardandoModal ? 'Guardando…' : rubroEditId ? 'Guardar cambios' : 'Crear rubro'}
+            </Btn>
+          </div>
+        </form>
+      </Modal>
+
+      <ImportarCsvModal
+        open={importOpen}
+        kind="rubros"
+        empresa={empresa}
+        estado={estado}
+        onClose={() => setImportOpen(false)}
+        toast={toast}
+      />
     </div>
   );
 }

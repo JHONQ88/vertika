@@ -1,10 +1,12 @@
 import type {
   Comprobante,
+  ContratoPolizaPh,
   Copropiedad,
   Documento,
   Linea,
   MantenimientoPh,
   MascotaUnidad,
+  PersonalOperativoPh,
   PqrsPh,
   PreAsiento,
   ReservaZonaPh,
@@ -945,6 +947,8 @@ export interface SeedData {
   mantenimientos: MantenimientoPh[];
   reservas: ReservaZonaPh[];
   pqrs: PqrsPh[];
+  contratos?: ContratoPolizaPh[];
+  personalOperativo?: PersonalOperativoPh[];
   terceros: Tercero[];
   rubros: Rubro[];
   comprobantes: Comprobante[];
@@ -1006,6 +1010,8 @@ export function buildSeed(): SeedData {
   const mantenimientos: MantenimientoPh[] = [];
   const reservas: ReservaZonaPh[] = [];
   const pqrs: PqrsPh[] = [];
+  const contratos: ContratoPolizaPh[] = [];
+  const personalOperativo: PersonalOperativoPh[] = [];
 
   for (const emp of companies) {
     const empUnits = units.filter((u) => u.empresaId === emp.id);
@@ -1121,6 +1127,95 @@ export function buildSeed(): SeedData {
         fechaRespuesta: '',
       },
     );
+
+    contratos.push(
+      {
+        id: `${emp.id}-ctr-pol15`,
+        empresaId: emp.id,
+        codigo: 'POL-ART15',
+        tipo: 'POLIZA_TODO_RIESGO',
+        nombre: 'Póliza Todo Riesgo Bienes Comunes (Art. 15 Ley 675)',
+        proveedorNombre: 'Aseguradora del Norte S.A.',
+        proveedorId: 'prov-seguros',
+        numeroDocumento: `POL-675-${emp.sigla}`,
+        fechaInicio: '2026-01-01',
+        fechaVencimiento: '2027-01-10',
+        diasPreaviso: 30,
+        valorAnual: round100(14_400_000 * emp.escala),
+        valorMensual: round100(1_200_000 * emp.escala),
+        estado: 'POR_RENOVAR',
+        pilaVerificadaPeriodo: '',
+        observaciones: 'Amparo incendio, terremoto, sustracción y RCE.',
+      },
+      {
+        id: `${emp.id}-ctr-vig01`,
+        empresaId: emp.id,
+        codigo: 'CTR-VIG01',
+        tipo: 'CONTRATO_VIGILANCIA',
+        nombre: 'Servicio de Vigilancia y Portería 24/7',
+        proveedorNombre: 'Seguridad Atlas S.A.S.',
+        proveedorId: 'prov-atlas',
+        numeroDocumento: 'CTR-2026-001',
+        fechaInicio: '2026-01-01',
+        fechaVencimiento: '2026-12-31',
+        diasPreaviso: 30,
+        valorAnual: round100(222_000_000 * emp.escala),
+        valorMensual: round100(18_500_000 * emp.escala),
+        estado: 'VIGENTE',
+        pilaVerificadaPeriodo: PERIODO_ACTUAL,
+        observaciones: 'Incluye verificación mensual de planilla PILA.',
+      },
+      {
+        id: `${emp.id}-ctr-ase01`,
+        empresaId: emp.id,
+        codigo: 'CTR-ASE01',
+        tipo: 'CONTRATO_ASEO',
+        nombre: 'Aseo Integral, Jardinería y Zonas Comunes',
+        proveedorNombre: 'Limpieza Total S.A.S.',
+        proveedorId: 'prov-limpieza',
+        numeroDocumento: 'CTR-2026-002',
+        fechaInicio: '2026-02-01',
+        fechaVencimiento: '2027-01-31',
+        diasPreaviso: 30,
+        valorAnual: round100(58_000_000 * emp.escala),
+        valorMensual: round100(4_833_300 * emp.escala),
+        estado: 'VIGENTE',
+        pilaVerificadaPeriodo: '2026-10',
+        observaciones: 'Pendiente validar planilla PILA del periodo actual antes del pago.',
+      },
+    );
+
+    personalOperativo.push(
+      {
+        id: `${emp.id}-per-1`,
+        empresaId: emp.id,
+        documento: `71384920-${emp.sigla}`,
+        nombre: 'Jhon Fredy Alzate',
+        cargo: 'Guarda de Seguridad',
+        empresaContratista: 'Seguridad Atlas S.A.S.',
+        proveedorId: 'prov-atlas',
+        puestoAsignado: 'Portería Principal',
+        turnoHabitual: 'Diurno (06:00 - 18:00)',
+        telefono: '3114589012',
+        estadoArl: 'Al Día - Sura ARL',
+        fechaVerificacionPila: '2026-11-05',
+      },
+      {
+        id: `${emp.id}-per-2`,
+        empresaId: emp.id,
+        documento: `43892104-${emp.sigla}`,
+        nombre: 'Luz Marina Castaño',
+        cargo: 'Operaria de Aseo',
+        empresaContratista: 'Limpieza Total S.A.S.',
+        proveedorId: 'prov-limpieza',
+        puestoAsignado: 'Torres y Zonas Comunes',
+        turnoHabitual: 'Lunes a Sábado (07:00 - 16:00)',
+        telefono: '3153407712',
+        estadoArl: 'Pendiente verificación mes',
+        fechaVerificacionPila: '2026-10-08',
+        observaciones: 'Solicitar planilla PILA vigente antes de girar egreso.',
+      },
+    );
   }
 
   return {
@@ -1135,6 +1230,8 @@ export function buildSeed(): SeedData {
     mantenimientos,
     reservas,
     pqrs,
+    contratos,
+    personalOperativo,
   };
 }
 

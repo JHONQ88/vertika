@@ -215,6 +215,52 @@ export interface Rubro {
   centro: string;
   presupuestoAnual: number;
   cuenta: string;
+  proveedorNombre?: string;
+  proveedorId?: string | null;
+}
+
+export type TipoContratoPoliza =
+  | 'POLIZA_TODO_RIESGO'
+  | 'CONTRATO_VIGILANCIA'
+  | 'CONTRATO_ASEO'
+  | 'CONTRATO_MANTENIMIENTO'
+  | 'CONTRATO_SERVICIOS';
+
+export type EstadoContratoPoliza = 'VIGENTE' | 'POR_RENOVAR' | 'VENCIDO' | 'TERMINADO';
+
+export interface ContratoPolizaPh {
+  id: string;
+  empresaId: string;
+  codigo: string;
+  tipo: TipoContratoPoliza | string;
+  nombre: string;
+  proveedorNombre: string;
+  proveedorId?: string | null;
+  numeroDocumento: string;
+  fechaInicio: string;
+  fechaVencimiento: string;
+  diasPreaviso: number;
+  valorAnual: number;
+  valorMensual: number;
+  estado: EstadoContratoPoliza | string;
+  pilaVerificadaPeriodo: string;
+  observaciones?: string;
+}
+
+export interface PersonalOperativoPh {
+  id: string;
+  empresaId: string;
+  documento: string;
+  nombre: string;
+  cargo: string;
+  empresaContratista: string;
+  proveedorId?: string | null;
+  puestoAsignado: string;
+  turnoHabitual: string;
+  telefono: string;
+  estadoArl: string;
+  fechaVerificacionPila: string;
+  observaciones?: string;
 }
 
 export interface Linea {

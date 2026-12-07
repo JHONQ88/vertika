@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react';
 import {
   descargarPlantillaCsv,
   matchUnidadCodigo,
+  parseBlindajePhSheets,
+  parseBlindajePhTexto,
   parseCensoIntegralSheets,
   parseCensoIntegralTexto,
   parseOperacionPhSheets,
@@ -9,18 +11,24 @@ import {
   parsePucCsv,
   parseRecaudosBancariosSheets,
   parseRecaudosBancariosTexto,
+  parseRubrosPresupuestoSheets,
+  parseRubrosPresupuestoTexto,
   parseSaldosInicialesCsv,
   parseTercerosCsv,
+  PLANTILLA_BLINDAJE_CSV,
   PLANTILLA_OPERACION_CSV,
   PLANTILLA_PUC_CSV,
   PLANTILLA_RECAUDOS_CSV,
+  PLANTILLA_RUBROS_CSV,
   PLANTILLA_SALDOS_CSV,
   PLANTILLA_TERCEROS_CSV,
   PLANTILLA_UNIDADES_CSV,
+  type BlindajePhParseResult,
   type CensoIntegralParseResult,
   type CsvImportKind,
   type OperacionPhParseResult,
   type RecaudosParseResult,
+  type RubrosParseResult,
 } from '../domain/csvImport';
 import { CUENTAS } from '../domain/puc';
 import { fmtMoney } from '../domain/format';
@@ -72,6 +80,20 @@ const CONFIG: Record<
     filename: 'plantilla-recaudos-vertika.csv',
     plantilla: PLANTILLA_RECAUDOS_CSV,
   },
+  rubros: {
+    title: 'Importar presupuesto flexible (Excel / CSV)',
+    subtitle:
+      'Lee tu hoja Presupuesto_Ejecucion (o CSV), infiere cuentas PUC ESAL y asocia cada proveedor habitual al rubro',
+    filename: 'plantilla-presupuesto-vertika.csv',
+    plantilla: PLANTILLA_RUBROS_CSV,
+  },
+  blindaje: {
+    title: 'Importar Contratos, Pólizas y Personal / ARL (Excel / CSV)',
+    subtitle:
+      'Lee Turnos_Personal_Operativo (Excel portería) y tablas de pólizas/contratos para controlar vencimientos y PILA/ARL',
+    filename: 'plantilla-contratos-arl-vertika.csv',
+    plantilla: PLANTILLA_BLINDAJE_CSV,
+  },
 };
 
 export function ImportarCsvModal({
@@ -95,6 +117,7 @@ export function ImportarCsvModal({
   );
   const [fechaApertura, setFechaApertura] = useState(`${estado.periodo}-01`);
   const [cuentaBanco, setCuentaBanco] = useState<'111005' | '110505'>('111005');
+  const [reemplazarRubros, setReemplazarRubros] = useState(false);
   const [importando, setImportando] = useState(false);
   const [progreso, setProgreso] = useState('');
 
@@ -148,8 +171,34 @@ export function ImportarCsvModal({
     return dups;
   }, [recaudosParsed, estado.comprobantes, empresa.id]);
 
+  const rubrosParsed = useMemo<RubrosParseResult | null>(() => {
+    if (kind !== 'rubros') return null;
+    if (xlsxSheets && xlsxSheets.length > 0) {
+      return parseRubrosPresupuestoSheets(xlsxSheets);
+    }
+    if (!rawText.trim()) return null;
+    return parseRubrosPresupuestoTexto(rawText);
+  }, [kind, xlsxSheets, rawText]);
+
+  const blindajeParsed = useMemo<BlindajePhParseResult | null>(() => {
+    if (kind !== 'blindaje') return null;
+    if (xlsxSheets && xlsxSheets.length > 0) {
+      return parseBlindajePhSheets(xlsxSheets);
+    }
+    if (!rawText.trim()) return null;
+    return parseBlindajePhTexto(rawText);
+  }, [kind, xlsxSheets, rawText]);
+
   const parsed = useMemo(() => {
-    if (kind === 'unidades' || kind === 'operacion' || kind === 'recaudos') return null;
+    if (
+      kind === 'unidades' ||
+      kind === 'operacion' ||
+      kind === 'recaudos' ||
+      kind === 'rubros' ||
+      kind === 'blindaje'
+    ) {
+      return null;
+    }
     if (!rawText.trim()) return null;
     if (kind === 'terceros') return { kind: 'terceros' as const, ...parseTercerosCsv(rawText) };
     if (kind === 'puc') return { kind: 'puc' as const, ...parsePucCsv(rawText) };
@@ -174,7 +223,13 @@ export function ImportarCsvModal({
       try {
         const mod = await import('read-excel-file/browser');
         const sheets = await mod.default(file);
-        if (kind === 'unidades' || kind === 'operacion' || kind === 'recaudos') {
+        if (
+          kind === 'unidades' ||
+          kind === 'operacion' ||
+          kind === 'recaudos' ||
+          kind === 'rubros' ||
+          kind === 'blindaje'
+        ) {
           setXlsxSheets(sheets);
           const summary = sheets.map((s) => `${s.sheet} (${s.data.length} filas)`).join(' · ');
           setRawText(`[Excel cargado: ${file.name}]\nHojas detectadas: ${summary}`);
@@ -349,6 +404,74 @@ export function ImportarCsvModal({
       return;
     }
 
+    if (kind === 'rubros') {
+      if (!rubrosParsed || rubrosParsed.rows.length === 0) return;
+      setImportando(true);
+      setProgreso(`Cargando ${rubrosParsed.rows.length} rubro(s) presupuestales…`);
+      try {
+        const res = await acciones.importarRubrosPresupuesto({
+          reemplazarExistentes: reemplazarRubros,
+          rubros: rubrosParsed.rows.map((r) => ({
+            key: r.key,
+            nombre: r.nombre,
+            centro: r.centro,
+            cuenta: r.cuenta,
+            presupuestoAnual: r.presupuestoAnual,
+            proveedorNombre: r.proveedorNombre,
+          })),
+        });
+        if (res.ok) {
+          const d = res.data;
+          toast({
+            tone: 'ok',
+            title: 'Presupuesto flexible importado',
+            msg: `${d.created} creado(s) · ${d.updated} actualizado(s) · Total anual ${fmtMoney(rubrosParsed.totalAnual)}`,
+          });
+          resetModal();
+          onClose();
+        } else {
+          toast({ tone: 'error', title: 'Error al importar presupuesto', msg: res.error });
+        }
+      } finally {
+        setImportando(false);
+        setProgreso('');
+      }
+      return;
+    }
+
+    if (kind === 'blindaje') {
+      if (
+        !blindajeParsed ||
+        (blindajeParsed.contratos.length === 0 && blindajeParsed.personal.length === 0)
+      ) {
+        return;
+      }
+      setImportando(true);
+      setProgreso('Cargando contratos/pólizas y directorio de personal/ARL…');
+      try {
+        const res = await acciones.importarBlindajePh({
+          contratos: blindajeParsed.contratos,
+          personal: blindajeParsed.personal,
+        });
+        if (res.ok) {
+          const d = res.data;
+          toast({
+            tone: 'ok',
+            title: 'Contratos y personal/ARL importados',
+            msg: `${d.contratosCreated + d.contratosUpdated} contratos/pólizas · ${d.personalCreated + d.personalUpdated} operarios`,
+          });
+          resetModal();
+          onClose();
+        } else {
+          toast({ tone: 'error', title: 'Error al importar contratos/ARL', msg: res.error });
+        }
+      } finally {
+        setImportando(false);
+        setProgreso('');
+      }
+      return;
+    }
+
     if (!parsed || parsed.rows.length === 0) return;
     setImportando(true);
     setProgreso('Iniciando importación…');
@@ -500,6 +623,9 @@ export function ImportarCsvModal({
       operacionParsed.reservas.length +
       operacionParsed.pqrs.length
     : 0;
+  const blindajeTotalCount = blindajeParsed
+    ? blindajeParsed.contratos.length + blindajeParsed.personal.length
+    : 0;
   const totalCount =
     kind === 'unidades'
       ? censoTotalCount
@@ -507,7 +633,11 @@ export function ImportarCsvModal({
         ? operacionTotalCount
         : kind === 'recaudos'
           ? (recaudosParsed?.rows.length ?? 0)
-          : (parsed?.rows.length ?? 0);
+          : kind === 'rubros'
+            ? (rubrosParsed?.rows.length ?? 0)
+            : kind === 'blindaje'
+              ? blindajeTotalCount
+              : (parsed?.rows.length ?? 0);
 
   return (
     <Modal open={open} onClose={onClose} title={cfg.title} subtitle={cfg.subtitle} width={780}>
@@ -571,6 +701,17 @@ export function ImportarCsvModal({
               <option value="111005">111005 · Bancos cuenta corriente / ahorros</option>
               <option value="110505">110505 · Caja general</option>
             </select>
+          </label>
+        )}
+
+        {kind === 'rubros' && (
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={reemplazarRubros}
+              onChange={(e) => setReemplazarRubros(e.target.checked)}
+            />
+            <span>Reemplazar rubros genéricos anteriores (mantiene los ya usados en movimientos)</span>
           </label>
         )}
 
@@ -864,6 +1005,137 @@ export function ImportarCsvModal({
                         <td>{r.canalPago || '—'}</td>
                         <td className="mono">{r.referenciaBancaria || '—'}</td>
                         <td className="num mono">{fmtMoney(r.valorRecaudado)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {kind === 'rubros' && rubrosParsed && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <Badge tone="info">{rubrosParsed.rows.length} rubro(s) detectados</Badge>
+              <Badge tone="ok">Mensual: {fmtMoney(rubrosParsed.totalMensual)}</Badge>
+              <Badge tone="accent">Anual: {fmtMoney(rubrosParsed.totalAnual)}</Badge>
+              {rubrosParsed.errors.length > 0 && (
+                <Badge tone="warn">{rubrosParsed.errors.length} aviso(s)</Badge>
+              )}
+            </div>
+            {rubrosParsed.sheetsOmitidas.length > 0 && (
+              <div style={{ fontSize: 12, color: 'var(--ink-2)' }}>
+                {rubrosParsed.sheetsOmitidas.join(' · ')}
+              </div>
+            )}
+            {rubrosParsed.errors.length > 0 && (
+              <div
+                style={{
+                  border: '1px solid #d97706',
+                  background: '#fffbeb',
+                  color: '#92400e',
+                  borderRadius: 6,
+                  padding: '8px 10px',
+                  fontSize: 12,
+                }}
+              >
+                {rubrosParsed.errors.slice(0, 6).map((err, i) => (
+                  <div key={i}>{err}</div>
+                ))}
+              </div>
+            )}
+            {rubrosParsed.rows.length > 0 && (
+              <div className="table-scroll" style={{ maxHeight: 200, border: '1px solid var(--line)', borderRadius: 6 }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Código</th>
+                      <th>Concepto / Rubro</th>
+                      <th>Proveedor habitual</th>
+                      <th>PUC / Centro</th>
+                      <th className="num">Mensual</th>
+                      <th className="num">Anual</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rubrosParsed.rows.slice(0, 15).map((r, i) => (
+                      <tr key={i}>
+                        <td className="mono">{r.key}</td>
+                        <td>{r.nombre}</td>
+                        <td>{r.proveedorNombre || '—'}</td>
+                        <td className="mono">{r.cuenta} · {r.centro}</td>
+                        <td className="num mono">{fmtMoney(r.presupuestoMensual)}</td>
+                        <td className="num mono">{fmtMoney(r.presupuestoAnual)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {kind === 'blindaje' && blindajeParsed && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <Badge tone="info">{blindajeParsed.contratos.length} contrato(s)/póliza(s)</Badge>
+              <Badge tone="info">{blindajeParsed.personal.length} operario(s) / ARL</Badge>
+              {blindajeParsed.errors.length > 0 && (
+                <Badge tone="warn">{blindajeParsed.errors.length} aviso(s)</Badge>
+              )}
+            </div>
+            {blindajeParsed.sheetsOmitidas.length > 0 && (
+              <div style={{ fontSize: 12, color: 'var(--ink-2)' }}>
+                {blindajeParsed.sheetsOmitidas.join(' · ')}
+              </div>
+            )}
+            {blindajeParsed.contratos.length > 0 && (
+              <div className="table-scroll" style={{ maxHeight: 140, border: '1px solid var(--line)', borderRadius: 6 }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Código</th>
+                      <th>Tipo</th>
+                      <th>Nombre</th>
+                      <th>Proveedor / Aseguradora</th>
+                      <th>Vence</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {blindajeParsed.contratos.slice(0, 8).map((c, i) => (
+                      <tr key={i}>
+                        <td className="mono">{c.codigo}</td>
+                        <td>{c.tipo}</td>
+                        <td>{c.nombre}</td>
+                        <td>{c.proveedorNombre || '—'}</td>
+                        <td className="mono">{c.fechaVencimiento || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {blindajeParsed.personal.length > 0 && (
+              <div className="table-scroll" style={{ maxHeight: 150, border: '1px solid var(--line)', borderRadius: 6 }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Nombre</th>
+                      <th>Cédula</th>
+                      <th>Cargo</th>
+                      <th>Contratista</th>
+                      <th>Estado ARL</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {blindajeParsed.personal.slice(0, 10).map((p, i) => (
+                      <tr key={i}>
+                        <td>{p.nombre}</td>
+                        <td className="mono">{p.documento}</td>
+                        <td>{p.cargo || '—'}</td>
+                        <td>{p.empresaContratista || '—'}</td>
+                        <td>{p.estadoArl}</td>
                       </tr>
                     ))}
                   </tbody>

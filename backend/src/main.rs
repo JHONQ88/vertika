@@ -21,16 +21,17 @@ use chrono::Datelike;
 use db::Db;
 use domain::{
     ledger::{self, EntryDraft, PreEntryDraft},
-    BalanceRequest, BillPeriodRequest, BulkImportCensoRequest, BulkImportOperacionRequest,
-    BulkImportRecaudosRequest, BulkImportUnitsRequest, ClosePeriodRequest,
-    CopyThirdPartiesRequest, CreateCompanyRequest, CreateEntryRequest, CreatePreEntryRequest,
-    CreatePucAccountRequest, FrontendCopropiedad, Health, LedgerAccount, PortalCheckoutRequest,
-    PortalEmailTarget, PortalLookupRequest, RecordPortalDispatchInput,
-    RunScheduledDispatchesRequest, SendPortalEmailsRequest, SendPortalEmailsResult,
-    UpdateCompanySettingsRequest, UpdatePreEntryLinesRequest, UpdateRubroBudgetRequest,
-    UpdateUnitCobroRequest, UpsertMantenimientoRequest, UpsertMascotaRequest, UpsertPqrsRequest,
-    UpsertReservaZonaRequest, UpsertThirdPartyRequest, UpsertUnitRequest, UpsertVehiculoRequest,
-    ValidationResult, VoidEntryRequest,
+    BalanceRequest, BillPeriodRequest, BulkImportBlindajeRequest, BulkImportCensoRequest,
+    BulkImportOperacionRequest, BulkImportRecaudosRequest, BulkImportRubrosRequest,
+    BulkImportUnitsRequest, ClosePeriodRequest, CopyThirdPartiesRequest, CreateCompanyRequest,
+    CreateEntryRequest, CreatePreEntryRequest, CreatePucAccountRequest, FrontendCopropiedad,
+    Health, LedgerAccount, PortalCheckoutRequest, PortalEmailTarget, PortalLookupRequest,
+    RecordPortalDispatchInput, RunScheduledDispatchesRequest, SendPortalEmailsRequest,
+    SendPortalEmailsResult, UpdateCompanySettingsRequest, UpdatePreEntryLinesRequest,
+    UpdateRubroBudgetRequest, UpdateUnitCobroRequest, UpsertContratoPolizaRequest,
+    UpsertMantenimientoRequest, UpsertMascotaRequest, UpsertPersonalOperativoRequest,
+    UpsertPqrsRequest, UpsertReservaZonaRequest, UpsertRubroRequest, UpsertThirdPartyRequest,
+    UpsertUnitRequest, UpsertVehiculoRequest, ValidationResult, VoidEntryRequest,
 };
 use error::ApiError;
 use repo::{memory::MemoryRepo, postgres::PostgresRepo, Store};
@@ -327,9 +328,34 @@ fn build_router(state: Arc<AppState>) -> Router {
             put(update_third_party),
         )
         .route("/api/v1/companies/:company_id/puc", post(create_puc_account))
+        .route("/api/v1/companies/:company_id/rubros", post(create_rubro))
+        .route(
+            "/api/v1/companies/:company_id/rubros/import",
+            post(bulk_import_rubros),
+        )
         .route(
             "/api/v1/companies/:company_id/rubros/:rubro_id",
-            put(update_rubro_budget),
+            put(update_rubro_budget).delete(delete_rubro),
+        )
+        .route(
+            "/api/v1/companies/:company_id/contratos",
+            post(create_contrato_poliza),
+        )
+        .route(
+            "/api/v1/companies/:company_id/contratos/:item_id",
+            put(update_contrato_poliza).delete(delete_contrato_poliza),
+        )
+        .route(
+            "/api/v1/companies/:company_id/personal",
+            post(create_personal_operativo),
+        )
+        .route(
+            "/api/v1/companies/:company_id/personal/:item_id",
+            put(update_personal_operativo).delete(delete_personal_operativo),
+        )
+        .route(
+            "/api/v1/companies/:company_id/blindaje/import",
+            post(bulk_import_blindaje),
         )
         .route(
             "/api/v1/companies/:company_id/settings",
@@ -458,6 +484,8 @@ fn filter_bootstrap_by_companies(val: &mut Value, allowed: &[String]) {
         filter_array_by_company(datos, "mantenimientos", "empresaId", allowed, false);
         filter_array_by_company(datos, "reservas", "empresaId", allowed, false);
         filter_array_by_company(datos, "pqrs", "empresaId", allowed, false);
+        filter_array_by_company(datos, "contratos", "empresaId", allowed, false);
+        filter_array_by_company(datos, "personalOperativo", "empresaId", allowed, false);
     }
     if let Some(estado) = val.get_mut("estado") {
         filter_estado_by_companies(estado, allowed);
@@ -1182,9 +1210,59 @@ async fn update_rubro_budget(
     ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
     let rubro = state
         .store
-        .update_rubro_budget(&company_id, &rubro_id, req.presupuesto_anual, &ctx.actor_label())
+        .update_rubro_budget(&company_id, &rubro_id, req, &ctx.actor_label())
         .await?;
     Ok(Json(serde_json::to_value(rubro).unwrap_or_else(|_| json!({}))))
+}
+
+async fn create_rubro(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<UpsertRubroRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let rubro = state
+        .store
+        .create_rubro(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(rubro).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+async fn delete_rubro(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, rubro_id)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    state
+        .store
+        .delete_rubro(&company_id, &rubro_id, &ctx.actor_label())
+        .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn bulk_import_rubros(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<BulkImportRubrosRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .bulk_import_rubros(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))),
+    ))
 }
 
 async fn update_company_settings(
@@ -1535,6 +1613,117 @@ async fn bulk_import_recaudos(
     ))
 }
 
+async fn create_contrato_poliza(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<UpsertContratoPolizaRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .create_contrato_poliza(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+async fn update_contrato_poliza(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, item_id)): Path<(String, String)>,
+    Json(req): Json<UpsertContratoPolizaRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .update_contrato_poliza(&company_id, &item_id, req, &ctx.actor_label())
+        .await?;
+    Ok(Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))))
+}
+
+async fn delete_contrato_poliza(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, item_id)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    state
+        .store
+        .delete_contrato_poliza(&company_id, &item_id, &ctx.actor_label())
+        .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn create_personal_operativo(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<UpsertPersonalOperativoRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .create_personal_operativo(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+async fn update_personal_operativo(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, item_id)): Path<(String, String)>,
+    Json(req): Json<UpsertPersonalOperativoRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .update_personal_operativo(&company_id, &item_id, req, &ctx.actor_label())
+        .await?;
+    Ok(Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))))
+}
+
+async fn delete_personal_operativo(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, item_id)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    state
+        .store
+        .delete_personal_operativo(&company_id, &item_id, &ctx.actor_label())
+        .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn bulk_import_blindaje(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<BulkImportBlindajeRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .bulk_import_blindaje(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))),
+    ))
+}
 #[derive(Debug, Deserialize)]
 struct DispatchesQuery {
     #[serde(default)]
@@ -5879,5 +6068,184 @@ mod tests {
         let cb = json_body(cobro_res).await;
         assert_eq!(cb["gestionCobro"], "ABOGADO_EXTERNO");
         assert_eq!(cb["suspenderZonasComunes"], true);
+    }
+
+    #[tokio::test]
+    async fn ola2_contratos_personal_arl_y_rubros_flexibles_work() {
+        let state = Arc::new(AppState::demo_for_tests_with_auth(true));
+        let router = build_router(state);
+        let tok = login_as(&router, "admin@vertika.co").await;
+        let consejo_tok = login_as(&router, "consejo@vertika.co").await;
+
+        // 1) Rubro personalizado + importación masiva flexible
+        let cr_rub = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/rubros")
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "key": "PISC-01",
+                            "nombre": "Mantenimiento Piscina y Químicos",
+                            "centro": "Zonas Húmedas",
+                            "cuenta": "514510",
+                            "presupuestoAnual": 13800000,
+                            "proveedorNombre": "Acuaclean Oriente"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cr_rub.status(), StatusCode::CREATED);
+        let rub_json = json_body(cr_rub).await;
+        assert_eq!(rub_json["key"], "PISC-01");
+        assert_eq!(rub_json["proveedorNombre"], "Acuaclean Oriente");
+
+        let forb_rub = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/rubros/import")
+                    .header("authorization", format!("Bearer {consejo_tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "rubros": [] }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(forb_rub.status(), StatusCode::FORBIDDEN);
+
+        let imp_rub = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/rubros/import")
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "reemplazarExistentes": false,
+                            "rubros": [
+                                {
+                                    "key": "PISC-01",
+                                    "nombre": "Mantenimiento Piscina y Químicos (Actualizado)",
+                                    "centro": "Zonas Húmedas",
+                                    "cuenta": "514510",
+                                    "presupuestoAnual": 14400000,
+                                    "proveedorNombre": "Acuaclean Oriente"
+                                },
+                                {
+                                    "key": "CCTV-01",
+                                    "nombre": "Internet y Monitoreo CCTV",
+                                    "centro": "Seguridad",
+                                    "cuenta": "513535",
+                                    "presupuestoAnual": 5040000,
+                                    "proveedorNombre": "Movistar Empresas"
+                                }
+                            ]
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(imp_rub.status(), StatusCode::CREATED);
+        let imp_rb = json_body(imp_rub).await;
+        assert_eq!(imp_rb["created"], 1);
+        assert_eq!(imp_rb["updated"], 1);
+
+        // 2) Contratos/Pólizas + Personal Operativo/ARL en lote + verificación bootstrap
+        let imp_bl = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/blindaje/import")
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "contratos": [
+                                {
+                                    "codigo": "POL-2026",
+                                    "tipo": "POLIZA_TODO_RIESGO",
+                                    "nombre": "Póliza Bienes Comunes Senderos",
+                                    "proveedorNombre": "Seguros Suramericana S.A.",
+                                    "fechaVencimiento": "2027-01-15",
+                                    "valorAnual": 22200000,
+                                    "estado": "POR_RENOVAR"
+                                }
+                            ],
+                            "personal": [
+                                {
+                                    "documento": "71384920",
+                                    "nombre": "Jhon Fredy Alzate",
+                                    "cargo": "Guarda de Seguridad",
+                                    "empresaContratista": "Seguridad Atlas S.A.S.",
+                                    "puestoAsignado": "Portería Principal",
+                                    "turnoHabitual": "Diurno (06:00 - 18:00)",
+                                    "telefono": "3114589012",
+                                    "estadoArl": "Al Día - Sura ARL"
+                                }
+                            ]
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(imp_bl.status(), StatusCode::CREATED);
+        let bl_json = json_body(imp_bl).await;
+        assert_eq!(bl_json["contratosCreated"], 1);
+        assert_eq!(bl_json["personalCreated"], 1);
+
+        // Re-importación idempotente actualiza sin duplicar
+        let imp_bl2 = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/blindaje/import")
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "contratos": [
+                                {
+                                    "codigo": "POL-2026",
+                                    "tipo": "POLIZA_TODO_RIESGO",
+                                    "nombre": "Póliza Bienes Comunes Senderos",
+                                    "proveedorNombre": "Seguros Suramericana S.A.",
+                                    "fechaVencimiento": "2027-01-15",
+                                    "valorAnual": 22200000,
+                                    "estado": "VIGENTE"
+                                }
+                            ],
+                            "personal": []
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(imp_bl2.status(), StatusCode::CREATED);
+        let bl2_json = json_body(imp_bl2).await;
+        assert_eq!(bl2_json["contratosCreated"], 0);
+        assert_eq!(bl2_json["contratosUpdated"], 1);
+
+        let boot = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/bootstrap")
+                    .header("authorization", format!("Bearer {tok}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(boot.status(), StatusCode::OK);
+        let bj = json_body(boot).await;
+        assert!(!bj["datos"]["contratos"].as_array().unwrap().is_empty());
+        assert!(!bj["datos"]["personalOperativo"].as_array().unwrap().is_empty());
     }
 }

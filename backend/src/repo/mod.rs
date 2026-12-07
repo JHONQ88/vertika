@@ -21,7 +21,10 @@ use crate::domain::{
     UpsertThirdPartyRequest, UpsertUnitRequest, UpsertVehiculoRequest, VoidEntryResult, BulkImportOperacionRequest, BulkImportOperacionResult,
     FrontendMantenimientoPh, FrontendPqrsPh, FrontendReservaZonaPh, UpsertMantenimientoRequest,
     UpsertPqrsRequest, UpsertReservaZonaRequest, BulkImportRecaudosRequest,
-    BulkImportRecaudosResult, UpdateUnitCobroRequest,
+    BulkImportRecaudosResult, UpdateUnitCobroRequest, FrontendContratoPolizaPh,
+    FrontendPersonalOperativoPh, UpdateRubroBudgetRequest, UpsertRubroRequest,
+    BulkImportRubrosRequest, BulkImportRubrosResult, UpsertContratoPolizaRequest,
+    UpsertPersonalOperativoRequest, BulkImportBlindajeRequest, BulkImportBlindajeResult,
 };
 use crate::error::ApiError;
 use chrono::{Datelike, NaiveDate, Utc};
@@ -390,18 +393,48 @@ impl Store {
         &self,
         company_id: &str,
         rubro_id: &str,
-        presupuesto_anual: Decimal,
+        req: UpdateRubroBudgetRequest,
         actor: &str,
     ) -> Result<FrontendRubro, ApiError> {
         match self {
-            Store::Memory(r) => {
-                r.update_rubro_budget(company_id, rubro_id, presupuesto_anual, actor)
-                    .await
-            }
-            Store::Postgres(r) => {
-                r.update_rubro_budget(company_id, rubro_id, presupuesto_anual, actor)
-                    .await
-            }
+            Store::Memory(r) => r.update_rubro_budget(company_id, rubro_id, req, actor).await,
+            Store::Postgres(r) => r.update_rubro_budget(company_id, rubro_id, req, actor).await,
+        }
+    }
+
+    pub async fn create_rubro(
+        &self,
+        company_id: &str,
+        req: UpsertRubroRequest,
+        actor: &str,
+    ) -> Result<FrontendRubro, ApiError> {
+        match self {
+            Store::Memory(r) => r.create_rubro(company_id, req, actor).await,
+            Store::Postgres(r) => r.create_rubro(company_id, req, actor).await,
+        }
+    }
+
+    pub async fn delete_rubro(
+        &self,
+        company_id: &str,
+        rubro_id: &str,
+        actor: &str,
+    ) -> Result<(), ApiError> {
+        match self {
+            Store::Memory(r) => r.delete_rubro(company_id, rubro_id, actor).await,
+            Store::Postgres(r) => r.delete_rubro(company_id, rubro_id, actor).await,
+        }
+    }
+
+    pub async fn bulk_import_rubros(
+        &self,
+        company_id: &str,
+        req: BulkImportRubrosRequest,
+        actor: &str,
+    ) -> Result<BulkImportRubrosResult, ApiError> {
+        match self {
+            Store::Memory(r) => r.bulk_import_rubros(company_id, req, actor).await,
+            Store::Postgres(r) => r.bulk_import_rubros(company_id, req, actor).await,
         }
     }
 
@@ -757,6 +790,92 @@ impl Store {
         match self {
             Store::Memory(r) => r.update_unit_cobro(company_id, unit_id, req, actor).await,
             Store::Postgres(r) => r.update_unit_cobro(company_id, unit_id, req, actor).await,
+        }
+    }
+
+    pub async fn create_contrato_poliza(
+        &self,
+        company_id: &str,
+        req: UpsertContratoPolizaRequest,
+        actor: &str,
+    ) -> Result<FrontendContratoPolizaPh, ApiError> {
+        match self {
+            Store::Memory(r) => r.create_contrato_poliza(company_id, req, actor).await,
+            Store::Postgres(r) => r.create_contrato_poliza(company_id, req, actor).await,
+        }
+    }
+
+    pub async fn update_contrato_poliza(
+        &self,
+        company_id: &str,
+        item_id: &str,
+        req: UpsertContratoPolizaRequest,
+        actor: &str,
+    ) -> Result<FrontendContratoPolizaPh, ApiError> {
+        match self {
+            Store::Memory(r) => r.update_contrato_poliza(company_id, item_id, req, actor).await,
+            Store::Postgres(r) => r.update_contrato_poliza(company_id, item_id, req, actor).await,
+        }
+    }
+
+    pub async fn delete_contrato_poliza(
+        &self,
+        company_id: &str,
+        item_id: &str,
+        actor: &str,
+    ) -> Result<(), ApiError> {
+        match self {
+            Store::Memory(r) => r.delete_contrato_poliza(company_id, item_id, actor).await,
+            Store::Postgres(r) => r.delete_contrato_poliza(company_id, item_id, actor).await,
+        }
+    }
+
+    pub async fn create_personal_operativo(
+        &self,
+        company_id: &str,
+        req: UpsertPersonalOperativoRequest,
+        actor: &str,
+    ) -> Result<FrontendPersonalOperativoPh, ApiError> {
+        match self {
+            Store::Memory(r) => r.create_personal_operativo(company_id, req, actor).await,
+            Store::Postgres(r) => r.create_personal_operativo(company_id, req, actor).await,
+        }
+    }
+
+    pub async fn update_personal_operativo(
+        &self,
+        company_id: &str,
+        item_id: &str,
+        req: UpsertPersonalOperativoRequest,
+        actor: &str,
+    ) -> Result<FrontendPersonalOperativoPh, ApiError> {
+        match self {
+            Store::Memory(r) => r.update_personal_operativo(company_id, item_id, req, actor).await,
+            Store::Postgres(r) => r.update_personal_operativo(company_id, item_id, req, actor).await,
+        }
+    }
+
+    pub async fn delete_personal_operativo(
+        &self,
+        company_id: &str,
+        item_id: &str,
+        actor: &str,
+    ) -> Result<(), ApiError> {
+        match self {
+            Store::Memory(r) => r.delete_personal_operativo(company_id, item_id, actor).await,
+            Store::Postgres(r) => r.delete_personal_operativo(company_id, item_id, actor).await,
+        }
+    }
+
+    pub async fn bulk_import_blindaje(
+        &self,
+        company_id: &str,
+        req: BulkImportBlindajeRequest,
+        actor: &str,
+    ) -> Result<BulkImportBlindajeResult, ApiError> {
+        match self {
+            Store::Memory(r) => r.bulk_import_blindaje(company_id, req, actor).await,
+            Store::Postgres(r) => r.bulk_import_blindaje(company_id, req, actor).await,
         }
     }
 
@@ -1419,6 +1538,8 @@ pub fn default_rubros_for_company(company_id: &str, presupuesto_anual: Decimal) 
             centro: (*centro).into(),
             cuenta: (*cuenta).into(),
             presupuesto_anual: (base * Decimal::from(*weight) / total_weight).round_dp(0),
+            proveedor_nombre: String::new(),
+            proveedor_id: None,
         })
         .collect()
 }

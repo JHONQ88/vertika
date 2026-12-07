@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type {
   Comprobante,
+  ContratoPolizaPh,
   Copropiedad,
   CuentaPuc,
   EstadoApp,
@@ -8,9 +9,11 @@ import type {
   Linea,
   MantenimientoPh,
   MascotaUnidad,
+  PersonalOperativoPh,
   PqrsPh,
   PreAsiento,
   ReservaZonaPh,
+  Rubro,
   Tercero,
   Unidad,
   VehiculoUnidad,
@@ -31,37 +34,49 @@ import {
   apiEnabled,
   approvePreEntryApi,
   billPeriodApi,
+  bulkImportBlindajeApi,
   bulkImportCensoApi,
   bulkImportOperacionApi,
   bulkImportRecaudosApi,
+  bulkImportRubrosApi,
   bulkImportUnitsApi,
   changePasswordApi,
+  type BulkImportBlindajePayload,
+  type BulkImportBlindajeResult,
   type BulkImportCensoPayload,
   type BulkImportCensoResult,
   type BulkImportOperacionPayload,
   type BulkImportOperacionResult,
   type BulkImportRecaudosPayload,
   type BulkImportRecaudosResult,
+  type BulkImportRubrosPayload,
+  type BulkImportRubrosResult,
   type BulkImportUnitRow,
   type BulkImportUnitsResult,
   closePeriodApi,
   copyThirdPartiesApi,
   createCompanyApi,
+  createContratoPolizaApi,
   createEntryApi,
   createMantenimientoApi,
+  createPersonalOperativoApi,
   createPetApi,
   createPqrsApi,
   createPreEntryApi,
   createPucAccountApi,
   createReservaApi,
+  createRubroApi,
   createThirdPartyApi,
   createUnitApi,
   createUserApi,
   createVehicleApi,
+  deleteContratoPolizaApi,
   deleteMantenimientoApi,
+  deletePersonalOperativoApi,
   deletePetApi,
   deletePqrsApi,
   deleteReservaApi,
+  deleteRubroApi,
   deleteVehicleApi,
   fetchBootstrap,
   fetchPucApi,
@@ -73,7 +88,9 @@ import {
   resetRemote,
   setAuthToken,
   updateCompanySettingsApi,
+  updateContratoPolizaApi,
   updateMantenimientoApi,
+  updatePersonalOperativoApi,
   updatePetApi,
   updatePqrsApi,
   updatePreEntryLinesApi,
@@ -91,11 +108,15 @@ import {
   type CreatePreEntryPayload,
   type CreatePucPayload,
   type CreateUserPayload,
+  type UpdateRubroPayload,
   type UpdateUnitCobroPayload,
+  type UpsertContratoPolizaPayload,
   type UpsertMantenimientoPayload,
   type UpsertMascotaPayload,
+  type UpsertPersonalOperativoPayload,
   type UpsertPqrsPayload,
   type UpsertReservaZonaPayload,
+  type UpsertRubroPayload,
   type UpsertThirdPartyPayload,
   type UpsertUnitPayload,
   type UpsertVehiculoPayload,
@@ -285,6 +306,8 @@ function loadDatos(): ReturnType<typeof buildSeed> {
           mantenimientos: Array.isArray(parsed.mantenimientos) ? parsed.mantenimientos : base.mantenimientos,
           reservas: Array.isArray(parsed.reservas) ? parsed.reservas : base.reservas,
           pqrs: Array.isArray(parsed.pqrs) ? parsed.pqrs : base.pqrs,
+          contratos: Array.isArray(parsed.contratos) ? parsed.contratos : base.contratos,
+          personalOperativo: Array.isArray(parsed.personalOperativo) ? parsed.personalOperativo : base.personalOperativo,
         };
       }
     }
@@ -312,6 +335,8 @@ function saveDatosLocal() {
           mantenimientos: DATOS.mantenimientos ?? [],
           reservas: DATOS.reservas ?? [],
           pqrs: DATOS.pqrs ?? [],
+          contratos: DATOS.contratos ?? [],
+          personalOperativo: DATOS.personalOperativo ?? [],
         }),
       );
     }
@@ -464,6 +489,14 @@ export function reservasDe(estado: EstadoApp): ReservaZonaPh[] {
 
 export function pqrsDe(estado: EstadoApp): PqrsPh[] {
   return (DATOS.pqrs ?? []).filter((p) => p.empresaId === estado.activeCompanyId);
+}
+
+export function contratosDe(estado: EstadoApp): ContratoPolizaPh[] {
+  return (DATOS.contratos ?? []).filter((c) => c.empresaId === estado.activeCompanyId);
+}
+
+export function personalOperativoDe(estado: EstadoApp): PersonalOperativoPh[] {
+  return (DATOS.personalOperativo ?? []).filter((p) => p.empresaId === estado.activeCompanyId);
 }
 
 export function rubrosDe(estado: EstadoApp) {
@@ -2180,6 +2213,371 @@ export const acciones = {
     return { ok: true };
   },
 
+  async crearContratoPoliza(payload: UpsertContratoPolizaPayload): Promise<Resultado> {
+    if (!tienePermiso(authSession.user.rol, 'maestros') && !tienePermiso(authSession.user.rol, 'contabilidad')) {
+      return { ok: false, error: `El rol ${authSession.user.rol} no puede registrar contratos ni pólizas.` };
+    }
+    const empresa = empresaActiva(state);
+    if (apiEnabled) {
+      try {
+        const item = await createContratoPolizaApi(empresa.id, payload);
+        DATOS = {
+          ...DATOS,
+          contratos: [
+            item,
+            ...(DATOS.contratos ?? []).filter((x) => x.id !== item.id && x.codigo !== item.codigo),
+          ],
+        };
+        commitLocal({ ...state });
+        return { ok: true, detalle: item.codigo };
+      } catch (e: unknown) {
+        return { ok: false, error: e instanceof Error ? e.message : 'No se pudo guardar el contrato/póliza.' };
+      }
+    }
+    const codigo = payload.codigo.trim().toUpperCase();
+    if (!codigo || !payload.nombre.trim()) {
+      return { ok: false, error: 'Código y nombre son obligatorios.' };
+    }
+    if ((DATOS.contratos ?? []).some((x) => x.empresaId === empresa.id && x.codigo.toUpperCase() === codigo)) {
+      return { ok: false, error: `Ya existe un contrato o póliza con código ${codigo}.` };
+    }
+    const prov = DATOS.terceros.find(
+      (t) =>
+        t.id === payload.proveedorId ||
+        t.nombre.trim().toLowerCase() === payload.proveedorNombre.trim().toLowerCase(),
+    );
+    const item: ContratoPolizaPh = {
+      id: `ctr-${Date.now().toString(36)}`,
+      empresaId: empresa.id,
+      codigo,
+      tipo: payload.tipo,
+      nombre: payload.nombre.trim(),
+      proveedorNombre: payload.proveedorNombre.trim(),
+      proveedorId: prov?.id ?? payload.proveedorId ?? null,
+      numeroDocumento: payload.numeroDocumento.trim(),
+      fechaInicio: payload.fechaInicio.trim(),
+      fechaVencimiento: payload.fechaVencimiento.trim(),
+      diasPreaviso: payload.diasPreaviso || 30,
+      valorAnual: Math.max(0, payload.valorAnual),
+      valorMensual: Math.max(0, payload.valorMensual),
+      estado: payload.estado || 'VIGENTE',
+      pilaVerificadaPeriodo: payload.pilaVerificadaPeriodo.trim(),
+      observaciones: payload.observaciones?.trim() ?? '',
+    };
+    DATOS = { ...DATOS, contratos: [item, ...(DATOS.contratos ?? [])] };
+    saveDatosLocal();
+    const ev = evento(actorActual(), 'Registró contrato/póliza', `${item.codigo} · ${item.nombre}`);
+    commitLocal({ ...state, auditoria: [ev, ...state.auditoria].slice(0, 200) });
+    return { ok: true, detalle: item.codigo };
+  },
+
+  async actualizarContratoPoliza(itemId: string, payload: UpsertContratoPolizaPayload): Promise<Resultado> {
+    if (!tienePermiso(authSession.user.rol, 'maestros') && !tienePermiso(authSession.user.rol, 'contabilidad')) {
+      return { ok: false, error: `El rol ${authSession.user.rol} no puede editar contratos ni pólizas.` };
+    }
+    const empresa = empresaActiva(state);
+    if (apiEnabled) {
+      try {
+        const updated = await updateContratoPolizaApi(empresa.id, itemId, payload);
+        DATOS = {
+          ...DATOS,
+          contratos: (DATOS.contratos ?? []).map((x) => (x.id === itemId ? updated : x)),
+        };
+        commitLocal({ ...state });
+        return { ok: true, detalle: updated.codigo };
+      } catch (e: unknown) {
+        return { ok: false, error: e instanceof Error ? e.message : 'No se pudo actualizar el contrato/póliza.' };
+      }
+    }
+    const prov = DATOS.terceros.find(
+      (t) =>
+        t.id === payload.proveedorId ||
+        t.nombre.trim().toLowerCase() === payload.proveedorNombre.trim().toLowerCase(),
+    );
+    DATOS = {
+      ...DATOS,
+      contratos: (DATOS.contratos ?? []).map((x) =>
+        x.id === itemId
+          ? {
+              ...x,
+              ...payload,
+              codigo: payload.codigo.trim().toUpperCase(),
+              nombre: payload.nombre.trim(),
+              proveedorNombre: payload.proveedorNombre.trim(),
+              proveedorId: prov?.id ?? payload.proveedorId ?? null,
+              observaciones: payload.observaciones?.trim() ?? '',
+            }
+          : x,
+      ),
+    };
+    saveDatosLocal();
+    commitLocal({ ...state });
+    return { ok: true, detalle: payload.codigo };
+  },
+
+  async eliminarContratoPoliza(itemId: string): Promise<Resultado> {
+    if (!tienePermiso(authSession.user.rol, 'maestros') && !tienePermiso(authSession.user.rol, 'contabilidad')) {
+      return { ok: false, error: `El rol ${authSession.user.rol} no puede eliminar contratos.` };
+    }
+    const empresa = empresaActiva(state);
+    if (apiEnabled) {
+      try {
+        await deleteContratoPolizaApi(empresa.id, itemId);
+      } catch (e: unknown) {
+        return { ok: false, error: e instanceof Error ? e.message : 'No se pudo eliminar el contrato.' };
+      }
+    }
+    DATOS = {
+      ...DATOS,
+      contratos: (DATOS.contratos ?? []).filter((x) => x.id !== itemId),
+    };
+    saveDatosLocal();
+    commitLocal({ ...state });
+    return { ok: true };
+  },
+
+  async crearPersonalOperativo(payload: UpsertPersonalOperativoPayload): Promise<Resultado> {
+    if (!tienePermiso(authSession.user.rol, 'maestros') && !tienePermiso(authSession.user.rol, 'contabilidad')) {
+      return { ok: false, error: `El rol ${authSession.user.rol} no puede registrar personal operativo.` };
+    }
+    const empresa = empresaActiva(state);
+    if (apiEnabled) {
+      try {
+        const item = await createPersonalOperativoApi(empresa.id, payload);
+        DATOS = {
+          ...DATOS,
+          personalOperativo: [
+            item,
+            ...(DATOS.personalOperativo ?? []).filter((x) => x.id !== item.id && x.documento !== item.documento),
+          ],
+        };
+        commitLocal({ ...state });
+        return { ok: true, detalle: item.nombre };
+      } catch (e: unknown) {
+        return { ok: false, error: e instanceof Error ? e.message : 'No se pudo guardar el operario.' };
+      }
+    }
+    const doc = payload.documento.trim();
+    if (!doc || !payload.nombre.trim()) {
+      return { ok: false, error: 'Documento y nombre son obligatorios.' };
+    }
+    if ((DATOS.personalOperativo ?? []).some((x) => x.empresaId === empresa.id && x.documento === doc)) {
+      return { ok: false, error: `Ya existe un operario con cédula ${doc}.` };
+    }
+    const prov = DATOS.terceros.find(
+      (t) =>
+        t.id === payload.proveedorId ||
+        t.nombre.trim().toLowerCase() === payload.empresaContratista.trim().toLowerCase(),
+    );
+    const item: PersonalOperativoPh = {
+      id: `per-${Date.now().toString(36)}`,
+      empresaId: empresa.id,
+      documento: doc,
+      nombre: payload.nombre.trim(),
+      cargo: payload.cargo.trim(),
+      empresaContratista: payload.empresaContratista.trim(),
+      proveedorId: prov?.id ?? payload.proveedorId ?? null,
+      puestoAsignado: payload.puestoAsignado.trim(),
+      turnoHabitual: payload.turnoHabitual.trim(),
+      telefono: payload.telefono.trim(),
+      estadoArl: payload.estadoArl.trim() || 'Al Día',
+      fechaVerificacionPila: payload.fechaVerificacionPila.trim(),
+      observaciones: payload.observaciones?.trim() ?? '',
+    };
+    DATOS = { ...DATOS, personalOperativo: [item, ...(DATOS.personalOperativo ?? [])] };
+    saveDatosLocal();
+    const ev = evento(actorActual(), 'Registró personal operativo', `${item.nombre} · ${item.estadoArl}`);
+    commitLocal({ ...state, auditoria: [ev, ...state.auditoria].slice(0, 200) });
+    return { ok: true, detalle: item.nombre };
+  },
+
+  async actualizarPersonalOperativo(itemId: string, payload: UpsertPersonalOperativoPayload): Promise<Resultado> {
+    if (!tienePermiso(authSession.user.rol, 'maestros') && !tienePermiso(authSession.user.rol, 'contabilidad')) {
+      return { ok: false, error: `El rol ${authSession.user.rol} no puede editar personal operativo.` };
+    }
+    const empresa = empresaActiva(state);
+    if (apiEnabled) {
+      try {
+        const updated = await updatePersonalOperativoApi(empresa.id, itemId, payload);
+        DATOS = {
+          ...DATOS,
+          personalOperativo: (DATOS.personalOperativo ?? []).map((x) => (x.id === itemId ? updated : x)),
+        };
+        commitLocal({ ...state });
+        return { ok: true, detalle: updated.nombre };
+      } catch (e: unknown) {
+        return { ok: false, error: e instanceof Error ? e.message : 'No se pudo actualizar el operario.' };
+      }
+    }
+    const prov = DATOS.terceros.find(
+      (t) =>
+        t.id === payload.proveedorId ||
+        t.nombre.trim().toLowerCase() === payload.empresaContratista.trim().toLowerCase(),
+    );
+    DATOS = {
+      ...DATOS,
+      personalOperativo: (DATOS.personalOperativo ?? []).map((x) =>
+        x.id === itemId
+          ? {
+              ...x,
+              ...payload,
+              documento: payload.documento.trim(),
+              nombre: payload.nombre.trim(),
+              proveedorId: prov?.id ?? payload.proveedorId ?? null,
+              observaciones: payload.observaciones?.trim() ?? '',
+            }
+          : x,
+      ),
+    };
+    saveDatosLocal();
+    commitLocal({ ...state });
+    return { ok: true, detalle: payload.nombre };
+  },
+
+  async eliminarPersonalOperativo(itemId: string): Promise<Resultado> {
+    if (!tienePermiso(authSession.user.rol, 'maestros') && !tienePermiso(authSession.user.rol, 'contabilidad')) {
+      return { ok: false, error: `El rol ${authSession.user.rol} no puede eliminar personal.` };
+    }
+    const empresa = empresaActiva(state);
+    if (apiEnabled) {
+      try {
+        await deletePersonalOperativoApi(empresa.id, itemId);
+      } catch (e: unknown) {
+        return { ok: false, error: e instanceof Error ? e.message : 'No se pudo eliminar el operario.' };
+      }
+    }
+    DATOS = {
+      ...DATOS,
+      personalOperativo: (DATOS.personalOperativo ?? []).filter((x) => x.id !== itemId),
+    };
+    saveDatosLocal();
+    commitLocal({ ...state });
+    return { ok: true };
+  },
+
+  async importarBlindajePh(
+    payload: BulkImportBlindajePayload,
+  ): Promise<{ ok: true; data: BulkImportBlindajeResult } | { ok: false; error: string }> {
+    if (!tienePermiso(authSession.user.rol, 'maestros') && !tienePermiso(authSession.user.rol, 'contabilidad')) {
+      return { ok: false, error: `El rol ${authSession.user.rol} no puede importar contratos ni personal.` };
+    }
+    const empresa = empresaActiva(state);
+    if (apiEnabled) {
+      try {
+        const data = await bulkImportBlindajeApi(empresa.id, payload);
+        DATOS = {
+          ...DATOS,
+          contratos: [
+            ...(DATOS.contratos ?? []).filter((x) => x.empresaId !== empresa.id),
+            ...data.contratos,
+          ],
+          personalOperativo: [
+            ...(DATOS.personalOperativo ?? []).filter((x) => x.empresaId !== empresa.id),
+            ...data.personal,
+          ],
+        };
+        commitLocal({ ...state, auditoria: [data.auditoria, ...state.auditoria].slice(0, 200) });
+        return { ok: true, data };
+      } catch (e: unknown) {
+        return { ok: false, error: e instanceof Error ? e.message : 'No se pudo importar contratos/ARL.' };
+      }
+    }
+    let contratosCreated = 0;
+    let contratosUpdated = 0;
+    let personalCreated = 0;
+    let personalUpdated = 0;
+    const nextCtr = [...(DATOS.contratos ?? [])];
+    for (const c of payload.contratos) {
+      const code = c.codigo.trim().toUpperCase();
+      if (!code || !c.nombre.trim()) continue;
+      const idx = nextCtr.findIndex((x) => x.empresaId === empresa.id && x.codigo.toUpperCase() === code);
+      const prov = DATOS.terceros.find(
+        (t) =>
+          t.id === c.proveedorId ||
+          t.nombre.trim().toLowerCase() === c.proveedorNombre.trim().toLowerCase(),
+      );
+      const item: ContratoPolizaPh = {
+        id: idx >= 0 ? nextCtr[idx].id : `ctr-${Date.now().toString(36)}-${nextCtr.length}`,
+        empresaId: empresa.id,
+        codigo: code,
+        tipo: c.tipo,
+        nombre: c.nombre.trim(),
+        proveedorNombre: c.proveedorNombre.trim(),
+        proveedorId: prov?.id ?? c.proveedorId ?? null,
+        numeroDocumento: c.numeroDocumento.trim(),
+        fechaInicio: c.fechaInicio.trim(),
+        fechaVencimiento: c.fechaVencimiento.trim(),
+        diasPreaviso: c.diasPreaviso || 30,
+        valorAnual: Math.max(0, c.valorAnual),
+        valorMensual: Math.max(0, c.valorMensual),
+        estado: c.estado || 'VIGENTE',
+        pilaVerificadaPeriodo: c.pilaVerificadaPeriodo.trim(),
+        observaciones: c.observaciones?.trim() ?? '',
+      };
+      if (idx >= 0) {
+        nextCtr[idx] = item;
+        contratosUpdated += 1;
+      } else {
+        nextCtr.push(item);
+        contratosCreated += 1;
+      }
+    }
+    const nextPer = [...(DATOS.personalOperativo ?? [])];
+    for (const p of payload.personal) {
+      const doc = p.documento.trim();
+      if (!doc || !p.nombre.trim()) continue;
+      const idx = nextPer.findIndex((x) => x.empresaId === empresa.id && x.documento === doc);
+      const prov = DATOS.terceros.find(
+        (t) =>
+          t.id === p.proveedorId ||
+          t.nombre.trim().toLowerCase() === p.empresaContratista.trim().toLowerCase(),
+      );
+      const item: PersonalOperativoPh = {
+        id: idx >= 0 ? nextPer[idx].id : `per-${Date.now().toString(36)}-${nextPer.length}`,
+        empresaId: empresa.id,
+        documento: doc,
+        nombre: p.nombre.trim(),
+        cargo: p.cargo.trim(),
+        empresaContratista: p.empresaContratista.trim(),
+        proveedorId: prov?.id ?? p.proveedorId ?? null,
+        puestoAsignado: p.puestoAsignado.trim(),
+        turnoHabitual: p.turnoHabitual.trim(),
+        telefono: p.telefono.trim(),
+        estadoArl: p.estadoArl.trim() || 'Al Día',
+        fechaVerificacionPila: p.fechaVerificacionPila.trim(),
+        observaciones: p.observaciones?.trim() ?? '',
+      };
+      if (idx >= 0) {
+        nextPer[idx] = item;
+        personalUpdated += 1;
+      } else {
+        nextPer.push(item);
+        personalCreated += 1;
+      }
+    }
+    DATOS = { ...DATOS, contratos: nextCtr, personalOperativo: nextPer };
+    saveDatosLocal();
+    const auditoria = evento(
+      actorActual(),
+      'Importó contratos y personal/ARL',
+      `${contratosCreated + contratosUpdated} contratos · ${personalCreated + personalUpdated} operarios`,
+      empresa.id,
+    );
+    commitLocal({ ...state, auditoria: [auditoria, ...state.auditoria].slice(0, 200) });
+    return {
+      ok: true,
+      data: {
+        contratosCreated,
+        contratosUpdated,
+        personalCreated,
+        personalUpdated,
+        contratos: nextCtr.filter((x) => x.empresaId === empresa.id),
+        personal: nextPer.filter((x) => x.empresaId === empresa.id),
+        auditoria,
+      },
+    };
+  },
+
   async actualizarUnidad(unitId: string, payload: UpsertUnitPayload): Promise<Resultado> {
     if (!tienePermiso(authSession.user.rol, 'maestros')) {
       return { ok: false, error: `El rol ${authSession.user.rol} no puede editar maestros.` };
@@ -2539,17 +2937,22 @@ export const acciones = {
     return { ok: true, detalle: `${acc.codigo} · ${acc.nombre}` };
   },
 
-  async actualizarPresupuestoRubro(rubroId: string, presupuestoAnual: number): Promise<Resultado> {
+  async actualizarPresupuestoRubro(
+    rubroId: string,
+    payload: number | UpdateRubroPayload,
+  ): Promise<Resultado> {
     if (!tienePermiso(authSession.user.rol, 'maestros')) {
       return { ok: false, error: `El rol ${authSession.user.rol} no puede editar el presupuesto.` };
     }
-    if (presupuestoAnual < 0 || !Number.isFinite(presupuestoAnual)) {
+    const patch: UpdateRubroPayload =
+      typeof payload === 'number' ? { presupuestoAnual: payload } : payload;
+    if (patch.presupuestoAnual < 0 || !Number.isFinite(patch.presupuestoAnual)) {
       return { ok: false, error: 'Presupuesto anual inválido.' };
     }
     const empresa = empresaActiva(state);
     if (apiEnabled) {
       try {
-        const updated = await updateRubroBudgetApi(empresa.id, rubroId, presupuestoAnual);
+        const updated = await updateRubroBudgetApi(empresa.id, rubroId, patch);
         const rubros = DATOS.rubros.map((r) => (r.id === rubroId ? updated : r));
         const total = rubros
           .filter((r) => r.empresaId === empresa.id)
@@ -2567,8 +2970,30 @@ export const acciones = {
         return { ok: false, error: e instanceof Error ? e.message : 'No se pudo actualizar el rubro.' };
       }
     }
+    const prov = patch.proveedorNombre
+      ? DATOS.terceros.find(
+          (t) =>
+            t.id === patch.proveedorId ||
+            t.nombre.trim().toLowerCase() === patch.proveedorNombre!.trim().toLowerCase(),
+        )
+      : undefined;
     const rubros = DATOS.rubros.map((r) =>
-      r.id === rubroId ? { ...r, presupuestoAnual } : r,
+      r.id === rubroId
+        ? {
+            ...r,
+            presupuestoAnual: patch.presupuestoAnual,
+            ...(patch.key ? { key: patch.key.trim().toUpperCase() } : {}),
+            ...(patch.nombre ? { nombre: patch.nombre.trim() } : {}),
+            ...(patch.centro !== undefined ? { centro: patch.centro.trim() || r.centro } : {}),
+            ...(patch.cuenta ? { cuenta: patch.cuenta.trim() } : {}),
+            ...(patch.proveedorNombre !== undefined
+              ? {
+                  proveedorNombre: patch.proveedorNombre.trim(),
+                  proveedorId: prov?.id ?? patch.proveedorId ?? null,
+                }
+              : {}),
+          }
+        : r,
     );
     const total = rubros
       .filter((r) => r.empresaId === empresa.id)
@@ -2582,9 +3007,180 @@ export const acciones = {
     };
     saveDatosLocal();
     const rubroNom = rubros.find((r) => r.id === rubroId)?.nombre ?? rubroId;
-    const ev = evento(actorActual(), 'Actualizó presupuesto', `${rubroNom}: $${presupuestoAnual}`);
+    const ev = evento(actorActual(), 'Actualizó presupuesto', `${rubroNom}: $${patch.presupuestoAnual}`);
     commitLocal({ ...state, auditoria: [ev, ...state.auditoria].slice(0, 200) });
     return { ok: true, detalle: rubroNom };
+  },
+
+  async crearRubro(payload: UpsertRubroPayload): Promise<Resultado> {
+    if (!tienePermiso(authSession.user.rol, 'maestros')) {
+      return { ok: false, error: `El rol ${authSession.user.rol} no puede crear rubros.` };
+    }
+    const empresa = empresaActiva(state);
+    if (apiEnabled) {
+      try {
+        const created = await createRubroApi(empresa.id, payload);
+        const rubros = [...DATOS.rubros, created];
+        const total = rubros
+          .filter((r) => r.empresaId === empresa.id)
+          .reduce((s, r) => s + r.presupuestoAnual, 0);
+        DATOS = {
+          ...DATOS,
+          rubros,
+          companies: DATOS.companies.map((c) =>
+            c.id === empresa.id ? { ...c, presupuestoAnual: total } : c,
+          ),
+        };
+        commitLocal({ ...state });
+        return { ok: true, detalle: created.nombre };
+      } catch (e: unknown) {
+        return { ok: false, error: e instanceof Error ? e.message : 'No se pudo crear el rubro.' };
+      }
+    }
+    const key = payload.key.trim().toUpperCase();
+    if (!key || !payload.nombre.trim() || !payload.cuenta.trim()) {
+      return { ok: false, error: 'Código, nombre y cuenta PUC son obligatorios.' };
+    }
+    if (DATOS.rubros.some((r) => r.empresaId === empresa.id && r.key.toUpperCase() === key)) {
+      return { ok: false, error: `Ya existe un rubro con código ${key}.` };
+    }
+    const prov = DATOS.terceros.find(
+      (t) =>
+        t.id === payload.proveedorId ||
+        t.nombre.trim().toLowerCase() === payload.proveedorNombre.trim().toLowerCase(),
+    );
+    const created: Rubro = {
+      id: `rub-${Date.now().toString(36)}`,
+      empresaId: empresa.id,
+      key,
+      nombre: payload.nombre.trim(),
+      centro: payload.centro.trim() || 'Administración',
+      cuenta: payload.cuenta.trim(),
+      presupuestoAnual: Math.max(0, payload.presupuestoAnual),
+      proveedorNombre: payload.proveedorNombre.trim(),
+      proveedorId: prov?.id ?? payload.proveedorId ?? null,
+    };
+    const rubros = [...DATOS.rubros, created];
+    const total = rubros
+      .filter((r) => r.empresaId === empresa.id)
+      .reduce((s, r) => s + r.presupuestoAnual, 0);
+    DATOS = {
+      ...DATOS,
+      rubros,
+      companies: DATOS.companies.map((c) =>
+        c.id === empresa.id ? { ...c, presupuestoAnual: total } : c,
+      ),
+    };
+    saveDatosLocal();
+    const ev = evento(actorActual(), 'Creó rubro presupuestal', created.nombre);
+    commitLocal({ ...state, auditoria: [ev, ...state.auditoria].slice(0, 200) });
+    return { ok: true, detalle: created.nombre };
+  },
+
+  async eliminarRubro(rubroId: string): Promise<Resultado> {
+    if (!tienePermiso(authSession.user.rol, 'maestros')) {
+      return { ok: false, error: `El rol ${authSession.user.rol} no puede eliminar rubros.` };
+    }
+    const empresa = empresaActiva(state);
+    if (apiEnabled) {
+      try {
+        await deleteRubroApi(empresa.id, rubroId);
+      } catch (e: unknown) {
+        return { ok: false, error: e instanceof Error ? e.message : 'No se pudo eliminar el rubro.' };
+      }
+    }
+    const rubros = DATOS.rubros.filter((r) => r.id !== rubroId);
+    const total = rubros
+      .filter((r) => r.empresaId === empresa.id)
+      .reduce((s, r) => s + r.presupuestoAnual, 0);
+    DATOS = {
+      ...DATOS,
+      rubros,
+      companies: DATOS.companies.map((c) =>
+        c.id === empresa.id ? { ...c, presupuestoAnual: total } : c,
+      ),
+    };
+    saveDatosLocal();
+    commitLocal({ ...state });
+    return { ok: true };
+  },
+
+  async importarRubrosPresupuesto(
+    payload: BulkImportRubrosPayload,
+  ): Promise<{ ok: true; data: BulkImportRubrosResult } | { ok: false; error: string }> {
+    if (!tienePermiso(authSession.user.rol, 'maestros')) {
+      return { ok: false, error: `El rol ${authSession.user.rol} no puede importar presupuesto.` };
+    }
+    const empresa = empresaActiva(state);
+    if (apiEnabled) {
+      try {
+        const data = await bulkImportRubrosApi(empresa.id, payload);
+        const otros = DATOS.rubros.filter((r) => r.empresaId !== empresa.id);
+        const total = data.rubros.reduce((s, r) => s + r.presupuestoAnual, 0);
+        DATOS = {
+          ...DATOS,
+          rubros: [...otros, ...data.rubros],
+          companies: DATOS.companies.map((c) =>
+            c.id === empresa.id ? { ...c, presupuestoAnual: total } : c,
+          ),
+        };
+        commitLocal({ ...state, auditoria: [data.auditoria, ...state.auditoria].slice(0, 200) });
+        return { ok: true, data };
+      } catch (e: unknown) {
+        return { ok: false, error: e instanceof Error ? e.message : 'No se pudo importar presupuesto.' };
+      }
+    }
+    let created = 0;
+    let updated = 0;
+    const nextRubros = payload.reemplazarExistentes
+      ? DATOS.rubros.filter((r) => r.empresaId !== empresa.id)
+      : [...DATOS.rubros];
+    for (const r of payload.rubros) {
+      const key = r.key.trim().toUpperCase();
+      if (!key || !r.nombre.trim()) continue;
+      const idx = nextRubros.findIndex((x) => x.empresaId === empresa.id && x.key.toUpperCase() === key);
+      const prov = DATOS.terceros.find(
+        (t) =>
+          t.id === r.proveedorId ||
+          t.nombre.trim().toLowerCase() === r.proveedorNombre.trim().toLowerCase(),
+      );
+      const item: Rubro = {
+        id: idx >= 0 ? nextRubros[idx].id : `rub-${Date.now().toString(36)}-${nextRubros.length}`,
+        empresaId: empresa.id,
+        key,
+        nombre: r.nombre.trim(),
+        centro: r.centro.trim() || 'Administración',
+        cuenta: r.cuenta.trim(),
+        presupuestoAnual: Math.max(0, r.presupuestoAnual),
+        proveedorNombre: r.proveedorNombre.trim(),
+        proveedorId: prov?.id ?? r.proveedorId ?? null,
+      };
+      if (idx >= 0) {
+        nextRubros[idx] = item;
+        updated += 1;
+      } else {
+        nextRubros.push(item);
+        created += 1;
+      }
+    }
+    const rubrosEmpresa = nextRubros.filter((r) => r.empresaId === empresa.id);
+    const total = rubrosEmpresa.reduce((s, r) => s + r.presupuestoAnual, 0);
+    DATOS = {
+      ...DATOS,
+      rubros: nextRubros,
+      companies: DATOS.companies.map((c) =>
+        c.id === empresa.id ? { ...c, presupuestoAnual: total } : c,
+      ),
+    };
+    saveDatosLocal();
+    const auditoria = evento(
+      actorActual(),
+      'Importó presupuesto flexible',
+      `${created} creados · ${updated} actualizados`,
+      empresa.id,
+    );
+    commitLocal({ ...state, auditoria: [auditoria, ...state.auditoria].slice(0, 200) });
+    return { ok: true, data: { created, updated, rubros: rubrosEmpresa, auditoria } };
   },
 
   async actualizarParametrosEmpresa(patch: UpdateCompanySettingsPayload): Promise<Resultado> {
@@ -2772,6 +3368,8 @@ async function bootstrapFromApi() {
         mantenimientos: Array.isArray(boot.datos.mantenimientos) ? boot.datos.mantenimientos : [],
         reservas: Array.isArray(boot.datos.reservas) ? boot.datos.reservas : [],
         pqrs: Array.isArray(boot.datos.pqrs) ? boot.datos.pqrs : [],
+        contratos: Array.isArray(boot.datos.contratos) ? boot.datos.contratos : [],
+        personalOperativo: Array.isArray(boot.datos.personalOperativo) ? boot.datos.personalOperativo : [],
       };
       hydrateMatricesFromCompanies(
         DATOS.companies.map((c) => ({

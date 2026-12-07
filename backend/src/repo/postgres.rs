@@ -6,27 +6,31 @@ use crate::auth::{
 use crate::crypto;
 use crate::db::Db;
 use crate::domain::models::{
-    compute_dian_dv, derive_codigo_unidad, normalize_gestion_cobro, normalize_tipo_documento,
-    normalize_tipo_ocupacion, normalize_torre_abbrev, normalize_vacunacion,
-    normalize_vehiculo_estado, validate_matriz_roles,
+    compute_dian_dv, derive_codigo_unidad, normalize_contrato_estado, normalize_contrato_tipo,
+    normalize_gestion_cobro, normalize_tipo_documento, normalize_tipo_ocupacion,
+    normalize_torre_abbrev, normalize_vacunacion, normalize_vehiculo_estado, validate_matriz_roles,
 };
 use crate::domain::{
     demo_puc, ledger, ApproveResult, BillPeriodRequest, BillPeriodResult, BootstrapDatos,
-    BulkImportCensoRequest, BulkImportCensoResult, BulkImportOperacionRequest,
-    BulkImportOperacionResult, BulkImportRecaudosRequest, BulkImportRecaudosResult,
-    BulkImportUnitsRequest, BulkImportUnitsResult, ClosePeriodRequest, ClosePeriodResult,
-    CopyThirdPartiesRequest, CopyThirdPartiesResult, CreateCompanyRequest, CreateCompanyResult,
-    CreateEntryRequest, CreatePreEntryRequest, CreatePreEntryResult, CreatePucAccountRequest,
-    FrontendAuditoria, FrontendComprobante, FrontendCopropiedad, FrontendEstadoApp, FrontendLinea,
-    FrontendMantenimientoPh, FrontendMascota, FrontendPqrsPh, FrontendPreAsiento,
+    BulkImportBlindajeRequest, BulkImportBlindajeResult, BulkImportCensoRequest,
+    BulkImportCensoResult, BulkImportOperacionRequest, BulkImportOperacionResult,
+    BulkImportRecaudosRequest, BulkImportRecaudosResult, BulkImportRubrosRequest,
+    BulkImportRubrosResult, BulkImportUnitsRequest, BulkImportUnitsResult, ClosePeriodRequest,
+    ClosePeriodResult, CopyThirdPartiesRequest, CopyThirdPartiesResult, CreateCompanyRequest,
+    CreateCompanyResult, CreateEntryRequest, CreatePreEntryRequest, CreatePreEntryResult,
+    CreatePucAccountRequest, FrontendAuditoria, FrontendComprobante, FrontendContratoPolizaPh,
+    FrontendCopropiedad, FrontendEstadoApp, FrontendLinea, FrontendMantenimientoPh,
+    FrontendMascota, FrontendPersonalOperativoPh, FrontendPqrsPh, FrontendPreAsiento,
     FrontendReservaZonaPh, FrontendRubro, FrontendTercero, FrontendUnidad, FrontendVehiculo,
     ImportUnitRow, LedgerAccount, OpenNextPeriodResult, PortalCheckoutRequest,
     PortalCheckoutResponse, PortalCompanyPublicInfo, PortalEmailDispatchItem, PortalEmailTarget,
     PortalIntencionPagoItem, PortalLookupRequest, PortalLookupResponse, PortalLookupUnitMatch,
     PortalUnitLinkItem, PortalUnitStatement, PostEntryResult, RecordPortalDispatchInput,
-    ThirdParty, UpdateCompanySettingsRequest, UpdateUnitCobroRequest, UpsertMantenimientoRequest,
-    UpsertMascotaRequest, UpsertPqrsRequest, UpsertReservaZonaRequest, UpsertThirdPartyRequest,
-    UpsertUnitRequest, UpsertVehiculoRequest, VoidEntryResult,
+    ThirdParty, UpdateCompanySettingsRequest, UpdateRubroBudgetRequest, UpdateUnitCobroRequest,
+    UpsertContratoPolizaRequest, UpsertMantenimientoRequest, UpsertMascotaRequest,
+    UpsertPersonalOperativoRequest, UpsertPqrsRequest, UpsertReservaZonaRequest,
+    UpsertRubroRequest, UpsertThirdPartyRequest, UpsertUnitRequest, UpsertVehiculoRequest,
+    VoidEntryResult,
 };
 use crate::error::ApiError;
 use crate::repo::{
@@ -1298,9 +1302,12 @@ impl PostgresRepo {
 
         let rub_rows = sqlx::query(
             "SELECT COALESCE(r.clave_externa, r.id::text) AS ext_id, r.copropiedad_id,
-                    r.clave, r.nombre, COALESCE(r.centro_costo, '') AS centro, r.presupuesto_anual, r.cuenta_codigo
+                    r.clave, r.nombre, COALESCE(r.centro_costo, '') AS centro, r.presupuesto_anual,
+                    r.cuenta_codigo, COALESCE(r.proveedor_nombre, '') AS proveedor_nombre,
+                    COALESCE(t.clave_externa, t.id::text) AS prov_ext
                FROM rubros_presupuestales r
                JOIN copropiedades co ON co.id = r.copropiedad_id
+               LEFT JOIN terceros t ON t.id = r.proveedor_id
               ORDER BY COALESCE(co.slug, co.id::text), r.clave",
         )
         .fetch_all(&mut *tx)
@@ -1316,6 +1323,74 @@ impl PostgresRepo {
                 centro: rr.try_get("centro")?,
                 presupuesto_anual: rr.try_get("presupuesto_anual")?,
                 cuenta: rr.try_get("cuenta_codigo")?,
+                proveedor_nombre: rr.try_get("proveedor_nombre")?,
+                proveedor_id: rr.try_get("prov_ext")?,
+            });
+        }
+
+        let ctr_rows = sqlx::query(
+            "SELECT c.id, c.copropiedad_id, c.codigo, c.tipo, c.nombre, c.proveedor_nombre,
+                    COALESCE(t.clave_externa, t.id::text) AS prov_ext, c.numero_documento,
+                    c.fecha_inicio, c.fecha_vencimiento, c.dias_preaviso,
+                    c.valor_anual, c.valor_mensual, c.estado, c.pila_verificada_periodo, c.observaciones
+               FROM contratos_polizas_ph c
+               LEFT JOIN terceros t ON t.id = c.proveedor_id
+              ORDER BY c.fecha_vencimiento, c.codigo",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut contratos = Vec::with_capacity(ctr_rows.len());
+        for cr in ctr_rows {
+            let id: Uuid = cr.try_get("id")?;
+            let cid: Uuid = cr.try_get("copropiedad_id")?;
+            contratos.push(FrontendContratoPolizaPh {
+                id: id.to_string(),
+                empresa_id: slug_by_uuid.get(&cid).cloned().unwrap_or_else(|| cid.to_string()),
+                codigo: cr.try_get("codigo")?,
+                tipo: cr.try_get("tipo")?,
+                nombre: cr.try_get("nombre")?,
+                proveedor_nombre: cr.try_get("proveedor_nombre")?,
+                proveedor_id: cr.try_get("prov_ext")?,
+                numero_documento: cr.try_get("numero_documento")?,
+                fecha_inicio: cr.try_get("fecha_inicio")?,
+                fecha_vencimiento: cr.try_get("fecha_vencimiento")?,
+                dias_preaviso: cr.try_get("dias_preaviso")?,
+                valor_anual: cr.try_get("valor_anual")?,
+                valor_mensual: cr.try_get("valor_mensual")?,
+                estado: cr.try_get("estado")?,
+                pila_verificada_periodo: cr.try_get("pila_verificada_periodo")?,
+                observaciones: cr.try_get("observaciones")?,
+            });
+        }
+
+        let per_rows = sqlx::query(
+            "SELECT p.id, p.copropiedad_id, p.documento, p.nombre, p.cargo, p.empresa_contratista,
+                    COALESCE(t.clave_externa, t.id::text) AS prov_ext, p.puesto_asignado,
+                    p.turno_habitual, p.telefono, p.estado_arl, p.fecha_verificacion_pila, p.observaciones
+               FROM personal_operativo_ph p
+               LEFT JOIN terceros t ON t.id = p.proveedor_id
+              ORDER BY p.empresa_contratista, p.nombre",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut personal_operativo = Vec::with_capacity(per_rows.len());
+        for pr in per_rows {
+            let id: Uuid = pr.try_get("id")?;
+            let cid: Uuid = pr.try_get("copropiedad_id")?;
+            personal_operativo.push(FrontendPersonalOperativoPh {
+                id: id.to_string(),
+                empresa_id: slug_by_uuid.get(&cid).cloned().unwrap_or_else(|| cid.to_string()),
+                documento: pr.try_get("documento")?,
+                nombre: pr.try_get("nombre")?,
+                cargo: pr.try_get("cargo")?,
+                empresa_contratista: pr.try_get("empresa_contratista")?,
+                proveedor_id: pr.try_get("prov_ext")?,
+                puesto_asignado: pr.try_get("puesto_asignado")?,
+                turno_habitual: pr.try_get("turno_habitual")?,
+                telefono: pr.try_get("telefono")?,
+                estado_arl: pr.try_get("estado_arl")?,
+                fecha_verificacion_pila: pr.try_get("fecha_verificacion_pila")?,
+                observaciones: pr.try_get("observaciones")?,
             });
         }
 
@@ -1436,6 +1511,8 @@ impl PostgresRepo {
             mantenimientos,
             reservas,
             pqrs,
+            contratos,
+            personal_operativo,
         };
         let estado = FrontendEstadoApp {
             version: 4,
@@ -1477,6 +1554,8 @@ impl PostgresRepo {
         sqlx::query(
             "TRUNCATE usuario_copropiedad_roles, usuarios, auditoria_eventos, periodos_cerrados,
                       pre_asientos, movimientos_ledger, comprobantes_contables,
+                      contratos_polizas_ph, personal_operativo_ph, mantenimientos_ph,
+                      reservas_zona_ph, pqrs_ph,
                       rubros_presupuestales, vinculos_unidad_tercero, tags_nfc, unidades_inmobiliarias,
                       puc_esal_cuentas, terceros, copropiedades, app_estado CASCADE",
         )
@@ -2207,10 +2286,13 @@ impl PostgresRepo {
         let traslado_fondo = ledger::round_cop(traslado_raw);
 
         let rub_rows = sqlx::query(
-            "SELECT COALESCE(clave_externa, id::text) AS ext_id, clave, nombre,
-                    COALESCE(centro_costo, '') AS centro, presupuesto_anual, cuenta_codigo
-               FROM rubros_presupuestales
-              WHERE copropiedad_id = $1",
+            "SELECT COALESCE(r.clave_externa, r.id::text) AS ext_id, r.clave, r.nombre,
+                    COALESCE(r.centro_costo, '') AS centro, r.presupuesto_anual, r.cuenta_codigo,
+                    COALESCE(r.proveedor_nombre, '') AS proveedor_nombre,
+                    COALESCE(t.clave_externa, t.id::text) AS prov_ext
+               FROM rubros_presupuestales r
+               LEFT JOIN terceros t ON t.id = r.proveedor_id
+              WHERE r.copropiedad_id = $1",
         )
         .bind(company.uuid)
         .fetch_all(&mut *tx)
@@ -2225,6 +2307,8 @@ impl PostgresRepo {
                 centro: rr.try_get("centro")?,
                 presupuesto_anual: rr.try_get("presupuesto_anual")?,
                 cuenta: rr.try_get("cuenta_codigo")?,
+                proveedor_nombre: rr.try_get("proveedor_nombre")?,
+                proveedor_id: rr.try_get("prov_ext")?,
             });
         }
 
@@ -4487,32 +4571,10 @@ impl PostgresRepo {
         })
     }
 
-    pub async fn update_rubro_budget(
-        &self,
-        company_id: &str,
-        rubro_id: &str,
-        presupuesto_anual: Decimal,
-        actor: &str,
-    ) -> Result<FrontendRubro, ApiError> {
-        if presupuesto_anual < Decimal::ZERO {
-            return Err(ApiError::unprocessable("El presupuesto anual no puede ser negativo."));
-        }
-        let mut tx = self.db.pool.begin().await?;
-        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
-        let row = sqlx::query(
-            "UPDATE rubros_presupuestales
-                SET presupuesto_anual = $3
-              WHERE copropiedad_id = $1 AND (clave_externa = $2 OR id::text = $2)
-             RETURNING COALESCE(clave_externa, id::text) AS ext_id, clave, nombre,
-                       COALESCE(centro_costo, '') AS centro, presupuesto_anual, cuenta_codigo",
-        )
-        .bind(company.uuid)
-        .bind(rubro_id)
-        .bind(presupuesto_anual)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| ApiError::NotFound(format!("Rubro '{rubro_id}' no encontrado.")))?;
-
+    async fn sync_company_presupuesto_anual_pg(
+        tx: &mut Transaction<'_, Postgres>,
+        company_uuid: Uuid,
+    ) -> Result<(), ApiError> {
         sqlx::query(
             "UPDATE copropiedades
                 SET presupuesto_anual = (
@@ -4522,18 +4584,126 @@ impl PostgresRepo {
                 )
               WHERE id = $1",
         )
-        .bind(company.uuid)
-        .execute(&mut *tx)
+        .bind(company_uuid)
+        .execute(&mut **tx)
         .await?;
+        Ok(())
+    }
+
+    pub async fn update_rubro_budget(
+        &self,
+        company_id: &str,
+        rubro_id: &str,
+        req: UpdateRubroBudgetRequest,
+        actor: &str,
+    ) -> Result<FrontendRubro, ApiError> {
+        if req.presupuesto_anual < Decimal::ZERO {
+            return Err(ApiError::unprocessable("El presupuesto anual no puede ser negativo."));
+        }
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let cur = sqlx::query(
+            "SELECT id, clave, nombre, COALESCE(centro_costo, '') AS centro,
+                    cuenta_codigo, COALESCE(proveedor_nombre, '') AS proveedor_nombre, proveedor_id
+               FROM rubros_presupuestales
+              WHERE copropiedad_id = $1 AND (clave_externa = $2 OR id::text = $2)",
+        )
+        .bind(company.uuid)
+        .bind(rubro_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| ApiError::NotFound(format!("Rubro '{rubro_id}' no encontrado.")))?;
+
+        let rid: Uuid = cur.try_get("id")?;
+        let next_key = req
+            .key
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_ascii_uppercase())
+            .unwrap_or(cur.try_get("clave")?);
+        let next_nombre = req
+            .nombre
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or(cur.try_get("nombre")?);
+        let next_centro = req
+            .centro
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or(cur.try_get("centro")?);
+        let next_cuenta = req
+            .cuenta
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or(cur.try_get("cuenta_codigo")?);
+        let cur_prov_nombre: String = cur.try_get("proveedor_nombre")?;
+        let next_prov_nombre = req
+            .proveedor_nombre
+            .as_deref()
+            .map(|s| s.trim().to_string())
+            .unwrap_or(cur_prov_nombre);
+
+        let (prov_uuid, prov_ext) = if req.proveedor_id.is_some() || req.proveedor_nombre.is_some() {
+            Self::resolve_operacion_provider_pg(&mut tx, company.uuid, &req.proveedor_id, &next_prov_nombre)
+                .await?
+        } else {
+            let pid: Option<Uuid> = cur.try_get("proveedor_id")?;
+            let ext = if let Some(p) = pid {
+                sqlx::query_scalar::<_, String>(
+                    "SELECT COALESCE(clave_externa, id::text) FROM terceros WHERE id = $1",
+                )
+                .bind(p)
+                .fetch_optional(&mut *tx)
+                .await?
+            } else {
+                None
+            };
+            (pid, ext)
+        };
+
+        let row = sqlx::query(
+            "UPDATE rubros_presupuestales
+                SET clave = $3,
+                    nombre = $4,
+                    centro_costo = $5,
+                    cuenta_codigo = $6,
+                    presupuesto_anual = $7,
+                    proveedor_nombre = $8,
+                    proveedor_id = $9
+              WHERE id = $1 AND copropiedad_id = $2
+             RETURNING COALESCE(clave_externa, id::text) AS ext_id",
+        )
+        .bind(rid)
+        .bind(company.uuid)
+        .bind(&next_key)
+        .bind(&next_nombre)
+        .bind(&next_centro)
+        .bind(&next_cuenta)
+        .bind(req.presupuesto_anual)
+        .bind(&next_prov_nombre)
+        .bind(prov_uuid)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        Self::sync_company_presupuesto_anual_pg(&mut tx, company.uuid).await?;
 
         let updated = FrontendRubro {
             id: row.try_get("ext_id")?,
             empresa_id: company.slug.clone(),
-            key: row.try_get("clave")?,
-            nombre: row.try_get("nombre")?,
-            centro: row.try_get("centro")?,
-            presupuesto_anual: row.try_get("presupuesto_anual")?,
-            cuenta: row.try_get("cuenta_codigo")?,
+            key: next_key,
+            nombre: next_nombre,
+            centro: next_centro,
+            presupuesto_anual: req.presupuesto_anual,
+            cuenta: next_cuenta,
+            proveedor_nombre: next_prov_nombre,
+            proveedor_id: prov_ext,
         };
         let _ = Self::insert_audit_tx(
             &mut tx,
@@ -4545,6 +4715,251 @@ impl PostgresRepo {
         .await?;
         tx.commit().await?;
         Ok(updated)
+    }
+
+    pub async fn create_rubro(
+        &self,
+        company_id: &str,
+        req: UpsertRubroRequest,
+        actor: &str,
+    ) -> Result<FrontendRubro, ApiError> {
+        let key = req.key.trim().to_ascii_uppercase();
+        let nombre = req.nombre.trim().to_string();
+        let cuenta = req.cuenta.trim().to_string();
+        if key.is_empty() || nombre.is_empty() || cuenta.is_empty() {
+            return Err(ApiError::unprocessable("Clave, nombre y cuenta PUC son obligatorios."));
+        }
+        if req.presupuesto_anual < Decimal::ZERO {
+            return Err(ApiError::unprocessable("El presupuesto anual no puede ser negativo."));
+        }
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM rubros_presupuestales WHERE copropiedad_id = $1 AND LOWER(clave) = LOWER($2))",
+        )
+        .bind(company.uuid)
+        .bind(&key)
+        .fetch_one(&mut *tx)
+        .await?;
+        if exists {
+            return Err(ApiError::Conflict(format!("Ya existe un rubro con código '{key}'.")));
+        }
+        let centro = if req.centro.trim().is_empty() {
+            "Administración".into()
+        } else {
+            req.centro.trim().to_string()
+        };
+        let prov_nombre = req.proveedor_nombre.trim().to_string();
+        let (prov_uuid, prov_ext) =
+            Self::resolve_operacion_provider_pg(&mut tx, company.uuid, &req.proveedor_id, &prov_nombre)
+                .await?;
+        let id = Uuid::new_v4();
+        let ext_id = format!("rub-{}", id.simple());
+        sqlx::query(
+            "INSERT INTO rubros_presupuestales (
+                id, clave_externa, copropiedad_id, clave, nombre, cuenta_codigo,
+                centro_costo, presupuesto_anual, proveedor_nombre, proveedor_id
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+        )
+        .bind(id)
+        .bind(&ext_id)
+        .bind(company.uuid)
+        .bind(&key)
+        .bind(&nombre)
+        .bind(&cuenta)
+        .bind(&centro)
+        .bind(req.presupuesto_anual)
+        .bind(&prov_nombre)
+        .bind(prov_uuid)
+        .execute(&mut *tx)
+        .await?;
+
+        Self::sync_company_presupuesto_anual_pg(&mut tx, company.uuid).await?;
+        let created = FrontendRubro {
+            id: ext_id,
+            empresa_id: company.slug.clone(),
+            key,
+            nombre: nombre.clone(),
+            centro,
+            presupuesto_anual: req.presupuesto_anual,
+            cuenta,
+            proveedor_nombre: prov_nombre,
+            proveedor_id: prov_ext,
+        };
+        let _ = Self::insert_audit_tx(
+            &mut tx,
+            &company,
+            actor,
+            "Creó rubro presupuestal",
+            &format!("{nombre} · {}", created.presupuesto_anual),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(created)
+    }
+
+    pub async fn delete_rubro(
+        &self,
+        company_id: &str,
+        rubro_id: &str,
+        actor: &str,
+    ) -> Result<(), ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let row = sqlx::query(
+            "SELECT id, nombre FROM rubros_presupuestales WHERE copropiedad_id = $1 AND (clave_externa = $2 OR id::text = $2)",
+        )
+        .bind(company.uuid)
+        .bind(rubro_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| ApiError::NotFound(format!("Rubro '{rubro_id}' no encontrado.")))?;
+        let rid: Uuid = row.try_get("id")?;
+        let nombre: String = row.try_get("nombre")?;
+        let in_use: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM movimientos_ledger WHERE rubro_id = $1)
+                 OR EXISTS(SELECT 1 FROM pre_asientos WHERE rubro_id = $1)",
+        )
+        .bind(rid)
+        .fetch_one(&mut *tx)
+        .await?;
+        if in_use {
+            return Err(ApiError::Conflict(
+                "El rubro ya tiene movimientos contables asociados y no puede eliminarse.".into(),
+            ));
+        }
+        sqlx::query("DELETE FROM rubros_presupuestales WHERE id = $1 AND copropiedad_id = $2")
+            .bind(rid)
+            .bind(company.uuid)
+            .execute(&mut *tx)
+            .await?;
+        Self::sync_company_presupuesto_anual_pg(&mut tx, company.uuid).await?;
+        let _ = Self::insert_audit_tx(&mut tx, &company, actor, "Eliminó rubro presupuestal", &nombre).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn bulk_import_rubros(
+        &self,
+        company_id: &str,
+        req: BulkImportRubrosRequest,
+        actor: &str,
+    ) -> Result<BulkImportRubrosResult, ApiError> {
+        if req.rubros.is_empty() {
+            return Err(ApiError::unprocessable("No hay rubros presupuestales para importar."));
+        }
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        if req.reemplazar_existentes {
+            sqlx::query(
+                "DELETE FROM rubros_presupuestales r
+                  WHERE r.copropiedad_id = $1
+                    AND NOT EXISTS(SELECT 1 FROM movimientos_ledger m WHERE m.rubro_id = r.id)
+                    AND NOT EXISTS(SELECT 1 FROM pre_asientos p WHERE p.rubro_id = r.id)",
+            )
+            .bind(company.uuid)
+            .execute(&mut *tx)
+            .await?;
+        }
+        let mut created = 0usize;
+        let mut updated = 0usize;
+        for row in req.rubros {
+            let key = row.key.trim().to_ascii_uppercase();
+            let nombre = row.nombre.trim().to_string();
+            let cuenta = row.cuenta.trim().to_string();
+            if key.is_empty() || nombre.is_empty() || cuenta.is_empty() || row.presupuesto_anual < Decimal::ZERO {
+                continue;
+            }
+            let centro = if row.centro.trim().is_empty() {
+                "Administración".into()
+            } else {
+                row.centro.trim().to_string()
+            };
+            let prov_nombre = row.proveedor_nombre.trim().to_string();
+            let (prov_uuid, _) = Self::resolve_operacion_provider_pg(
+                &mut tx,
+                company.uuid,
+                &row.proveedor_id,
+                &prov_nombre,
+            )
+            .await?;
+            let id = Uuid::new_v4();
+            let ext_id = format!("rub-{}", id.simple());
+            let inserted: bool = sqlx::query_scalar(
+                "INSERT INTO rubros_presupuestales (
+                    id, clave_externa, copropiedad_id, clave, nombre, cuenta_codigo,
+                    centro_costo, presupuesto_anual, proveedor_nombre, proveedor_id
+                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+                ON CONFLICT (copropiedad_id, clave) DO UPDATE SET
+                    nombre = EXCLUDED.nombre,
+                    cuenta_codigo = EXCLUDED.cuenta_codigo,
+                    centro_costo = EXCLUDED.centro_costo,
+                    presupuesto_anual = EXCLUDED.presupuesto_anual,
+                    proveedor_nombre = EXCLUDED.proveedor_nombre,
+                    proveedor_id = EXCLUDED.proveedor_id
+                RETURNING (xmax::text = '0')",
+            )
+            .bind(id)
+            .bind(&ext_id)
+            .bind(company.uuid)
+            .bind(&key)
+            .bind(&nombre)
+            .bind(&cuenta)
+            .bind(&centro)
+            .bind(row.presupuesto_anual)
+            .bind(&prov_nombre)
+            .bind(prov_uuid)
+            .fetch_one(&mut *tx)
+            .await?;
+            if inserted {
+                created += 1;
+            } else {
+                updated += 1;
+            }
+        }
+        Self::sync_company_presupuesto_anual_pg(&mut tx, company.uuid).await?;
+        let all_rows = sqlx::query(
+            "SELECT COALESCE(r.clave_externa, r.id::text) AS ext_id, r.clave, r.nombre,
+                    COALESCE(r.centro_costo, '') AS centro, r.presupuesto_anual, r.cuenta_codigo,
+                    COALESCE(r.proveedor_nombre, '') AS proveedor_nombre,
+                    COALESCE(t.clave_externa, t.id::text) AS prov_ext
+               FROM rubros_presupuestales r
+               LEFT JOIN terceros t ON t.id = r.proveedor_id
+              WHERE r.copropiedad_id = $1
+              ORDER BY r.clave",
+        )
+        .bind(company.uuid)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut rubros = Vec::with_capacity(all_rows.len());
+        for rr in all_rows {
+            rubros.push(FrontendRubro {
+                id: rr.try_get("ext_id")?,
+                empresa_id: company.slug.clone(),
+                key: rr.try_get("clave")?,
+                nombre: rr.try_get("nombre")?,
+                centro: rr.try_get("centro")?,
+                presupuesto_anual: rr.try_get("presupuesto_anual")?,
+                cuenta: rr.try_get("cuenta_codigo")?,
+                proveedor_nombre: rr.try_get("proveedor_nombre")?,
+                proveedor_id: rr.try_get("prov_ext")?,
+            });
+        }
+        let auditoria = Self::insert_audit_tx(
+            &mut tx,
+            &company,
+            actor,
+            "Importó presupuesto flexible",
+            &format!("{created} rubros creados · {updated} actualizados"),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(BulkImportRubrosResult {
+            created,
+            updated,
+            rubros,
+            auditoria,
+        })
     }
 
     pub async fn update_company_settings(
@@ -7767,6 +8182,553 @@ impl PostgresRepo {
             total_recaudado,
             errores,
             comprobantes,
+            auditoria,
+        })
+    }
+
+    async fn upsert_contrato_pg(
+        tx: &mut Transaction<'_, Postgres>,
+        company: &CompanyRow,
+        req: &UpsertContratoPolizaRequest,
+    ) -> Result<(FrontendContratoPolizaPh, bool), ApiError> {
+        let codigo = req.codigo.trim().to_ascii_uppercase();
+        let nombre = req.nombre.trim().to_string();
+        if codigo.is_empty() || nombre.is_empty() {
+            return Err(ApiError::unprocessable("Código y nombre del contrato/póliza son obligatorios."));
+        }
+        let tipo = normalize_contrato_tipo(&req.tipo);
+        let estado = normalize_contrato_estado(&req.estado);
+        let prov_nombre = req.proveedor_nombre.trim().to_string();
+        let (prov_uuid, prov_ext) =
+            Self::resolve_operacion_provider_pg(tx, company.uuid, &req.proveedor_id, &prov_nombre)
+                .await?;
+        let num_doc = req.numero_documento.trim().to_string();
+        let f_ini = req.fecha_inicio.trim().to_string();
+        let f_ven = req.fecha_vencimiento.trim().to_string();
+        let dias = if req.dias_preaviso <= 0 { 30 } else { req.dias_preaviso };
+        let v_anual = req.valor_anual.max(Decimal::ZERO);
+        let v_mensual = req.valor_mensual.max(Decimal::ZERO);
+        let pila_per = req.pila_verificada_periodo.trim().to_string();
+        let obs = req.observaciones.trim().to_string();
+        let new_id = Uuid::new_v4();
+
+        let row = sqlx::query(
+            "INSERT INTO contratos_polizas_ph (
+                id, copropiedad_id, codigo, tipo, nombre, proveedor_nombre, proveedor_id,
+                numero_documento, fecha_inicio, fecha_vencimiento, dias_preaviso,
+                valor_anual, valor_mensual, estado, pila_verificada_periodo, observaciones
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+            ON CONFLICT (copropiedad_id, codigo) DO UPDATE SET
+                tipo = EXCLUDED.tipo,
+                nombre = EXCLUDED.nombre,
+                proveedor_nombre = EXCLUDED.proveedor_nombre,
+                proveedor_id = EXCLUDED.proveedor_id,
+                numero_documento = EXCLUDED.numero_documento,
+                fecha_inicio = EXCLUDED.fecha_inicio,
+                fecha_vencimiento = EXCLUDED.fecha_vencimiento,
+                dias_preaviso = EXCLUDED.dias_preaviso,
+                valor_anual = EXCLUDED.valor_anual,
+                valor_mensual = EXCLUDED.valor_mensual,
+                estado = EXCLUDED.estado,
+                pila_verificada_periodo = EXCLUDED.pila_verificada_periodo,
+                observaciones = EXCLUDED.observaciones
+            RETURNING id, (xmax::text = '0') AS inserted",
+        )
+        .bind(new_id)
+        .bind(company.uuid)
+        .bind(&codigo)
+        .bind(&tipo)
+        .bind(&nombre)
+        .bind(&prov_nombre)
+        .bind(prov_uuid)
+        .bind(&num_doc)
+        .bind(&f_ini)
+        .bind(&f_ven)
+        .bind(dias)
+        .bind(v_anual)
+        .bind(v_mensual)
+        .bind(&estado)
+        .bind(&pila_per)
+        .bind(&obs)
+        .fetch_one(&mut **tx)
+        .await?;
+
+        let id: Uuid = row.try_get("id")?;
+        let inserted: bool = row.try_get("inserted")?;
+        Ok((
+            FrontendContratoPolizaPh {
+                id: id.to_string(),
+                empresa_id: company.slug.clone(),
+                codigo,
+                tipo,
+                nombre,
+                proveedor_nombre: prov_nombre,
+                proveedor_id: prov_ext,
+                numero_documento: num_doc,
+                fecha_inicio: f_ini,
+                fecha_vencimiento: f_ven,
+                dias_preaviso: dias,
+                valor_anual: v_anual,
+                valor_mensual: v_mensual,
+                estado,
+                pila_verificada_periodo: pila_per,
+                observaciones: obs,
+            },
+            inserted,
+        ))
+    }
+
+    async fn upsert_personal_pg(
+        tx: &mut Transaction<'_, Postgres>,
+        company: &CompanyRow,
+        req: &UpsertPersonalOperativoRequest,
+    ) -> Result<(FrontendPersonalOperativoPh, bool), ApiError> {
+        let doc = req.documento.trim().to_string();
+        let nombre = req.nombre.trim().to_string();
+        if doc.is_empty() || nombre.is_empty() {
+            return Err(ApiError::unprocessable("Documento y nombre del operario son obligatorios."));
+        }
+        let cargo = req.cargo.trim().to_string();
+        let emp_ctr = req.empresa_contratista.trim().to_string();
+        let (prov_uuid, prov_ext) =
+            Self::resolve_operacion_provider_pg(tx, company.uuid, &req.proveedor_id, &emp_ctr).await?;
+        let puesto = req.puesto_asignado.trim().to_string();
+        let turno = req.turno_habitual.trim().to_string();
+        let tel = req.telefono.trim().to_string();
+        let arl = if req.estado_arl.trim().is_empty() {
+            "Al Día".into()
+        } else {
+            req.estado_arl.trim().to_string()
+        };
+        let f_pila = req.fecha_verificacion_pila.trim().to_string();
+        let obs = req.observaciones.trim().to_string();
+        let new_id = Uuid::new_v4();
+
+        let row = sqlx::query(
+            "INSERT INTO personal_operativo_ph (
+                id, copropiedad_id, documento, nombre, cargo, empresa_contratista,
+                proveedor_id, puesto_asignado, turno_habitual, telefono,
+                estado_arl, fecha_verificacion_pila, observaciones
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+            ON CONFLICT (copropiedad_id, documento) DO UPDATE SET
+                nombre = EXCLUDED.nombre,
+                cargo = EXCLUDED.cargo,
+                empresa_contratista = EXCLUDED.empresa_contratista,
+                proveedor_id = EXCLUDED.proveedor_id,
+                puesto_asignado = EXCLUDED.puesto_asignado,
+                turno_habitual = EXCLUDED.turno_habitual,
+                telefono = EXCLUDED.telefono,
+                estado_arl = EXCLUDED.estado_arl,
+                fecha_verificacion_pila = EXCLUDED.fecha_verificacion_pila,
+                observaciones = EXCLUDED.observaciones
+            RETURNING id, (xmax::text = '0') AS inserted",
+        )
+        .bind(new_id)
+        .bind(company.uuid)
+        .bind(&doc)
+        .bind(&nombre)
+        .bind(&cargo)
+        .bind(&emp_ctr)
+        .bind(prov_uuid)
+        .bind(&puesto)
+        .bind(&turno)
+        .bind(&tel)
+        .bind(&arl)
+        .bind(&f_pila)
+        .bind(&obs)
+        .fetch_one(&mut **tx)
+        .await?;
+
+        let id: Uuid = row.try_get("id")?;
+        let inserted: bool = row.try_get("inserted")?;
+        Ok((
+            FrontendPersonalOperativoPh {
+                id: id.to_string(),
+                empresa_id: company.slug.clone(),
+                documento: doc,
+                nombre,
+                cargo,
+                empresa_contratista: emp_ctr,
+                proveedor_id: prov_ext,
+                puesto_asignado: puesto,
+                turno_habitual: turno,
+                telefono: tel,
+                estado_arl: arl,
+                fecha_verificacion_pila: f_pila,
+                observaciones: obs,
+            },
+            inserted,
+        ))
+    }
+
+    pub async fn create_contrato_poliza(
+        &self,
+        company_id: &str,
+        req: UpsertContratoPolizaRequest,
+        actor: &str,
+    ) -> Result<FrontendContratoPolizaPh, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let (item, _) = Self::upsert_contrato_pg(&mut tx, &company, &req).await?;
+        let _ = Self::insert_audit_tx(
+            &mut tx,
+            &company,
+            actor,
+            "Registró contrato/póliza",
+            &format!("{} · {}", item.codigo, item.nombre),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(item)
+    }
+
+    pub async fn update_contrato_poliza(
+        &self,
+        company_id: &str,
+        item_id: &str,
+        req: UpsertContratoPolizaRequest,
+        actor: &str,
+    ) -> Result<FrontendContratoPolizaPh, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let uuid = Uuid::parse_str(item_id).map_err(|_| ApiError::NotFound("Contrato no encontrado.".into()))?;
+        let codigo = req.codigo.trim().to_ascii_uppercase();
+        let nombre = req.nombre.trim().to_string();
+        if codigo.is_empty() || nombre.is_empty() {
+            return Err(ApiError::unprocessable("Código y nombre son obligatorios."));
+        }
+        let tipo = normalize_contrato_tipo(&req.tipo);
+        let estado = normalize_contrato_estado(&req.estado);
+        let prov_nombre = req.proveedor_nombre.trim().to_string();
+        let (prov_uuid, prov_ext) =
+            Self::resolve_operacion_provider_pg(&mut tx, company.uuid, &req.proveedor_id, &prov_nombre)
+                .await?;
+        let dias = if req.dias_preaviso <= 0 { 30 } else { req.dias_preaviso };
+        let res = sqlx::query(
+            "UPDATE contratos_polizas_ph
+                SET codigo = $3, tipo = $4, nombre = $5, proveedor_nombre = $6,
+                    proveedor_id = $7, numero_documento = $8, fecha_inicio = $9,
+                    fecha_vencimiento = $10, dias_preaviso = $11, valor_anual = $12,
+                    valor_mensual = $13, estado = $14, pila_verificada_periodo = $15,
+                    observaciones = $16
+              WHERE id = $1 AND copropiedad_id = $2",
+        )
+        .bind(uuid)
+        .bind(company.uuid)
+        .bind(&codigo)
+        .bind(&tipo)
+        .bind(&nombre)
+        .bind(&prov_nombre)
+        .bind(prov_uuid)
+        .bind(req.numero_documento.trim())
+        .bind(req.fecha_inicio.trim())
+        .bind(req.fecha_vencimiento.trim())
+        .bind(dias)
+        .bind(req.valor_anual.max(Decimal::ZERO))
+        .bind(req.valor_mensual.max(Decimal::ZERO))
+        .bind(&estado)
+        .bind(req.pila_verificada_periodo.trim())
+        .bind(req.observaciones.trim())
+        .execute(&mut *tx)
+        .await?;
+        if res.rows_affected() == 0 {
+            return Err(ApiError::NotFound("Contrato/póliza no encontrado.".into()));
+        }
+        let updated = FrontendContratoPolizaPh {
+            id: uuid.to_string(),
+            empresa_id: company.slug.clone(),
+            codigo,
+            tipo,
+            nombre,
+            proveedor_nombre: prov_nombre,
+            proveedor_id: prov_ext,
+            numero_documento: req.numero_documento.trim().to_string(),
+            fecha_inicio: req.fecha_inicio.trim().to_string(),
+            fecha_vencimiento: req.fecha_vencimiento.trim().to_string(),
+            dias_preaviso: dias,
+            valor_anual: req.valor_anual.max(Decimal::ZERO),
+            valor_mensual: req.valor_mensual.max(Decimal::ZERO),
+            estado,
+            pila_verificada_periodo: req.pila_verificada_periodo.trim().to_string(),
+            observaciones: req.observaciones.trim().to_string(),
+        };
+        let _ = Self::insert_audit_tx(
+            &mut tx,
+            &company,
+            actor,
+            "Actualizó contrato/póliza",
+            &format!("{} · {}", updated.codigo, updated.estado),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(updated)
+    }
+
+    pub async fn delete_contrato_poliza(
+        &self,
+        company_id: &str,
+        item_id: &str,
+        actor: &str,
+    ) -> Result<(), ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let uuid = Uuid::parse_str(item_id).map_err(|_| ApiError::NotFound("Contrato no encontrado.".into()))?;
+        let res = sqlx::query("DELETE FROM contratos_polizas_ph WHERE id = $1 AND copropiedad_id = $2")
+            .bind(uuid)
+            .bind(company.uuid)
+            .execute(&mut *tx)
+            .await?;
+        if res.rows_affected() == 0 {
+            return Err(ApiError::NotFound("Contrato/póliza no encontrado.".into()));
+        }
+        let _ = Self::insert_audit_tx(&mut tx, &company, actor, "Eliminó contrato/póliza", item_id).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn create_personal_operativo(
+        &self,
+        company_id: &str,
+        req: UpsertPersonalOperativoRequest,
+        actor: &str,
+    ) -> Result<FrontendPersonalOperativoPh, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let (item, _) = Self::upsert_personal_pg(&mut tx, &company, &req).await?;
+        let _ = Self::insert_audit_tx(
+            &mut tx,
+            &company,
+            actor,
+            "Registró personal operativo",
+            &format!("{} · {}", item.nombre, item.estado_arl),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(item)
+    }
+
+    pub async fn update_personal_operativo(
+        &self,
+        company_id: &str,
+        item_id: &str,
+        req: UpsertPersonalOperativoRequest,
+        actor: &str,
+    ) -> Result<FrontendPersonalOperativoPh, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let uuid = Uuid::parse_str(item_id).map_err(|_| ApiError::NotFound("Personal no encontrado.".into()))?;
+        let doc = req.documento.trim().to_string();
+        let nombre = req.nombre.trim().to_string();
+        if doc.is_empty() || nombre.is_empty() {
+            return Err(ApiError::unprocessable("Documento y nombre son obligatorios."));
+        }
+        let emp_ctr = req.empresa_contratista.trim().to_string();
+        let (prov_uuid, prov_ext) =
+            Self::resolve_operacion_provider_pg(&mut tx, company.uuid, &req.proveedor_id, &emp_ctr)
+                .await?;
+        let arl = if req.estado_arl.trim().is_empty() {
+            "Al Día".into()
+        } else {
+            req.estado_arl.trim().to_string()
+        };
+        let res = sqlx::query(
+            "UPDATE personal_operativo_ph
+                SET documento = $3, nombre = $4, cargo = $5, empresa_contratista = $6,
+                    proveedor_id = $7, puesto_asignado = $8, turno_habitual = $9,
+                    telefono = $10, estado_arl = $11, fecha_verificacion_pila = $12,
+                    observaciones = $13
+              WHERE id = $1 AND copropiedad_id = $2",
+        )
+        .bind(uuid)
+        .bind(company.uuid)
+        .bind(&doc)
+        .bind(&nombre)
+        .bind(req.cargo.trim())
+        .bind(&emp_ctr)
+        .bind(prov_uuid)
+        .bind(req.puesto_asignado.trim())
+        .bind(req.turno_habitual.trim())
+        .bind(req.telefono.trim())
+        .bind(&arl)
+        .bind(req.fecha_verificacion_pila.trim())
+        .bind(req.observaciones.trim())
+        .execute(&mut *tx)
+        .await?;
+        if res.rows_affected() == 0 {
+            return Err(ApiError::NotFound("Personal operativo no encontrado.".into()));
+        }
+        let updated = FrontendPersonalOperativoPh {
+            id: uuid.to_string(),
+            empresa_id: company.slug.clone(),
+            documento: doc,
+            nombre,
+            cargo: req.cargo.trim().to_string(),
+            empresa_contratista: emp_ctr,
+            proveedor_id: prov_ext,
+            puesto_asignado: req.puesto_asignado.trim().to_string(),
+            turno_habitual: req.turno_habitual.trim().to_string(),
+            telefono: req.telefono.trim().to_string(),
+            estado_arl: arl,
+            fecha_verificacion_pila: req.fecha_verificacion_pila.trim().to_string(),
+            observaciones: req.observaciones.trim().to_string(),
+        };
+        let _ = Self::insert_audit_tx(
+            &mut tx,
+            &company,
+            actor,
+            "Actualizó personal/ARL",
+            &format!("{} · {}", updated.nombre, updated.estado_arl),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(updated)
+    }
+
+    pub async fn delete_personal_operativo(
+        &self,
+        company_id: &str,
+        item_id: &str,
+        actor: &str,
+    ) -> Result<(), ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let uuid = Uuid::parse_str(item_id).map_err(|_| ApiError::NotFound("Personal no encontrado.".into()))?;
+        let res = sqlx::query("DELETE FROM personal_operativo_ph WHERE id = $1 AND copropiedad_id = $2")
+            .bind(uuid)
+            .bind(company.uuid)
+            .execute(&mut *tx)
+            .await?;
+        if res.rows_affected() == 0 {
+            return Err(ApiError::NotFound("Personal operativo no encontrado.".into()));
+        }
+        let _ = Self::insert_audit_tx(&mut tx, &company, actor, "Eliminó personal operativo", item_id).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn bulk_import_blindaje(
+        &self,
+        company_id: &str,
+        req: BulkImportBlindajeRequest,
+        actor: &str,
+    ) -> Result<BulkImportBlindajeResult, ApiError> {
+        if req.contratos.is_empty() && req.personal.is_empty() {
+            return Err(ApiError::unprocessable("No hay contratos, pólizas o personal operativo para importar."));
+        }
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let mut contratos_created = 0usize;
+        let mut contratos_updated = 0usize;
+        let mut personal_created = 0usize;
+        let mut personal_updated = 0usize;
+
+        for c in &req.contratos {
+            if c.codigo.trim().is_empty() || c.nombre.trim().is_empty() {
+                continue;
+            }
+            let (_, ins) = Self::upsert_contrato_pg(&mut tx, &company, c).await?;
+            if ins {
+                contratos_created += 1;
+            } else {
+                contratos_updated += 1;
+            }
+        }
+        for p in &req.personal {
+            if p.documento.trim().is_empty() || p.nombre.trim().is_empty() {
+                continue;
+            }
+            let (_, ins) = Self::upsert_personal_pg(&mut tx, &company, p).await?;
+            if ins {
+                personal_created += 1;
+            } else {
+                personal_updated += 1;
+            }
+        }
+
+        let ctr_rows = sqlx::query(
+            "SELECT c.id, c.codigo, c.tipo, c.nombre, c.proveedor_nombre,
+                    COALESCE(t.clave_externa, t.id::text) AS prov_ext, c.numero_documento,
+                    c.fecha_inicio, c.fecha_vencimiento, c.dias_preaviso,
+                    c.valor_anual, c.valor_mensual, c.estado, c.pila_verificada_periodo, c.observaciones
+               FROM contratos_polizas_ph c
+               LEFT JOIN terceros t ON t.id = c.proveedor_id
+              WHERE c.copropiedad_id = $1
+              ORDER BY c.fecha_vencimiento, c.codigo",
+        )
+        .bind(company.uuid)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut contratos = Vec::with_capacity(ctr_rows.len());
+        for cr in ctr_rows {
+            let id: Uuid = cr.try_get("id")?;
+            contratos.push(FrontendContratoPolizaPh {
+                id: id.to_string(),
+                empresa_id: company.slug.clone(),
+                codigo: cr.try_get("codigo")?,
+                tipo: cr.try_get("tipo")?,
+                nombre: cr.try_get("nombre")?,
+                proveedor_nombre: cr.try_get("proveedor_nombre")?,
+                proveedor_id: cr.try_get("prov_ext")?,
+                numero_documento: cr.try_get("numero_documento")?,
+                fecha_inicio: cr.try_get("fecha_inicio")?,
+                fecha_vencimiento: cr.try_get("fecha_vencimiento")?,
+                dias_preaviso: cr.try_get("dias_preaviso")?,
+                valor_anual: cr.try_get("valor_anual")?,
+                valor_mensual: cr.try_get("valor_mensual")?,
+                estado: cr.try_get("estado")?,
+                pila_verificada_periodo: cr.try_get("pila_verificada_periodo")?,
+                observaciones: cr.try_get("observaciones")?,
+            });
+        }
+
+        let per_rows = sqlx::query(
+            "SELECT p.id, p.documento, p.nombre, p.cargo, p.empresa_contratista,
+                    COALESCE(t.clave_externa, t.id::text) AS prov_ext, p.puesto_asignado,
+                    p.turno_habitual, p.telefono, p.estado_arl, p.fecha_verificacion_pila, p.observaciones
+               FROM personal_operativo_ph p
+               LEFT JOIN terceros t ON t.id = p.proveedor_id
+              WHERE p.copropiedad_id = $1
+              ORDER BY p.empresa_contratista, p.nombre",
+        )
+        .bind(company.uuid)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut personal = Vec::with_capacity(per_rows.len());
+        for pr in per_rows {
+            let id: Uuid = pr.try_get("id")?;
+            personal.push(FrontendPersonalOperativoPh {
+                id: id.to_string(),
+                empresa_id: company.slug.clone(),
+                documento: pr.try_get("documento")?,
+                nombre: pr.try_get("nombre")?,
+                cargo: pr.try_get("cargo")?,
+                empresa_contratista: pr.try_get("empresa_contratista")?,
+                proveedor_id: pr.try_get("prov_ext")?,
+                puesto_asignado: pr.try_get("puesto_asignado")?,
+                turno_habitual: pr.try_get("turno_habitual")?,
+                telefono: pr.try_get("telefono")?,
+                estado_arl: pr.try_get("estado_arl")?,
+                fecha_verificacion_pila: pr.try_get("fecha_verificacion_pila")?,
+                observaciones: pr.try_get("observaciones")?,
+            });
+        }
+
+        let auditoria = Self::insert_audit_tx(
+            &mut tx,
+            &company,
+            actor,
+            "Importó contratos y personal/ARL",
+            &format!("{} contratos · {} operarios", contratos_created + contratos_updated, personal_created + personal_updated),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(BulkImportBlindajeResult {
+            contratos_created,
+            contratos_updated,
+            personal_created,
+            personal_updated,
+            contratos,
+            personal,
             auditoria,
         })
     }

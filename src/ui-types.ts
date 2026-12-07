@@ -10,6 +10,7 @@ export type ViewKey =
   | 'mantenimiento'
   | 'reservas'
   | 'pqrs'
+  | 'contratos'
   | 'proveedores-pagar'
   | 'bandeja'
   | 'proveedores'
@@ -63,6 +64,7 @@ export const MODO_COUNT: Record<ViewKey, number> = {
   mantenimiento: 1,
   reservas: 1,
   pqrs: 1,
+  contratos: 1,
   'proveedores-pagar': 1,
   proveedores: 1,
   comprobantes: 1,
@@ -97,6 +99,7 @@ export const NAV: NavGroup[] = [
       { key: 'mantenimiento', label: 'Mantenimiento preventivo', icon: 'settings' },
       { key: 'reservas', label: 'Reservas zonas comunes', icon: 'calendar' },
       { key: 'pqrs', label: 'PQRS y convivencia', icon: 'alert' },
+      { key: 'contratos', label: 'Contratos, pólizas y ARL', icon: 'file' },
     ],
   },
   {
@@ -141,6 +144,7 @@ function vistaPermitidaEnMatriz(key: ViewKey, p: MatrizRoles['ADMINISTRADOR']): 
     case 'mantenimiento':
     case 'reservas':
     case 'pqrs':
+    case 'contratos':
       return true;
     case 'proveedores-pagar':
       return p.pagar_proveedores || p.ver_cartera;

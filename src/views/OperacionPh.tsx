@@ -3,11 +3,19 @@ import { cartera } from '../domain/engine';
 import { fmtMoney, hoyISO } from '../domain/format';
 import { puedeFuncion, useMatrizRoles } from '../domain/roles';
 import { descargarPlantillaCsv, deriveCodigoUnidad } from '../domain/csvImport';
-import type { MantenimientoPh, PqrsPh, ReservaZonaPh } from '../domain/types';
+import type {
+  ContratoPolizaPh,
+  MantenimientoPh,
+  PersonalOperativoPh,
+  PqrsPh,
+  ReservaZonaPh,
+} from '../domain/types';
 import {
   acciones,
+  contratosDe,
   esPeriodoBloqueado,
   mantenimientosDe,
+  personalOperativoDe,
   pqrsDe,
   reservasDe,
   tercerosDe,
@@ -19,7 +27,7 @@ import type { VistaProps } from '../ui-types';
 import { ImportarCsvModal } from '../components/ImportarCsvModal';
 import { Badge, Btn, Empty, Modal, Stat, ViewHeader } from '../components/ui';
 
-type OperacionTab = 'mantenimiento' | 'reservas' | 'pqrs';
+type OperacionTab = 'mantenimiento' | 'reservas' | 'pqrs' | 'blindaje';
 
 function diasHasta(fechaIso: string, hoyIso: string): number | null {
   const f = fechaIso.trim().slice(0, 10);
@@ -108,6 +116,7 @@ export function OperacionPh(
   const bloqueado = esPeriodoBloqueado(estado, estado.periodo);
 
   const [importOpen, setImportOpen] = useState(false);
+  const [blindajeImportOpen, setBlindajeImportOpen] = useState(false);
   const [busqueda, setBusqueda] = useState('');
   const [filtroMnt, setFiltroMnt] = useState<'TODOS' | 'PROXIMOS' | 'NOVEDAD'>('TODOS');
   const [filtroRes, setFiltroRes] = useState<'TODAS' | 'CONFIRMADA' | 'PENDIENTE'>('TODAS');
@@ -617,7 +626,241 @@ export function OperacionPh(
     return `https://wa.me/${tel}?text=${encodeURIComponent(mensaje ?? '')}`;
   };
 
-  const tabMeta: Record<OperacionTab, { title: string; subtitle: string; icon: 'settings' | 'calendar' | 'alert' }> = {
+  // ── Blindaje legal: Contratos, Pólizas Art. 15 y Personal / ARL ───────────
+  const listaContratos = useMemo(() => contratosDe(estado), [estado]);
+  const listaPersonal = useMemo(() => personalOperativoDe(estado), [estado]);
+
+  const esArlAlDia = (est: string) => {
+    const n = est
+      .trim()
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    return n.includes('al dia') || n.includes('vigente');
+  };
+
+  const blindajeStats = useMemo(() => {
+    let porVencer = 0;
+    let vencidos = 0;
+    let pilaPendiente = 0;
+    for (const c of listaContratos) {
+      const d = diasHasta(c.fechaVencimiento, hoy);
+      if (c.estado === 'VENCIDO' || (d !== null && d < 0)) {
+        vencidos += 1;
+      } else if (c.estado === 'POR_RENOVAR' || (d !== null && d <= Math.max(45, c.diasPreaviso || 30))) {
+        porVencer += 1;
+      }
+      if (c.estado !== 'TERMINADO' && c.tipo !== 'POLIZA_TODO_RIESGO' && c.pilaVerificadaPeriodo !== estado.periodo) {
+        pilaPendiente += 1;
+      }
+    }
+    const arlAlerta = listaPersonal.filter((p) => !esArlAlDia(p.estadoArl)).length;
+    return {
+      totalContratos: listaContratos.length,
+      alertasVencimiento: vencidos + porVencer,
+      totalPersonal: listaPersonal.length,
+      alertasPilaArl: pilaPendiente + arlAlerta,
+    };
+  }, [listaContratos, listaPersonal, hoy, estado.periodo]);
+
+  const contratosFiltrados = useMemo(() => {
+    const q = busqueda.trim().toLowerCase();
+    if (!q) return listaContratos;
+    return listaContratos.filter((c) =>
+      `${c.codigo} ${c.tipo} ${c.nombre} ${c.proveedorNombre} ${c.numeroDocumento} ${c.estado}`
+        .toLowerCase()
+        .includes(q),
+    );
+  }, [listaContratos, busqueda]);
+
+  const personalFiltrado = useMemo(() => {
+    const q = busqueda.trim().toLowerCase();
+    if (!q) return listaPersonal;
+    return listaPersonal.filter((p) =>
+      `${p.nombre} ${p.documento} ${p.cargo} ${p.empresaContratista} ${p.puestoAsignado} ${p.estadoArl}`
+        .toLowerCase()
+        .includes(q),
+    );
+  }, [listaPersonal, busqueda]);
+
+  const [ctrModalOpen, setCtrModalOpen] = useState(false);
+  const [ctrEditId, setCtrEditId] = useState<string | null>(null);
+  const [ctrForm, setCtrForm] = useState({
+    codigo: '',
+    tipo: 'CONTRATO_VIGILANCIA',
+    nombre: '',
+    proveedorNombre: '',
+    numeroDocumento: '',
+    fechaInicio: hoyISO(),
+    fechaVencimiento: '',
+    diasPreaviso: 30,
+    valorAnual: 0,
+    valorMensual: 0,
+    estado: 'VIGENTE',
+    pilaVerificadaPeriodo: '',
+    observaciones: '',
+  });
+
+  const [perModalOpen, setPerModalOpen] = useState(false);
+  const [perEditId, setPerEditId] = useState<string | null>(null);
+  const [perForm, setPerForm] = useState({
+    documento: '',
+    nombre: '',
+    cargo: '',
+    empresaContratista: '',
+    puestoAsignado: '',
+    turnoHabitual: '',
+    telefono: '',
+    estadoArl: 'Al Día - Sura ARL',
+    fechaVerificacionPila: hoyISO(),
+    observaciones: '',
+  });
+
+  const abrirModalCtr = (c?: ContratoPolizaPh) => {
+    if (c) {
+      setCtrEditId(c.id);
+      setCtrForm({
+        codigo: c.codigo,
+        tipo: c.tipo,
+        nombre: c.nombre,
+        proveedorNombre: c.proveedorNombre,
+        numeroDocumento: c.numeroDocumento,
+        fechaInicio: c.fechaInicio,
+        fechaVencimiento: c.fechaVencimiento,
+        diasPreaviso: c.diasPreaviso || 30,
+        valorAnual: c.valorAnual,
+        valorMensual: c.valorMensual,
+        estado: c.estado,
+        pilaVerificadaPeriodo: c.pilaVerificadaPeriodo,
+        observaciones: c.observaciones ?? '',
+      });
+    } else {
+      setCtrEditId(null);
+      setCtrForm({
+        codigo: `CTR-${String(listaContratos.length + 1).padStart(2, '0')}`,
+        tipo: 'POLIZA_TODO_RIESGO',
+        nombre: '',
+        proveedorNombre: '',
+        numeroDocumento: '',
+        fechaInicio: hoy,
+        fechaVencimiento: '',
+        diasPreaviso: 30,
+        valorAnual: 0,
+        valorMensual: 0,
+        estado: 'VIGENTE',
+        pilaVerificadaPeriodo: estado.periodo,
+        observaciones: '',
+      });
+    }
+    setCtrModalOpen(true);
+  };
+
+  const guardarCtr = async () => {
+    const provMatch = proveedores.find(
+      (p) => p.nombre.trim().toLowerCase() === ctrForm.proveedorNombre.trim().toLowerCase(),
+    );
+    const payload = { ...ctrForm, proveedorId: provMatch?.id ?? null };
+    const res = ctrEditId
+      ? await acciones.actualizarContratoPoliza(ctrEditId, payload)
+      : await acciones.crearContratoPoliza(payload);
+    if (res.ok) {
+      toast({
+        tone: 'ok',
+        title: ctrEditId ? 'Contrato / póliza actualizado' : 'Contrato / póliza registrado',
+        msg: res.detalle,
+      });
+      setCtrModalOpen(false);
+    } else {
+      toast({ tone: 'error', title: 'No se pudo guardar', msg: res.error });
+    }
+  };
+
+  const verificarPilaContratoMes = async (c: ContratoPolizaPh) => {
+    const res = await acciones.actualizarContratoPoliza(c.id, {
+      ...c,
+      pilaVerificadaPeriodo: estado.periodo,
+    });
+    if (res.ok) {
+      toast({ tone: 'ok', title: 'PILA del periodo verificada', msg: `${c.codigo} · ${estado.periodo}` });
+    } else {
+      toast({ tone: 'error', title: 'Error', msg: res.error });
+    }
+  };
+
+  const abrirModalPer = (p?: PersonalOperativoPh) => {
+    if (p) {
+      setPerEditId(p.id);
+      setPerForm({
+        documento: p.documento,
+        nombre: p.nombre,
+        cargo: p.cargo,
+        empresaContratista: p.empresaContratista,
+        puestoAsignado: p.puestoAsignado,
+        turnoHabitual: p.turnoHabitual,
+        telefono: p.telefono,
+        estadoArl: p.estadoArl,
+        fechaVerificacionPila: p.fechaVerificacionPila,
+        observaciones: p.observaciones ?? '',
+      });
+    } else {
+      setPerEditId(null);
+      setPerForm({
+        documento: '',
+        nombre: '',
+        cargo: 'Guarda de Seguridad',
+        empresaContratista: '',
+        puestoAsignado: 'Portería Principal',
+        turnoHabitual: 'Diurno (06:00 - 18:00)',
+        telefono: '',
+        estadoArl: 'Al Día - Sura ARL',
+        fechaVerificacionPila: hoy,
+        observaciones: '',
+      });
+    }
+    setPerModalOpen(true);
+  };
+
+  const guardarPer = async () => {
+    const provMatch = proveedores.find(
+      (p) => p.nombre.trim().toLowerCase() === perForm.empresaContratista.trim().toLowerCase(),
+    );
+    const payload = { ...perForm, proveedorId: provMatch?.id ?? null };
+    const res = perEditId
+      ? await acciones.actualizarPersonalOperativo(perEditId, payload)
+      : await acciones.crearPersonalOperativo(payload);
+    if (res.ok) {
+      toast({
+        tone: 'ok',
+        title: perEditId ? 'Personal actualizado' : 'Personal registrado',
+        msg: res.detalle,
+      });
+      setPerModalOpen(false);
+    } else {
+      toast({ tone: 'error', title: 'No se pudo guardar', msg: res.error });
+    }
+  };
+
+  const verificarArlHoy = async (p: PersonalOperativoPh) => {
+    const res = await acciones.actualizarPersonalOperativo(p.id, {
+      ...p,
+      estadoArl: p.estadoArl.toLowerCase().includes('positiva')
+        ? 'Al Día - Positiva ARL'
+        : p.estadoArl.toLowerCase().includes('bolivar')
+          ? 'Al Día - Seguros Bolívar ARL'
+          : 'Al Día - Sura ARL',
+      fechaVerificacionPila: hoy,
+    });
+    if (res.ok) {
+      toast({ tone: 'ok', title: 'ARL / PILA verificada hoy', msg: `${p.nombre} (${hoy})` });
+    } else {
+      toast({ tone: 'error', title: 'Error', msg: res.error });
+    }
+  };
+
+  const tabMeta: Record<
+    OperacionTab,
+    { title: string; subtitle: string; icon: 'settings' | 'calendar' | 'alert' | 'file' }
+  > = {
     mantenimiento: {
       title: 'Mantenimiento preventivo de infraestructura',
       subtitle: `${empresa.nombreCorto} · Control técnico de ascensores, motobombas, tanques, planta eléctrica y RCI`,
@@ -633,6 +876,11 @@ export function OperacionPh(
       subtitle: `${empresa.nombreCorto} · Radicados, responsables, tiempos de respuesta Ley 1755 y trazabilidad por unidad`,
       icon: 'alert',
     },
+    blindaje: {
+      title: 'Contratos, Pólizas Art. 15 y Personal / ARL',
+      subtitle: `${empresa.nombreCorto} · Control de póliza todo riesgo Ley 675, renovaciones de contratistas y seguridad social PILA/ARL`,
+      icon: 'file',
+    },
   };
 
   return (
@@ -643,8 +891,13 @@ export function OperacionPh(
         subtitle={tabMeta[tab].subtitle}
         actions={
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            {puedeGestionar && (
+            {puedeGestionar && tab !== 'blindaje' && (
               <Btn size="sm" variant="outline" icon="file" onClick={() => setImportOpen(true)}>
+                Importar Excel / CSV
+              </Btn>
+            )}
+            {puedeGestionar && tab === 'blindaje' && (
+              <Btn size="sm" variant="outline" icon="file" onClick={() => setBlindajeImportOpen(true)}>
                 Importar Excel / CSV
               </Btn>
             )}
@@ -749,6 +1002,44 @@ export function OperacionPh(
                 )}
               </>
             )}
+            {tab === 'blindaje' && (
+              <>
+                <Btn
+                  size="sm"
+                  variant="outline"
+                  icon="download"
+                  onClick={() =>
+                    exportarCsvOperacion(
+                      `personal-arl-${empresa.id}.csv`,
+                      ['Nombre Completo', 'Cédula', 'Cargo', 'Empresa Contratista', 'Puesto Asignado', 'Turno Habitual', 'Teléfono Contacto', 'Estado ARL / Seguridad Social', 'Fecha Verificación PILA'],
+                      listaPersonal.map((p) => [
+                        p.nombre,
+                        p.documento,
+                        p.cargo,
+                        p.empresaContratista,
+                        p.puestoAsignado,
+                        p.turnoHabitual,
+                        p.telefono,
+                        p.estadoArl,
+                        p.fechaVerificacionPila,
+                      ]),
+                    )
+                  }
+                >
+                  Exportar ARL CSV
+                </Btn>
+                {puedeGestionar && (
+                  <>
+                    <Btn size="sm" variant="outline" icon="plus" onClick={() => abrirModalCtr()}>
+                      Nuevo contrato / póliza
+                    </Btn>
+                    <Btn size="sm" variant="primary" icon="plus" onClick={() => abrirModalPer()}>
+                      Nuevo operario
+                    </Btn>
+                  </>
+                )}
+              </>
+            )}
           </div>
         }
       />
@@ -775,6 +1066,13 @@ export function OperacionPh(
             onClick={() => setTabState('pqrs')}
           >
             PQRS y convivencia ({listaPqrs.length})
+          </button>
+          <button
+            type="button"
+            className={`tab ${tab === 'blindaje' ? 'active' : ''}`}
+            onClick={() => setTabState('blindaje')}
+          >
+            Contratos, Pólizas y ARL ({listaContratos.length + listaPersonal.length})
           </button>
         </div>
       )}
@@ -895,6 +1193,245 @@ export function OperacionPh(
                             </div>
                           </td>
                         )}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+
+      {tab === 'blindaje' && (
+        <>
+          <div className="stat-grid">
+            <Stat
+              label="Contratos y pólizas"
+              value={String(blindajeStats.totalContratos)}
+              hint="Ley 675 Art. 15 y contratistas"
+              icon="file"
+            />
+            <Stat
+              label="Por vencer ≤45d / vencidos"
+              value={String(blindajeStats.alertasVencimiento)}
+              hint="Control de renovación y preaviso"
+              tone={blindajeStats.alertasVencimiento > 0 ? 'warn' : 'ok'}
+              icon="clock"
+            />
+            <Stat
+              label="Personal operativo en sitio"
+              value={String(blindajeStats.totalPersonal)}
+              hint="Vigilancia, aseo, todero y admin"
+              icon="building"
+            />
+            <Stat
+              label="Alertas PILA / ARL del mes"
+              value={String(blindajeStats.alertasPilaArl)}
+              hint="Validado contra Proveedores por pagar"
+              tone={blindajeStats.alertasPilaArl > 0 ? 'error' : 'ok'}
+              icon="alert"
+            />
+          </div>
+
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
+            <input
+              type="search"
+              placeholder="Buscar por póliza, contratista, nombre, cédula, puesto o estado ARL…"
+              value={busqueda}
+              onChange={(e) => setBusqueda(e.target.value)}
+              style={{ minWidth: 280, flex: 1, maxWidth: 460 }}
+            />
+          </div>
+
+          <h3 style={{ margin: '10px 0 4px', fontSize: 15 }}>Pólizas Todo Riesgo (Art. 15 Ley 675) y Contratos</h3>
+          {contratosFiltrados.length === 0 ? (
+            <Empty
+              icon="file"
+              title="Sin contratos ni pólizas registradas"
+              text="Registra la Póliza Todo Riesgo de áreas comunes y tus contratos de vigilancia, aseo o mantenimiento."
+            />
+          ) : (
+            <div className="table-scroll">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Código / Tipo</th>
+                    <th>Contrato o Póliza</th>
+                    <th>Proveedor / Aseguradora</th>
+                    <th>Vencimiento</th>
+                    <th className="num">Anual / Mensual</th>
+                    <th>Estado / PILA {estado.periodo}</th>
+                    <th>Acciones</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {contratosFiltrados.map((c) => {
+                    const d = diasHasta(c.fechaVencimiento, hoy);
+                    const alertaVenc =
+                      c.estado === 'VENCIDO' ||
+                      c.estado === 'POR_RENOVAR' ||
+                      (d !== null && d <= Math.max(45, c.diasPreaviso || 30));
+                    const esPoliza = c.tipo === 'POLIZA_TODO_RIESGO';
+                    const pilaOk = esPoliza || c.pilaVerificadaPeriodo === estado.periodo;
+                    return (
+                      <tr key={c.id}>
+                        <td className="mono">
+                          <div style={{ fontWeight: 700 }}>{c.codigo}</div>
+                          <small style={{ color: 'var(--muted)' }}>{c.tipo}</small>
+                        </td>
+                        <td>
+                          <div style={{ fontWeight: 600 }}>{c.nombre}</div>
+                          <small className="mono" style={{ color: 'var(--muted)' }}>
+                            Doc: {c.numeroDocumento || '—'}
+                          </small>
+                        </td>
+                        <td>{c.proveedorNombre || '—'}</td>
+                        <td className="mono">
+                          <div>{c.fechaVencimiento || '—'}</div>
+                          {d !== null && (
+                            <small style={{ color: alertaVenc ? '#b45309' : 'var(--muted)' }}>
+                              {d < 0 ? `Vencido hace ${Math.abs(d)}d` : `Vence en ${d}d`}
+                            </small>
+                          )}
+                        </td>
+                        <td className="num mono">
+                          <div>{fmtMoney(c.valorAnual)}</div>
+                          <small style={{ color: 'var(--muted)' }}>{fmtMoney(c.valorMensual)}/mes</small>
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            <Badge tone={c.estado === 'VENCIDO' ? 'error' : alertaVenc ? 'warn' : 'ok'}>
+                              {c.estado}
+                            </Badge>
+                            {!esPoliza && (
+                              <Badge tone={pilaOk ? 'ok' : 'warn'}>
+                                {pilaOk ? `PILA ${estado.periodo} OK` : 'PILA pendiente'}
+                              </Badge>
+                            )}
+                          </div>
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            {puedeGestionar && !esPoliza && !pilaOk && (
+                              <Btn size="xs" variant="primary" onClick={() => void verificarPilaContratoMes(c)}>
+                                Verificar PILA
+                              </Btn>
+                            )}
+                            {puedeGestionar && (
+                              <Btn size="xs" variant="outline" onClick={() => abrirModalCtr(c)}>
+                                Editar
+                              </Btn>
+                            )}
+                            {puedeGestionar && (
+                              <Btn
+                                size="xs"
+                                variant="ghost"
+                                onClick={() => {
+                                  void acciones.eliminarContratoPoliza(c.id).then((res) => {
+                                    if (res.ok) toast({ tone: 'info', title: 'Contrato eliminado' });
+                                  });
+                                }}
+                              >
+                                Eliminar
+                              </Btn>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <h3 style={{ margin: '14px 0 4px', fontSize: 15 }}>Directorio de Personal Operativo, Vigilancia, Aseo y ARL</h3>
+          {personalFiltrado.length === 0 ? (
+            <Empty
+              icon="building"
+              title="Sin personal operativo registrado"
+              text="Importa tu hoja Turnos_Personal_Operativo desde Excel o agrega guardas, aseadores y toderos."
+            />
+          ) : (
+            <div className="table-scroll">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Nombre / Cédula</th>
+                    <th>Cargo y Contratista</th>
+                    <th>Puesto / Turno</th>
+                    <th>Contacto</th>
+                    <th>Estado ARL / Seguridad Social</th>
+                    <th>Acciones</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {personalFiltrado.map((p) => {
+                    const ok = esArlAlDia(p.estadoArl);
+                    const rawTel = (p.telefono ?? '').replace(/\D+/g, '');
+                    const waHref = rawTel
+                      ? `https://wa.me/${rawTel.startsWith('57') ? rawTel : `57${rawTel}`}?text=${encodeURIComponent(
+                          `Hola ${p.nombre}, te escribimos desde Administración de ${empresa.nombreCorto} sobre soporte vigente de ARL / Seguridad Social.`,
+                        )}`
+                      : '';
+                    return (
+                      <tr key={p.id}>
+                        <td>
+                          <div style={{ fontWeight: 600 }}>{p.nombre}</div>
+                          <small className="mono" style={{ color: 'var(--muted)' }}>C.C. {p.documento}</small>
+                        </td>
+                        <td>
+                          <div style={{ fontWeight: 600 }}>{p.cargo || '—'}</div>
+                          <small style={{ color: 'var(--muted)' }}>{p.empresaContratista || '—'}</small>
+                        </td>
+                        <td>
+                          <div>{p.puestoAsignado || '—'}</div>
+                          <small style={{ color: 'var(--muted)' }}>{p.turnoHabitual || '—'}</small>
+                        </td>
+                        <td className="mono">{p.telefono || '—'}</td>
+                        <td>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            <Badge tone={ok ? 'ok' : 'error'}>{p.estadoArl}</Badge>
+                            {p.fechaVerificacionPila && (
+                              <small className="mono" style={{ color: 'var(--muted)' }}>
+                                Verif: {p.fechaVerificacionPila}
+                              </small>
+                            )}
+                          </div>
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            {puedeGestionar && !ok && (
+                              <Btn size="xs" variant="primary" onClick={() => void verificarArlHoy(p)}>
+                                ARL al día hoy
+                              </Btn>
+                            )}
+                            {waHref && (
+                              <a className="btn btn-xs btn-outline" href={waHref} target="_blank" rel="noopener noreferrer">
+                                WhatsApp
+                              </a>
+                            )}
+                            {puedeGestionar && (
+                              <Btn size="xs" variant="outline" onClick={() => abrirModalPer(p)}>
+                                Editar
+                              </Btn>
+                            )}
+                            {puedeGestionar && (
+                              <Btn
+                                size="xs"
+                                variant="ghost"
+                                onClick={() => {
+                                  void acciones.eliminarPersonalOperativo(p.id).then((res) => {
+                                    if (res.ok) toast({ tone: 'info', title: 'Operario eliminado' });
+                                  });
+                                }}
+                              >
+                                Eliminar
+                              </Btn>
+                            )}
+                          </div>
+                        </td>
                       </tr>
                     );
                   })}
@@ -1076,6 +1613,245 @@ export function OperacionPh(
         </>
       )}
 
+      {tab === 'blindaje' && (
+        <>
+          <div className="stat-grid">
+            <Stat
+              label="Contratos y pólizas"
+              value={String(blindajeStats.totalContratos)}
+              hint="Ley 675 Art. 15 y contratistas"
+              icon="file"
+            />
+            <Stat
+              label="Por vencer ≤45d / vencidos"
+              value={String(blindajeStats.alertasVencimiento)}
+              hint="Control de renovación y preaviso"
+              tone={blindajeStats.alertasVencimiento > 0 ? 'warn' : 'ok'}
+              icon="clock"
+            />
+            <Stat
+              label="Personal operativo en sitio"
+              value={String(blindajeStats.totalPersonal)}
+              hint="Vigilancia, aseo, todero y admin"
+              icon="building"
+            />
+            <Stat
+              label="Alertas PILA / ARL del mes"
+              value={String(blindajeStats.alertasPilaArl)}
+              hint="Validado contra Proveedores por pagar"
+              tone={blindajeStats.alertasPilaArl > 0 ? 'error' : 'ok'}
+              icon="alert"
+            />
+          </div>
+
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
+            <input
+              type="search"
+              placeholder="Buscar por póliza, contratista, nombre, cédula, puesto o estado ARL…"
+              value={busqueda}
+              onChange={(e) => setBusqueda(e.target.value)}
+              style={{ minWidth: 280, flex: 1, maxWidth: 460 }}
+            />
+          </div>
+
+          <h3 style={{ margin: '10px 0 4px', fontSize: 15 }}>Pólizas Todo Riesgo (Art. 15 Ley 675) y Contratos</h3>
+          {contratosFiltrados.length === 0 ? (
+            <Empty
+              icon="file"
+              title="Sin contratos ni pólizas registradas"
+              text="Registra la Póliza Todo Riesgo de áreas comunes y tus contratos de vigilancia, aseo o mantenimiento."
+            />
+          ) : (
+            <div className="table-scroll">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Código / Tipo</th>
+                    <th>Contrato o Póliza</th>
+                    <th>Proveedor / Aseguradora</th>
+                    <th>Vencimiento</th>
+                    <th className="num">Anual / Mensual</th>
+                    <th>Estado / PILA {estado.periodo}</th>
+                    <th>Acciones</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {contratosFiltrados.map((c) => {
+                    const d = diasHasta(c.fechaVencimiento, hoy);
+                    const alertaVenc =
+                      c.estado === 'VENCIDO' ||
+                      c.estado === 'POR_RENOVAR' ||
+                      (d !== null && d <= Math.max(45, c.diasPreaviso || 30));
+                    const esPoliza = c.tipo === 'POLIZA_TODO_RIESGO';
+                    const pilaOk = esPoliza || c.pilaVerificadaPeriodo === estado.periodo;
+                    return (
+                      <tr key={c.id}>
+                        <td className="mono">
+                          <div style={{ fontWeight: 700 }}>{c.codigo}</div>
+                          <small style={{ color: 'var(--muted)' }}>{c.tipo}</small>
+                        </td>
+                        <td>
+                          <div style={{ fontWeight: 600 }}>{c.nombre}</div>
+                          <small className="mono" style={{ color: 'var(--muted)' }}>
+                            Doc: {c.numeroDocumento || '—'}
+                          </small>
+                        </td>
+                        <td>{c.proveedorNombre || '—'}</td>
+                        <td className="mono">
+                          <div>{c.fechaVencimiento || '—'}</div>
+                          {d !== null && (
+                            <small style={{ color: alertaVenc ? '#b45309' : 'var(--muted)' }}>
+                              {d < 0 ? `Vencido hace ${Math.abs(d)}d` : `Vence en ${d}d`}
+                            </small>
+                          )}
+                        </td>
+                        <td className="num mono">
+                          <div>{fmtMoney(c.valorAnual)}</div>
+                          <small style={{ color: 'var(--muted)' }}>{fmtMoney(c.valorMensual)}/mes</small>
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            <Badge tone={c.estado === 'VENCIDO' ? 'error' : alertaVenc ? 'warn' : 'ok'}>
+                              {c.estado}
+                            </Badge>
+                            {!esPoliza && (
+                              <Badge tone={pilaOk ? 'ok' : 'warn'}>
+                                {pilaOk ? `PILA ${estado.periodo} OK` : 'PILA pendiente'}
+                              </Badge>
+                            )}
+                          </div>
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            {puedeGestionar && !esPoliza && !pilaOk && (
+                              <Btn size="xs" variant="primary" onClick={() => void verificarPilaContratoMes(c)}>
+                                Verificar PILA
+                              </Btn>
+                            )}
+                            {puedeGestionar && (
+                              <Btn size="xs" variant="outline" onClick={() => abrirModalCtr(c)}>
+                                Editar
+                              </Btn>
+                            )}
+                            {puedeGestionar && (
+                              <Btn
+                                size="xs"
+                                variant="ghost"
+                                onClick={() => {
+                                  void acciones.eliminarContratoPoliza(c.id).then((res) => {
+                                    if (res.ok) toast({ tone: 'info', title: 'Contrato eliminado' });
+                                  });
+                                }}
+                              >
+                                Eliminar
+                              </Btn>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <h3 style={{ margin: '14px 0 4px', fontSize: 15 }}>Directorio de Personal Operativo, Vigilancia, Aseo y ARL</h3>
+          {personalFiltrado.length === 0 ? (
+            <Empty
+              icon="building"
+              title="Sin personal operativo registrado"
+              text="Importa tu hoja Turnos_Personal_Operativo desde Excel o agrega guardas, aseadores y toderos."
+            />
+          ) : (
+            <div className="table-scroll">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Nombre / Cédula</th>
+                    <th>Cargo y Contratista</th>
+                    <th>Puesto / Turno</th>
+                    <th>Contacto</th>
+                    <th>Estado ARL / Seguridad Social</th>
+                    <th>Acciones</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {personalFiltrado.map((p) => {
+                    const ok = esArlAlDia(p.estadoArl);
+                    const rawTel = (p.telefono ?? '').replace(/\D+/g, '');
+                    const waHref = rawTel
+                      ? `https://wa.me/${rawTel.startsWith('57') ? rawTel : `57${rawTel}`}?text=${encodeURIComponent(
+                          `Hola ${p.nombre}, te escribimos desde Administración de ${empresa.nombreCorto} sobre soporte vigente de ARL / Seguridad Social.`,
+                        )}`
+                      : '';
+                    return (
+                      <tr key={p.id}>
+                        <td>
+                          <div style={{ fontWeight: 600 }}>{p.nombre}</div>
+                          <small className="mono" style={{ color: 'var(--muted)' }}>C.C. {p.documento}</small>
+                        </td>
+                        <td>
+                          <div style={{ fontWeight: 600 }}>{p.cargo || '—'}</div>
+                          <small style={{ color: 'var(--muted)' }}>{p.empresaContratista || '—'}</small>
+                        </td>
+                        <td>
+                          <div>{p.puestoAsignado || '—'}</div>
+                          <small style={{ color: 'var(--muted)' }}>{p.turnoHabitual || '—'}</small>
+                        </td>
+                        <td className="mono">{p.telefono || '—'}</td>
+                        <td>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            <Badge tone={ok ? 'ok' : 'error'}>{p.estadoArl}</Badge>
+                            {p.fechaVerificacionPila && (
+                              <small className="mono" style={{ color: 'var(--muted)' }}>
+                                Verif: {p.fechaVerificacionPila}
+                              </small>
+                            )}
+                          </div>
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            {puedeGestionar && !ok && (
+                              <Btn size="xs" variant="primary" onClick={() => void verificarArlHoy(p)}>
+                                ARL al día hoy
+                              </Btn>
+                            )}
+                            {waHref && (
+                              <a className="btn btn-xs btn-outline" href={waHref} target="_blank" rel="noopener noreferrer">
+                                WhatsApp
+                              </a>
+                            )}
+                            {puedeGestionar && (
+                              <Btn size="xs" variant="outline" onClick={() => abrirModalPer(p)}>
+                                Editar
+                              </Btn>
+                            )}
+                            {puedeGestionar && (
+                              <Btn
+                                size="xs"
+                                variant="ghost"
+                                onClick={() => {
+                                  void acciones.eliminarPersonalOperativo(p.id).then((res) => {
+                                    if (res.ok) toast({ tone: 'info', title: 'Operario eliminado' });
+                                  });
+                                }}
+                              >
+                                Eliminar
+                              </Btn>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+
       {tab === 'pqrs' && (
         <>
           <div className="stat-grid">
@@ -1200,6 +1976,245 @@ export function OperacionPh(
                                 onClick={() => {
                                   void acciones.eliminarPqrs(p.id).then((res) => {
                                     if (res.ok) toast({ tone: 'info', title: 'PQRS eliminada' });
+                                  });
+                                }}
+                              >
+                                Eliminar
+                              </Btn>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+
+      {tab === 'blindaje' && (
+        <>
+          <div className="stat-grid">
+            <Stat
+              label="Contratos y pólizas"
+              value={String(blindajeStats.totalContratos)}
+              hint="Ley 675 Art. 15 y contratistas"
+              icon="file"
+            />
+            <Stat
+              label="Por vencer ≤45d / vencidos"
+              value={String(blindajeStats.alertasVencimiento)}
+              hint="Control de renovación y preaviso"
+              tone={blindajeStats.alertasVencimiento > 0 ? 'warn' : 'ok'}
+              icon="clock"
+            />
+            <Stat
+              label="Personal operativo en sitio"
+              value={String(blindajeStats.totalPersonal)}
+              hint="Vigilancia, aseo, todero y admin"
+              icon="building"
+            />
+            <Stat
+              label="Alertas PILA / ARL del mes"
+              value={String(blindajeStats.alertasPilaArl)}
+              hint="Validado contra Proveedores por pagar"
+              tone={blindajeStats.alertasPilaArl > 0 ? 'error' : 'ok'}
+              icon="alert"
+            />
+          </div>
+
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
+            <input
+              type="search"
+              placeholder="Buscar por póliza, contratista, nombre, cédula, puesto o estado ARL…"
+              value={busqueda}
+              onChange={(e) => setBusqueda(e.target.value)}
+              style={{ minWidth: 280, flex: 1, maxWidth: 460 }}
+            />
+          </div>
+
+          <h3 style={{ margin: '10px 0 4px', fontSize: 15 }}>Pólizas Todo Riesgo (Art. 15 Ley 675) y Contratos</h3>
+          {contratosFiltrados.length === 0 ? (
+            <Empty
+              icon="file"
+              title="Sin contratos ni pólizas registradas"
+              text="Registra la Póliza Todo Riesgo de áreas comunes y tus contratos de vigilancia, aseo o mantenimiento."
+            />
+          ) : (
+            <div className="table-scroll">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Código / Tipo</th>
+                    <th>Contrato o Póliza</th>
+                    <th>Proveedor / Aseguradora</th>
+                    <th>Vencimiento</th>
+                    <th className="num">Anual / Mensual</th>
+                    <th>Estado / PILA {estado.periodo}</th>
+                    <th>Acciones</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {contratosFiltrados.map((c) => {
+                    const d = diasHasta(c.fechaVencimiento, hoy);
+                    const alertaVenc =
+                      c.estado === 'VENCIDO' ||
+                      c.estado === 'POR_RENOVAR' ||
+                      (d !== null && d <= Math.max(45, c.diasPreaviso || 30));
+                    const esPoliza = c.tipo === 'POLIZA_TODO_RIESGO';
+                    const pilaOk = esPoliza || c.pilaVerificadaPeriodo === estado.periodo;
+                    return (
+                      <tr key={c.id}>
+                        <td className="mono">
+                          <div style={{ fontWeight: 700 }}>{c.codigo}</div>
+                          <small style={{ color: 'var(--muted)' }}>{c.tipo}</small>
+                        </td>
+                        <td>
+                          <div style={{ fontWeight: 600 }}>{c.nombre}</div>
+                          <small className="mono" style={{ color: 'var(--muted)' }}>
+                            Doc: {c.numeroDocumento || '—'}
+                          </small>
+                        </td>
+                        <td>{c.proveedorNombre || '—'}</td>
+                        <td className="mono">
+                          <div>{c.fechaVencimiento || '—'}</div>
+                          {d !== null && (
+                            <small style={{ color: alertaVenc ? '#b45309' : 'var(--muted)' }}>
+                              {d < 0 ? `Vencido hace ${Math.abs(d)}d` : `Vence en ${d}d`}
+                            </small>
+                          )}
+                        </td>
+                        <td className="num mono">
+                          <div>{fmtMoney(c.valorAnual)}</div>
+                          <small style={{ color: 'var(--muted)' }}>{fmtMoney(c.valorMensual)}/mes</small>
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            <Badge tone={c.estado === 'VENCIDO' ? 'error' : alertaVenc ? 'warn' : 'ok'}>
+                              {c.estado}
+                            </Badge>
+                            {!esPoliza && (
+                              <Badge tone={pilaOk ? 'ok' : 'warn'}>
+                                {pilaOk ? `PILA ${estado.periodo} OK` : 'PILA pendiente'}
+                              </Badge>
+                            )}
+                          </div>
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            {puedeGestionar && !esPoliza && !pilaOk && (
+                              <Btn size="xs" variant="primary" onClick={() => void verificarPilaContratoMes(c)}>
+                                Verificar PILA
+                              </Btn>
+                            )}
+                            {puedeGestionar && (
+                              <Btn size="xs" variant="outline" onClick={() => abrirModalCtr(c)}>
+                                Editar
+                              </Btn>
+                            )}
+                            {puedeGestionar && (
+                              <Btn
+                                size="xs"
+                                variant="ghost"
+                                onClick={() => {
+                                  void acciones.eliminarContratoPoliza(c.id).then((res) => {
+                                    if (res.ok) toast({ tone: 'info', title: 'Contrato eliminado' });
+                                  });
+                                }}
+                              >
+                                Eliminar
+                              </Btn>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <h3 style={{ margin: '14px 0 4px', fontSize: 15 }}>Directorio de Personal Operativo, Vigilancia, Aseo y ARL</h3>
+          {personalFiltrado.length === 0 ? (
+            <Empty
+              icon="building"
+              title="Sin personal operativo registrado"
+              text="Importa tu hoja Turnos_Personal_Operativo desde Excel o agrega guardas, aseadores y toderos."
+            />
+          ) : (
+            <div className="table-scroll">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Nombre / Cédula</th>
+                    <th>Cargo y Contratista</th>
+                    <th>Puesto / Turno</th>
+                    <th>Contacto</th>
+                    <th>Estado ARL / Seguridad Social</th>
+                    <th>Acciones</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {personalFiltrado.map((p) => {
+                    const ok = esArlAlDia(p.estadoArl);
+                    const rawTel = (p.telefono ?? '').replace(/\D+/g, '');
+                    const waHref = rawTel
+                      ? `https://wa.me/${rawTel.startsWith('57') ? rawTel : `57${rawTel}`}?text=${encodeURIComponent(
+                          `Hola ${p.nombre}, te escribimos desde Administración de ${empresa.nombreCorto} sobre soporte vigente de ARL / Seguridad Social.`,
+                        )}`
+                      : '';
+                    return (
+                      <tr key={p.id}>
+                        <td>
+                          <div style={{ fontWeight: 600 }}>{p.nombre}</div>
+                          <small className="mono" style={{ color: 'var(--muted)' }}>C.C. {p.documento}</small>
+                        </td>
+                        <td>
+                          <div style={{ fontWeight: 600 }}>{p.cargo || '—'}</div>
+                          <small style={{ color: 'var(--muted)' }}>{p.empresaContratista || '—'}</small>
+                        </td>
+                        <td>
+                          <div>{p.puestoAsignado || '—'}</div>
+                          <small style={{ color: 'var(--muted)' }}>{p.turnoHabitual || '—'}</small>
+                        </td>
+                        <td className="mono">{p.telefono || '—'}</td>
+                        <td>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            <Badge tone={ok ? 'ok' : 'error'}>{p.estadoArl}</Badge>
+                            {p.fechaVerificacionPila && (
+                              <small className="mono" style={{ color: 'var(--muted)' }}>
+                                Verif: {p.fechaVerificacionPila}
+                              </small>
+                            )}
+                          </div>
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            {puedeGestionar && !ok && (
+                              <Btn size="xs" variant="primary" onClick={() => void verificarArlHoy(p)}>
+                                ARL al día hoy
+                              </Btn>
+                            )}
+                            {waHref && (
+                              <a className="btn btn-xs btn-outline" href={waHref} target="_blank" rel="noopener noreferrer">
+                                WhatsApp
+                              </a>
+                            )}
+                            {puedeGestionar && (
+                              <Btn size="xs" variant="outline" onClick={() => abrirModalPer(p)}>
+                                Editar
+                              </Btn>
+                            )}
+                            {puedeGestionar && (
+                              <Btn
+                                size="xs"
+                                variant="ghost"
+                                onClick={() => {
+                                  void acciones.eliminarPersonalOperativo(p.id).then((res) => {
+                                    if (res.ok) toast({ tone: 'info', title: 'Operario eliminado' });
                                   });
                                 }}
                               >
@@ -1630,6 +2645,174 @@ export function OperacionPh(
         onClose={() => setImportOpen(false)}
         toast={toast}
       />
+
+      <ImportarCsvModal
+        open={blindajeImportOpen}
+        kind="blindaje"
+        empresa={empresa}
+        estado={estado}
+        onClose={() => setBlindajeImportOpen(false)}
+        toast={toast}
+      />
+
+      {/* Modal CRUD Contrato / Póliza */}
+      <Modal
+        open={ctrModalOpen}
+        onClose={() => setCtrModalOpen(false)}
+        title={ctrEditId ? 'Editar contrato o póliza' : 'Nuevo contrato o póliza'}
+        subtitle={`${empresa.nombreCorto} · Art. 15 Ley 675 y contratistas`}
+        width={620}
+      >
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
+          <label className="field">
+            <span>Código *</span>
+            <input value={ctrForm.codigo} onChange={(e) => setCtrForm({ ...ctrForm, codigo: e.target.value })} />
+          </label>
+          <label className="field">
+            <span>Tipo</span>
+            <select value={ctrForm.tipo} onChange={(e) => setCtrForm({ ...ctrForm, tipo: e.target.value })}>
+              <option value="POLIZA_TODO_RIESGO">Póliza Todo Riesgo (Art. 15)</option>
+              <option value="CONTRATO_VIGILANCIA">Contrato Vigilancia</option>
+              <option value="CONTRATO_ASEO">Contrato Aseo / Jardinería</option>
+              <option value="CONTRATO_MANTENIMIENTO">Contrato Mantenimiento</option>
+              <option value="CONTRATO_SERVICIOS">Contrato Servicios / Honorarios</option>
+            </select>
+          </label>
+          <label className="field" style={{ gridColumn: '1 / -1' }}>
+            <span>Objeto / Nombre *</span>
+            <input value={ctrForm.nombre} onChange={(e) => setCtrForm({ ...ctrForm, nombre: e.target.value })} />
+          </label>
+          <label className="field">
+            <span>Proveedor / Aseguradora</span>
+            <input
+              list="vertika-prov-ctr-list"
+              value={ctrForm.proveedorNombre}
+              onChange={(e) => setCtrForm({ ...ctrForm, proveedorNombre: e.target.value })}
+            />
+            <datalist id="vertika-prov-ctr-list">
+              {proveedores.map((p) => (
+                <option key={p.id} value={p.nombre} />
+              ))}
+            </datalist>
+          </label>
+          <label className="field">
+            <span>N° Póliza / Contrato</span>
+            <input value={ctrForm.numeroDocumento} onChange={(e) => setCtrForm({ ...ctrForm, numeroDocumento: e.target.value })} />
+          </label>
+          <label className="field">
+            <span>Fecha inicio</span>
+            <input type="date" value={ctrForm.fechaInicio} onChange={(e) => setCtrForm({ ...ctrForm, fechaInicio: e.target.value })} />
+          </label>
+          <label className="field">
+            <span>Fecha vencimiento</span>
+            <input type="date" value={ctrForm.fechaVencimiento} onChange={(e) => setCtrForm({ ...ctrForm, fechaVencimiento: e.target.value })} />
+          </label>
+          <label className="field">
+            <span>Valor anual (COP)</span>
+            <input
+              type="number"
+              min={0}
+              value={ctrForm.valorAnual}
+              onChange={(e) => setCtrForm({ ...ctrForm, valorAnual: Math.max(0, Number(e.target.value) || 0) })}
+            />
+          </label>
+          <label className="field">
+            <span>Valor mensual (COP)</span>
+            <input
+              type="number"
+              min={0}
+              value={ctrForm.valorMensual}
+              onChange={(e) => setCtrForm({ ...ctrForm, valorMensual: Math.max(0, Number(e.target.value) || 0) })}
+            />
+          </label>
+          <label className="field">
+            <span>Estado</span>
+            <select value={ctrForm.estado} onChange={(e) => setCtrForm({ ...ctrForm, estado: e.target.value })}>
+              <option value="VIGENTE">VIGENTE</option>
+              <option value="POR_RENOVAR">POR_RENOVAR</option>
+              <option value="VENCIDO">VENCIDO</option>
+              <option value="TERMINADO">TERMINADO</option>
+            </select>
+          </label>
+          <label className="field">
+            <span>PILA verificada periodo (YYYY-MM)</span>
+            <input
+              value={ctrForm.pilaVerificadaPeriodo}
+              onChange={(e) => setCtrForm({ ...ctrForm, pilaVerificadaPeriodo: e.target.value })}
+              placeholder={estado.periodo}
+            />
+          </label>
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
+          <Btn variant="ghost" onClick={() => setCtrModalOpen(false)}>Cancelar</Btn>
+          <Btn variant="primary" onClick={() => void guardarCtr()}>Guardar</Btn>
+        </div>
+      </Modal>
+
+      {/* Modal CRUD Personal Operativo / ARL */}
+      <Modal
+        open={perModalOpen}
+        onClose={() => setPerModalOpen(false)}
+        title={perEditId ? 'Editar personal operativo / ARL' : 'Nuevo personal operativo / ARL'}
+        subtitle={empresa.nombreCorto}
+        width={620}
+      >
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
+          <label className="field">
+            <span>Nombre completo *</span>
+            <input value={perForm.nombre} onChange={(e) => setPerForm({ ...perForm, nombre: e.target.value })} />
+          </label>
+          <label className="field">
+            <span>Cédula / Documento *</span>
+            <input value={perForm.documento} onChange={(e) => setPerForm({ ...perForm, documento: e.target.value })} />
+          </label>
+          <label className="field">
+            <span>Cargo</span>
+            <input value={perForm.cargo} onChange={(e) => setPerForm({ ...perForm, cargo: e.target.value })} />
+          </label>
+          <label className="field">
+            <span>Empresa contratista</span>
+            <input
+              list="vertika-prov-per-list"
+              value={perForm.empresaContratista}
+              onChange={(e) => setPerForm({ ...perForm, empresaContratista: e.target.value })}
+            />
+            <datalist id="vertika-prov-per-list">
+              {proveedores.map((p) => (
+                <option key={p.id} value={p.nombre} />
+              ))}
+            </datalist>
+          </label>
+          <label className="field">
+            <span>Puesto asignado</span>
+            <input value={perForm.puestoAsignado} onChange={(e) => setPerForm({ ...perForm, puestoAsignado: e.target.value })} />
+          </label>
+          <label className="field">
+            <span>Turno habitual</span>
+            <input value={perForm.turnoHabitual} onChange={(e) => setPerForm({ ...perForm, turnoHabitual: e.target.value })} />
+          </label>
+          <label className="field">
+            <span>Teléfono</span>
+            <input value={perForm.telefono} onChange={(e) => setPerForm({ ...perForm, telefono: e.target.value })} />
+          </label>
+          <label className="field">
+            <span>Estado ARL / Seguridad Social</span>
+            <input value={perForm.estadoArl} onChange={(e) => setPerForm({ ...perForm, estadoArl: e.target.value })} />
+          </label>
+          <label className="field">
+            <span>Última verificación PILA</span>
+            <input
+              type="date"
+              value={perForm.fechaVerificacionPila}
+              onChange={(e) => setPerForm({ ...perForm, fechaVerificacionPila: e.target.value })}
+            />
+          </label>
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
+          <Btn variant="ghost" onClick={() => setPerModalOpen(false)}>Cancelar</Btn>
+          <Btn variant="primary" onClick={() => void guardarPer()}>Guardar</Btn>
+        </div>
+      </Modal>
     </div>
   );
 }

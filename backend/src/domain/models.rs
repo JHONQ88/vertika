@@ -248,6 +248,73 @@ pub struct FrontendRubro {
     #[serde(rename = "presupuestoAnual")]
     pub presupuesto_anual: Decimal,
     pub cuenta: String,
+    #[serde(rename = "proveedorNombre", default)]
+    pub proveedor_nombre: String,
+    #[serde(rename = "proveedorId", default, skip_serializing_if = "Option::is_none")]
+    pub proveedor_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FrontendContratoPolizaPh {
+    pub id: String,
+    pub empresa_id: String,
+    pub codigo: String,
+    pub tipo: String,
+    pub nombre: String,
+    #[serde(default)]
+    pub proveedor_nombre: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proveedor_id: Option<String>,
+    #[serde(default)]
+    pub numero_documento: String,
+    #[serde(default)]
+    pub fecha_inicio: String,
+    #[serde(default)]
+    pub fecha_vencimiento: String,
+    #[serde(default = "default_dias_preaviso")]
+    pub dias_preaviso: i32,
+    #[serde(default)]
+    pub valor_anual: Decimal,
+    #[serde(default)]
+    pub valor_mensual: Decimal,
+    #[serde(default)]
+    pub estado: String,
+    #[serde(default)]
+    pub pila_verificada_periodo: String,
+    #[serde(default)]
+    pub observaciones: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FrontendPersonalOperativoPh {
+    pub id: String,
+    pub empresa_id: String,
+    pub documento: String,
+    pub nombre: String,
+    #[serde(default)]
+    pub cargo: String,
+    #[serde(default)]
+    pub empresa_contratista: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proveedor_id: Option<String>,
+    #[serde(default)]
+    pub puesto_asignado: String,
+    #[serde(default)]
+    pub turno_habitual: String,
+    #[serde(default)]
+    pub telefono: String,
+    #[serde(default)]
+    pub estado_arl: String,
+    #[serde(default)]
+    pub fecha_verificacion_pila: String,
+    #[serde(default)]
+    pub observaciones: String,
+}
+
+fn default_dias_preaviso() -> i32 {
+    30
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -366,6 +433,10 @@ pub struct BootstrapDatos {
     pub reservas: Vec<FrontendReservaZonaPh>,
     #[serde(default)]
     pub pqrs: Vec<FrontendPqrsPh>,
+    #[serde(default)]
+    pub contratos: Vec<FrontendContratoPolizaPh>,
+    #[serde(default, rename = "personalOperativo")]
+    pub personal_operativo: Vec<FrontendPersonalOperativoPh>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -644,6 +715,169 @@ pub struct CreatePucAccountRequest {
 pub struct UpdateRubroBudgetRequest {
     #[serde(rename = "presupuestoAnual", alias = "presupuesto_anual")]
     pub presupuesto_anual: Decimal,
+    #[serde(default)]
+    pub key: Option<String>,
+    #[serde(default)]
+    pub nombre: Option<String>,
+    #[serde(default)]
+    pub centro: Option<String>,
+    #[serde(default)]
+    pub cuenta: Option<String>,
+    #[serde(rename = "proveedorNombre", alias = "proveedor_nombre", default)]
+    pub proveedor_nombre: Option<String>,
+    #[serde(rename = "proveedorId", alias = "proveedor_id", default)]
+    pub proveedor_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpsertRubroRequest {
+    pub key: String,
+    pub nombre: String,
+    #[serde(default)]
+    pub centro: String,
+    pub cuenta: String,
+    #[serde(alias = "presupuesto_anual")]
+    pub presupuesto_anual: Decimal,
+    #[serde(default, alias = "proveedor_nombre")]
+    pub proveedor_nombre: String,
+    #[serde(default, alias = "proveedor_id")]
+    pub proveedor_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkImportRubrosRequest {
+    #[serde(default)]
+    pub rubros: Vec<UpsertRubroRequest>,
+    #[serde(default, alias = "reemplazar_existentes")]
+    pub reemplazar_existentes: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkImportRubrosResult {
+    pub created: usize,
+    pub updated: usize,
+    pub rubros: Vec<FrontendRubro>,
+    pub auditoria: FrontendAuditoria,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpsertContratoPolizaRequest {
+    pub codigo: String,
+    #[serde(default = "default_contrato_tipo")]
+    pub tipo: String,
+    pub nombre: String,
+    #[serde(default, alias = "proveedor_nombre")]
+    pub proveedor_nombre: String,
+    #[serde(default, alias = "proveedor_id")]
+    pub proveedor_id: Option<String>,
+    #[serde(default, alias = "numero_documento")]
+    pub numero_documento: String,
+    #[serde(default, alias = "fecha_inicio")]
+    pub fecha_inicio: String,
+    #[serde(default, alias = "fecha_vencimiento")]
+    pub fecha_vencimiento: String,
+    #[serde(default = "default_dias_preaviso", alias = "dias_preaviso")]
+    pub dias_preaviso: i32,
+    #[serde(default, alias = "valor_anual")]
+    pub valor_anual: Decimal,
+    #[serde(default, alias = "valor_mensual")]
+    pub valor_mensual: Decimal,
+    #[serde(default = "default_contrato_estado")]
+    pub estado: String,
+    #[serde(default, alias = "pila_verificada_periodo")]
+    pub pila_verificada_periodo: String,
+    #[serde(default)]
+    pub observaciones: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpsertPersonalOperativoRequest {
+    pub documento: String,
+    pub nombre: String,
+    #[serde(default)]
+    pub cargo: String,
+    #[serde(default, alias = "empresa_contratista")]
+    pub empresa_contratista: String,
+    #[serde(default, alias = "proveedor_id")]
+    pub proveedor_id: Option<String>,
+    #[serde(default, alias = "puesto_asignado")]
+    pub puesto_asignado: String,
+    #[serde(default, alias = "turno_habitual")]
+    pub turno_habitual: String,
+    #[serde(default)]
+    pub telefono: String,
+    #[serde(default = "default_arl_estado", alias = "estado_arl")]
+    pub estado_arl: String,
+    #[serde(default, alias = "fecha_verificacion_pila")]
+    pub fecha_verificacion_pila: String,
+    #[serde(default)]
+    pub observaciones: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkImportBlindajeRequest {
+    #[serde(default)]
+    pub contratos: Vec<UpsertContratoPolizaRequest>,
+    #[serde(default)]
+    pub personal: Vec<UpsertPersonalOperativoRequest>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkImportBlindajeResult {
+    pub contratos_created: usize,
+    pub contratos_updated: usize,
+    pub personal_created: usize,
+    pub personal_updated: usize,
+    pub contratos: Vec<FrontendContratoPolizaPh>,
+    pub personal: Vec<FrontendPersonalOperativoPh>,
+    pub auditoria: FrontendAuditoria,
+}
+
+fn default_contrato_tipo() -> String {
+    "CONTRATO_MANTENIMIENTO".into()
+}
+
+fn default_contrato_estado() -> String {
+    "VIGENTE".into()
+}
+
+fn default_arl_estado() -> String {
+    "Al Día".into()
+}
+
+pub fn normalize_contrato_tipo(raw: &str) -> String {
+    let s = raw.trim().to_ascii_uppercase();
+    if s.contains("POLIZ") || s.contains("SEGURO") || s.contains("RIESGO") {
+        "POLIZA_TODO_RIESGO".into()
+    } else if s.contains("VIGIL") || s.contains("SEGUR") {
+        "CONTRATO_VIGILANCIA".into()
+    } else if s.contains("ASEO") || s.contains("LIMPI") || s.contains("JARDIN") {
+        "CONTRATO_ASEO".into()
+    } else if s.contains("ADMIN") || s.contains("REVISOR") || s.contains("CONTAD") {
+        "CONTRATO_SERVICIOS".into()
+    } else {
+        "CONTRATO_MANTENIMIENTO".into()
+    }
+}
+
+pub fn normalize_contrato_estado(raw: &str) -> String {
+    let s = raw.trim().to_ascii_uppercase();
+    if s.contains("VENCID") {
+        "VENCIDO".into()
+    } else if s.contains("RENOV") || s.contains("PROX") {
+        "POR_RENOVAR".into()
+    } else if s.contains("TERMIN") || s.contains("CANCEL") {
+        "TERMINADO".into()
+    } else {
+        "VIGENTE".into()
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

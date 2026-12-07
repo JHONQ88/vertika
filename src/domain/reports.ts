@@ -1,5 +1,6 @@
 import type {
   Comprobante,
+  ContratoPolizaPh,
   Copropiedad,
   MantenimientoPh,
   PqrsPh,
@@ -1029,6 +1030,7 @@ export function generarInformeConsejoMensualHTML(params: {
   mantenimientos: MantenimientoPh[];
   reservas: ReservaZonaPh[];
   pqrs: PqrsPh[];
+  contratos?: ContratoPolizaPh[];
 }): string {
   const {
     empresa,
@@ -1042,6 +1044,7 @@ export function generarInformeConsejoMensualHTML(params: {
     mantenimientos,
     reservas,
     pqrs,
+    contratos = [],
   } = params;
   const accent = safeBrandColor(empresa.portalColorPrimario || empresa.color);
 
@@ -1227,6 +1230,22 @@ export function generarInformeConsejoMensualHTML(params: {
       <div class="kpi"><small>Reservas zonas comunes</small><strong>${resActivas.length} · Alq. ${escHtml(fmtMoney(totalAlq))} · Dep. ${escHtml(fmtMoney(totalDepCustodia))}</strong></div>
       <div class="kpi"><small>Bitácora PQRS y Convivencia</small><strong>${pqrs.length} total (${pqrsAbiertas} abiertas / ${pqrs.length - pqrsAbiertas} cerradas)</strong></div>
     </div>
+
+    ${contratos.length > 0 ? `<h2>Contratos y Pólizas (Art. 15 Ley 675)</h2>
+    <table>
+      <thead><tr><th>Código</th><th>Objeto / Póliza</th><th>Proveedor / Aseguradora</th><th>Vencimiento</th><th>Estado</th></tr></thead>
+      <tbody>${contratos
+        .map(
+          (c) => `<tr>
+            <td class="mono">${escHtml(c.codigo)}</td>
+            <td>${escHtml(c.nombre)}</td>
+            <td>${escHtml(c.proveedorNombre || '—')}</td>
+            <td class="mono">${escHtml(c.fechaVencimiento || '—')}</td>
+            <td>${escHtml(c.estado)}${c.pilaVerificadaPeriodo ? ` · PILA ${escHtml(c.pilaVerificadaPeriodo)}` : ''}</td>
+          </tr>`,
+        )
+        .join('')}</tbody>
+    </table>` : ''}
 
     ${renderFirmasEstadoFinanciero(empresa)}
   </div>

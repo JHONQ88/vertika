@@ -2,7 +2,15 @@ import { useMemo, useState } from 'react';
 import { cuentasPorPagar } from '../domain/engine';
 import { fmtMoney, fmtPeriodo, hoyISO } from '../domain/format';
 import { descargarArchivo } from '../domain/reports';
-import { acciones, DATOS, esPeriodoBloqueado, tienePermiso, useAuth } from '../store';
+import {
+  acciones,
+  contratosDe,
+  DATOS,
+  esPeriodoBloqueado,
+  personalOperativoDe,
+  tienePermiso,
+  useAuth,
+} from '../store';
 import { puedeFuncion, useMatrizRoles } from '../domain/roles';
 import type { VistaProps } from '../ui-types';
 import { Badge, Btn, Empty, Modal, Stat, ViewHeader } from '../components/ui';
@@ -30,6 +38,66 @@ export function ProveedoresPagar(props: VistaProps) {
   const [ceFecha, setCeFecha] = useState(hoyISO());
   const [ceRef, setCeRef] = useState('');
   const [ceGuardando, setCeGuardando] = useState(false);
+
+  const contratosEmpresa = useMemo(() => contratosDe(estado), [estado]);
+  const personalEmpresa = useMemo(() => personalOperativoDe(estado), [estado]);
+
+  const evaluarPilaProveedor = (terceroId: string, nombre: string) => {
+    const nomNorm = nombre.trim().toLowerCase();
+    const matchContrato = (c: (typeof contratosEmpresa)[number]) =>
+      c.estado !== 'TERMINADO' &&
+      c.tipo !== 'POLIZA_TODO_RIESGO' &&
+      ((terceroId !== '__sin_tercero__' && c.proveedorId === terceroId) ||
+        (nomNorm && c.proveedorNombre.trim().toLowerCase() === nomNorm));
+    const matchPersonal = (p: (typeof personalEmpresa)[number]) =>
+      (terceroId !== '__sin_tercero__' && p.proveedorId === terceroId) ||
+      (nomNorm && p.empresaContratista.trim().toLowerCase() === nomNorm);
+
+    const ctrs = contratosEmpresa.filter(matchContrato);
+    const pers = personalEmpresa.filter(matchPersonal);
+    const ctrsPendientes = ctrs.filter((c) => c.pilaVerificadaPeriodo !== estado.periodo);
+    const persPendientes = pers.filter((p) => {
+      const arl = p.estadoArl
+        .trim()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+      return !arl.includes('al dia') && !arl.includes('vigente');
+    });
+    return {
+      pendiente: ctrsPendientes.length > 0 || persPendientes.length > 0,
+      ctrsPendientes,
+      persPendientes,
+    };
+  };
+
+  const verificarPilaProveedorMes = async (terceroId: string, nombre: string) => {
+    const ev = evaluarPilaProveedor(terceroId, nombre);
+    let okCount = 0;
+    for (const c of ev.ctrsPendientes) {
+      const r = await acciones.actualizarContratoPoliza(c.id, {
+        ...c,
+        pilaVerificadaPeriodo: estado.periodo,
+      });
+      if (r.ok) okCount += 1;
+    }
+    const hoy = hoyISO();
+    for (const p of ev.persPendientes) {
+      const r = await acciones.actualizarPersonalOperativo(p.id, {
+        ...p,
+        estadoArl: 'Al Día - ARL verificada',
+        fechaVerificacionPila: hoy,
+      });
+      if (r.ok) okCount += 1;
+    }
+    if (okCount > 0) {
+      toast({
+        tone: 'ok',
+        title: 'Seguridad social PILA/ARL verificada',
+        msg: `${nombre} quedó al día para ${estado.periodo}.`,
+      });
+    }
+  };
 
   const proveedores = useMemo(
     () => cuentasPorPagar(estado.comprobantes, empresa.id, DATOS.terceros, estado.periodo),
@@ -274,9 +342,18 @@ export function ProveedoresPagar(props: VistaProps) {
               </tr>
             </thead>
             <tbody>
-              {filtrados.map((p) => (
+              {filtrados.map((p) => {
+                const pila = evaluarPilaProveedor(p.terceroId, p.nombre);
+                return (
                 <tr key={p.terceroId}>
-                  <td style={{ fontWeight: 600 }}>{p.nombre}</td>
+                  <td style={{ fontWeight: 600 }}>
+                    <div>{p.nombre}</div>
+                    {pila.pendiente && (
+                      <div style={{ marginTop: 4 }}>
+                        <Badge tone="warn">PILA / ARL pendiente ({estado.periodo})</Badge>
+                      </div>
+                    )}
+                  </td>
                   <td className="mono">{p.documento}</td>
                   <td className="num mono">{fmtMoney(p.facturado)}</td>
                   <td className="num mono">{fmtMoney(p.pagado)}</td>
@@ -332,7 +409,8 @@ export function ProveedoresPagar(props: VistaProps) {
                     </div>
                   </td>
                 </tr>
-              ))}
+              );
+              })}
             </tbody>
           </table>
         </div>
@@ -352,9 +430,18 @@ export function ProveedoresPagar(props: VistaProps) {
               </tr>
             </thead>
             <tbody>
-              {filtrados.map((p) => (
+              {filtrados.map((p) => {
+                const pila = evaluarPilaProveedor(p.terceroId, p.nombre);
+                return (
                 <tr key={p.terceroId}>
-                  <td style={{ fontWeight: 600 }}>{p.nombre}</td>
+                  <td style={{ fontWeight: 600 }}>
+                    <div>{p.nombre}</div>
+                    {pila.pendiente && (
+                      <div style={{ marginTop: 4 }}>
+                        <Badge tone="warn">PILA / ARL pendiente</Badge>
+                      </div>
+                    )}
+                  </td>
                   <td className="mono">{p.documento}</td>
                   <td className="num mono">{p.edades.d0_30 > 0 ? fmtMoney(p.edades.d0_30) : '—'}</td>
                   <td className="num mono">{p.edades.d31_60 > 0 ? fmtMoney(p.edades.d31_60) : '—'}</td>
@@ -385,7 +472,8 @@ export function ProveedoresPagar(props: VistaProps) {
                     )}
                   </td>
                 </tr>
-              ))}
+              );
+              })}
             </tbody>
             <tfoot>
               <tr style={{ fontWeight: 700, background: 'var(--bg)' }}>
@@ -411,6 +499,47 @@ export function ProveedoresPagar(props: VistaProps) {
       >
         {ceTarget && (
           <form onSubmit={(e) => void registrarEgreso(e)} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {(() => {
+              const pila = evaluarPilaProveedor(ceTarget.terceroId, ceTarget.nombre);
+              if (!pila.pendiente) return null;
+              return (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 6,
+                    border: '1px solid #F59E0B',
+                    background: '#FFFBEB',
+                    color: '#92400E',
+                    fontSize: 12.5,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <div>
+                    <strong>Alerta PILA / ARL (Responsabilidad solidaria):</strong> Este contratista tiene{' '}
+                    {pila.ctrsPendientes.length > 0
+                      ? `${pila.ctrsPendientes.length} contrato(s) sin verificación PILA para ${estado.periodo}`
+                      : ''}
+                    {pila.ctrsPendientes.length > 0 && pila.persPendientes.length > 0 ? ' y ' : ''}
+                    {pila.persPendientes.length > 0
+                      ? `${pila.persPendientes.length} operario(s) con ARL por verificar`
+                      : ''}
+                    . Adjunta o revisa la planilla pagada antes de autorizar el giro.
+                  </div>
+                  <div>
+                    <Btn
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={() => void verificarPilaProveedorMes(ceTarget.terceroId, ceTarget.nombre)}
+                    >
+                      Marcar PILA/ARL verificada para {estado.periodo}
+                    </Btn>
+                  </div>
+                </div>
+              );
+            })()}
             <div style={{ padding: '10px 12px', border: '1px solid var(--line)', borderRadius: 6, background: 'var(--bg)' }}>
               <div style={{ fontSize: 12, color: 'var(--ink-2)' }}>Saldo pendiente en 220505</div>
               <strong className="mono" style={{ fontSize: 18 }}>{fmtMoney(ceTarget.saldo)}</strong>

@@ -5,10 +5,12 @@ import { descargarArchivo, generarInformeConsejoMensualHTML } from '../domain/re
 import { fmtMoney, fmtNum, fmtPeriodo, hoyISO } from '../domain/format';
 import { puedeFuncion, useMatrizRoles, type PermisoFuncion } from '../domain/roles';
 import {
+  contratosDe,
   DATOS,
   esPeriodoBloqueado,
   mantenimientosDe,
   mascotasDe,
+  personalOperativoDe,
   pqrsDe,
   reservasDe,
   useAuth,
@@ -140,6 +142,23 @@ export function Inicio(props: VistaProps) {
       return !s.includes('resuelt') && !s.includes('cerrad');
     });
 
+    const contratos = contratosDe(estado);
+    const personal = personalOperativoDe(estado);
+    const contratosAlerta = contratos.filter((c) => {
+      if (c.estado === 'VENCIDO' || c.estado === 'POR_RENOVAR') return true;
+      const f = c.fechaVencimiento.trim().slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(f)) return false;
+      const dias = Math.round((Date.parse(`${f}T00:00:00Z`) - hoyMs) / 86_400_000);
+      return Number.isFinite(dias) && dias <= Math.max(45, c.diasPreaviso || 30);
+    });
+    const personalArlAlerta = personal.filter((p) => {
+      const arl = p.estadoArl
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+      return !arl.includes('al dia') && !arl.includes('vigente');
+    });
+
     return {
       torres,
       totales,
@@ -156,6 +175,10 @@ export function Inicio(props: VistaProps) {
       reservasPendientes,
       pqrsTotal: pqrsList.length,
       pqrsAbiertas,
+      contratosTotal: contratos.length,
+      contratosAlerta,
+      personalTotal: personal.length,
+      personalArlAlerta,
     };
   }, [empresa, estado, unidadesEmpresa, filasCartera]);
 
@@ -246,6 +269,7 @@ export function Inicio(props: VistaProps) {
       mantenimientos: mantenimientosDe(estado),
       reservas: reservasDe(estado),
       pqrs: pqrsDe(estado),
+      contratos: contratosDe(estado),
     });
     const slug = (empresa.sigla || empresa.id).toLowerCase().replace(/[^a-z0-9_-]/g, '');
     descargarArchivo(`informe-consejo-${slug}-${estado.periodo}.html`, html, 'text/html;charset=utf-8');
@@ -771,6 +795,38 @@ export function Inicio(props: VistaProps) {
                 </div>
                 <Badge tone={consolidadoCenso.pqrsAbiertas.length > 0 ? 'warn' : 'ok'}>
                   {consolidadoCenso.pqrsAbiertas.length}
+                </Badge>
+              </div>
+
+              <div
+                onClick={() => setView('contratos')}
+                style={{
+                  cursor: 'pointer',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 10,
+                  padding: '8px 10px',
+                  border: '1px solid var(--line)',
+                  borderRadius: 8,
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13 }}>Pólizas Art. 15, Contratos y PILA / ARL</div>
+                  <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                    {consolidadoCenso.contratosAlerta.length > 0 || consolidadoCenso.personalArlAlerta.length > 0
+                      ? `${consolidadoCenso.contratosAlerta.length} póliza/contrato por renovar · ${consolidadoCenso.personalArlAlerta.length} operario(s) con ARL por verificar`
+                      : `${consolidadoCenso.contratosTotal} contrato(s)/pólizas y ${consolidadoCenso.personalTotal} operario(s) al día`}
+                  </div>
+                </div>
+                <Badge
+                  tone={
+                    consolidadoCenso.contratosAlerta.length + consolidadoCenso.personalArlAlerta.length > 0
+                      ? 'warn'
+                      : 'ok'
+                  }
+                >
+                  {consolidadoCenso.contratosAlerta.length + consolidadoCenso.personalArlAlerta.length}
                 </Badge>
               </div>
             </div>
