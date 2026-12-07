@@ -6623,7 +6623,7 @@ impl PostgresRepo {
                 costo_mensual = EXCLUDED.costo_mensual,
                 estado_operativo = EXCLUDED.estado_operativo,
                 observaciones = EXCLUDED.observaciones
-            RETURNING id, (xmax = 0) AS inserted",
+            RETURNING id, (xmax::text = '0') AS inserted",
         )
         .bind(new_id)
         .bind(company.uuid)
@@ -6714,7 +6714,7 @@ impl PostgresRepo {
                 deposito_devuelto = EXCLUDED.deposito_devuelto,
                 comprobante_id = COALESCE(NULLIF(EXCLUDED.comprobante_id, ''), reservas_zona_ph.comprobante_id),
                 observaciones = EXCLUDED.observaciones
-            RETURNING id, comprobante_id, (xmax = 0) AS inserted",
+            RETURNING id, comprobante_id, (xmax::text = '0') AS inserted",
         )
         .bind(new_id)
         .bind(company.uuid)
@@ -6812,7 +6812,7 @@ impl PostgresRepo {
                 estado = EXCLUDED.estado,
                 fecha_respuesta = EXCLUDED.fecha_respuesta,
                 respuesta = EXCLUDED.respuesta
-            RETURNING id, (xmax = 0) AS inserted",
+            RETURNING id, (xmax::text = '0') AS inserted",
         )
         .bind(new_id)
         .bind(company.uuid)
