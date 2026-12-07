@@ -76,6 +76,13 @@ export interface Copropiedad {
 
 export type TipoOcupacion = 'PROPIETARIO_RESIDENTE' | 'ARRENDADO' | 'DESOCUPADO';
 
+export type EtapaCobro =
+  | 'SIN_NOVEDAD'
+  | 'RECORDATORIO_PREVENTIVO'
+  | 'CARTA_PREJURIDICO'
+  | 'ABOGADO_EXTERNO'
+  | 'ACUERDO_CONSEJO';
+
 export interface Unidad {
   id: string;
   empresaId: string;
@@ -95,6 +102,10 @@ export interface Unidad {
   numResidentes?: number;
   parqueadero?: string;
   cuartoUtil?: string;
+  gestionCobro?: EtapaCobro;
+  fechaGestionCobro?: string;
+  notaCobro?: string;
+  suspenderZonasComunes?: boolean;
 }
 
 export interface VehiculoUnidad {
@@ -231,6 +242,7 @@ export interface Comprobante {
   totalDebito: number;
   totalCredito: number;
   referencia?: string;
+  canalPago?: string;
   hash: string;
   creadoPor: string;
   createdAt: string;

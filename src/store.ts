@@ -33,12 +33,15 @@ import {
   billPeriodApi,
   bulkImportCensoApi,
   bulkImportOperacionApi,
+  bulkImportRecaudosApi,
   bulkImportUnitsApi,
   changePasswordApi,
   type BulkImportCensoPayload,
   type BulkImportCensoResult,
   type BulkImportOperacionPayload,
   type BulkImportOperacionResult,
+  type BulkImportRecaudosPayload,
+  type BulkImportRecaudosResult,
   type BulkImportUnitRow,
   type BulkImportUnitsResult,
   closePeriodApi,
@@ -78,6 +81,7 @@ import {
   updateRubroBudgetApi,
   updateThirdPartyApi,
   updateUnitApi,
+  updateUnitCobroApi,
   updateVehicleApi,
   voidEntryApi,
   type AuthUser,
@@ -87,6 +91,7 @@ import {
   type CreatePreEntryPayload,
   type CreatePucPayload,
   type CreateUserPayload,
+  type UpdateUnitCobroPayload,
   type UpsertMantenimientoPayload,
   type UpsertMascotaPayload,
   type UpsertPqrsPayload,
@@ -1013,6 +1018,7 @@ export const acciones = {
       totalDebito: valid.totalDebito,
       totalCredito: valid.totalCredito,
       referencia: payload.reference || undefined,
+      canalPago: payload.canalPago || undefined,
       creadoPor: actorActual(),
       createdAt: new Date().toISOString(),
     };
@@ -2209,6 +2215,218 @@ export const acciones = {
     const ev = evento(actorActual(), 'Actualizó unidad', `${payload.torre} ${payload.numero}`);
     commitLocal({ ...state, auditoria: [ev, ...state.auditoria].slice(0, 200) });
     return { ok: true, detalle: `${payload.torre} ${payload.numero}` };
+  },
+
+  async actualizarCobroUnidad(unitId: string, payload: UpdateUnitCobroPayload): Promise<Resultado> {
+    if (!tienePermiso(authSession.user.rol, 'maestros') && !tienePermiso(authSession.user.rol, 'contabilidad')) {
+      return { ok: false, error: `El rol ${authSession.user.rol} no puede gestionar cobro jurídico.` };
+    }
+    const empresa = empresaActiva(state);
+    if (apiEnabled) {
+      try {
+        const unit = await updateUnitCobroApi(empresa.id, unitId, payload);
+        DATOS = { ...DATOS, units: DATOS.units.map((u) => (u.id === unitId ? unit : u)) };
+        commitLocal({ ...state });
+        return { ok: true, detalle: `${unit.torre} ${unit.numero} (${unit.gestionCobro ?? payload.gestionCobro})` };
+      } catch (e: unknown) {
+        return { ok: false, error: e instanceof Error ? e.message : 'No se pudo actualizar la gestión de cobro.' };
+      }
+    }
+    const target = DATOS.units.find((u) => u.id === unitId && u.empresaId === empresa.id);
+    if (!target) return { ok: false, error: 'Unidad no encontrada.' };
+    DATOS = {
+      ...DATOS,
+      units: DATOS.units.map((u) =>
+        u.id === unitId
+          ? {
+              ...u,
+              gestionCobro: payload.gestionCobro,
+              fechaGestionCobro: payload.fechaGestionCobro ?? '',
+              notaCobro: payload.notaCobro ?? '',
+              suspenderZonasComunes: Boolean(payload.suspenderZonasComunes),
+              carteraCongelada:
+                payload.carteraCongelada !== undefined
+                  ? payload.carteraCongelada
+                  : payload.gestionCobro === 'ACUERDO_CONSEJO'
+                    ? true
+                    : u.carteraCongelada,
+            }
+          : u,
+      ),
+    };
+    saveDatosLocal();
+    const ev = evento(
+      actorActual(),
+      'Actualizó gestión de cobro',
+      `${target.torre} ${target.numero} -> ${payload.gestionCobro}`,
+    );
+    commitLocal({ ...state, auditoria: [ev, ...state.auditoria].slice(0, 200) });
+    return { ok: true, detalle: `${target.torre} ${target.numero}` };
+  },
+
+  async importarRecaudosBancarios(
+    payload: BulkImportRecaudosPayload,
+  ): Promise<{ ok: true; data: BulkImportRecaudosResult } | { ok: false; error: string }> {
+    const rol = authSession.user.rol;
+    const empresa = empresaActiva(state);
+    const permitidoAdmin = tienePermiso(rol, 'maestros') && puedeFuncion(rol, 'cobrar_cuotas', empresa.id);
+    if (!tienePermiso(rol, 'contabilidad') && !permitidoAdmin) {
+      return { ok: false, error: `El rol ${rol} no puede conciliar recaudos.` };
+    }
+    if (apiEnabled) {
+      try {
+        const data = await bulkImportRecaudosApi(empresa.id, payload);
+        commitLocal({
+          ...state,
+          comprobantes: [...state.comprobantes, ...data.comprobantes],
+          auditoria: [data.auditoria, ...state.auditoria].slice(0, 200),
+        });
+        return { ok: true, data };
+      } catch (e: unknown) {
+        return {
+          ok: false,
+          error: e instanceof Error ? e.message : 'No se pudieron importar los recaudos.',
+        };
+      }
+    }
+
+    const period = payload.period?.trim() || state.periodo;
+    if (esPeriodoBloqueado(state, period)) {
+      return { ok: false, error: `El periodo ${fmtPeriodo(period)} está cerrado o sin abrir.` };
+    }
+    const cuentaBanco = payload.cuentaBanco?.trim() || '111005';
+    const empUnits = DATOS.units.filter((u) => u.empresaId === empresa.id);
+    const refs = new Set(
+      state.comprobantes
+        .filter((c) => c.empresaId === empresa.id && c.estado !== 'ANULADO' && c.referencia)
+        .map((c) => c.referencia!.trim().toUpperCase()),
+    );
+
+    const resolveUnitLocal = (row: BulkImportRecaudosPayload['rows'][number]) => {
+      const code = (row.codigoUnidad ?? '').trim().toUpperCase();
+      if (code) {
+        const byCode = empUnits.find(
+          (u) =>
+            (u.codigoUnidad && u.codigoUnidad.toUpperCase() === code) ||
+            deriveCodigoUnidad(u.torre, u.numero).toUpperCase() === code ||
+            `${u.torre}-${u.numero}`.toUpperCase() === code,
+        );
+        if (byCode) return byCode;
+      }
+      const t = (row.torre ?? '').trim().toLowerCase();
+      const n = (row.numero ?? '').trim().toLowerCase();
+      if (t && n) {
+        return empUnits.find((u) => u.torre.toLowerCase() === t && u.numero.toLowerCase() === n);
+      }
+      return undefined;
+    };
+
+    const created: Comprobante[] = [];
+    const errores: string[] = [];
+    let duplicadosOmitidos = 0;
+    let totalRecaudado = 0;
+    let nextSeq = proximoConsecutivo(state.comprobantes, empresa.id, 'RC');
+
+    for (let i = 0; i < payload.rows.length; i++) {
+      const r = payload.rows[i];
+      const refUpper = (r.referenciaBancaria ?? '').trim().toUpperCase();
+      if (refUpper && refs.has(refUpper)) {
+        duplicadosOmitidos += 1;
+        continue;
+      }
+      const unit = resolveUnitLocal(r);
+      if (!unit) {
+        errores.push(`Fila ${i + 1}: unidad no encontrada (${r.codigoUnidad || `${r.torre ?? ''} ${r.numero ?? ''}`.trim()}).`);
+        continue;
+      }
+      const valor = Math.round(r.valorRecaudado);
+      const descuento = Math.max(0, Math.round(r.descuentoProntoPago ?? 0));
+      if (valor <= 0) {
+        errores.push(`Fila ${i + 1}: valor recaudado inválido.`);
+        continue;
+      }
+      totalRecaudado += valor;
+      const consecutivo = nextSeq++;
+      const id = `${empresa.id}-RC-${consecutivo}`;
+      const abonoCartera = valor + descuento;
+      const desc = `Recaudo ${r.canalPago || 'Bancario'} ${unit.torre} ${unit.numero}${r.pagador ? ` · ${r.pagador}` : ''}`;
+      const lines: Linea[] = [
+        {
+          id: `${id}-1`,
+          cuenta: cuentaBanco,
+          descripcion: desc,
+          debito: valor,
+          credito: 0,
+          terceroId: unit.propietarioId,
+          unidadId: unit.id,
+        },
+        ...(descuento > 0
+          ? [
+              {
+                id: `${id}-2`,
+                cuenta: '417035',
+                descripcion: `Descuento pronto pago ${unit.torre} ${unit.numero}`,
+                debito: descuento,
+                credito: 0,
+                terceroId: unit.propietarioId,
+                unidadId: unit.id,
+              },
+            ]
+          : []),
+        {
+          id: `${id}-${descuento > 0 ? 3 : 2}`,
+          cuenta: '130505',
+          descripcion: `Abono cartera ${unit.torre} ${unit.numero}`,
+          debito: 0,
+          credito: abonoCartera,
+          terceroId: unit.propietarioId,
+          unidadId: unit.id,
+        },
+      ];
+      const base: Omit<Comprobante, 'hash'> = {
+        id,
+        empresaId: empresa.id,
+        periodo: r.fechaPago.slice(0, 7) || period,
+        tipo: 'RC',
+        consecutivo,
+        fecha: r.fechaPago,
+        estado: 'ASENTADO',
+        origen: 'IMPORTACION_CSV',
+        descripcion: desc,
+        lineas: lines,
+        totalDebito: abonoCartera,
+        totalCredito: abonoCartera,
+        referencia: r.referenciaBancaria?.trim() || undefined,
+        canalPago: r.canalPago?.trim() || undefined,
+        creadoPor: actorActual(),
+        createdAt: new Date().toISOString(),
+      };
+      created.push({ ...base, hash: hashDe(base) });
+      if (refUpper) refs.add(refUpper);
+    }
+
+    const ev = evento(
+      actorActual(),
+      'Conciliación masiva de recaudos',
+      `${created.length} RC creados · ${duplicadosOmitidos} duplicados omitidos`,
+      empresa.id,
+    );
+    commitLocal({
+      ...state,
+      comprobantes: [...state.comprobantes, ...created],
+      auditoria: [ev, ...state.auditoria].slice(0, 200),
+    });
+    return {
+      ok: true,
+      data: {
+        creados: created.length,
+        duplicadosOmitidos,
+        totalRecaudado,
+        errores,
+        comprobantes: created,
+        auditoria: ev,
+      },
+    };
   },
 
   async crearTercero(payload: UpsertThirdPartyPayload): Promise<Resultado> {

@@ -10,12 +10,27 @@ import {
 } from '../api';
 import { cartera } from '../domain/engine';
 import { cuotaMensual } from '../domain/seed';
-import { descargarArchivo, generarCuentaDeCobroHTML, generarPazYSalvoHTML } from '../domain/reports';
+import {
+  descargarArchivo,
+  generarCartaCobroPrejuridicoHTML,
+  generarCuentaDeCobroHTML,
+  generarPazYSalvoHTML,
+} from '../domain/reports';
 import { fmtCoef, fmtMoney, fmtPeriodo, hoyISO } from '../domain/format';
 import { puedeFuncion, useMatrizRoles } from '../domain/roles';
 import { acciones, DATOS, esPeriodoBloqueado, tienePermiso, useAuth } from '../store';
+import type { EtapaCobro } from '../domain/types';
 import type { VistaProps } from '../ui-types';
+import { ImportarCsvModal } from '../components/ImportarCsvModal';
 import { Badge, Btn, Chip, Empty, Modal, Stat, Toggle, ViewHeader } from '../components/ui';
+
+const ETIQUETA_COBRO: Record<EtapaCobro, { label: string; tone: 'neutral' | 'info' | 'warn' | 'error' | 'ok' }> = {
+  SIN_NOVEDAD: { label: 'Sin novedad', tone: 'neutral' },
+  RECORDATORIO_PREVENTIVO: { label: 'Preventivo', tone: 'info' },
+  CARTA_PREJURIDICO: { label: 'Carta prejurídica', tone: 'warn' },
+  ABOGADO_EXTERNO: { label: 'Abogado externo', tone: 'error' },
+  ACUERDO_CONSEJO: { label: 'Acuerdo Consejo', tone: 'ok' },
+};
 
 const norm = (s: string) =>
   s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -40,9 +55,20 @@ export function Cartera(props: VistaProps) {
   const [rcValor, setRcValor] = useState('');
   const [rcDescuento, setRcDescuento] = useState('0');
   const [rcBanco, setRcBanco] = useState('111005');
+  const [rcCanal, setRcCanal] = useState('Transferencia Bancolombia');
   const [rcFecha, setRcFecha] = useState(hoyISO());
   const [rcRef, setRcRef] = useState('');
   const [rcGuardando, setRcGuardando] = useState(false);
+
+  // Conciliación masiva de recaudos + gestión de cobro prejurídico
+  const [modalImportarRecaudos, setModalImportarRecaudos] = useState(false);
+  const [cobroJurFila, setCobroJurFila] = useState<(typeof filas)[number] | null>(null);
+  const [cobroEtapa, setCobroEtapa] = useState<EtapaCobro>('SIN_NOVEDAD');
+  const [cobroFecha, setCobroFecha] = useState(hoyISO());
+  const [cobroNota, setCobroNota] = useState('');
+  const [cobroSuspZonas, setCobroSuspZonas] = useState(false);
+  const [cobroCongelada, setCobroCongelada] = useState(false);
+  const [guardandoCobro, setGuardandoCobro] = useState(false);
 
   // Links personalizados / WhatsApp / Cuenta de cobro / Envío masivo
   const [linksCache, setLinksCache] = useState<Record<string, PortalUnitLinkItem>>({});
@@ -376,6 +402,7 @@ export function Cartera(props: VistaProps) {
         date: rcFecha || hoyISO(),
         description: `Recaudo administración ${unidadLabel}`,
         reference: rcRef.trim() || undefined,
+        canalPago: rcCanal.trim() || undefined,
         origin: 'CONTADOR_MANUAL',
         lines: lineas,
       });
@@ -388,6 +415,57 @@ export function Cartera(props: VistaProps) {
     } finally {
       setRcGuardando(false);
     }
+  };
+
+  const abrirModalCobroJuridico = (f: (typeof filas)[number]) => {
+    setCobroJurFila(f);
+    setCobroEtapa(f.unidad.gestionCobro ?? (f.diasVencido > 90 ? 'ABOGADO_EXTERNO' : f.diasVencido > 60 ? 'CARTA_PREJURIDICO' : f.diasVencido > 0 ? 'RECORDATORIO_PREVENTIVO' : 'SIN_NOVEDAD'));
+    setCobroFecha(f.unidad.fechaGestionCobro || hoyISO());
+    setCobroNota(f.unidad.notaCobro || '');
+    setCobroSuspZonas(Boolean(f.unidad.suspenderZonasComunes));
+    setCobroCongelada(Boolean(f.unidad.carteraCongelada));
+  };
+
+  const guardarCobroJuridico = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cobroJurFila) return;
+    setGuardandoCobro(true);
+    try {
+      const res = await acciones.actualizarCobroUnidad(cobroJurFila.unidad.id, {
+        gestionCobro: cobroEtapa,
+        fechaGestionCobro: cobroFecha,
+        notaCobro: cobroNota,
+        suspenderZonasComunes: cobroSuspZonas,
+        carteraCongelada: cobroCongelada,
+      });
+      if (res.ok) {
+        toast({
+          tone: 'ok',
+          title: 'Gestión de cobro actualizada',
+          msg: `${res.detalle} · ${ETIQUETA_COBRO[cobroEtapa].label}`,
+        });
+        setCobroJurFila(null);
+      } else {
+        toast({ tone: 'error', title: 'No se pudo actualizar cobro', msg: res.error });
+      }
+    } finally {
+      setGuardandoCobro(false);
+    }
+  };
+
+  const descargarCartaPrejuridica = (f: (typeof filas)[number]) => {
+    const token = linksCache[f.unidad.id]?.token;
+    const html = generarCartaCobroPrejuridicoHTML({
+      empresa,
+      fila: f,
+      periodo: estado.periodo,
+      linkPago: token
+        ? `${window.location.origin}/pagar/${encodeURIComponent(token)}`
+        : `${window.location.origin}/portal/${encodeURIComponent(empresa.id)}`,
+    });
+    const code = (f.unidad.codigoUnidad || `${f.unidad.torre}-${f.unidad.numero}`).replace(/[^A-Za-z0-9_-]/g, '');
+    descargarArchivo(`requerimiento-prejuridico-${code}-${estado.periodo}.html`, html, 'text/html;charset=utf-8');
+    toast({ tone: 'ok', title: 'Carta prejurídica generada', msg: `${f.unidad.torre} ${f.unidad.numero} (abre e imprime en PDF)` });
   };
 
   const abrirModalCobro = async (f: (typeof filas)[number]) => {
@@ -511,6 +589,15 @@ export function Cartera(props: VistaProps) {
                 Envío masivo (Email)
               </Btn>
             )}
+            <Btn
+              size="sm"
+              variant="outline"
+              icon="file"
+              onClick={() => setModalImportarRecaudos(true)}
+              disabled={bloqueado || (!puedeCausar && !puedeContabilizar)}
+            >
+              Conciliar recaudos (Excel/CSV)
+            </Btn>
             <Btn size="sm" icon="download" onClick={exportar} disabled={filtradas.length === 0}>
               Exportar CSV
             </Btn>
@@ -580,11 +667,15 @@ export function Cartera(props: VistaProps) {
                 <th className="num">Saldo</th>
                 <th>Antigüedad</th>
                 <th>Estado</th>
+                <th>Gestión cobro</th>
                 <th>Acciones</th>
               </tr>
             </thead>
             <tbody>
-              {filtradas.map((f) => (
+              {filtradas.map((f) => {
+                const etapa: EtapaCobro = f.unidad.gestionCobro ?? 'SIN_NOVEDAD';
+                const etapaMeta = ETIQUETA_COBRO[etapa] ?? ETIQUETA_COBRO.SIN_NOVEDAD;
+                return (
                 <tr key={f.unidad.id}>
                   <td>
                     <strong>
@@ -619,6 +710,14 @@ export function Cartera(props: VistaProps) {
                     {f.estado === 'CONGELADA' && <Badge tone="info">Congelada</Badge>}
                   </td>
                   <td>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
+                      <Badge tone={etapaMeta.tone}>{etapaMeta.label}</Badge>
+                      {f.unidad.suspenderZonasComunes && (
+                        <Badge tone="error">Zonas susp.</Badge>
+                      )}
+                    </div>
+                  </td>
+                  <td>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                       <Btn size="xs" variant="outline" onClick={() => void abrirModalCobro(f)}>
                         Cobro / Link
@@ -626,6 +725,16 @@ export function Cartera(props: VistaProps) {
                       {f.saldo > 0 && (puedeContabilizar || puedeCausar) && !bloqueado && (
                         <Btn size="xs" variant="primary" onClick={() => abrirModalRc(f)}>
                           Pagar (RC)
+                        </Btn>
+                      )}
+                      {puedeCausar && (
+                        <Btn size="xs" variant="outline" onClick={() => abrirModalCobroJuridico(f)}>
+                          Etapa cobro
+                        </Btn>
+                      )}
+                      {f.saldo > 0 && (
+                        <Btn size="xs" icon="file" onClick={() => descargarCartaPrejuridica(f)}>
+                          Carta prejur.
                         </Btn>
                       )}
                       {f.estado === 'AL_DIA' && (
@@ -636,7 +745,8 @@ export function Cartera(props: VistaProps) {
                     </div>
                   </td>
                 </tr>
-              ))}
+              );
+              })}
             </tbody>
           </table>
         </div>
@@ -808,10 +918,24 @@ export function Cartera(props: VistaProps) {
                 <input type="date" required value={rcFecha} onChange={(e) => setRcFecha(e.target.value)} />
               </label>
             </div>
-            <label className="field">
-              <span>Referencia bancaria / Bre-B</span>
-              <input value={rcRef} onChange={(e) => setRcRef(e.target.value)} placeholder="Transferencia / consignación" />
-            </label>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 }}>
+              <label className="field">
+                <span>Canal de pago</span>
+                <select value={rcCanal} onChange={(e) => setRcCanal(e.target.value)}>
+                  <option value="Transferencia Bancolombia">Transferencia Bancolombia</option>
+                  <option value="PSE / Botón Pagos">PSE / Botón Pagos</option>
+                  <option value="Corresponsal Bancario">Corresponsal Bancario</option>
+                  <option value="Débito Automático">Débito Automático</option>
+                  <option value="Llave Bre-B">Llave Bre-B</option>
+                  <option value="Efectivo / Caja">Efectivo / Caja</option>
+                  <option value="Wompi Portal">Wompi Portal</option>
+                </select>
+              </label>
+              <label className="field">
+                <span>Referencia bancaria / Bre-B</span>
+                <input value={rcRef} onChange={(e) => setRcRef(e.target.value)} placeholder="Transferencia / consignación" />
+              </label>
+            </div>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
               <Btn type="button" variant="ghost" onClick={() => setRcFila(null)}>
                 Cancelar
@@ -1033,6 +1157,96 @@ export function Cartera(props: VistaProps) {
           );
         })()}
       </Modal>
+
+      <Modal
+        open={Boolean(cobroJurFila)}
+        onClose={() => setCobroJurFila(null)}
+        title="Gestión de Cobro Prejurídico y Zonas Comunes"
+        subtitle={
+          cobroJurFila
+            ? `${cobroJurFila.unidad.torre} ${cobroJurFila.unidad.numero} · Saldo ${fmtMoney(cobroJurFila.saldo)} · ${cobroJurFila.diasVencido} días vencido`
+            : ''
+        }
+        width={520}
+      >
+        {cobroJurFila && (
+          <form onSubmit={(e) => void guardarCobroJuridico(e)} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 10 }}>
+              <label className="field">
+                <span>Etapa de gestión</span>
+                <select
+                  value={cobroEtapa}
+                  onChange={(e) => {
+                    const next = e.target.value as EtapaCobro;
+                    setCobroEtapa(next);
+                    if (next === 'ABOGADO_EXTERNO') setCobroSuspZonas(true);
+                    if (next === 'ACUERDO_CONSEJO') setCobroCongelada(true);
+                  }}
+                >
+                  <option value="SIN_NOVEDAD">Sin novedad</option>
+                  <option value="RECORDATORIO_PREVENTIVO">Recordatorio preventivo (WhatsApp / Email)</option>
+                  <option value="CARTA_PREJURIDICO">Primera carta cobro prejurídico</option>
+                  <option value="ABOGADO_EXTERNO">Traslado a abogado externo</option>
+                  <option value="ACUERDO_CONSEJO">Acuerdo de pago aprobado en Consejo</option>
+                </select>
+              </label>
+              <label className="field">
+                <span>Fecha de actuación</span>
+                <input type="date" value={cobroFecha} onChange={(e) => setCobroFecha(e.target.value)} />
+              </label>
+            </div>
+            <label className="field">
+              <span>Bitácora / Observación del caso</span>
+              <textarea
+                rows={3}
+                value={cobroNota}
+                onChange={(e) => setCobroNota(e.target.value)}
+                placeholder="Ej. Notificada primera carta prejurídica o radicado acuerdo en acta Consejo #..."
+                style={{ padding: '8px 10px', borderRadius: 6, border: '1px solid var(--line)', fontSize: 13 }}
+              />
+            </label>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <Toggle
+                checked={cobroSuspZonas}
+                onChange={setCobroSuspZonas}
+                label="Suspender reserva de zonas comunes no esenciales (Salón Social / BBQ)"
+              />
+              <Toggle
+                checked={cobroCongelada}
+                onChange={setCobroCongelada}
+                label="Congelar generación de intereses moratorios (Acuerdo vigente)"
+              />
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
+              <Btn
+                type="button"
+                variant="outline"
+                icon="file"
+                onClick={() => descargarCartaPrejuridica(cobroJurFila)}
+              >
+                Generar carta prejurídica PDF
+              </Btn>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <Btn type="button" variant="ghost" onClick={() => setCobroJurFila(null)} disabled={guardandoCobro}>
+                  Cancelar
+                </Btn>
+                <Btn type="submit" variant="primary" disabled={guardandoCobro}>
+                  {guardandoCobro ? 'Guardando…' : 'Guardar gestión'}
+                </Btn>
+              </div>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      <ImportarCsvModal
+        open={modalImportarRecaudos}
+        kind="recaudos"
+        empresa={empresa}
+        estado={estado}
+        onClose={() => setModalImportarRecaudos(false)}
+        toast={toast}
+      />
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { cartera, ejecucionPresupuestal } from '../domain/engine';
 import { cuotaMensual } from '../domain/seed';
+import { descargarArchivo, generarInformeConsejoMensualHTML } from '../domain/reports';
 import { fmtMoney, fmtNum, fmtPeriodo, hoyISO } from '../domain/format';
 import { puedeFuncion, useMatrizRoles, type PermisoFuncion } from '../domain/roles';
 import {
@@ -18,7 +19,7 @@ import { Badge, Btn, Card, CompanyAvatar, Stat, ViewHeader } from '../components
 import type { IconName } from '../components/Icon';
 
 export function Inicio(props: VistaProps) {
-  const { empresa, estado, setView } = props;
+  const { empresa, estado, setView, toast } = props;
   const auth = useAuth();
   const rol = auth.user.rol;
   const isSuperAdmin = rol === 'SUPER_ADMIN' || !!auth.user.isSuperAdmin;
@@ -210,14 +211,50 @@ export function Inicio(props: VistaProps) {
     return total;
   }, [estado.comprobantes, empresa]);
 
+  const saldoFondoImprevistos = useMemo(() => {
+    let total = empresa.saldosIniciales['111010'] ?? 0;
+    for (const c of estado.comprobantes) {
+      if (c.estado === 'ANULADO' || c.empresaId !== empresa.id) continue;
+      for (const l of c.lineas) {
+        if (l.cuenta === '111010') {
+          total += l.debito - l.credito;
+        }
+      }
+    }
+    return total;
+  }, [estado.comprobantes, empresa]);
+
   const resumenPresupuesto = useMemo(() => {
     const rubros = DATOS.rubros.filter((r) => r.empresaId === empresa.id);
     const filas = ejecucionPresupuestal(estado.comprobantes, empresa, rubros, estado.periodo);
     const presupuesto = filas.reduce((s, f) => s + f.presupuesto, 0);
     const ejecutado = filas.reduce((s, f) => s + f.ejecutado, 0);
     const pct = presupuesto > 0 ? Math.round((ejecutado / presupuesto) * 100) : 0;
-    return { presupuesto, ejecutado, pct };
+    return { presupuesto, ejecutado, pct, filas };
   }, [estado.comprobantes, empresa, estado.periodo]);
+
+  const descargarInformeConsejo = () => {
+    const html = generarInformeConsejoMensualHTML({
+      empresa,
+      periodo: estado.periodo,
+      disponiblesBancos,
+      saldoFondoImprevistos,
+      proveedoresPorPagar: resumenProveedores.total,
+      filasCartera,
+      filasPresupuesto: resumenPresupuesto.filas,
+      comprobantes: estado.comprobantes,
+      mantenimientos: mantenimientosDe(estado),
+      reservas: reservasDe(estado),
+      pqrs: pqrsDe(estado),
+    });
+    const slug = (empresa.sigla || empresa.id).toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    descargarArchivo(`informe-consejo-${slug}-${estado.periodo}.html`, html, 'text/html;charset=utf-8');
+    toast({
+      tone: 'ok',
+      title: 'Informe Ejecutivo Consejo generado',
+      msg: `Archivo listo para imprimir / guardar como PDF (${fmtPeriodo(estado.periodo)}).`,
+    });
+  };
 
   const pendientesIa = useMemo(
     () => estado.preAsientos.filter((p) => p.empresaId === empresa.id).length,
@@ -285,9 +322,14 @@ export function Inicio(props: VistaProps) {
         title={tituloSaludo}
         subtitle={`${empresa.nombreCorto} · ${fmtPeriodo(estado.periodo)} · ${etiquetaRol(rol)} · ${subtituloPerfil}`}
         actions={
-          <Badge tone={bloqueado ? 'warn' : 'ok'}>
-            {bloqueado ? 'Periodo cerrado' : 'Periodo abierto'}
-          </Badge>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <Btn size="sm" variant="outline" icon="file" onClick={descargarInformeConsejo}>
+              Informe Consejo (PDF)
+            </Btn>
+            <Badge tone={bloqueado ? 'warn' : 'ok'}>
+              {bloqueado ? 'Periodo cerrado' : 'Periodo abierto'}
+            </Badge>
+          </div>
         }
       />
 

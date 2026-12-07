@@ -17,13 +17,15 @@ use crate::domain::{
     PortalCheckoutResponse, PortalCompanyPublicInfo, PortalEmailDispatchItem, PortalEmailTarget,
     PortalIntencionPagoItem, PortalLookupRequest, PortalLookupResponse, PortalLookupUnitMatch,
     PortalUnitLinkItem, PortalUnitStatement, PostEntryResult, RecordPortalDispatchInput,
-    ThirdParty, UpdateCompanySettingsRequest, UpsertMantenimientoRequest, UpsertMascotaRequest,
-    UpsertPqrsRequest, UpsertReservaZonaRequest, UpsertThirdPartyRequest, UpsertUnitRequest,
-    UpsertVehiculoRequest, VoidEntryResult,
+    ThirdParty, UpdateCompanySettingsRequest, UpdateUnitCobroRequest, UpsertMantenimientoRequest,
+    UpsertMascotaRequest, UpsertPqrsRequest, UpsertReservaZonaRequest, UpsertThirdPartyRequest,
+    UpsertUnitRequest, UpsertVehiculoRequest, VoidEntryResult, BulkImportRecaudosRequest,
+    BulkImportRecaudosResult,
 };
 use crate::domain::models::{
-    compute_dian_dv, derive_codigo_unidad, normalize_tipo_documento, normalize_tipo_ocupacion,
-    normalize_torre_abbrev, normalize_vacunacion, normalize_vehiculo_estado, validate_matriz_roles,
+    compute_dian_dv, derive_codigo_unidad, normalize_gestion_cobro, normalize_tipo_documento,
+    normalize_tipo_ocupacion, normalize_torre_abbrev, normalize_vacunacion,
+    normalize_vehiculo_estado, validate_matriz_roles,
 };
 use crate::error::ApiError;
 use crate::repo::{
@@ -1008,6 +1010,7 @@ impl MemoryRepo {
             total_debito: total_debit,
             total_credito: total_credit,
             referencia,
+            canal_pago: None,
             hash,
             creado_por: actor.into(),
             created_at: Utc::now().to_rfc3339(),
@@ -1217,6 +1220,10 @@ impl MemoryRepo {
             total_debito: total_debit,
             total_credito: total_credit,
             referencia: req.reference,
+            canal_pago: req.canal_pago.and_then(|s| {
+                let t = s.trim().to_string();
+                if t.is_empty() { None } else { Some(t) }
+            }),
             hash,
             creado_por: actor.into(),
             created_at: Utc::now().to_rfc3339(),
@@ -1291,6 +1298,7 @@ impl MemoryRepo {
             total_debito: total_debit,
             total_credito: total_credit,
             referencia: Some(format!("{}-{}", orig.tipo, orig.consecutivo)),
+            canal_pago: None,
             hash,
             creado_por: actor.into(),
             created_at: Utc::now().to_rfc3339(),
@@ -1389,6 +1397,7 @@ impl MemoryRepo {
             total_debito: total_debit,
             total_credito: total_credit,
             referencia: None,
+            canal_pago: None,
             hash,
             creado_por: actor.into(),
             created_at: Utc::now().to_rfc3339(),
@@ -1550,6 +1559,7 @@ impl MemoryRepo {
             total_debito: total_debit,
             total_credito: total_credit,
             referencia: Some(format!("EXP-{period}")),
+            canal_pago: None,
             hash,
             creado_por: actor.into(),
             created_at: Utc::now().to_rfc3339(),
@@ -1667,6 +1677,10 @@ impl MemoryRepo {
             num_residentes: req.num_residentes.max(0),
             parqueadero: req.parqueadero.trim().into(),
             cuarto_util: req.cuarto_util.trim().into(),
+            gestion_cobro: "SIN_NOVEDAD".into(),
+            fecha_gestion_cobro: String::new(),
+            nota_cobro: String::new(),
+            suspender_zonas_comunes: false,
         };
         let ev = Self::make_audit(
             company_id,
@@ -2640,6 +2654,7 @@ impl MemoryRepo {
             total_debito: total_d,
             total_credito: total_c,
             referencia: Some(intent.referencia.clone()),
+            canal_pago: Some("Portal Wompi".into()),
             hash,
             creado_por: "Portal de Pagos · Wompi".into(),
             created_at: Utc::now().to_rfc3339(),
@@ -2874,6 +2889,14 @@ impl MemoryRepo {
                 num_residentes: row.num_residentes.max(0),
                 parqueadero: row.parqueadero.trim().to_string(),
                 cuarto_util: row.cuarto_util.trim().to_string(),
+                gestion_cobro: if row.cartera_congelada {
+                    "ACUERDO_CONSEJO".into()
+                } else {
+                    "SIN_NOVEDAD".into()
+                },
+                fecha_gestion_cobro: String::new(),
+                nota_cobro: String::new(),
+                suspender_zonas_comunes: false,
             };
             g.datos.units.push(unit.clone());
             new_units.push(unit);
@@ -3909,6 +3932,248 @@ impl MemoryRepo {
         g.estado.auditoria.insert(0, ev);
         g.estado.auditoria.truncate(200);
         Ok(())
+    }
+
+    pub async fn update_unit_cobro(
+        &self,
+        company_id: &str,
+        unit_id: &str,
+        req: UpdateUnitCobroRequest,
+        actor: &str,
+    ) -> Result<FrontendUnidad, ApiError> {
+        let mut g = self.inner.write().await;
+        Self::find_company(&g.datos, company_id)?;
+        let idx = g
+            .datos
+            .units
+            .iter()
+            .position(|u| u.empresa_id == company_id && u.id == unit_id)
+            .ok_or_else(|| ApiError::NotFound(format!("Unidad '{unit_id}' no encontrada.")))?;
+        let gestion = normalize_gestion_cobro(&req.gestion_cobro);
+        g.datos.units[idx].gestion_cobro = gestion.clone();
+        g.datos.units[idx].fecha_gestion_cobro = req.fecha_gestion_cobro.trim().to_string();
+        g.datos.units[idx].nota_cobro = req.nota_cobro.trim().to_string();
+        g.datos.units[idx].suspender_zonas_comunes = req.suspender_zonas_comunes;
+        if let Some(cong) = req.cartera_congelada {
+            g.datos.units[idx].cartera_congelada = cong;
+        } else if gestion == "ACUERDO_CONSEJO" {
+            g.datos.units[idx].cartera_congelada = true;
+        }
+        let updated = g.datos.units[idx].clone();
+        let ev = Self::make_audit(
+            company_id,
+            actor,
+            "Actualizó gestión jurídica de cobro",
+            format!("{} {} · {}", updated.torre, updated.numero, updated.gestion_cobro),
+        );
+        g.estado.auditoria.insert(0, ev);
+        g.estado.auditoria.truncate(200);
+        Ok(updated)
+    }
+
+    pub async fn bulk_import_recaudos(
+        &self,
+        company_id: &str,
+        req: BulkImportRecaudosRequest,
+        actor: &str,
+    ) -> Result<BulkImportRecaudosResult, ApiError> {
+        if req.rows.is_empty() {
+            return Err(ApiError::unprocessable("No hay recaudos bancarios para conciliar."));
+        }
+        if req.rows.len() > 1000 {
+            return Err(ApiError::unprocessable("Máximo 1.000 recaudos por lote."));
+        }
+        let banco = req.cuenta_banco.trim();
+        let banco_code = if matches!(banco, "111005" | "111010" | "110505") {
+            banco.to_string()
+        } else {
+            return Err(ApiError::unprocessable(
+                "La cuenta de banco debe ser 111005, 111010 o 110505.",
+            ));
+        };
+
+        let mut g = self.inner.write().await;
+        let company = Self::find_company(&g.datos, company_id)?.clone();
+        Self::ensure_period_open(&g.estado, &company, &req.period)?;
+
+        let mut seen_refs: std::collections::HashSet<String> = g
+            .estado
+            .comprobantes
+            .iter()
+            .filter(|c| c.empresa_id == company.id && c.estado != "ANULADO")
+            .filter_map(|c| c.referencia.as_deref())
+            .map(|r| r.trim().to_ascii_lowercase())
+            .filter(|r| !r.is_empty())
+            .collect();
+
+        let mut creados = 0usize;
+        let mut duplicados_omitidos = 0usize;
+        let mut total_recaudado = Decimal::ZERO;
+        let mut errores = Vec::new();
+        let mut comprobantes = Vec::new();
+
+        for (idx, row) in req.rows.into_iter().enumerate() {
+            let ref_clean = row.referencia_bancaria.trim().to_string();
+            let ref_key = ref_clean.to_ascii_lowercase();
+            if !ref_key.is_empty() && seen_refs.contains(&ref_key) {
+                duplicados_omitidos += 1;
+                continue;
+            }
+            if row.valor_recaudado <= Decimal::ZERO {
+                errores.push(format!("Recaudo #{}: valor recaudado debe ser mayor a 0.", idx + 1));
+                continue;
+            }
+            if row.descuento_pronto_pago < Decimal::ZERO {
+                errores.push(format!("Recaudo #{}: el descuento no puede ser negativo.", idx + 1));
+                continue;
+            }
+            let Some(unit_id) = Self::resolve_unit_id_mem(
+                &g.datos.units,
+                &company.id,
+                &row.codigo_unidad,
+                &row.torre,
+                &row.numero,
+            ) else {
+                errores.push(format!(
+                    "Recaudo #{}: unidad '{}' no encontrada.",
+                    idx + 1,
+                    row.codigo_unidad
+                ));
+                continue;
+            };
+            let unit = g
+                .datos
+                .units
+                .iter()
+                .find(|u| u.id == unit_id)
+                .expect("resolved unit");
+            let pagador_id = unit
+                .arrendatario_id
+                .clone()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| unit.propietario_id.clone());
+            let unit_label = if unit.codigo_unidad.trim().is_empty() {
+                format!("{} {}", unit.torre, unit.numero)
+            } else {
+                unit.codigo_unidad.clone()
+            };
+            let canal_clean = row.canal_pago.trim().to_string();
+            let fecha_str = if row.fecha_pago.trim().len() >= 10 {
+                row.fecha_pago.trim()[..10].to_string()
+            } else {
+                format!("{}-15", req.period)
+            };
+
+            let consecutivo = Self::next_consecutive(&g.estado, &company.id, "RC");
+            let id = format!("{}-RC-{}", company.id, consecutivo);
+            let mut raw_lines = vec![FrontendLinea {
+                id: format!("{id}-1"),
+                cuenta: banco_code.clone(),
+                descripcion: if canal_clean.is_empty() {
+                    format!("Recaudo {unit_label}")
+                } else {
+                    format!("Recaudo {unit_label} · {canal_clean}")
+                },
+                debito: row.valor_recaudado,
+                credito: Decimal::ZERO,
+                tercero_id: Some(pagador_id.clone()),
+                unidad_id: Some(unit.id.clone()),
+                rubro_id: None,
+            }];
+            if row.descuento_pronto_pago > Decimal::ZERO {
+                raw_lines.push(FrontendLinea {
+                    id: format!("{id}-2"),
+                    cuenta: "417035".into(),
+                    descripcion: format!("Descuento pronto pago {unit_label}"),
+                    debito: row.descuento_pronto_pago,
+                    credito: Decimal::ZERO,
+                    tercero_id: Some(pagador_id.clone()),
+                    unidad_id: Some(unit.id.clone()),
+                    rubro_id: None,
+                });
+            }
+            raw_lines.push(FrontendLinea {
+                id: format!("{id}-c"),
+                cuenta: "130505".into(),
+                descripcion: format!("Abono expensas {unit_label}"),
+                debito: Decimal::ZERO,
+                credito: row.valor_recaudado + row.descuento_pronto_pago,
+                tercero_id: Some(pagador_id),
+                unidad_id: Some(unit.id.clone()),
+                rubro_id: None,
+            });
+            let normalized = normalize_frontend_lines(raw_lines, &id);
+            let desc = format!(
+                "Recaudo conciliado {unit_label}{}",
+                if canal_clean.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({canal_clean})")
+                }
+            );
+            let (total_debit, total_credit, hash) = validate_and_hash_frontend_lines(
+                &company.id,
+                &req.period,
+                "RC",
+                &fecha_str,
+                &desc,
+                &normalized,
+                &g.puc,
+            )?;
+
+            let comp = FrontendComprobante {
+                id,
+                empresa_id: company.id.clone(),
+                periodo: req.period.clone(),
+                tipo: "RC".into(),
+                consecutivo,
+                fecha: fecha_str,
+                estado: "ASENTADO".into(),
+                origen: "IMPORTACION_CSV".into(),
+                descripcion: desc,
+                lineas: normalized,
+                total_debito: total_debit,
+                total_credito: total_credit,
+                referencia: if ref_clean.is_empty() {
+                    None
+                } else {
+                    Some(ref_clean)
+                },
+                canal_pago: if canal_clean.is_empty() {
+                    None
+                } else {
+                    Some(canal_clean)
+                },
+                hash,
+                creado_por: actor.into(),
+                created_at: Utc::now().to_rfc3339(),
+            };
+            if !ref_key.is_empty() {
+                seen_refs.insert(ref_key);
+            }
+            g.estado.comprobantes.push(comp.clone());
+            comprobantes.push(comp);
+            total_recaudado += row.valor_recaudado;
+            creados += 1;
+        }
+
+        let auditoria = Self::make_audit(
+            &company.id,
+            actor,
+            "Concilió recaudos bancarios en lote",
+            format!("{creados} RC creados, {duplicados_omitidos} duplicados omitidos · ${total_recaudado}"),
+        );
+        g.estado.auditoria.insert(0, auditoria.clone());
+        g.estado.auditoria.truncate(200);
+
+        Ok(BulkImportRecaudosResult {
+            creados,
+            duplicados_omitidos,
+            total_recaudado,
+            errores,
+            comprobantes,
+            auditoria,
+        })
     }
 
     pub async fn list_portal_email_targets(

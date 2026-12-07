@@ -3,6 +3,7 @@ import type {
   Copropiedad,
   Documento,
   EstadoApp,
+  EtapaCobro,
   EventoAuditoria,
   Linea,
   MantenimientoPh,
@@ -122,6 +123,7 @@ export interface CreateEntryPayload {
   date: string;
   description: string;
   reference?: string;
+  canalPago?: string;
   origin?: string;
   lines: Linea[];
 }
@@ -1208,4 +1210,60 @@ export async function fetchPortalDispatchesApi(
     `/api/v1/companies/${encodeURIComponent(companyId)}/portal-links/dispatches${qs}`,
   );
   return res.dispatches ?? [];
+}
+
+export interface UpdateUnitCobroPayload {
+  gestionCobro: EtapaCobro;
+  fechaGestionCobro?: string;
+  notaCobro?: string;
+  suspenderZonasComunes?: boolean;
+  carteraCongelada?: boolean;
+}
+
+export async function updateUnitCobroApi(
+  companyId: string,
+  unitId: string,
+  payload: UpdateUnitCobroPayload,
+): Promise<Unidad> {
+  return request<Unidad>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/units/${encodeURIComponent(unitId)}/cobro`,
+    { method: 'PUT', body: JSON.stringify(payload) },
+  );
+}
+
+export interface ImportRecaudoPayloadRow {
+  codigoUnidad?: string;
+  torre?: string;
+  numero?: string;
+  fechaPago: string;
+  pagador?: string;
+  canalPago?: string;
+  referenciaBancaria?: string;
+  valorRecaudado: number;
+  descuentoProntoPago?: number;
+}
+
+export interface BulkImportRecaudosPayload {
+  period: string;
+  cuentaBanco?: string;
+  rows: ImportRecaudoPayloadRow[];
+}
+
+export interface BulkImportRecaudosResult {
+  creados: number;
+  duplicadosOmitidos: number;
+  totalRecaudado: number;
+  errores: string[];
+  comprobantes: Comprobante[];
+  auditoria: EventoAuditoria;
+}
+
+export async function bulkImportRecaudosApi(
+  companyId: string,
+  payload: BulkImportRecaudosPayload,
+): Promise<BulkImportRecaudosResult> {
+  return request<BulkImportRecaudosResult>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/recaudos/import`,
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
 }

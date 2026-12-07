@@ -1,7 +1,14 @@
-import type { Comprobante, Copropiedad, Tercero } from './types';
+import type {
+  Comprobante,
+  Copropiedad,
+  MantenimientoPh,
+  PqrsPh,
+  ReservaZonaPh,
+  Tercero,
+} from './types';
 import { CUENTA_MAP } from './puc';
 import { balancePrueba, type FilaEjecucion, type FilaCartera } from './engine';
-import { fmtFecha, fmtMoney, fmtPeriodo, fmtPeriodoLargo, hoyISO } from './format';
+import { fmtFecha, fmtMoney, fmtNum, fmtPeriodo, fmtPeriodoLargo, hoyISO } from './format';
 import {
   construirFormato1001,
   generarExogenaXML,
@@ -560,7 +567,14 @@ export function generarEstadosFinancierosHTML(
       <strong>Certificación de Estados Financieros (Art. 37 Ley 222 de 1995):</strong> Los suscritos Representante Legal y Contador Público certificamos que hemos verificado previamente las afirmaciones contenidas en estos estados financieros y que las cifras han sido fielmente tomadas de los libros oficiales de contabilidad de la copropiedad.
     </div>
 
-    <div class="firmas">
+    ${renderFirmasEstadoFinanciero(empresa)}
+  </div>
+</body>
+</html>`;
+}
+
+function renderFirmasEstadoFinanciero(empresa: Copropiedad): string {
+  return `<div class="firmas">
       <div class="firma-box">
         <strong>${escHtml(empresa.representanteLegal || '____________________________')}</strong><br/>
         Representante Legal / Administrador(a)<br/>
@@ -576,10 +590,7 @@ export function generarEstadosFinancierosHTML(
         Revisor Fiscal${empresa.revisorFiscalNombre ? '' : ' (si aplica)'}<br/>
         T.P. ${escHtml(empresa.revisorFiscalTp || '____________')} · Ver dictamen
       </div>
-    </div>
-  </div>
-</body>
-</html>`;
+    </div>`;
 }
 
 export function generarCertificadoRetencionIndividualHTML(
@@ -899,6 +910,325 @@ export function generarCuentaDeCobroHTML(params: {
       ${params.llaveBreB ? `• <strong>Llave Bre-B / Transferencia:</strong> <span class="mono">${escHtml(params.llaveBreB)}</span> (indicar unidad ${escHtml(params.unidadLabel)})<br/>` : ''}
       ${params.linkPago ? `• <strong>Pago en línea (PSE / Nequi / Tarjeta):</strong> <a href="${escHtml(params.linkPago)}">${escHtml(params.linkPago)}</a>` : ''}
     </div>
+  </div>
+</body>
+</html>`;
+}
+
+const ETIQUETA_ETAPA_COBRO: Record<string, string> = {
+  SIN_NOVEDAD: 'Sin novedad',
+  RECORDATORIO_PREVENTIVO: 'Recordatorio preventivo',
+  CARTA_PREJURIDICO: 'Carta cobro prejurídico',
+  ABOGADO_EXTERNO: 'Abogado externo / Susp. zonas',
+  ACUERDO_CONSEJO: 'Acuerdo de pago (Consejo)',
+};
+
+export function generarCartaCobroPrejuridicoHTML(params: {
+  empresa: Copropiedad;
+  fila: FilaCartera;
+  periodo: string;
+  linkPago?: string;
+}): string {
+  const { empresa, fila, periodo, linkPago } = params;
+  const accent = safeBrandColor(empresa.portalColorPrimario || empresa.color);
+  const unidadLabel = fila.unidad.codigoUnidad || `${fila.unidad.torre} ${fila.unidad.numero}`;
+  const propNombre = fila.propietario?.nombre ?? 'Copropietario';
+  const propDoc = fila.propietario?.documento ?? '—';
+  const fechaHoy = fmtFecha(hoyISO());
+  const etapaLabel = ETIQUETA_ETAPA_COBRO[fila.unidad.gestionCobro ?? 'SIN_NOVEDAD'] ?? 'Cobro prejurídico';
+
+  return `<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<title>Requerimiento Prejurídico · ${escHtml(unidadLabel)} · ${escHtml(empresa.nombreCorto)}</title>
+<style>
+  body { font-family: Georgia, "Times New Roman", serif; margin: 36px; color: #18181b; line-height: 1.55; }
+  .sheet { max-width: 760px; margin: 0 auto; border: 1px solid #d4d4d8; border-radius: 8px; padding: 34px; }
+  .meta { background: #f8fafc; border-left: 4px solid ${escHtml(accent)}; padding: 12px 16px; margin: 16px 0; font-family: system-ui, sans-serif; font-size: 13px; }
+  .kpi { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 16px 0; font-family: system-ui, sans-serif; }
+  .box { border: 1px solid #e4e4e7; border-radius: 6px; padding: 10px 12px; }
+  .box small { display: block; font-size: 11px; color: #52525b; text-transform: uppercase; }
+  .box strong { font-size: 15px; }
+  .legal { font-size: 13.5px; text-align: justify; }
+  .sign { margin-top: 40px; font-family: system-ui, sans-serif; font-size: 13px; }
+  @media print { body { margin: 0; } .sheet { border: none; padding: 16px; } }
+</style>
+</head>
+<body>
+  <div class="sheet">
+    ${renderMembreteDocumento(
+      empresa,
+      'Requerimiento Formal de Cobro Prejurídico',
+      `${empresa.ciudad} · ${fechaHoy} · Corte ${fmtPeriodo(periodo)}`,
+    )}
+
+    <div class="meta">
+      <div><strong>Señor(a):</strong> ${escHtml(propNombre)} · C.C./NIT ${escHtml(propDoc)}</div>
+      <div><strong>Inmueble:</strong> ${escHtml(unidadLabel)} (${escHtml(fila.unidad.torre)} ${escHtml(fila.unidad.numero)}) · Matrícula ${escHtml(fila.unidad.matricula || '—')}</div>
+      ${fila.arrendatario ? `<div><strong>Residente / Arrendatario:</strong> ${escHtml(fila.arrendatario.nombre)}</div>` : ''}
+      <div><strong>Etapa de gestión:</strong> ${escHtml(etapaLabel)}</div>
+    </div>
+
+    <p class="legal">
+      <strong>Asunto: Requerimiento de pago de expensas comunes en mora — Ley 675 de 2001 (Arts. 29, 30 y 48).</strong>
+    </p>
+    <p class="legal">
+      Cordial saludo. La Administración de <strong>${escHtml(empresa.razonSocial)}</strong> se permite informarle que, verificados los registros contables con corte a <strong>${escHtml(fmtPeriodoLargo(periodo))}</strong>, la unidad <strong>${escHtml(unidadLabel)}</strong> presenta expensas comunes pendientes de pago y ha superado los plazos ordinarios de recaudo establecidos en el Reglamento de Propiedad Horizontal.
+    </p>
+
+    <div class="kpi">
+      <div class="box">
+        <small>Saldo total adeudado</small>
+        <strong style="color:#b91c1c">${escHtml(fmtMoney(fila.saldo))}</strong>
+      </div>
+      <div class="box">
+        <small>Cuota mensual vigente</small>
+        <strong>${escHtml(fmtMoney(fila.cuota))}</strong>
+      </div>
+      <div class="box">
+        <small>Antigüedad de mora</small>
+        <strong>${fila.diasVencido > 0 ? `${fila.diasVencido} días en mora` : 'Saldo pendiente'}</strong>
+      </div>
+    </div>
+
+    <p class="legal">
+      De conformidad con el artículo 30 de la Ley 675 de 2001, el retardo en el cumplimiento del pago de expensas causará intereses de mora a la tasa autorizada, sin perjuicio de la restricción temporal de reserva y uso de áreas comunes no esenciales (salón social, BBQ y zonas recreativas) mientras persista la mora.
+    </p>
+    <p class="legal">
+      Le solicitamos efectuar el pago total o acercarse a la oficina de Administración para suscribir un <strong>Acuerdo de Pago</strong> dentro de los <strong>cinco (5) días hábiles</strong> siguientes al recibo de la presente comunicación. De lo contrario, la obligación será trasladada a cobro jurídico externo mediante título ejecutivo (Art. 48 Ley 675), asumiendo el deudor los honorarios y costas procesales.
+    </p>
+
+    <div class="meta">
+      <strong>Canales inmediatos de pago:</strong><br/>
+      ${empresa.llaveBreB ? `• <strong>Llave Bre-B / Transferencia:</strong> ${escHtml(empresa.llaveBreB)} (Indicar unidad ${escHtml(unidadLabel)})<br/>` : ''}
+      ${linkPago ? `• <strong>Pago en línea (PSE / Nequi / Tarjeta):</strong> <a href="${escHtml(linkPago)}">${escHtml(linkPago)}</a>` : ''}
+    </div>
+
+    ${fila.unidad.notaCobro ? `<p class="legal"><strong>Nota de seguimiento:</strong> ${escHtml(fila.unidad.notaCobro)}</p>` : ''}
+
+    <div class="sign">
+      Atentamente,<br/><br/>
+      <strong>${escHtml(empresa.representanteLegal || 'Administración P.H.')}</strong><br/>
+      Representante Legal / Administrador(a) · ${escHtml(empresa.razonSocial)}
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
+export function generarInformeConsejoMensualHTML(params: {
+  empresa: Copropiedad;
+  periodo: string;
+  disponiblesBancos: number;
+  saldoFondoImprevistos: number;
+  proveedoresPorPagar: number;
+  filasCartera: FilaCartera[];
+  filasPresupuesto: FilaEjecucion[];
+  comprobantes: Comprobante[];
+  mantenimientos: MantenimientoPh[];
+  reservas: ReservaZonaPh[];
+  pqrs: PqrsPh[];
+}): string {
+  const {
+    empresa,
+    periodo,
+    disponiblesBancos,
+    saldoFondoImprevistos,
+    proveedoresPorPagar,
+    filasCartera,
+    filasPresupuesto,
+    comprobantes,
+    mantenimientos,
+    reservas,
+    pqrs,
+  } = params;
+  const accent = safeBrandColor(empresa.portalColorPrimario || empresa.color);
+
+  const carteraTotal = filasCartera.reduce((s, f) => s + Math.max(0, f.saldo), 0);
+  const carteraVencida = filasCartera.reduce((s, f) => s + (f.estado === 'EN_MORA' ? Math.max(0, f.saldo) : 0), 0);
+  const alDiaCount = filasCartera.filter((f) => f.estado === 'AL_DIA').length;
+
+  const rcMes = comprobantes.filter(
+    (c) => c.empresaId === empresa.id && c.periodo === periodo && c.estado !== 'ANULADO' && c.tipo === 'RC',
+  );
+  const totalRecaudadoMes = rcMes.reduce((s, c) => s + c.totalDebito, 0);
+
+  const canalesMap = new Map<string, { canal: string; cantidad: number; total: number }>();
+  for (const rc of rcMes) {
+    const cName = rc.canalPago?.trim() || rc.origen || 'Manual / Transferencia';
+    const cur = canalesMap.get(cName) ?? { canal: cName, cantidad: 0, total: 0 };
+    cur.cantidad += 1;
+    cur.total += rc.totalDebito;
+    canalesMap.set(cName, cur);
+  }
+  const canalesRows = Array.from(canalesMap.values())
+    .sort((a, b) => b.total - a.total)
+    .map(
+      (x) =>
+        `<tr><td>${escHtml(x.canal)}</td><td class="num mono">${x.cantidad}</td><td class="num mono">${escHtml(fmtMoney(x.total))}</td></tr>`,
+    )
+    .join('');
+
+  const edadesBuckets = [
+    {
+      label: 'Al día (sin saldo)',
+      count: filasCartera.filter((f) => f.saldo <= 0.01).length,
+      sum: 0,
+    },
+    {
+      label: '0 - 30 días',
+      count: filasCartera.filter((f) => f.edades.d0_30 > 0.01).length,
+      sum: filasCartera.reduce((s, f) => s + f.edades.d0_30, 0),
+    },
+    {
+      label: '31 - 60 días',
+      count: filasCartera.filter((f) => f.edades.d31_60 > 0.01).length,
+      sum: filasCartera.reduce((s, f) => s + f.edades.d31_60, 0),
+    },
+    {
+      label: '61 - 90 días',
+      count: filasCartera.filter((f) => f.edades.d61_90 > 0.01).length,
+      sum: filasCartera.reduce((s, f) => s + f.edades.d61_90, 0),
+    },
+    {
+      label: 'Más de 90 días',
+      count: filasCartera.filter((f) => f.edades.d90Mas > 0.01).length,
+      sum: filasCartera.reduce((s, f) => s + f.edades.d90Mas, 0),
+    },
+  ];
+  const edadesRows = edadesBuckets
+    .map(
+      (b) =>
+        `<tr><td>${escHtml(b.label)}</td><td class="num mono">${b.count}</td><td class="num mono">${escHtml(fmtMoney(b.sum))}</td></tr>`,
+    )
+    .join('');
+
+  const topMorosos = [...filasCartera]
+    .filter((f) => f.saldo > 0)
+    .sort((a, b) => b.saldo - a.saldo)
+    .slice(0, 10)
+    .map((f) => {
+      const uCod = f.unidad.codigoUnidad || `${f.unidad.torre} ${f.unidad.numero}`;
+      const etapa = ETIQUETA_ETAPA_COBRO[f.unidad.gestionCobro ?? 'SIN_NOVEDAD'] ?? 'Sin novedad';
+      return `<tr>
+        <td class="mono">${escHtml(uCod)}</td>
+        <td>${escHtml(f.propietario?.nombre ?? '—')}</td>
+        <td class="num mono">${f.diasVencido > 0 ? `${f.diasVencido}d` : 'Corriente'}</td>
+        <td>${escHtml(etapa)}</td>
+        <td class="num mono"><strong>${escHtml(fmtMoney(f.saldo))}</strong></td>
+      </tr>`;
+    })
+    .join('');
+
+  const totPresup = filasPresupuesto.reduce((s, r) => s + r.presupuesto, 0);
+  const totEjec = filasPresupuesto.reduce((s, r) => s + r.ejecutado, 0);
+  const pctPresup = totPresup > 0 ? Math.round((totEjec / totPresup) * 100) : 0;
+  const presupRows = filasPresupuesto
+    .map(
+      (r) => `<tr>
+        <td>${escHtml(r.rubro.nombre)}</td>
+        <td class="mono">${escHtml(r.rubro.cuenta)}</td>
+        <td class="num mono">${escHtml(fmtMoney(r.presupuesto))}</td>
+        <td class="num mono">${escHtml(fmtMoney(r.ejecutado))}</td>
+        <td class="num mono">${fmtNum(r.pct, 0)}%</td>
+      </tr>`,
+    )
+    .join('');
+
+  const resActivas = reservas.filter((r) => !r.estadoReserva.toLowerCase().includes('cancel'));
+  const totalAlq = resActivas.reduce((s, r) => s + r.valorAlquiler, 0);
+  const totalDepCustodia = resActivas
+    .filter((r) => !r.depositoDevuelto)
+    .reduce((s, r) => s + r.depositoGarantia, 0);
+  const pqrsAbiertas = pqrs.filter((p) => {
+    const s = p.estado.toLowerCase();
+    return !s.includes('resuelt') && !s.includes('cerrad');
+  }).length;
+  const mntNovedad = mantenimientos.filter((m) => {
+    const n = m.estadoOperativo.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    return !n.includes('optimo') && !n.includes('normal') && !n.includes('programado');
+  });
+
+  return `<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<title>Informe Ejecutivo Consejo · ${escHtml(empresa.nombreCorto)} · ${escHtml(periodo)}</title>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; margin: 28px; color: #111827; font-size: 12.5px; }
+  .sheet { max-width: 900px; margin: 0 auto; }
+  .kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 16px 0; }
+  .kpi { border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; background: #f8fafc; }
+  .kpi small { display: block; font-size: 10.5px; color: #475569; text-transform: uppercase; font-weight: 600; }
+  .kpi strong { font-size: 16px; color: #0f172a; }
+  h2 { font-size: 14px; border-bottom: 2px solid ${escHtml(accent)}; padding-bottom: 4px; margin: 20px 0 8px; color: #0f172a; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+  th, td { padding: 6px 8px; border-bottom: 1px solid #e2e8f0; text-align: left; }
+  th { background: #f1f5f9; font-size: 11px; text-transform: uppercase; color: #334155; }
+  .num { text-align: right; }
+  .mono { font-family: ui-monospace, SFMono-Regular, monospace; font-variant-numeric: tabular-nums; }
+  .firmas { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-top: 32px; }
+  .firma-box { border-top: 1px solid #334155; padding-top: 8px; font-size: 11.5px; color: #334155; }
+  @media print { body { margin: 12px; } .pb { page-break-before: always; } }
+</style>
+</head>
+<body>
+  <div class="sheet">
+    ${renderMembreteDocumento(
+      empresa,
+      `Informe Ejecutivo Mensual para Consejo de Administración`,
+      `Periodo ${fmtPeriodoLargo(periodo)} · Generado ${fmtFecha(hoyISO())}`,
+    )}
+
+    <div class="kpis">
+      <div class="kpi"><small>Bancos y caja disponibles</small><strong class="mono">${escHtml(fmtMoney(disponiblesBancos))}</strong></div>
+      <div class="kpi"><small>Fondo de Imprevistos (111010)</small><strong class="mono">${escHtml(fmtMoney(saldoFondoImprevistos))}</strong></div>
+      <div class="kpi"><small>Recaudo del periodo (${rcMes.length} RC)</small><strong class="mono">${escHtml(fmtMoney(totalRecaudadoMes))}</strong></div>
+      <div class="kpi"><small>Cartera total (${alDiaCount}/${filasCartera.length} al día)</small><strong class="mono">${escHtml(fmtMoney(carteraTotal))}</strong></div>
+      <div class="kpi"><small>Cartera vencida en mora</small><strong class="mono" style="color:#b91c1c">${escHtml(fmtMoney(carteraVencida))}</strong></div>
+      <div class="kpi"><small>Proveedores por pagar (220505)</small><strong class="mono">${escHtml(fmtMoney(proveedoresPorPagar))}</strong></div>
+    </div>
+
+    <div class="cols">
+      <div>
+        <h2>Recaudos por canal de pago</h2>
+        <table>
+          <thead><tr><th>Canal / Origen</th><th class="num">Recibos</th><th class="num">Valor</th></tr></thead>
+          <tbody>${canalesRows || '<tr><td colspan="3">Sin recaudos asentados en el periodo</td></tr>'}</tbody>
+        </table>
+      </div>
+      <div>
+        <h2>Cartera por edades</h2>
+        <table>
+          <thead><tr><th>Rango</th><th class="num">Unidades</th><th class="num">Saldo</th></tr></thead>
+          <tbody>${edadesRows}</tbody>
+        </table>
+      </div>
+    </div>
+
+    <h2>Top 10 saldos en mora y gestión jurídica</h2>
+    <table>
+      <thead><tr><th>Unidad</th><th>Propietario</th><th class="num">Mora</th><th>Etapa de gestión</th><th class="num">Saldo</th></tr></thead>
+      <tbody>${topMorosos || '<tr><td colspan="5">Todas las unidades están al día</td></tr>'}</tbody>
+    </table>
+
+    <div class="pb"></div>
+    <h2>Ejecución presupuestal anual (${pctPresup}% ejecutado)</h2>
+    <table>
+      <thead><tr><th>Rubro</th><th>Cuenta</th><th class="num">Presupuesto</th><th class="num">Ejecutado</th><th class="num">%</th></tr></thead>
+      <tbody>${presupRows}</tbody>
+    </table>
+
+    <h2>Operación del conjunto (Mantenimiento, Reservas y PQRS)</h2>
+    <div class="kpis">
+      <div class="kpi"><small>Equipos en inventario</small><strong>${mantenimientos.length} activos (${mntNovedad.length} con novedad)</strong></div>
+      <div class="kpi"><small>Reservas zonas comunes</small><strong>${resActivas.length} · Alq. ${escHtml(fmtMoney(totalAlq))} · Dep. ${escHtml(fmtMoney(totalDepCustodia))}</strong></div>
+      <div class="kpi"><small>Bitácora PQRS y Convivencia</small><strong>${pqrs.length} total (${pqrsAbiertas} abiertas / ${pqrs.length - pqrsAbiertas} cerradas)</strong></div>
+    </div>
+
+    ${renderFirmasEstadoFinanciero(empresa)}
   </div>
 </body>
 </html>`;

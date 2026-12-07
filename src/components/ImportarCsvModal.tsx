@@ -7,16 +7,20 @@ import {
   parseOperacionPhSheets,
   parseOperacionPhTexto,
   parsePucCsv,
+  parseRecaudosBancariosSheets,
+  parseRecaudosBancariosTexto,
   parseSaldosInicialesCsv,
   parseTercerosCsv,
   PLANTILLA_OPERACION_CSV,
   PLANTILLA_PUC_CSV,
+  PLANTILLA_RECAUDOS_CSV,
   PLANTILLA_SALDOS_CSV,
   PLANTILLA_TERCEROS_CSV,
   PLANTILLA_UNIDADES_CSV,
   type CensoIntegralParseResult,
   type CsvImportKind,
   type OperacionPhParseResult,
+  type RecaudosParseResult,
 } from '../domain/csvImport';
 import { CUENTAS } from '../domain/puc';
 import { fmtMoney } from '../domain/format';
@@ -61,6 +65,13 @@ const CONFIG: Record<
     filename: 'plantilla-operacion-ph-vertika.csv',
     plantilla: PLANTILLA_OPERACION_CSV,
   },
+  recaudos: {
+    title: 'Conciliar recaudos bancarios (Excel / CSV)',
+    subtitle:
+      'Genera Recibos de Caja (RC) en lote desde extracto bancario o hoja Recaudos_Bancarios, omitiendo referencias duplicadas',
+    filename: 'plantilla-recaudos-vertika.csv',
+    plantilla: PLANTILLA_RECAUDOS_CSV,
+  },
 };
 
 export function ImportarCsvModal({
@@ -83,6 +94,7 @@ export function ImportarCsvModal({
     null,
   );
   const [fechaApertura, setFechaApertura] = useState(`${estado.periodo}-01`);
+  const [cuentaBanco, setCuentaBanco] = useState<'111005' | '110505'>('111005');
   const [importando, setImportando] = useState(false);
   const [progreso, setProgreso] = useState('');
 
@@ -106,8 +118,38 @@ export function ImportarCsvModal({
     return parseOperacionPhTexto(rawText);
   }, [kind, xlsxSheets, rawText]);
 
+  const recaudosParsed = useMemo<RecaudosParseResult | null>(() => {
+    if (kind !== 'recaudos') return null;
+    if (xlsxSheets && xlsxSheets.length > 0) {
+      return parseRecaudosBancariosSheets(xlsxSheets);
+    }
+    if (!rawText.trim()) return null;
+    return parseRecaudosBancariosTexto(rawText);
+  }, [kind, xlsxSheets, rawText]);
+
+  const recaudosDuplicadosPrevios = useMemo(() => {
+    if (!recaudosParsed) return 0;
+    const refsActivas = new Set(
+      estado.comprobantes
+        .filter((c) => c.empresaId === empresa.id && c.estado !== 'ANULADO' && c.referencia)
+        .map((c) => c.referencia!.trim().toUpperCase()),
+    );
+    let dups = 0;
+    const vistas = new Set<string>();
+    for (const r of recaudosParsed.rows) {
+      const ref = (r.referenciaBancaria ?? '').trim().toUpperCase();
+      if (!ref) continue;
+      if (refsActivas.has(ref) || vistas.has(ref)) {
+        dups += 1;
+      } else {
+        vistas.add(ref);
+      }
+    }
+    return dups;
+  }, [recaudosParsed, estado.comprobantes, empresa.id]);
+
   const parsed = useMemo(() => {
-    if (kind === 'unidades' || kind === 'operacion') return null;
+    if (kind === 'unidades' || kind === 'operacion' || kind === 'recaudos') return null;
     if (!rawText.trim()) return null;
     if (kind === 'terceros') return { kind: 'terceros' as const, ...parseTercerosCsv(rawText) };
     if (kind === 'puc') return { kind: 'puc' as const, ...parsePucCsv(rawText) };
@@ -132,7 +174,7 @@ export function ImportarCsvModal({
       try {
         const mod = await import('read-excel-file/browser');
         const sheets = await mod.default(file);
-        if (kind === 'unidades' || kind === 'operacion') {
+        if (kind === 'unidades' || kind === 'operacion' || kind === 'recaudos') {
           setXlsxSheets(sheets);
           const summary = sheets.map((s) => `${s.sheet} (${s.data.length} filas)`).join(' · ');
           setRawText(`[Excel cargado: ${file.name}]\nHojas detectadas: ${summary}`);
@@ -260,6 +302,45 @@ export function ImportarCsvModal({
           onClose();
         } else {
           toast({ tone: 'error', title: 'Error al importar operación', msg: res.error });
+        }
+      } finally {
+        setImportando(false);
+        setProgreso('');
+      }
+      return;
+    }
+
+    if (kind === 'recaudos') {
+      if (!recaudosParsed || recaudosParsed.rows.length === 0) return;
+      setImportando(true);
+      setProgreso(`Conciliando ${recaudosParsed.rows.length} recaudos bancarios…`);
+      try {
+        const res = await acciones.importarRecaudosBancarios({
+          period: estado.periodo,
+          cuentaBanco,
+          rows: recaudosParsed.rows.map((r) => ({
+            codigoUnidad: r.codigoUnidad,
+            torre: r.torre,
+            numero: r.numero,
+            fechaPago: r.fechaPago,
+            pagador: r.pagador,
+            canalPago: r.canalPago,
+            referenciaBancaria: r.referenciaBancaria,
+            valorRecaudado: r.valorRecaudado,
+            descuentoProntoPago: r.descuentoProntoPago,
+          })),
+        });
+        if (res.ok) {
+          const d = res.data;
+          toast({
+            tone: d.errores.length > 0 && d.creados === 0 ? 'error' : 'ok',
+            title: 'Conciliación bancaria completada',
+            msg: `${d.creados} RC creados (${fmtMoney(d.totalRecaudado)}) · ${d.duplicadosOmitidos} duplicados omitidos${d.errores.length > 0 ? ` · ${d.errores.length} aviso(s)` : ''}`,
+          });
+          resetModal();
+          onClose();
+        } else {
+          toast({ tone: 'error', title: 'Error al conciliar recaudos', msg: res.error });
         }
       } finally {
         setImportando(false);
@@ -424,7 +505,9 @@ export function ImportarCsvModal({
       ? censoTotalCount
       : kind === 'operacion'
         ? operacionTotalCount
-        : (parsed?.rows.length ?? 0);
+        : kind === 'recaudos'
+          ? (recaudosParsed?.rows.length ?? 0)
+          : (parsed?.rows.length ?? 0);
 
   return (
     <Modal open={open} onClose={onClose} title={cfg.title} subtitle={cfg.subtitle} width={780}>
@@ -475,6 +558,19 @@ export function ImportarCsvModal({
               value={fechaApertura}
               onChange={(e) => setFechaApertura(e.target.value)}
             />
+          </label>
+        )}
+
+        {kind === 'recaudos' && (
+          <label className="field" style={{ maxWidth: 320 }}>
+            <span>Cuenta de destino del recaudo</span>
+            <select
+              value={cuentaBanco}
+              onChange={(e) => setCuentaBanco(e.target.value as '111005' | '110505')}
+            >
+              <option value="111005">111005 · Bancos cuenta corriente / ahorros</option>
+              <option value="110505">110505 · Caja general</option>
+            </select>
           </label>
         )}
 
@@ -697,6 +793,77 @@ export function ImportarCsvModal({
                         <td>{p.tipoSolicitud}</td>
                         <td>{p.descripcion}</td>
                         <td>{p.estado}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {kind === 'recaudos' && recaudosParsed && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <Badge tone="info">{recaudosParsed.rows.length} recaudos detectados</Badge>
+              <Badge tone="ok">Total: {fmtMoney(recaudosParsed.totalRecaudado)}</Badge>
+              {Object.entries(recaudosParsed.canales).map(([canal, cnt]) => (
+                <Badge key={canal} tone="neutral">
+                  {canal}: {cnt}
+                </Badge>
+              ))}
+              {recaudosDuplicadosPrevios > 0 && (
+                <Badge tone="warn">
+                  {recaudosDuplicadosPrevios} referencia(s) ya conciliadas (se omitirán)
+                </Badge>
+              )}
+              {recaudosParsed.errors.length > 0 && (
+                <Badge tone="warn">{recaudosParsed.errors.length} aviso(s)</Badge>
+              )}
+            </div>
+            {recaudosParsed.sheetsOmitidas.length > 0 && (
+              <div style={{ fontSize: 12, color: 'var(--ink-2)' }}>
+                {recaudosParsed.sheetsOmitidas.join(' · ')}
+              </div>
+            )}
+            {recaudosParsed.errors.length > 0 && (
+              <div
+                style={{
+                  border: '1px solid #d97706',
+                  background: '#fffbeb',
+                  color: '#92400e',
+                  borderRadius: 6,
+                  padding: '8px 10px',
+                  fontSize: 12,
+                  maxHeight: 90,
+                  overflowY: 'auto',
+                }}
+              >
+                {recaudosParsed.errors.slice(0, 6).map((err, i) => (
+                  <div key={i}>{err}</div>
+                ))}
+              </div>
+            )}
+            {recaudosParsed.rows.length > 0 && (
+              <div className="table-scroll" style={{ maxHeight: 190, border: '1px solid var(--line)', borderRadius: 6 }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Fecha</th>
+                      <th>Unidad</th>
+                      <th>Canal de pago</th>
+                      <th>Referencia</th>
+                      <th className="num">Valor</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {recaudosParsed.rows.slice(0, 12).map((r, i) => (
+                      <tr key={i}>
+                        <td className="mono">{r.fechaPago}</td>
+                        <td className="mono">{r.codigoUnidad || `${r.torre} ${r.numero}`}</td>
+                        <td>{r.canalPago || '—'}</td>
+                        <td className="mono">{r.referenciaBancaria || '—'}</td>
+                        <td className="num mono">{fmtMoney(r.valorRecaudado)}</td>
                       </tr>
                     ))}
                   </tbody>

@@ -6,25 +6,27 @@ use crate::auth::{
 use crate::crypto;
 use crate::db::Db;
 use crate::domain::models::{
-    compute_dian_dv, derive_codigo_unidad, normalize_tipo_documento, normalize_tipo_ocupacion,
-    normalize_torre_abbrev, normalize_vacunacion, normalize_vehiculo_estado, validate_matriz_roles,
+    compute_dian_dv, derive_codigo_unidad, normalize_gestion_cobro, normalize_tipo_documento,
+    normalize_tipo_ocupacion, normalize_torre_abbrev, normalize_vacunacion,
+    normalize_vehiculo_estado, validate_matriz_roles,
 };
 use crate::domain::{
     demo_puc, ledger, ApproveResult, BillPeriodRequest, BillPeriodResult, BootstrapDatos,
     BulkImportCensoRequest, BulkImportCensoResult, BulkImportOperacionRequest,
-    BulkImportOperacionResult, BulkImportUnitsRequest, BulkImportUnitsResult, ClosePeriodRequest,
-    ClosePeriodResult, CopyThirdPartiesRequest, CopyThirdPartiesResult, CreateCompanyRequest,
-    CreateCompanyResult, CreateEntryRequest, CreatePreEntryRequest, CreatePreEntryResult,
-    CreatePucAccountRequest, FrontendAuditoria, FrontendComprobante, FrontendCopropiedad,
-    FrontendEstadoApp, FrontendLinea, FrontendMantenimientoPh, FrontendMascota, FrontendPqrsPh,
-    FrontendPreAsiento, FrontendReservaZonaPh, FrontendRubro, FrontendTercero, FrontendUnidad,
-    FrontendVehiculo, ImportUnitRow, LedgerAccount, OpenNextPeriodResult, PortalCheckoutRequest,
+    BulkImportOperacionResult, BulkImportRecaudosRequest, BulkImportRecaudosResult,
+    BulkImportUnitsRequest, BulkImportUnitsResult, ClosePeriodRequest, ClosePeriodResult,
+    CopyThirdPartiesRequest, CopyThirdPartiesResult, CreateCompanyRequest, CreateCompanyResult,
+    CreateEntryRequest, CreatePreEntryRequest, CreatePreEntryResult, CreatePucAccountRequest,
+    FrontendAuditoria, FrontendComprobante, FrontendCopropiedad, FrontendEstadoApp, FrontendLinea,
+    FrontendMantenimientoPh, FrontendMascota, FrontendPqrsPh, FrontendPreAsiento,
+    FrontendReservaZonaPh, FrontendRubro, FrontendTercero, FrontendUnidad, FrontendVehiculo,
+    ImportUnitRow, LedgerAccount, OpenNextPeriodResult, PortalCheckoutRequest,
     PortalCheckoutResponse, PortalCompanyPublicInfo, PortalEmailDispatchItem, PortalEmailTarget,
     PortalIntencionPagoItem, PortalLookupRequest, PortalLookupResponse, PortalLookupUnitMatch,
     PortalUnitLinkItem, PortalUnitStatement, PostEntryResult, RecordPortalDispatchInput,
-    ThirdParty, UpdateCompanySettingsRequest, UpsertMantenimientoRequest, UpsertMascotaRequest,
-    UpsertPqrsRequest, UpsertReservaZonaRequest, UpsertThirdPartyRequest, UpsertUnitRequest,
-    UpsertVehiculoRequest, VoidEntryResult,
+    ThirdParty, UpdateCompanySettingsRequest, UpdateUnitCobroRequest, UpsertMantenimientoRequest,
+    UpsertMascotaRequest, UpsertPqrsRequest, UpsertReservaZonaRequest, UpsertThirdPartyRequest,
+    UpsertUnitRequest, UpsertVehiculoRequest, VoidEntryResult,
 };
 use crate::error::ApiError;
 use crate::repo::{
@@ -775,10 +777,34 @@ impl PostgresRepo {
             total_debito,
             total_credito,
             referencia: referencia.map(ToString::to_string),
+            canal_pago: None,
             hash,
             creado_por: actor.to_string(),
             created_at: now.to_rfc3339(),
         })
+    }
+
+    async fn set_voucher_canal_pago_tx(
+        tx: &mut Transaction<'_, Postgres>,
+        company_uuid: Uuid,
+        entry_ext_id: &str,
+        canal: &str,
+    ) -> Result<(), ApiError> {
+        let clean = canal.trim();
+        if clean.is_empty() {
+            return Ok(());
+        }
+        sqlx::query(
+            "UPDATE comprobantes_contables
+                SET canal_pago = $3
+              WHERE copropiedad_id = $1 AND clave_externa = $2",
+        )
+        .bind(company_uuid)
+        .bind(entry_ext_id)
+        .bind(clean)
+        .execute(&mut **tx)
+        .await?;
+        Ok(())
     }
 
     async fn insert_audit_tx(
@@ -823,6 +849,7 @@ impl PostgresRepo {
                     COALESCE(co.slug, co.id::text) AS company_slug,
                     c.periodo, c.tipo_documento, c.consecutivo, c.fecha_contable,
                     c.estado, c.origen_creacion, c.descripcion, c.referencia,
+                    NULLIF(c.canal_pago, '') AS canal_pago,
                     c.total_debito, c.total_credito, COALESCE(c.hash_contenido, '') AS hash_contenido,
                     COALESCE(c.creado_por, 'Sistema') AS creado_por, c.created_at
                FROM comprobantes_contables c
@@ -890,6 +917,7 @@ impl PostgresRepo {
                 total_debito: cr.try_get("total_debito")?,
                 total_credito: cr.try_get("total_credito")?,
                 referencia: cr.try_get("referencia")?,
+                canal_pago: cr.try_get("canal_pago")?,
                 hash: cr.try_get("hash_contenido")?,
                 creado_por: cr.try_get("creado_por")?,
                 created_at: created_at.to_rfc3339(),
@@ -1022,7 +1050,11 @@ impl PostgresRepo {
                     COALESCE(u.inmobiliaria, '') AS inmobiliaria,
                     COALESCE(u.num_residentes, 0::smallint) AS num_residentes,
                     COALESCE(u.parqueadero, '') AS parqueadero,
-                    COALESCE(u.cuarto_util, '') AS cuarto_util
+                    COALESCE(u.cuarto_util, '') AS cuarto_util,
+                    COALESCE(NULLIF(u.gestion_cobro, ''), 'SIN_NOVEDAD') AS gestion_cobro,
+                    COALESCE(u.fecha_gestion_cobro, '') AS fecha_gestion_cobro,
+                    COALESCE(u.nota_cobro, '') AS nota_cobro,
+                    COALESCE(u.suspender_zonas_comunes, FALSE) AS suspender_zonas_comunes
                FROM unidades_inmobiliarias u
                JOIN copropiedades co ON co.id = u.copropiedad_id
               ORDER BY COALESCE(co.slug, co.id::text), u.grupo_torre, u.numero_unidad",
@@ -1059,6 +1091,10 @@ impl PostgresRepo {
                 num_residentes: ur.try_get("num_residentes")?,
                 parqueadero: ur.try_get("parqueadero")?,
                 cuarto_util: ur.try_get("cuarto_util")?,
+                gestion_cobro: ur.try_get("gestion_cobro")?,
+                fecha_gestion_cobro: ur.try_get("fecha_gestion_cobro")?,
+                nota_cobro: ur.try_get("nota_cobro")?,
+                suspender_zonas_comunes: ur.try_get("suspender_zonas_comunes")?,
             });
         }
 
@@ -1935,7 +1971,7 @@ impl PostgresRepo {
             .as_deref()
             .unwrap_or("CONTADOR_MANUAL")
             .to_string();
-        let comp = Self::insert_voucher_tx(
+        let mut comp = Self::insert_voucher_tx(
             &mut tx,
             &company,
             &req.entry_type,
@@ -1949,6 +1985,10 @@ impl PostgresRepo {
             &puc,
         )
         .await?;
+        if let Some(canal) = req.canal_pago.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Self::set_voucher_canal_pago_tx(&mut tx, company.uuid, &comp.id, canal).await?;
+            comp.canal_pago = Some(canal.to_string());
+        }
 
         let ev = Self::insert_audit_tx(
             &mut tx,
@@ -2104,6 +2144,7 @@ impl PostgresRepo {
             total_debito: comp_row.try_get("total_debito")?,
             total_credito: comp_row.try_get("total_credito")?,
             referencia: comp_row.try_get("referencia")?,
+            canal_pago: None,
             hash: comp_row.try_get("hash_contenido")?,
             creado_por: comp_row.try_get("creado_por")?,
             created_at: created_at.to_rfc3339(),
@@ -2268,6 +2309,7 @@ impl PostgresRepo {
                     COALESCE(co.slug, co.id::text) AS company_slug,
                     c.periodo, c.tipo_documento, c.consecutivo, c.fecha_contable,
                     c.estado, c.origen_creacion, c.descripcion, c.referencia,
+                    NULLIF(c.canal_pago, '') AS canal_pago,
                     c.total_debito, c.total_credito, COALESCE(c.hash_contenido, '') AS hash_contenido,
                     COALESCE(c.creado_por, 'Sistema') AS creado_por, c.created_at
                FROM comprobantes_contables c
@@ -2336,6 +2378,7 @@ impl PostgresRepo {
                 total_debito: cr.try_get("total_debito")?,
                 total_credito: cr.try_get("total_credito")?,
                 referencia: cr.try_get("referencia")?,
+                canal_pago: cr.try_get("canal_pago")?,
                 hash: cr.try_get("hash_contenido")?,
                 creado_por: cr.try_get("creado_por")?,
                 created_at: created_at.to_rfc3339(),
@@ -3652,6 +3695,10 @@ impl PostgresRepo {
                 num_residentes: 0,
                 parqueadero: String::new(),
                 cuarto_util: String::new(),
+                gestion_cobro: "SIN_NOVEDAD".into(),
+                fecha_gestion_cobro: String::new(),
+                nota_cobro: String::new(),
+                suspender_zonas_comunes: false,
             });
         }
 
@@ -3867,6 +3914,10 @@ impl PostgresRepo {
             num_residentes: num_res,
             parqueadero: parq,
             cuarto_util: cu,
+            gestion_cobro: "SIN_NOVEDAD".into(),
+            fecha_gestion_cobro: String::new(),
+            nota_cobro: String::new(),
+            suspender_zonas_comunes: false,
         })
     }
 
@@ -3994,6 +4045,10 @@ impl PostgresRepo {
             num_residentes: num_res,
             parqueadero: parq,
             cuarto_util: cu,
+            gestion_cobro: "SIN_NOVEDAD".into(),
+            fecha_gestion_cobro: String::new(),
+            nota_cobro: String::new(),
+            suspender_zonas_comunes: false,
         })
     }
 
@@ -4906,6 +4961,10 @@ impl PostgresRepo {
                         num_residentes: 0,
                         parqueadero: String::new(),
                         cuarto_util: String::new(),
+                        gestion_cobro: "SIN_NOVEDAD".into(),
+                        fecha_gestion_cobro: String::new(),
+                        nota_cobro: String::new(),
+                        suspender_zonas_comunes: false,
                     },
                     r.try_get("prop_nombre")?,
                 ));
@@ -5117,6 +5176,10 @@ impl PostgresRepo {
             num_residentes: 0,
             parqueadero: String::new(),
             cuarto_util: String::new(),
+            gestion_cobro: "SIN_NOVEDAD".into(),
+            fecha_gestion_cobro: String::new(),
+            nota_cobro: String::new(),
+            suspender_zonas_comunes: false,
         };
         let prop_nombre: String = unit_row.try_get("prop_nombre")?;
         let prop_doc: String = unit_row.try_get("prop_doc")?;
@@ -5452,6 +5515,10 @@ impl PostgresRepo {
             num_residentes: 0,
             parqueadero: String::new(),
             cuarto_util: String::new(),
+            gestion_cobro: "SIN_NOVEDAD".into(),
+            fecha_gestion_cobro: String::new(),
+            nota_cobro: String::new(),
+            suspender_zonas_comunes: false,
         };
         let pagador_ext = unit_dto.propietario_id.clone();
         let rc_lines = build_portal_rc_lines(
@@ -5888,6 +5955,14 @@ impl PostgresRepo {
                 num_residentes: num_res,
                 parqueadero: parq,
                 cuarto_util: cu,
+                gestion_cobro: if row.cartera_congelada {
+                    "ACUERDO_CONSEJO".into()
+                } else {
+                    "SIN_NOVEDAD".into()
+                },
+                fecha_gestion_cobro: String::new(),
+                nota_cobro: String::new(),
+                suspender_zonas_comunes: false,
             });
             existing_units.insert(u_key);
             creadas += 1;
@@ -7374,6 +7449,328 @@ impl PostgresRepo {
         Ok(())
     }
 
+    pub async fn update_unit_cobro(
+        &self,
+        company_id: &str,
+        unit_id: &str,
+        req: UpdateUnitCobroRequest,
+        actor: &str,
+    ) -> Result<FrontendUnidad, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let gestion = normalize_gestion_cobro(&req.gestion_cobro);
+        let fecha = req.fecha_gestion_cobro.trim().to_string();
+        let nota = req.nota_cobro.trim().to_string();
+
+        let row = sqlx::query(
+            "SELECT u.id, COALESCE(u.clave_externa, u.id::text) AS ext_id,
+                    u.grupo_torre, u.numero_unidad, COALESCE(u.tipo, 'APARTAMENTO') AS tipo,
+                    COALESCE(u.area, 0) AS area, u.coeficiente,
+                    COALESCE(u.matricula_inmobiliaria, '') AS matricula, u.cartera_congelada,
+                    COALESCE(u.codigo_unidad, '') AS codigo_unidad, u.piso,
+                    COALESCE(NULLIF(u.tipo_ocupacion, ''), 'PROPIETARIO_RESIDENTE') AS tipo_ocupacion,
+                    COALESCE(u.inmobiliaria, '') AS inmobiliaria,
+                    COALESCE(u.num_residentes, 0::smallint) AS num_residentes,
+                    COALESCE(u.parqueadero, '') AS parqueadero,
+                    COALESCE(u.cuarto_util, '') AS cuarto_util
+               FROM unidades_inmobiliarias u
+              WHERE u.copropiedad_id = $1 AND (u.clave_externa = $2 OR u.id::text = $2)",
+        )
+        .bind(company.uuid)
+        .bind(unit_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| ApiError::NotFound(format!("Unidad '{unit_id}' no encontrada.")))?;
+        let uid: Uuid = row.try_get("id")?;
+        let ext_id: String = row.try_get("ext_id")?;
+        let current_frozen: bool = row.try_get("cartera_congelada")?;
+        let frozen = req
+            .cartera_congelada
+            .unwrap_or_else(|| if gestion == "ACUERDO_CONSEJO" { true } else { current_frozen });
+
+        sqlx::query(
+            "UPDATE unidades_inmobiliarias
+                SET gestion_cobro = $3,
+                    fecha_gestion_cobro = $4,
+                    nota_cobro = $5,
+                    suspender_zonas_comunes = $6,
+                    cartera_congelada = $7
+              WHERE id = $1 AND copropiedad_id = $2",
+        )
+        .bind(uid)
+        .bind(company.uuid)
+        .bind(&gestion)
+        .bind(&fecha)
+        .bind(&nota)
+        .bind(req.suspender_zonas_comunes)
+        .bind(frozen)
+        .execute(&mut *tx)
+        .await?;
+
+        let vinculos = sqlx::query(
+            "SELECT v.rol_en_unidad, COALESCE(t.clave_externa, t.id::text) AS tp_ext
+               FROM vinculos_unidad_tercero v
+               JOIN terceros t ON t.id = v.tercero_id
+              WHERE v.unidad_id = $1",
+        )
+        .bind(uid)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut prop_id = String::new();
+        let mut arr_id = None;
+        for vr in vinculos {
+            let rol: String = vr.try_get("rol_en_unidad")?;
+            let tp_ext: String = vr.try_get("tp_ext")?;
+            if rol == "PROPIETARIO" {
+                prop_id = tp_ext;
+            } else if rol == "ARRENDATARIO" {
+                arr_id = Some(tp_ext);
+            }
+        }
+
+        let torre: String = row.try_get("grupo_torre")?;
+        let numero: String = row.try_get("numero_unidad")?;
+        let raw_cod: String = row.try_get("codigo_unidad")?;
+        let codigo_unidad = derive_codigo_unidad(&torre, &numero, &raw_cod);
+
+        let _ = Self::insert_audit_tx(
+            &mut tx,
+            &company,
+            actor,
+            "Actualizó gestión jurídica de cobro",
+            &format!("{torre} {numero} · {gestion}"),
+        )
+        .await?;
+        tx.commit().await?;
+
+        Ok(FrontendUnidad {
+            id: ext_id,
+            empresa_id: company.slug,
+            torre,
+            numero,
+            tipo: row.try_get("tipo")?,
+            area: row.try_get("area")?,
+            coeficiente: row.try_get("coeficiente")?,
+            matricula: row.try_get("matricula")?,
+            propietario_id: prop_id,
+            arrendatario_id: arr_id,
+            cartera_congelada: frozen,
+            codigo_unidad,
+            piso: row.try_get("piso")?,
+            tipo_ocupacion: row.try_get("tipo_ocupacion")?,
+            inmobiliaria: row.try_get("inmobiliaria")?,
+            num_residentes: row.try_get("num_residentes")?,
+            parqueadero: row.try_get("parqueadero")?,
+            cuarto_util: row.try_get("cuarto_util")?,
+            gestion_cobro: gestion,
+            fecha_gestion_cobro: fecha,
+            nota_cobro: nota,
+            suspender_zonas_comunes: req.suspender_zonas_comunes,
+        })
+    }
+
+    pub async fn bulk_import_recaudos(
+        &self,
+        company_id: &str,
+        req: BulkImportRecaudosRequest,
+        actor: &str,
+    ) -> Result<BulkImportRecaudosResult, ApiError> {
+        if req.rows.is_empty() {
+            return Err(ApiError::unprocessable("No hay recaudos bancarios para conciliar."));
+        }
+        if req.rows.len() > 1000 {
+            return Err(ApiError::unprocessable("Máximo 1.000 recaudos por lote."));
+        }
+        let banco = req.cuenta_banco.trim();
+        let banco_code = if matches!(banco, "111005" | "111010" | "110505") {
+            banco.to_string()
+        } else {
+            return Err(ApiError::unprocessable(
+                "La cuenta de banco debe ser 111005, 111010 o 110505.",
+            ));
+        };
+
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        Self::ensure_period_open_tx(&mut tx, &company, &req.period).await?;
+        let puc = Self::fetch_company_puc_tx(&mut tx, company.uuid).await?;
+
+        let existing_refs = sqlx::query(
+            "SELECT DISTINCT LOWER(TRIM(referencia)) AS rkey
+               FROM comprobantes_contables
+              WHERE copropiedad_id = $1
+                AND estado <> 'ANULADO'
+                AND referencia IS NOT NULL
+                AND TRIM(referencia) <> ''",
+        )
+        .bind(company.uuid)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut seen_refs: std::collections::HashSet<String> = existing_refs
+            .into_iter()
+            .filter_map(|r| r.try_get::<String, _>("rkey").ok())
+            .collect();
+
+        let vinculos_rows = sqlx::query(
+            "SELECT v.unidad_id, v.rol_en_unidad, COALESCE(t.clave_externa, t.id::text) AS tp_ext
+               FROM vinculos_unidad_tercero v
+               JOIN terceros t ON t.id = v.tercero_id
+               JOIN unidades_inmobiliarias u ON u.id = v.unidad_id
+              WHERE u.copropiedad_id = $1",
+        )
+        .bind(company.uuid)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut unit_payer: HashMap<Uuid, String> = HashMap::new();
+        for vr in vinculos_rows {
+            let uid: Uuid = vr.try_get("unidad_id")?;
+            let rol: String = vr.try_get("rol_en_unidad")?;
+            let tp_ext: String = vr.try_get("tp_ext")?;
+            if rol == "ARRENDATARIO" || !unit_payer.contains_key(&uid) {
+                unit_payer.insert(uid, tp_ext);
+            }
+        }
+
+        let mut creados = 0usize;
+        let mut duplicados_omitidos = 0usize;
+        let mut total_recaudado = Decimal::ZERO;
+        let mut errores = Vec::new();
+        let mut comprobantes = Vec::new();
+
+        for (idx, row) in req.rows.into_iter().enumerate() {
+            let ref_clean = row.referencia_bancaria.trim().to_string();
+            let ref_key = ref_clean.to_ascii_lowercase();
+            if !ref_key.is_empty() && seen_refs.contains(&ref_key) {
+                duplicados_omitidos += 1;
+                continue;
+            }
+            if row.valor_recaudado <= Decimal::ZERO {
+                errores.push(format!("Recaudo #{}: valor recaudado debe ser mayor a 0.", idx + 1));
+                continue;
+            }
+            if row.descuento_pronto_pago < Decimal::ZERO {
+                errores.push(format!("Recaudo #{}: el descuento no puede ser negativo.", idx + 1));
+                continue;
+            }
+            let raw_lookup = if !row.codigo_unidad.trim().is_empty() {
+                row.codigo_unidad.clone()
+            } else {
+                derive_codigo_unidad(&row.torre, &row.numero, "")
+            };
+            let (unit_uuid_opt, unit_ext_opt, unit_code) =
+                Self::resolve_operacion_unit_pg(&mut tx, company.uuid, &None, &raw_lookup).await?;
+            let (Some(uid), Some(u_ext)) = (unit_uuid_opt, unit_ext_opt) else {
+                errores.push(format!(
+                    "Recaudo #{}: unidad '{}' no encontrada.",
+                    idx + 1,
+                    raw_lookup
+                ));
+                continue;
+            };
+            let pagador_ext = unit_payer.get(&uid).cloned();
+            let canal_clean = row.canal_pago.trim().to_string();
+            let fecha_str = if row.fecha_pago.trim().len() >= 10 {
+                row.fecha_pago.trim()[..10].to_string()
+            } else {
+                format!("{}-15", req.period)
+            };
+
+            let mut lines = vec![FrontendLinea {
+                id: format!("rc-{}-1", idx + 1),
+                cuenta: banco_code.clone(),
+                descripcion: if canal_clean.is_empty() {
+                    format!("Recaudo {unit_code}")
+                } else {
+                    format!("Recaudo {unit_code} · {canal_clean}")
+                },
+                debito: row.valor_recaudado,
+                credito: Decimal::ZERO,
+                tercero_id: pagador_ext.clone(),
+                unidad_id: Some(u_ext.clone()),
+                rubro_id: None,
+            }];
+            if row.descuento_pronto_pago > Decimal::ZERO {
+                lines.push(FrontendLinea {
+                    id: format!("rc-{}-2", idx + 1),
+                    cuenta: "417035".into(),
+                    descripcion: format!("Descuento pronto pago {unit_code}"),
+                    debito: row.descuento_pronto_pago,
+                    credito: Decimal::ZERO,
+                    tercero_id: pagador_ext.clone(),
+                    unidad_id: Some(u_ext.clone()),
+                    rubro_id: None,
+                });
+            }
+            lines.push(FrontendLinea {
+                id: format!("rc-{}-c", idx + 1),
+                cuenta: "130505".into(),
+                descripcion: format!("Abono expensas {unit_code}"),
+                debito: Decimal::ZERO,
+                credito: row.valor_recaudado + row.descuento_pronto_pago,
+                tercero_id: pagador_ext,
+                unidad_id: Some(u_ext),
+                rubro_id: None,
+            });
+            let desc = format!(
+                "Recaudo conciliado {unit_code}{}",
+                if canal_clean.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({canal_clean})")
+                }
+            );
+            let ref_opt = if ref_clean.is_empty() {
+                None
+            } else {
+                Some(ref_clean.as_str())
+            };
+            let mut comp = Self::insert_voucher_tx(
+                &mut tx,
+                &company,
+                "RC",
+                &req.period,
+                &fecha_str,
+                "IMPORTACION_CSV",
+                &desc,
+                ref_opt,
+                actor,
+                lines,
+                &puc,
+            )
+            .await?;
+            if !canal_clean.is_empty() {
+                Self::set_voucher_canal_pago_tx(&mut tx, company.uuid, &comp.id, &canal_clean)
+                    .await?;
+                comp.canal_pago = Some(canal_clean);
+            }
+            if !ref_key.is_empty() {
+                seen_refs.insert(ref_key);
+            }
+            comprobantes.push(comp);
+            total_recaudado += row.valor_recaudado;
+            creados += 1;
+        }
+
+        let auditoria = Self::insert_audit_tx(
+            &mut tx,
+            &company,
+            actor,
+            "Concilió recaudos bancarios en lote",
+            &format!("{creados} RC creados, {duplicados_omitidos} duplicados omitidos · ${total_recaudado}"),
+        )
+        .await?;
+        tx.commit().await?;
+
+        Ok(BulkImportRecaudosResult {
+            creados,
+            duplicados_omitidos,
+            total_recaudado,
+            errores,
+            comprobantes,
+            auditoria,
+        })
+    }
+
     pub async fn list_portal_email_targets(
         &self,
         company_id: &str,
@@ -7531,6 +7928,10 @@ impl PostgresRepo {
                 num_residentes: 0,
                 parqueadero: String::new(),
                 cuarto_util: String::new(),
+                gestion_cobro: "SIN_NOVEDAD".into(),
+                fecha_gestion_cobro: String::new(),
+                nota_cobro: String::new(),
+                suspender_zonas_comunes: false,
             };
             let fig = compute_unit_portal_figures(&company_dto, &unit, &entries);
             if solo_con_saldo && fig.saldo_actual <= Decimal::ZERO {

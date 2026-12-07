@@ -22,14 +22,15 @@ use db::Db;
 use domain::{
     ledger::{self, EntryDraft, PreEntryDraft},
     BalanceRequest, BillPeriodRequest, BulkImportCensoRequest, BulkImportOperacionRequest,
-    BulkImportUnitsRequest, ClosePeriodRequest, CopyThirdPartiesRequest, CreateCompanyRequest,
-    CreateEntryRequest, CreatePreEntryRequest, CreatePucAccountRequest, FrontendCopropiedad,
-    Health, LedgerAccount, PortalCheckoutRequest, PortalEmailTarget, PortalLookupRequest,
-    RecordPortalDispatchInput, RunScheduledDispatchesRequest, SendPortalEmailsRequest,
-    SendPortalEmailsResult, UpdateCompanySettingsRequest, UpdatePreEntryLinesRequest,
-    UpdateRubroBudgetRequest, UpsertMantenimientoRequest, UpsertMascotaRequest,
-    UpsertPqrsRequest, UpsertReservaZonaRequest, UpsertThirdPartyRequest, UpsertUnitRequest,
-    UpsertVehiculoRequest, ValidationResult, VoidEntryRequest,
+    BulkImportRecaudosRequest, BulkImportUnitsRequest, ClosePeriodRequest,
+    CopyThirdPartiesRequest, CreateCompanyRequest, CreateEntryRequest, CreatePreEntryRequest,
+    CreatePucAccountRequest, FrontendCopropiedad, Health, LedgerAccount, PortalCheckoutRequest,
+    PortalEmailTarget, PortalLookupRequest, RecordPortalDispatchInput,
+    RunScheduledDispatchesRequest, SendPortalEmailsRequest, SendPortalEmailsResult,
+    UpdateCompanySettingsRequest, UpdatePreEntryLinesRequest, UpdateRubroBudgetRequest,
+    UpdateUnitCobroRequest, UpsertMantenimientoRequest, UpsertMascotaRequest, UpsertPqrsRequest,
+    UpsertReservaZonaRequest, UpsertThirdPartyRequest, UpsertUnitRequest, UpsertVehiculoRequest,
+    ValidationResult, VoidEntryRequest,
 };
 use error::ApiError;
 use repo::{memory::MemoryRepo, postgres::PostgresRepo, Store};
@@ -304,6 +305,14 @@ fn build_router(state: Arc<AppState>) -> Router {
         .route(
             "/api/v1/companies/:company_id/units/:unit_id",
             put(update_unit),
+        )
+        .route(
+            "/api/v1/companies/:company_id/units/:unit_id/cobro",
+            put(update_unit_cobro),
+        )
+        .route(
+            "/api/v1/companies/:company_id/recaudos/import",
+            post(bulk_import_recaudos),
         )
         .route(
             "/api/v1/companies/:company_id/third-parties",
@@ -1491,6 +1500,39 @@ async fn delete_pqrs(
         .delete_pqrs(&company_id, &item_id, &ctx.actor_label())
         .await?;
     Ok(Json(json!({ "ok": true })))
+}
+
+async fn update_unit_cobro(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, unit_id)): Path<(String, String)>,
+    Json(req): Json<UpdateUnitCobroRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let unit = state
+        .store
+        .update_unit_cobro(&company_id, &unit_id, req, &ctx.actor_label())
+        .await?;
+    Ok(Json(serde_json::to_value(unit).unwrap_or_else(|_| json!({}))))
+}
+
+async fn bulk_import_recaudos(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<BulkImportRecaudosRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .bulk_import_recaudos(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))),
+    ))
 }
 
 #[derive(Debug, Deserialize)]
@@ -5704,5 +5746,138 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(del_pq.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn ola1_recaudos_masivos_y_cobro_juridico_work() {
+        let state = Arc::new(AppState::demo_for_tests_with_auth(true));
+        let router = build_router(state);
+        let tok = login_as(&router, "admin@vertika.co").await;
+        let consejo_tok = login_as(&router, "consejo@vertika.co").await;
+
+        let boot0 = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/bootstrap")
+                    .header("authorization", format!("Bearer {tok}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let bj0 = json_body(boot0).await;
+        let period = bj0["estado"]["periodo"].as_str().unwrap().to_string();
+        let units = bj0["datos"]["units"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|u| u["empresaId"] == "altavista")
+            .collect::<Vec<_>>();
+        assert!(units.len() >= 2);
+        let u0 = units[0];
+        let u1 = units[1];
+        let uid = u0["id"].as_str().unwrap().to_string();
+
+        let imp_payload = json!({
+            "period": period,
+            "cuentaBanco": "111005",
+            "rows": [
+                {
+                    "codigoUnidad": u0["codigoUnidad"],
+                    "torre": u0["torre"],
+                    "numero": u0["numero"],
+                    "fechaPago": format!("{period}-12"),
+                    "pagador": "Propietario 1",
+                    "canalPago": "PSE / Botón Pagos",
+                    "referenciaBancaria": "REF-76091781",
+                    "valorRecaudado": 246300,
+                    "descuentoProntoPago": 0
+                },
+                {
+                    "codigoUnidad": u1["codigoUnidad"],
+                    "torre": u1["torre"],
+                    "numero": u1["numero"],
+                    "fechaPago": format!("{period}-13"),
+                    "pagador": "Propietario 2",
+                    "canalPago": "Transferencia Bancolombia",
+                    "referenciaBancaria": "REF-36296134",
+                    "valorRecaudado": 251900,
+                    "descuentoProntoPago": 0
+                }
+            ]
+        });
+
+        let r1 = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/recaudos/import")
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(imp_payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r1.status(), StatusCode::CREATED);
+        let b1 = json_body(r1).await;
+        assert_eq!(b1["creados"], 2);
+        assert_eq!(b1["duplicadosOmitidos"], 0);
+        assert_eq!(b1["comprobantes"][0]["canalPago"], "PSE / Botón Pagos");
+        assert_eq!(b1["comprobantes"][0]["referencia"], "REF-76091781");
+
+        // Re-importar las mismas referencias las omite automáticamente
+        let r2 = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/recaudos/import")
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(imp_payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r2.status(), StatusCode::CREATED);
+        let b2 = json_body(r2).await;
+        assert_eq!(b2["creados"], 0);
+        assert_eq!(b2["duplicadosOmitidos"], 2);
+
+        // CONSEJO queda bloqueado (403) en recaudos y gestión jurídica
+        let r_forb = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/recaudos/import")
+                    .header("authorization", format!("Bearer {consejo_tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(imp_payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_forb.status(), StatusCode::FORBIDDEN);
+
+        let cobro_res = router
+            .clone()
+            .oneshot(
+                Request::put(format!("/api/v1/companies/altavista/units/{uid}/cobro"))
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "gestionCobro": "ABOGADO_EXTERNO",
+                            "fechaGestionCobro": "2026-12-06",
+                            "notaCobro": "Traslado a abogado externo + suspensión de zonas comunes",
+                            "suspenderZonasComunes": true
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cobro_res.status(), StatusCode::OK);
+        let cb = json_body(cobro_res).await;
+        assert_eq!(cb["gestionCobro"], "ABOGADO_EXTERNO");
+        assert_eq!(cb["suspenderZonasComunes"], true);
     }
 }

@@ -20,7 +20,8 @@ use crate::domain::{
     RecordPortalDispatchInput, ThirdParty, UpdateCompanySettingsRequest, UpsertMascotaRequest,
     UpsertThirdPartyRequest, UpsertUnitRequest, UpsertVehiculoRequest, VoidEntryResult, BulkImportOperacionRequest, BulkImportOperacionResult,
     FrontendMantenimientoPh, FrontendPqrsPh, FrontendReservaZonaPh, UpsertMantenimientoRequest,
-    UpsertPqrsRequest, UpsertReservaZonaRequest,
+    UpsertPqrsRequest, UpsertReservaZonaRequest, BulkImportRecaudosRequest,
+    BulkImportRecaudosResult, UpdateUnitCobroRequest,
 };
 use crate::error::ApiError;
 use chrono::{Datelike, NaiveDate, Utc};
@@ -731,6 +732,31 @@ impl Store {
         match self {
             Store::Memory(r) => r.delete_pqrs(company_id, item_id, actor).await,
             Store::Postgres(r) => r.delete_pqrs(company_id, item_id, actor).await,
+        }
+    }
+
+    pub async fn bulk_import_recaudos(
+        &self,
+        company_id: &str,
+        req: BulkImportRecaudosRequest,
+        actor: &str,
+    ) -> Result<BulkImportRecaudosResult, ApiError> {
+        match self {
+            Store::Memory(r) => r.bulk_import_recaudos(company_id, req, actor).await,
+            Store::Postgres(r) => r.bulk_import_recaudos(company_id, req, actor).await,
+        }
+    }
+
+    pub async fn update_unit_cobro(
+        &self,
+        company_id: &str,
+        unit_id: &str,
+        req: UpdateUnitCobroRequest,
+        actor: &str,
+    ) -> Result<FrontendUnidad, ApiError> {
+        match self {
+            Store::Memory(r) => r.update_unit_cobro(company_id, unit_id, req, actor).await,
+            Store::Postgres(r) => r.update_unit_cobro(company_id, unit_id, req, actor).await,
         }
     }
 

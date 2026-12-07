@@ -151,6 +151,14 @@ pub struct FrontendUnidad {
     pub parqueadero: String,
     #[serde(rename = "cuartoUtil", default)]
     pub cuarto_util: String,
+    #[serde(rename = "gestionCobro", default = "default_gestion_cobro")]
+    pub gestion_cobro: String,
+    #[serde(rename = "fechaGestionCobro", default)]
+    pub fecha_gestion_cobro: String,
+    #[serde(rename = "notaCobro", default)]
+    pub nota_cobro: String,
+    #[serde(rename = "suspenderZonasComunes", default)]
+    pub suspender_zonas_comunes: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -296,6 +304,8 @@ pub struct FrontendComprobante {
     pub total_credito: Decimal,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub referencia: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "canalPago")]
+    pub canal_pago: Option<String>,
     pub hash: String,
     #[serde(rename = "creadoPor")]
     pub creado_por: String,
@@ -445,6 +455,8 @@ pub struct CreateEntryRequest {
     pub description: String,
     #[serde(alias = "referencia", default)]
     pub reference: Option<String>,
+    #[serde(alias = "canal_pago", alias = "canalPago", default)]
+    pub canal_pago: Option<String>,
     #[serde(alias = "origen", default)]
     pub origin: Option<String>,
     #[serde(alias = "lineas")]
@@ -1311,6 +1323,88 @@ fn default_responsable_admin() -> String {
 
 fn default_estado_pqrs() -> String {
     "Abierto".into()
+}
+
+fn default_gestion_cobro() -> String {
+    "SIN_NOVEDAD".into()
+}
+
+fn default_banco_recaudo() -> String {
+    "111005".into()
+}
+
+pub fn normalize_gestion_cobro(raw: &str) -> String {
+    let s = raw.trim().to_ascii_uppercase();
+    if s.contains("ABOGAD") || s.contains("JURID") || s.contains("SUSP") {
+        "ABOGADO_EXTERNO".into()
+    } else if s.contains("PREJUR") || s.contains("CARTA") {
+        "CARTA_PREJURIDICO".into()
+    } else if s.contains("ACUERD") || s.contains("CONSEJ") {
+        "ACUERDO_CONSEJO".into()
+    } else if s.contains("RECORDAT") || s.contains("PREVENT") {
+        "RECORDATORIO_PREVENTIVO".into()
+    } else {
+        "SIN_NOVEDAD".into()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateUnitCobroRequest {
+    #[serde(default = "default_gestion_cobro", alias = "gestion_cobro")]
+    pub gestion_cobro: String,
+    #[serde(default, alias = "fecha_gestion_cobro")]
+    pub fecha_gestion_cobro: String,
+    #[serde(default, alias = "nota_cobro")]
+    pub nota_cobro: String,
+    #[serde(default, alias = "suspender_zonas_comunes")]
+    pub suspender_zonas_comunes: bool,
+    #[serde(default, alias = "cartera_congelada")]
+    pub cartera_congelada: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportRecaudoRow {
+    #[serde(default, alias = "codigo_unidad")]
+    pub codigo_unidad: String,
+    #[serde(default)]
+    pub torre: String,
+    #[serde(default)]
+    pub numero: String,
+    #[serde(default, alias = "fecha_pago")]
+    pub fecha_pago: String,
+    #[serde(default)]
+    pub pagador: String,
+    #[serde(default, alias = "canal_pago")]
+    pub canal_pago: String,
+    #[serde(default, alias = "referencia_bancaria")]
+    pub referencia_bancaria: String,
+    #[serde(alias = "valor_recaudado")]
+    pub valor_recaudado: Decimal,
+    #[serde(default, alias = "descuento_pronto_pago")]
+    pub descuento_pronto_pago: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkImportRecaudosRequest {
+    pub period: String,
+    #[serde(default = "default_banco_recaudo", alias = "cuenta_banco")]
+    pub cuenta_banco: String,
+    #[serde(default)]
+    pub rows: Vec<ImportRecaudoRow>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkImportRecaudosResult {
+    pub creados: usize,
+    pub duplicados_omitidos: usize,
+    pub total_recaudado: Decimal,
+    pub errores: Vec<String>,
+    pub comprobantes: Vec<FrontendComprobante>,
+    pub auditoria: FrontendAuditoria,
 }
 
 fn default_tipo_ocupacion() -> String {

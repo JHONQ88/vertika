@@ -971,6 +971,11 @@ export function OperacionPh(
                   {resFiltrado.map((r) => {
                     const u = resolverUnidad(r.unidadId, r.unidadCodigo);
                     const fCartera = u ? carteraPorUnidad.get(u.id) : undefined;
+                    const zonasSuspendidas = Boolean(
+                      u?.suspenderZonasComunes ||
+                        u?.gestionCobro === 'ABOGADO_EXTERNO' ||
+                        (fCartera?.estado === 'EN_MORA' && fCartera.diasVencido > 60),
+                    );
                     const confirmada = esReservaConfirmada(r.estadoReserva);
                     const waHref = whatsappHrefParaUnidad(
                       r.unidadId,
@@ -992,6 +997,9 @@ export function OperacionPh(
                               <Badge tone={fCartera.estado === 'AL_DIA' ? 'ok' : fCartera.estado === 'EN_MORA' ? 'warn' : 'info'}>
                                 {fCartera.estado === 'AL_DIA' ? 'Al día' : `Mora ${fmtMoney(fCartera.saldo)}`}
                               </Badge>
+                            )}
+                            {zonasSuspendidas && (
+                              <Badge tone="error">Zonas suspendidas</Badge>
                             )}
                           </div>
                           <small style={{ color: 'var(--muted)' }}>{r.solicitante || '—'}</small>
@@ -1328,6 +1336,33 @@ export function OperacionPh(
         width={620}
       >
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
+          {(() => {
+            const selU = resForm.unidadId ? unidades.find((x) => x.id === resForm.unidadId) : undefined;
+            const selFC = selU ? carteraPorUnidad.get(selU.id) : undefined;
+            const bloqueada = Boolean(
+              selU?.suspenderZonasComunes ||
+                selU?.gestionCobro === 'ABOGADO_EXTERNO' ||
+                (selFC?.estado === 'EN_MORA' && selFC.diasVencido > 60),
+            );
+            if (!selU || !bloqueada) return null;
+            return (
+              <div
+                style={{
+                  gridColumn: '1 / -1',
+                  padding: '10px 12px',
+                  borderRadius: 6,
+                  border: '1px solid #FCA5A5',
+                  background: '#FEF2F2',
+                  color: '#991B1B',
+                  fontSize: 12.5,
+                }}
+              >
+                <strong>Alerta de restricción de zonas comunes:</strong> {selU.torre} {selU.numero} registra{' '}
+                {selFC ? `mora de ${fmtMoney(selFC.saldo)} (${selFC.diasVencido} días)` : 'suspensión administrativa'}
+                {selU.gestionCobro && selU.gestionCobro !== 'SIN_NOVEDAD' ? ` · Etapa: ${selU.gestionCobro}` : ''}. Verifica paz y salvo o autorización del Consejo antes de aprobar el Salón Social / BBQ.
+              </div>
+            );
+          })()}
           <label className="field">
             <span>N° Reserva *</span>
             <input
@@ -1454,6 +1489,33 @@ export function OperacionPh(
         width={620}
       >
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
+          {(() => {
+            const selU = resForm.unidadId ? unidades.find((x) => x.id === resForm.unidadId) : undefined;
+            const selFC = selU ? carteraPorUnidad.get(selU.id) : undefined;
+            const bloqueada = Boolean(
+              selU?.suspenderZonasComunes ||
+                selU?.gestionCobro === 'ABOGADO_EXTERNO' ||
+                (selFC?.estado === 'EN_MORA' && selFC.diasVencido > 60),
+            );
+            if (!selU || !bloqueada) return null;
+            return (
+              <div
+                style={{
+                  gridColumn: '1 / -1',
+                  padding: '10px 12px',
+                  borderRadius: 6,
+                  border: '1px solid #FCA5A5',
+                  background: '#FEF2F2',
+                  color: '#991B1B',
+                  fontSize: 12.5,
+                }}
+              >
+                <strong>Alerta de restricción de zonas comunes:</strong> {selU.torre} {selU.numero} registra{' '}
+                {selFC ? `mora de ${fmtMoney(selFC.saldo)} (${selFC.diasVencido} días)` : 'suspensión administrativa'}
+                {selU.gestionCobro && selU.gestionCobro !== 'SIN_NOVEDAD' ? ` · Etapa: ${selU.gestionCobro}` : ''}. Verifica paz y salvo o autorización del Consejo antes de aprobar el Salón Social / BBQ.
+              </div>
+            );
+          })()}
           <label className="field">
             <span>Radicado PQRS *</span>
             <input

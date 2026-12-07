@@ -1,6 +1,26 @@
 import type { CuentaPuc, MascotaUnidad, Tercero, TipoOcupacion, Unidad, VehiculoUnidad } from './types';
 
-export type CsvImportKind = 'unidades' | 'terceros' | 'saldos' | 'puc' | 'operacion';
+export type CsvImportKind = 'unidades' | 'terceros' | 'saldos' | 'puc' | 'operacion' | 'recaudos';
+
+export interface RecaudoBancarioCsvRow {
+  codigoUnidad: string;
+  torre: string;
+  numero: string;
+  fechaPago: string;
+  pagador: string;
+  canalPago: string;
+  referenciaBancaria: string;
+  valorRecaudado: number;
+  descuentoProntoPago: number;
+}
+
+export interface RecaudosParseResult {
+  rows: RecaudoBancarioCsvRow[];
+  totalRecaudado: number;
+  canales: Record<string, number>;
+  sheetsOmitidas: string[];
+  errors: string[];
+}
 
 export interface PucCsvRow {
   codigo: string;
@@ -187,6 +207,13 @@ export const PLANTILLA_OPERACION_CSV = [
   'PQRS-2026-082;2026-12-02;T2-201;Reclamo Locativo;Humedad / Filtración;Filtración leve en cubierta común;Administración / Todero;En Seguimiento;',
 ].join('\r\n');
 
+export const PLANTILLA_RECAUDOS_CSV = [
+  'N° Recibo Caja;Fecha Pago;Código Unidad;Torre;Apto;Pagador;Canal de Pago;Referencia Bancaria;Valor Recaudado;Descuento Pronto Pago',
+  'RC-4501;2026-12-01;T1-101;Torre 1;101;María Sandra Jiménez Ortiz;Corresponsal Bancario;REF-76091781;246300;0',
+  'RC-4503;2026-12-02;T1-201;Torre 1;201;Isabela David Jiménez Quintero;PSE / Botón Pagos;REF-36296134;251900;0',
+  'RC-4504;2026-12-04;T1-202;Torre 1;202;Sandra Andrea Mejía Castaño;Transferencia Bancolombia;REF-62733674;246900;5000',
+].join('\r\n');
+
 export function descargarPlantillaCsv(filename: string, content: string): void {
   const bom = '\uFEFF';
   const blob = new Blob([bom + content], { type: 'text/csv;charset=utf-8;' });
@@ -329,6 +356,13 @@ const KNOWN_PQRS_HEADERS = new Set([
   'radicadopqrs', 'radicado', 'fecharadicacion', 'fecha', 'unidadreportante', 'unidad',
   'codigounidad', 'tiposolicitud', 'tipo', 'categoria', 'descripcionresumida', 'descripcion',
   'responsablegestion', 'responsable', 'estado', 'fecharespuesta',
+]);
+
+const KNOWN_RECAUDOS_HEADERS = new Set([
+  'nrecibocaja', 'norecibocaja', 'recibocaja', 'fechapago', 'fecha', 'codigounidad', 'unidad',
+  'torre', 'apto', 'apartamento', 'pagador', 'canalpago', 'canaldepago', 'canal',
+  'referenciabancaria', 'referencia', 'valorrecaudado', 'valor', 'monto', 'descuentoprontopago',
+  'descuento',
 ]);
 
 const KNOWN_GENERIC_HEADERS = new Set([
@@ -1026,6 +1060,109 @@ export function parseOperacionPhTexto(raw: string): OperacionPhParseResult {
     data: rawToMatrix(sec.lines.join('\n')),
   }));
   return parseOperacionPhSheets(sheets);
+}
+
+export function parseRecaudosBancariosSheets(
+  sheets: Array<{ sheet: string; data: unknown[][] }>,
+): RecaudosParseResult {
+  const objs: Record<string, string>[] = [];
+  const sheetsOmitidas: string[] = [];
+
+  for (const s of sheets) {
+    const matrix = s.data.map((row) => row.map(cellToString));
+    const hIdx = findHeaderRowIndex(matrix, KNOWN_RECAUDOS_HEADERS);
+    if (hIdx >= 0) {
+      const cols = matrix[hIdx].map(normalizeHeader);
+      const esRecaudo = cols.some(
+        (c) =>
+          c === 'referenciabancaria' ||
+          c === 'valorrecaudado' ||
+          c === 'canaldepago' ||
+          c === 'canalpago' ||
+          c === 'nrecibocaja' ||
+          c === 'norecibocaja',
+      );
+      if (esRecaudo) {
+        objs.push(...matrixToObjects(matrix, KNOWN_RECAUDOS_HEADERS));
+        continue;
+      }
+    }
+    sheetsOmitidas.push(`${s.sheet} (omitida: no corresponde a Recaudos Bancarios)`);
+  }
+
+  const rows: RecaudoBancarioCsvRow[] = [];
+  const errors: string[] = [];
+  const canales: Record<string, number> = {};
+  let totalRecaudado = 0;
+
+  objs.forEach((r, idx) => {
+    const fechaRaw = cleanSentinel(pick(r, ['fechapago', 'fecha']));
+    const torre = cleanSentinel(pick(r, ['torre', 'bloque']));
+    const numero = cleanSentinel(pick(r, ['apto', 'apartamento', 'numero']));
+    const explicit = cleanSentinel(pick(r, ['codigounidad', 'unidad', 'inmueble']));
+    if (!explicit && !torre && !numero && /^TOTAL/i.test(fechaRaw)) {
+      return;
+    }
+    const codigoUnidad = deriveCodigoUnidad(torre, numero, explicit);
+    const valorRecaudado = Math.round(
+      parseColombianNumber(pick(r, ['valorrecaudado', 'valor', 'monto'])),
+    );
+    const descuentoProntoPago = Math.max(
+      0,
+      Math.round(parseColombianNumber(pick(r, ['descuentoprontopago', 'descuento']))),
+    );
+    if (!codigoUnidad && !numero) {
+      errors.push(`Recaudo #${idx + 1}: falta la unidad o apartamento.`);
+      return;
+    }
+    if (valorRecaudado <= 0) {
+      errors.push(`Recaudo #${idx + 1} (${codigoUnidad}): valor recaudado inválido.`);
+      return;
+    }
+    const canalPago = cleanSentinel(pick(r, ['canaldepago', 'canalpago', 'canal'])) || 'Transferencia / Otros';
+    const referenciaBancaria = cleanSentinel(
+      pick(r, ['referenciabancaria', 'referencia', 'nrecibocaja', 'norecibocaja', 'recibocaja']),
+    );
+    const fechaPago = cleanSentinel(pick(r, ['fechapago', 'fecha']));
+    const pagador = cleanSentinel(pick(r, ['pagador', 'nombre', 'tercero']));
+
+    canales[canalPago] = (canales[canalPago] ?? 0) + valorRecaudado;
+    totalRecaudado += valorRecaudado;
+    rows.push({
+      codigoUnidad,
+      torre,
+      numero,
+      fechaPago,
+      pagador,
+      canalPago,
+      referenciaBancaria,
+      valorRecaudado,
+      descuentoProntoPago,
+    });
+  });
+
+  if (objs.length === 0) {
+    errors.push('No se encontró una tabla de Recaudos Bancarios (Fecha Pago, Unidad, Canal de Pago, Referencia Bancaria, Valor Recaudado).');
+  }
+
+  return { rows, totalRecaudado, canales, sheetsOmitidas, errors };
+}
+
+export function parseRecaudosBancariosTexto(raw: string): RecaudosParseResult {
+  const lines = raw
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .split('\n')
+    .filter((l) => {
+      const u = l.trim().toUpperCase();
+      return (
+        l.trim().length > 0 &&
+        !u.includes('LIBRO AUXILIAR DE RECAUDOS') &&
+        !u.includes('MOVIMIENTOS IDENTIFICADOS')
+      );
+    });
+  return parseRecaudosBancariosSheets([{ sheet: 'Recaudos CSV', data: rawToMatrix(lines.join('\n')) }]);
 }
 
 export function parseSaldosInicialesCsv(raw: string): { rows: SaldoInicialCsvRow[]; errors: string[] } {
