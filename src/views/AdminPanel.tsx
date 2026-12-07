@@ -252,7 +252,7 @@ export function AdminPanel({ toast }: { toast: (t: ToastData) => void }) {
               <div>
                 <h3>Correo saliente y prueba de envío</h3>
                 <p className="card-note">
-                  Recuperación de contraseñas y cobros automáticos vía Brevo (recomendado sin dominio) o Resend.
+                  Recuperación de contraseñas y cobros automáticos vía Gmail (Apps Script), Brevo o Resend.
                 </p>
               </div>
               {emailStatus && (

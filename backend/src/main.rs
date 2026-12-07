@@ -627,7 +627,7 @@ async fn auth_forgot_password(
             "ok": true,
             "emailConfigured": false,
             "provider": "SIMULADO",
-            "message": "El servicio de correo aún no está configurado en el servidor (BREVO_API_KEY o RESEND_API_KEY). Solicita al Administrador o Propietario un enlace de recuperación o restablecimiento de clave."
+            "message": "El servicio de correo aún no está configurado en el servidor (EMAIL_WEBHOOK_URL de Gmail Apps Script, BREVO_API_KEY o RESEND_API_KEY). Solicita al Administrador o Propietario un enlace de recuperación o restablecimiento de clave."
         })));
     }
 
@@ -898,7 +898,7 @@ async fn email_test_send(
             "provider": "SIMULADO",
             "fromEmail": cfg.formatted_from(),
             "usingDefaultFrom": cfg.using_default_from,
-            "error": "No hay proveedor configurado en el backend. Agrega BREVO_API_KEY (o RESEND_API_KEY) y EMAIL_FROM en las variables de entorno del servidor.",
+            "error": "No hay proveedor configurado en el backend. Agrega EMAIL_WEBHOOK_URL (Gmail Apps Script), BREVO_API_KEY o RESEND_API_KEY en las variables de entorno del servidor.",
         })));
     }
     let client = reqwest::Client::builder()

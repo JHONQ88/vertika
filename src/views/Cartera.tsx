@@ -1097,8 +1097,8 @@ export function Cartera(props: VistaProps) {
                   </div>
                   {resultadoMasivo.modo === 'SIMULADO' && (
                     <div style={{ marginTop: 6, color: '#52525B', fontSize: 12 }}>
-                      Para entregar correos reales en producción, configura <code>BREVO_API_KEY</code> (o{' '}
-                      <code>RESEND_API_KEY</code>) y <code>EMAIL_FROM</code> en el backend de Render.
+                      Para entregar correos reales en producción, configura <code>EMAIL_WEBHOOK_URL</code> (Gmail Apps Script),{' '}
+                      <code>BREVO_API_KEY</code> o <code>RESEND_API_KEY</code> en el backend de Render.
                     </div>
                   )}
                 </div>
