@@ -492,6 +492,49 @@ fn filter_bootstrap_by_companies(val: &mut Value, allowed: &[String]) {
     }
 }
 
+fn filter_bootstrap_by_role(val: &mut Value, ctx: &auth::AuthContext) {
+    if ctx.is_super_admin() {
+        return;
+    }
+    let has_operator = matches!(ctx.user.rol, Role::Contador | Role::Administrador)
+        || ctx
+            .user
+            .roles
+            .iter()
+            .any(|r| matches!(r.role, Role::Contador | Role::Administrador));
+    if has_operator {
+        return;
+    }
+    let is_revisor = ctx.user.rol == Role::RevisorFiscal
+        || ctx.user.roles.iter().any(|r| r.role == Role::RevisorFiscal);
+    let is_consejo = !is_revisor;
+
+    if let Some(datos) = val.get_mut("datos").and_then(|v| v.as_object_mut()) {
+        for k in ["vehiculos", "mascotas", "reservas"] {
+            datos.insert(k.into(), Value::Array(Vec::new()));
+        }
+        if is_consejo {
+            datos.insert("preAsientos".into(), Value::Array(Vec::new()));
+            if let Some(Value::Array(terceros)) = datos.get_mut("terceros") {
+                for t in terceros.iter_mut() {
+                    let tipo = t.get("tipo").and_then(|v| v.as_str()).unwrap_or("");
+                    if matches!(tipo, "PROPIETARIO" | "ARRENDATARIO") {
+                        if let Some(obj) = t.as_object_mut() {
+                            obj.insert("email".into(), Value::String(String::new()));
+                            obj.insert("telefono".into(), Value::String(String::new()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if is_consejo {
+        if let Some(estado) = val.get_mut("estado").and_then(|v| v.as_object_mut()) {
+            estado.insert("preAsientos".into(), Value::Array(Vec::new()));
+        }
+    }
+}
+
 async fn auth_login(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -751,6 +794,7 @@ async fn bootstrap(
     if !ctx.is_super_admin() {
         let allowed = ctx.allowed_company_ids();
         filter_bootstrap_by_companies(&mut bundle, &allowed);
+        filter_bootstrap_by_role(&mut bundle, &ctx);
     }
     Ok(Json(bundle))
 }
@@ -6247,5 +6291,89 @@ mod tests {
         let bj = json_body(boot).await;
         assert!(!bj["datos"]["contratos"].as_array().unwrap().is_empty());
         assert!(!bj["datos"]["personalOperativo"].as_array().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn role_visibility_and_bootstrap_habeas_data_filter_work() {
+        let state = Arc::new(AppState::demo_for_tests_with_auth(true));
+        let router = build_router(state);
+        let admin_tok = login_as(&router, "admin@vertika.co").await;
+        let revisor_tok = login_as(&router, "revisor@vertika.co").await;
+        let consejo_tok = login_as(&router, "consejo@vertika.co").await;
+
+        let boot_cons = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/bootstrap")
+                    .header("authorization", format!("Bearer {consejo_tok}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(boot_cons.status(), StatusCode::OK);
+        let bc = json_body(boot_cons).await;
+        assert!(bc["datos"]["preAsientos"].as_array().unwrap().is_empty());
+        assert!(bc["datos"]["reservas"].as_array().unwrap().is_empty());
+        assert!(bc["datos"]["vehiculos"].as_array().unwrap().is_empty());
+        assert!(bc["datos"]["mascotas"].as_array().unwrap().is_empty());
+        assert!(!bc["datos"]["contratos"].as_array().unwrap().is_empty());
+        for t in bc["datos"]["terceros"].as_array().unwrap() {
+            if matches!(t["tipo"].as_str(), Some("PROPIETARIO" | "ARRENDATARIO")) {
+                assert_eq!(t["email"].as_str().unwrap_or(""), "");
+                assert_eq!(t["telefono"].as_str().unwrap_or(""), "");
+            }
+        }
+
+        let boot_rev = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/bootstrap")
+                    .header("authorization", format!("Bearer {revisor_tok}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(boot_rev.status(), StatusCode::OK);
+        let br = json_body(boot_rev).await;
+        assert!(br["datos"]["reservas"].as_array().unwrap().is_empty());
+        assert!(!br["datos"]["comprobantes"].as_array().unwrap().is_empty());
+        assert!(!br["datos"]["contratos"].as_array().unwrap().is_empty());
+        assert!(!br["datos"]["personalOperativo"].as_array().unwrap().is_empty());
+
+        let patch_res = router
+            .clone()
+            .oneshot(
+                Request::patch("/api/v1/companies/altavista/settings")
+                    .header("authorization", format!("Bearer {admin_tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "matrizRoles": {
+                                "CONTADOR": {
+                                    "ver_cartera": true,
+                                    "cobrar_cuotas": false,
+                                    "enviar_cobros": false,
+                                    "gestionar_unidades": false,
+                                    "ver_operacion": false,
+                                    "gestionar_operacion": false,
+                                    "ver_contratos_arl": true,
+                                    "pagar_proveedores": true,
+                                    "contabilizar_facturas": true,
+                                    "ver_libros": true,
+                                    "cerrar_periodo": true,
+                                    "ver_auditoria": true,
+                                    "configurar_conjunto": true
+                                }
+                            }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(patch_res.status(), StatusCode::OK);
     }
 }

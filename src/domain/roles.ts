@@ -8,10 +8,14 @@ export type PermisoFuncion =
   | 'cobrar_cuotas'
   | 'enviar_cobros'
   | 'gestionar_unidades'
+  | 'ver_operacion'
+  | 'gestionar_operacion'
+  | 'ver_contratos_arl'
   | 'pagar_proveedores'
   | 'contabilizar_facturas'
   | 'ver_libros'
   | 'cerrar_periodo'
+  | 'ver_auditoria'
   | 'configurar_conjunto';
 
 export type MatrizRoles = Record<RolConfigurable, Record<PermisoFuncion, boolean>>;
@@ -19,7 +23,7 @@ export type MatrizRoles = Record<RolConfigurable, Record<PermisoFuncion, boolean
 export interface DefinicionPermiso {
   key: PermisoFuncion;
   label: string;
-  grupo: 'Recaudo y Residentes' | 'Gastos y Proveedores' | 'Contabilidad y Cierre' | 'Gobierno';
+  grupo: 'Recaudo y Residentes' | 'Operación P.H.' | 'Gastos y Proveedores' | 'Contabilidad y Cierre' | 'Gobierno';
   descripcion: string;
 }
 
@@ -44,9 +48,27 @@ export const PERMISOS_CATALOGO: DefinicionPermiso[] = [
   },
   {
     key: 'gestionar_unidades',
-    label: 'Administrar apartamentos y residentes',
+    label: 'Administrar censo, vehículos y mascotas',
     grupo: 'Recaudo y Residentes',
     descripcion: 'Crear/editar unidades, propietarios, arrendatarios e importar Excel/CSV.',
+  },
+  {
+    key: 'ver_operacion',
+    label: 'Consultar mantenimiento y PQRS',
+    grupo: 'Operación P.H.',
+    descripcion: 'Supervisar plan de mantenimiento preventivo y seguimiento a PQRS/convivencia.',
+  },
+  {
+    key: 'gestionar_operacion',
+    label: 'Gestionar mantenimiento, zonas comunes y PQRS',
+    grupo: 'Operación P.H.',
+    descripcion: 'Registrar equipos, reservas de salón/BBQ y responder radicados PQRS.',
+  },
+  {
+    key: 'ver_contratos_arl',
+    label: 'Consultar contratos, pólizas Art. 15 y ARL',
+    grupo: 'Operación P.H.',
+    descripcion: 'Supervisar vigencia de póliza todo riesgo, contratos y planillas PILA/ARL.',
   },
   {
     key: 'pagar_proveedores',
@@ -62,15 +84,21 @@ export const PERMISOS_CATALOGO: DefinicionPermiso[] = [
   },
   {
     key: 'ver_libros',
-    label: 'Consultar Libro auxiliar y PUC',
+    label: 'Consultar Libro auxiliar, PUC y Exógena DIAN',
     grupo: 'Contabilidad y Cierre',
-    descripcion: 'Acceso a movimientos detallados por cuenta contable y catálogo ESAL.',
+    descripcion: 'Acceso a movimientos detallados por cuenta contable, catálogo ESAL y XML DIAN.',
   },
   {
     key: 'cerrar_periodo',
     label: 'Cerrar y abrir meses contables',
     grupo: 'Contabilidad y Cierre',
     descripcion: 'Bloquear periodos cerrados y habilitar el siguiente mes.',
+  },
+  {
+    key: 'ver_auditoria',
+    label: 'Consultar bitácora de auditoría',
+    grupo: 'Gobierno',
+    descripcion: 'Revisar trazabilidad completa de acciones y exportar historial de auditoría.',
   },
   {
     key: 'configurar_conjunto',
@@ -84,22 +112,22 @@ export const ROLES_CONFIGURABLES: Array<{ rol: RolConfigurable; label: string; r
   {
     rol: 'ADMINISTRADOR',
     label: 'Administrador',
-    resumen: 'Operación diaria, recaudo, residentes y pagos a proveedores',
+    resumen: 'Operación diaria, censo, recaudo, contratos/ARL y pagos a proveedores',
   },
   {
     rol: 'CONTADOR',
     label: 'Contador',
-    resumen: 'Contabilidad, retenciones, PUC, libros auxiliares y cierre mensual',
+    resumen: 'Contabilidad, facturas XML, retenciones, PUC, libros auxiliares y cierre mensual',
   },
   {
     rol: 'REVISOR_FISCAL',
     label: 'Revisor fiscal',
-    resumen: 'Auditoría integral y revisión de libros en modo solo lectura',
+    resumen: 'Auditoría integral, libros, contratos y cumplimiento legal en solo lectura',
   },
   {
     rol: 'CONSEJO',
     label: 'Consejo de Admón.',
-    resumen: 'Seguimiento ejecutivo de cartera, bancos y presupuesto (solo lectura)',
+    resumen: 'Seguimiento ejecutivo: bancos, mora, presupuesto, pólizas y auditoría',
   },
 ];
 
@@ -107,13 +135,17 @@ export function matrizRolesPorDefecto(): MatrizRoles {
   return {
     CONTADOR: {
       ver_cartera: true,
-      cobrar_cuotas: true,
-      enviar_cobros: true,
-      gestionar_unidades: true,
+      cobrar_cuotas: false,
+      enviar_cobros: false,
+      gestionar_unidades: false,
+      ver_operacion: false,
+      gestionar_operacion: false,
+      ver_contratos_arl: true,
       pagar_proveedores: true,
       contabilizar_facturas: true,
       ver_libros: true,
       cerrar_periodo: true,
+      ver_auditoria: true,
       configurar_conjunto: true,
     },
     ADMINISTRADOR: {
@@ -121,10 +153,14 @@ export function matrizRolesPorDefecto(): MatrizRoles {
       cobrar_cuotas: true,
       enviar_cobros: true,
       gestionar_unidades: true,
+      ver_operacion: true,
+      gestionar_operacion: true,
+      ver_contratos_arl: true,
       pagar_proveedores: true,
       contabilizar_facturas: false,
       ver_libros: false,
       cerrar_periodo: false,
+      ver_auditoria: true,
       configurar_conjunto: true,
     },
     REVISOR_FISCAL: {
@@ -132,10 +168,14 @@ export function matrizRolesPorDefecto(): MatrizRoles {
       cobrar_cuotas: false,
       enviar_cobros: false,
       gestionar_unidades: false,
+      ver_operacion: true,
+      gestionar_operacion: false,
+      ver_contratos_arl: true,
       pagar_proveedores: false,
       contabilizar_facturas: false,
       ver_libros: true,
       cerrar_periodo: false,
+      ver_auditoria: true,
       configurar_conjunto: false,
     },
     CONSEJO: {
@@ -143,16 +183,20 @@ export function matrizRolesPorDefecto(): MatrizRoles {
       cobrar_cuotas: false,
       enviar_cobros: false,
       gestionar_unidades: false,
+      ver_operacion: true,
+      gestionar_operacion: false,
+      ver_contratos_arl: true,
       pagar_proveedores: false,
       contabilizar_facturas: false,
       ver_libros: false,
       cerrar_periodo: false,
+      ver_auditoria: true,
       configurar_conjunto: false,
     },
   };
 }
 
-const STORAGE_PREFIX = 'vertika.roles.v1.';
+const STORAGE_PREFIX = 'vertika.roles.v2.';
 const cache = new Map<string, MatrizRoles>();
 const listeners = new Set<() => void>();
 

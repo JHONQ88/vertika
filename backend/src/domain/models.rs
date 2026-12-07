@@ -1806,15 +1806,19 @@ pub struct RecordPortalDispatchInput {
 }
 
 const VALID_ROLES_MATRIZ: [&str; 4] = ["CONTADOR", "ADMINISTRADOR", "REVISOR_FISCAL", "CONSEJO"];
-const VALID_PERMISOS_MATRIZ: [&str; 9] = [
+const VALID_PERMISOS_MATRIZ: [&str; 13] = [
     "ver_cartera",
     "cobrar_cuotas",
     "enviar_cobros",
     "gestionar_unidades",
+    "ver_operacion",
+    "gestionar_operacion",
+    "ver_contratos_arl",
     "pagar_proveedores",
     "contabilizar_facturas",
     "ver_libros",
     "cerrar_periodo",
+    "ver_auditoria",
     "configurar_conjunto",
 ];
 

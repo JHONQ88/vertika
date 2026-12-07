@@ -12,7 +12,7 @@ import { AuthScreen } from './components/AuthScreen';
 import { CopilotoEveModal } from './components/CopilotoEveModal';
 import { NuevaCopropiedadModal } from './components/NuevaCopropiedadModal';
 import { Badge, Btn, ToastStack } from './components/ui';
-import { MODO_COUNT, type FiltrosVista, type Toast, type ToastData, type ViewKey, type VistaProps } from './ui-types';
+import { MODO_COUNT, vistaPermitidaParaRol, type FiltrosVista, type Toast, type ToastData, type ViewKey, type VistaProps } from './ui-types';
 import { Inicio } from './views/Inicio';
 import { Bandeja } from './views/Bandeja';
 import { Libro } from './views/Libro';
@@ -24,6 +24,7 @@ import { ProveedoresPagar } from './views/ProveedoresPagar';
 import { Comprobantes } from './views/Comprobantes';
 import { Maestros } from './views/Maestros';
 import { Cierre } from './views/Cierre';
+import { Auditoria } from './views/Auditoria';
 import { Ajustes } from './views/Ajustes';
 import { AdminPanel } from './views/AdminPanel';
 import { OperacionPh } from './views/OperacionPh';
@@ -34,7 +35,7 @@ export default function App() {
   const estado = useEstado();
   const syncStatus = useSyncStatus();
   const auth = useAuth();
-  const [view, setView] = useState<ViewKey>('inicio');
+  const [viewState, setView] = useState<ViewKey>('inicio');
   const [overlay, setOverlay] = useState<Overlay>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [filtros, setFiltrosState] = useState<FiltrosVista>({});
@@ -58,6 +59,7 @@ export default function App() {
     maestros: 0,
     puc: 0,
     cierre: 0,
+    auditoria: 0,
     ajustes: 0,
     admin: 0,
   });
@@ -68,6 +70,9 @@ export default function App() {
   const puedeCrearEmpresa = tienePermiso(auth.user.rol, 'contabilidad');
 
   const empresa = empresaActiva(estado);
+  const view: ViewKey = vistaPermitidaParaRol(viewState, auth.user.rol, empresa.id)
+    ? viewState
+    : 'inicio';
   const pendientes = estado.preAsientos.filter((p) => p.empresaId === empresa.id).length;
   const bloqueado = esPeriodoBloqueado(estado, estado.periodo);
 
@@ -83,10 +88,21 @@ export default function App() {
     setFiltrosState((prev) => ({ ...prev, ...f }));
   }, []);
 
-  const irA = useCallback((v: ViewKey, f: Partial<FiltrosVista> = {}) => {
-    setView(v);
-    setFiltrosState({ cuenta: undefined, terceroId: undefined, unidadId: undefined, comprobanteId: undefined, ...f });
-  }, []);
+  const irA = useCallback(
+    (v: ViewKey, f: Partial<FiltrosVista> = {}) => {
+      if (!vistaPermitidaParaRol(v, auth.user.rol, empresa.id)) {
+        toast({
+          tone: 'error',
+          title: 'Acceso restringido',
+          msg: 'Este módulo no está habilitado para tu perfil en esta copropiedad.',
+        });
+        return;
+      }
+      setView(v);
+      setFiltrosState({ cuenta: undefined, terceroId: undefined, unidadId: undefined, comprobanteId: undefined, ...f });
+    },
+    [auth.user.rol, empresa.id, toast],
+  );
 
   const aprobar = useCallback(
     async (id: string) => {
@@ -146,12 +162,14 @@ export default function App() {
       else if (k === 'F3') setOverlay('empresas');
       else if (k === 'F4') setOverlay('periodos');
       else if (k === 'F6') {
+        if (!tienePermiso(auth.user.rol, 'contabilidad')) return;
         const objetivo = preSeleccionado
           ? estado.preAsientos.find((p) => p.id === preSeleccionado)
           : estado.preAsientos.find((p) => p.empresaId === empresa.id && p.periodo === estado.periodo);
         if (view === 'bandeja' && objetivo) acarrear(objetivo);
         else toast({ tone: 'info', title: 'F6 · Autocompletar', msg: 'Ubícate en Facturas por contabilizar para usarlo.' });
       } else if (k === 'F10') {
+        if (!tienePermiso(auth.user.rol, 'contabilidad')) return;
         const id =
           preSeleccionado ??
           estado.preAsientos.find((p) => p.empresaId === empresa.id && p.periodo === estado.periodo)?.id;
@@ -162,7 +180,7 @@ export default function App() {
         setModos((prev) => ({ ...prev, [view]: ((prev[view] ?? 0) + 1) % count }));
       }
     },
-    [view, preSeleccionado, estado.preAsientos, estado.periodo, empresa.id, acarrear, aprobar, toast],
+    [view, preSeleccionado, estado.preAsientos, estado.periodo, empresa.id, acarrear, aprobar, toast, auth.user.rol],
   );
 
   useEffect(() => {
@@ -327,6 +345,8 @@ export default function App() {
         return <Maestros {...vistaProps} />;
       case 'cierre':
         return <Cierre {...vistaProps} />;
+      case 'auditoria':
+        return <Auditoria {...vistaProps} />;
       case 'ajustes':
         return <Ajustes {...vistaProps} />;
       default:

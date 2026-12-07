@@ -19,6 +19,7 @@ export type ViewKey =
   | 'balance'
   | 'presupuesto'
   | 'cierre'
+  | 'auditoria'
   | 'ajustes'
   | 'puc'
   | 'maestros'
@@ -71,6 +72,7 @@ export const MODO_COUNT: Record<ViewKey, number> = {
   maestros: 1,
   puc: 1,
   cierre: 1,
+  auditoria: 1,
   ajustes: 1,
   admin: 1,
 };
@@ -118,6 +120,7 @@ export const NAV: NavGroup[] = [
       { key: 'balance', label: 'Balance de prueba', icon: 'scale' },
       { key: 'presupuesto', label: 'Ejecución presupuestal', icon: 'pie' },
       { key: 'cierre', label: 'Cierre mensual', icon: 'lock' },
+      { key: 'auditoria', label: 'Bitácora de auditoría', icon: 'shield' },
     ],
   },
   {
@@ -129,7 +132,11 @@ export const NAV: NavGroup[] = [
   },
 ];
 
-function vistaPermitidaEnMatriz(key: ViewKey, p: MatrizRoles['ADMINISTRADOR']): boolean {
+function vistaPermitidaEnMatriz(
+  key: ViewKey,
+  p: MatrizRoles['ADMINISTRADOR'],
+  rol?: string,
+): boolean {
   switch (key) {
     case 'inicio':
     case 'balance':
@@ -140,18 +147,21 @@ function vistaPermitidaEnMatriz(key: ViewKey, p: MatrizRoles['ADMINISTRADOR']): 
     case 'portal-cobros':
       return p.enviar_cobros;
     case 'unidades':
-      return p.gestionar_unidades;
+      return p.gestionar_unidades || (rol === 'REVISOR_FISCAL' && p.ver_libros);
     case 'mantenimiento':
+      return p.gestionar_operacion || p.ver_operacion;
     case 'reservas':
+      return p.gestionar_operacion;
     case 'pqrs':
+      return p.gestionar_operacion || (rol === 'CONSEJO' && p.ver_operacion);
     case 'contratos':
-      return true;
+      return p.ver_contratos_arl || p.gestionar_operacion;
     case 'proveedores-pagar':
-      return p.pagar_proveedores || p.ver_cartera;
+      return p.pagar_proveedores || (rol === 'REVISOR_FISCAL' && p.ver_libros);
     case 'bandeja':
       return p.contabilizar_facturas;
     case 'proveedores':
-      return p.pagar_proveedores || p.gestionar_unidades;
+      return p.pagar_proveedores || p.gestionar_unidades || (rol === 'REVISOR_FISCAL' && p.ver_libros);
     case 'comprobantes':
       return p.contabilizar_facturas || p.ver_libros;
     case 'libro':
@@ -159,21 +169,31 @@ function vistaPermitidaEnMatriz(key: ViewKey, p: MatrizRoles['ADMINISTRADOR']): 
       return p.ver_libros;
     case 'cierre':
       return p.cerrar_periodo;
+    case 'auditoria':
+      return p.ver_auditoria;
     case 'ajustes':
-      return p.configurar_conjunto || p.ver_libros;
+      return p.configurar_conjunto;
     default:
       return true;
   }
 }
 
+export function vistaPermitidaParaRol(key: ViewKey, rol?: string, companyId?: string): boolean {
+  if (!rol || rol === 'SUPER_ADMIN') return true;
+  if (key === 'admin') return false;
+  if (rol === 'CONTADOR' || rol === 'ADMINISTRADOR' || rol === 'REVISOR_FISCAL' || rol === 'CONSEJO') {
+    const matriz = getMatrizRoles(companyId || '__default__');
+    return vistaPermitidaEnMatriz(key, matriz[rol], rol);
+  }
+  return true;
+}
+
 export function navParaRol(rol?: string, companyId?: string): NavGroup[] {
   if (!rol || rol === 'SUPER_ADMIN') return NAV;
   if (rol === 'CONTADOR' || rol === 'ADMINISTRADOR' || rol === 'REVISOR_FISCAL' || rol === 'CONSEJO') {
-    const matriz = getMatrizRoles(companyId || '__default__');
-    const permisos = matriz[rol];
     return NAV.map((g) => ({
       ...g,
-      items: g.items.filter((it) => vistaPermitidaEnMatriz(it.key, permisos)),
+      items: g.items.filter((it) => vistaPermitidaParaRol(it.key, rol, companyId)),
     })).filter((g) => g.items.length > 0);
   }
   return NAV;

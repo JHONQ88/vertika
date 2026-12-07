@@ -22,7 +22,8 @@ export function Presupuesto(props: VistaProps) {
   const { empresa, estado, setFiltros, setView, toast } = props;
   const auth = useAuth();
   useMatrizRoles(empresa.id);
-  const puedeEditar = tienePermiso(auth.user.rol, 'maestros');
+  const puedeEditar =
+    tienePermiso(auth.user.rol, 'maestros') || tienePermiso(auth.user.rol, 'contabilidad');
   const puedeVerLibros = puedeFuncion(auth.user.rol, 'ver_libros', empresa.id);
 
   const [alcance, setAlcance] = useState<AlcancePresupuesto>('acumulado');

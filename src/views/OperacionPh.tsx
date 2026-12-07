@@ -23,7 +23,7 @@ import {
   unidadesDe,
   useAuth,
 } from '../store';
-import type { VistaProps } from '../ui-types';
+import { vistaPermitidaParaRol, type VistaProps } from '../ui-types';
 import { ImportarCsvModal } from '../components/ImportarCsvModal';
 import { Badge, Btn, Empty, Modal, Stat, ViewHeader } from '../components/ui';
 
@@ -107,8 +107,9 @@ export function OperacionPh(
   const [tabState, setTabState] = useState<OperacionTab>(lockedTab ?? 'mantenimiento');
   const tab = lockedTab ?? tabState;
 
-  const puedeGestionar =
-    tienePermiso(auth.user.rol, 'maestros') || tienePermiso(auth.user.rol, 'contabilidad');
+  const puedeGestionar = puedeFuncion(auth.user.rol, 'gestionar_operacion', empresa.id);
+  const puedeGestionarBlindaje =
+    puedeGestionar || tienePermiso(auth.user.rol, 'contabilidad');
   const puedeContabilizarRc =
     tienePermiso(auth.user.rol, 'contabilidad') ||
     (tienePermiso(auth.user.rol, 'maestros') &&
@@ -896,7 +897,7 @@ export function OperacionPh(
                 Importar Excel / CSV
               </Btn>
             )}
-            {puedeGestionar && tab === 'blindaje' && (
+            {puedeGestionarBlindaje && tab === 'blindaje' && (
               <Btn size="sm" variant="outline" icon="file" onClick={() => setBlindajeImportOpen(true)}>
                 Importar Excel / CSV
               </Btn>
@@ -1028,7 +1029,7 @@ export function OperacionPh(
                 >
                   Exportar ARL CSV
                 </Btn>
-                {puedeGestionar && (
+                {puedeGestionarBlindaje && (
                   <>
                     <Btn size="sm" variant="outline" icon="plus" onClick={() => abrirModalCtr()}>
                       Nuevo contrato / póliza
@@ -1046,34 +1047,42 @@ export function OperacionPh(
 
       {!lockedTab && (
         <div className="tabs">
-          <button
-            type="button"
-            className={`tab ${tab === 'mantenimiento' ? 'active' : ''}`}
-            onClick={() => setTabState('mantenimiento')}
-          >
-            Mantenimiento ({listaMnt.length})
-          </button>
-          <button
-            type="button"
-            className={`tab ${tab === 'reservas' ? 'active' : ''}`}
-            onClick={() => setTabState('reservas')}
-          >
-            Reservas zonas comunes ({listaRes.length})
-          </button>
-          <button
-            type="button"
-            className={`tab ${tab === 'pqrs' ? 'active' : ''}`}
-            onClick={() => setTabState('pqrs')}
-          >
-            PQRS y convivencia ({listaPqrs.length})
-          </button>
-          <button
-            type="button"
-            className={`tab ${tab === 'blindaje' ? 'active' : ''}`}
-            onClick={() => setTabState('blindaje')}
-          >
-            Contratos, Pólizas y ARL ({listaContratos.length + listaPersonal.length})
-          </button>
+          {vistaPermitidaParaRol('mantenimiento', auth.user.rol, empresa.id) && (
+            <button
+              type="button"
+              className={`tab ${tab === 'mantenimiento' ? 'active' : ''}`}
+              onClick={() => setTabState('mantenimiento')}
+            >
+              Mantenimiento ({listaMnt.length})
+            </button>
+          )}
+          {vistaPermitidaParaRol('reservas', auth.user.rol, empresa.id) && (
+            <button
+              type="button"
+              className={`tab ${tab === 'reservas' ? 'active' : ''}`}
+              onClick={() => setTabState('reservas')}
+            >
+              Reservas zonas comunes ({listaRes.length})
+            </button>
+          )}
+          {vistaPermitidaParaRol('pqrs', auth.user.rol, empresa.id) && (
+            <button
+              type="button"
+              className={`tab ${tab === 'pqrs' ? 'active' : ''}`}
+              onClick={() => setTabState('pqrs')}
+            >
+              PQRS y convivencia ({listaPqrs.length})
+            </button>
+          )}
+          {vistaPermitidaParaRol('contratos', auth.user.rol, empresa.id) && (
+            <button
+              type="button"
+              className={`tab ${tab === 'blindaje' ? 'active' : ''}`}
+              onClick={() => setTabState('blindaje')}
+            >
+              Contratos, Pólizas y ARL ({listaContratos.length + listaPersonal.length})
+            </button>
+          )}
         </div>
       )}
 
@@ -1262,7 +1271,7 @@ export function OperacionPh(
                     <th>Vencimiento</th>
                     <th className="num">Anual / Mensual</th>
                     <th>Estado / PILA {estado.periodo}</th>
-                    <th>Acciones</th>
+                    {puedeGestionarBlindaje && <th>Acciones</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -1311,19 +1320,17 @@ export function OperacionPh(
                             )}
                           </div>
                         </td>
-                        <td>
-                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                            {puedeGestionar && !esPoliza && !pilaOk && (
-                              <Btn size="xs" variant="primary" onClick={() => void verificarPilaContratoMes(c)}>
-                                Verificar PILA
-                              </Btn>
-                            )}
-                            {puedeGestionar && (
+                        {puedeGestionarBlindaje && (
+                          <td>
+                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                              {!esPoliza && !pilaOk && (
+                                <Btn size="xs" variant="primary" onClick={() => void verificarPilaContratoMes(c)}>
+                                  Verificar PILA
+                                </Btn>
+                              )}
                               <Btn size="xs" variant="outline" onClick={() => abrirModalCtr(c)}>
                                 Editar
                               </Btn>
-                            )}
-                            {puedeGestionar && (
                               <Btn
                                 size="xs"
                                 variant="ghost"
@@ -1335,9 +1342,9 @@ export function OperacionPh(
                               >
                                 Eliminar
                               </Btn>
-                            )}
-                          </div>
-                        </td>
+                            </div>
+                          </td>
+                        )}
                       </tr>
                     );
                   })}
@@ -1402,7 +1409,7 @@ export function OperacionPh(
                         </td>
                         <td>
                           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                            {puedeGestionar && !ok && (
+                            {puedeGestionarBlindaje && !ok && (
                               <Btn size="xs" variant="primary" onClick={() => void verificarArlHoy(p)}>
                                 ARL al día hoy
                               </Btn>
@@ -1412,12 +1419,12 @@ export function OperacionPh(
                                 WhatsApp
                               </a>
                             )}
-                            {puedeGestionar && (
+                            {puedeGestionarBlindaje && (
                               <Btn size="xs" variant="outline" onClick={() => abrirModalPer(p)}>
                                 Editar
                               </Btn>
                             )}
-                            {puedeGestionar && (
+                            {puedeGestionarBlindaje && (
                               <Btn
                                 size="xs"
                                 variant="ghost"
@@ -1613,245 +1620,6 @@ export function OperacionPh(
         </>
       )}
 
-      {tab === 'blindaje' && (
-        <>
-          <div className="stat-grid">
-            <Stat
-              label="Contratos y pólizas"
-              value={String(blindajeStats.totalContratos)}
-              hint="Ley 675 Art. 15 y contratistas"
-              icon="file"
-            />
-            <Stat
-              label="Por vencer ≤45d / vencidos"
-              value={String(blindajeStats.alertasVencimiento)}
-              hint="Control de renovación y preaviso"
-              tone={blindajeStats.alertasVencimiento > 0 ? 'warn' : 'ok'}
-              icon="clock"
-            />
-            <Stat
-              label="Personal operativo en sitio"
-              value={String(blindajeStats.totalPersonal)}
-              hint="Vigilancia, aseo, todero y admin"
-              icon="building"
-            />
-            <Stat
-              label="Alertas PILA / ARL del mes"
-              value={String(blindajeStats.alertasPilaArl)}
-              hint="Validado contra Proveedores por pagar"
-              tone={blindajeStats.alertasPilaArl > 0 ? 'error' : 'ok'}
-              icon="alert"
-            />
-          </div>
-
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
-            <input
-              type="search"
-              placeholder="Buscar por póliza, contratista, nombre, cédula, puesto o estado ARL…"
-              value={busqueda}
-              onChange={(e) => setBusqueda(e.target.value)}
-              style={{ minWidth: 280, flex: 1, maxWidth: 460 }}
-            />
-          </div>
-
-          <h3 style={{ margin: '10px 0 4px', fontSize: 15 }}>Pólizas Todo Riesgo (Art. 15 Ley 675) y Contratos</h3>
-          {contratosFiltrados.length === 0 ? (
-            <Empty
-              icon="file"
-              title="Sin contratos ni pólizas registradas"
-              text="Registra la Póliza Todo Riesgo de áreas comunes y tus contratos de vigilancia, aseo o mantenimiento."
-            />
-          ) : (
-            <div className="table-scroll">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Código / Tipo</th>
-                    <th>Contrato o Póliza</th>
-                    <th>Proveedor / Aseguradora</th>
-                    <th>Vencimiento</th>
-                    <th className="num">Anual / Mensual</th>
-                    <th>Estado / PILA {estado.periodo}</th>
-                    <th>Acciones</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {contratosFiltrados.map((c) => {
-                    const d = diasHasta(c.fechaVencimiento, hoy);
-                    const alertaVenc =
-                      c.estado === 'VENCIDO' ||
-                      c.estado === 'POR_RENOVAR' ||
-                      (d !== null && d <= Math.max(45, c.diasPreaviso || 30));
-                    const esPoliza = c.tipo === 'POLIZA_TODO_RIESGO';
-                    const pilaOk = esPoliza || c.pilaVerificadaPeriodo === estado.periodo;
-                    return (
-                      <tr key={c.id}>
-                        <td className="mono">
-                          <div style={{ fontWeight: 700 }}>{c.codigo}</div>
-                          <small style={{ color: 'var(--muted)' }}>{c.tipo}</small>
-                        </td>
-                        <td>
-                          <div style={{ fontWeight: 600 }}>{c.nombre}</div>
-                          <small className="mono" style={{ color: 'var(--muted)' }}>
-                            Doc: {c.numeroDocumento || '—'}
-                          </small>
-                        </td>
-                        <td>{c.proveedorNombre || '—'}</td>
-                        <td className="mono">
-                          <div>{c.fechaVencimiento || '—'}</div>
-                          {d !== null && (
-                            <small style={{ color: alertaVenc ? '#b45309' : 'var(--muted)' }}>
-                              {d < 0 ? `Vencido hace ${Math.abs(d)}d` : `Vence en ${d}d`}
-                            </small>
-                          )}
-                        </td>
-                        <td className="num mono">
-                          <div>{fmtMoney(c.valorAnual)}</div>
-                          <small style={{ color: 'var(--muted)' }}>{fmtMoney(c.valorMensual)}/mes</small>
-                        </td>
-                        <td>
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                            <Badge tone={c.estado === 'VENCIDO' ? 'error' : alertaVenc ? 'warn' : 'ok'}>
-                              {c.estado}
-                            </Badge>
-                            {!esPoliza && (
-                              <Badge tone={pilaOk ? 'ok' : 'warn'}>
-                                {pilaOk ? `PILA ${estado.periodo} OK` : 'PILA pendiente'}
-                              </Badge>
-                            )}
-                          </div>
-                        </td>
-                        <td>
-                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                            {puedeGestionar && !esPoliza && !pilaOk && (
-                              <Btn size="xs" variant="primary" onClick={() => void verificarPilaContratoMes(c)}>
-                                Verificar PILA
-                              </Btn>
-                            )}
-                            {puedeGestionar && (
-                              <Btn size="xs" variant="outline" onClick={() => abrirModalCtr(c)}>
-                                Editar
-                              </Btn>
-                            )}
-                            {puedeGestionar && (
-                              <Btn
-                                size="xs"
-                                variant="ghost"
-                                onClick={() => {
-                                  void acciones.eliminarContratoPoliza(c.id).then((res) => {
-                                    if (res.ok) toast({ tone: 'info', title: 'Contrato eliminado' });
-                                  });
-                                }}
-                              >
-                                Eliminar
-                              </Btn>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          <h3 style={{ margin: '14px 0 4px', fontSize: 15 }}>Directorio de Personal Operativo, Vigilancia, Aseo y ARL</h3>
-          {personalFiltrado.length === 0 ? (
-            <Empty
-              icon="building"
-              title="Sin personal operativo registrado"
-              text="Importa tu hoja Turnos_Personal_Operativo desde Excel o agrega guardas, aseadores y toderos."
-            />
-          ) : (
-            <div className="table-scroll">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Nombre / Cédula</th>
-                    <th>Cargo y Contratista</th>
-                    <th>Puesto / Turno</th>
-                    <th>Contacto</th>
-                    <th>Estado ARL / Seguridad Social</th>
-                    <th>Acciones</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {personalFiltrado.map((p) => {
-                    const ok = esArlAlDia(p.estadoArl);
-                    const rawTel = (p.telefono ?? '').replace(/\D+/g, '');
-                    const waHref = rawTel
-                      ? `https://wa.me/${rawTel.startsWith('57') ? rawTel : `57${rawTel}`}?text=${encodeURIComponent(
-                          `Hola ${p.nombre}, te escribimos desde Administración de ${empresa.nombreCorto} sobre soporte vigente de ARL / Seguridad Social.`,
-                        )}`
-                      : '';
-                    return (
-                      <tr key={p.id}>
-                        <td>
-                          <div style={{ fontWeight: 600 }}>{p.nombre}</div>
-                          <small className="mono" style={{ color: 'var(--muted)' }}>C.C. {p.documento}</small>
-                        </td>
-                        <td>
-                          <div style={{ fontWeight: 600 }}>{p.cargo || '—'}</div>
-                          <small style={{ color: 'var(--muted)' }}>{p.empresaContratista || '—'}</small>
-                        </td>
-                        <td>
-                          <div>{p.puestoAsignado || '—'}</div>
-                          <small style={{ color: 'var(--muted)' }}>{p.turnoHabitual || '—'}</small>
-                        </td>
-                        <td className="mono">{p.telefono || '—'}</td>
-                        <td>
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                            <Badge tone={ok ? 'ok' : 'error'}>{p.estadoArl}</Badge>
-                            {p.fechaVerificacionPila && (
-                              <small className="mono" style={{ color: 'var(--muted)' }}>
-                                Verif: {p.fechaVerificacionPila}
-                              </small>
-                            )}
-                          </div>
-                        </td>
-                        <td>
-                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                            {puedeGestionar && !ok && (
-                              <Btn size="xs" variant="primary" onClick={() => void verificarArlHoy(p)}>
-                                ARL al día hoy
-                              </Btn>
-                            )}
-                            {waHref && (
-                              <a className="btn btn-xs btn-outline" href={waHref} target="_blank" rel="noopener noreferrer">
-                                WhatsApp
-                              </a>
-                            )}
-                            {puedeGestionar && (
-                              <Btn size="xs" variant="outline" onClick={() => abrirModalPer(p)}>
-                                Editar
-                              </Btn>
-                            )}
-                            {puedeGestionar && (
-                              <Btn
-                                size="xs"
-                                variant="ghost"
-                                onClick={() => {
-                                  void acciones.eliminarPersonalOperativo(p.id).then((res) => {
-                                    if (res.ok) toast({ tone: 'info', title: 'Operario eliminado' });
-                                  });
-                                }}
-                              >
-                                Eliminar
-                              </Btn>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </>
-      )}
-
       {tab === 'pqrs' && (
         <>
           <div className="stat-grid">
@@ -1976,245 +1744,6 @@ export function OperacionPh(
                                 onClick={() => {
                                   void acciones.eliminarPqrs(p.id).then((res) => {
                                     if (res.ok) toast({ tone: 'info', title: 'PQRS eliminada' });
-                                  });
-                                }}
-                              >
-                                Eliminar
-                              </Btn>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </>
-      )}
-
-      {tab === 'blindaje' && (
-        <>
-          <div className="stat-grid">
-            <Stat
-              label="Contratos y pólizas"
-              value={String(blindajeStats.totalContratos)}
-              hint="Ley 675 Art. 15 y contratistas"
-              icon="file"
-            />
-            <Stat
-              label="Por vencer ≤45d / vencidos"
-              value={String(blindajeStats.alertasVencimiento)}
-              hint="Control de renovación y preaviso"
-              tone={blindajeStats.alertasVencimiento > 0 ? 'warn' : 'ok'}
-              icon="clock"
-            />
-            <Stat
-              label="Personal operativo en sitio"
-              value={String(blindajeStats.totalPersonal)}
-              hint="Vigilancia, aseo, todero y admin"
-              icon="building"
-            />
-            <Stat
-              label="Alertas PILA / ARL del mes"
-              value={String(blindajeStats.alertasPilaArl)}
-              hint="Validado contra Proveedores por pagar"
-              tone={blindajeStats.alertasPilaArl > 0 ? 'error' : 'ok'}
-              icon="alert"
-            />
-          </div>
-
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
-            <input
-              type="search"
-              placeholder="Buscar por póliza, contratista, nombre, cédula, puesto o estado ARL…"
-              value={busqueda}
-              onChange={(e) => setBusqueda(e.target.value)}
-              style={{ minWidth: 280, flex: 1, maxWidth: 460 }}
-            />
-          </div>
-
-          <h3 style={{ margin: '10px 0 4px', fontSize: 15 }}>Pólizas Todo Riesgo (Art. 15 Ley 675) y Contratos</h3>
-          {contratosFiltrados.length === 0 ? (
-            <Empty
-              icon="file"
-              title="Sin contratos ni pólizas registradas"
-              text="Registra la Póliza Todo Riesgo de áreas comunes y tus contratos de vigilancia, aseo o mantenimiento."
-            />
-          ) : (
-            <div className="table-scroll">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Código / Tipo</th>
-                    <th>Contrato o Póliza</th>
-                    <th>Proveedor / Aseguradora</th>
-                    <th>Vencimiento</th>
-                    <th className="num">Anual / Mensual</th>
-                    <th>Estado / PILA {estado.periodo}</th>
-                    <th>Acciones</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {contratosFiltrados.map((c) => {
-                    const d = diasHasta(c.fechaVencimiento, hoy);
-                    const alertaVenc =
-                      c.estado === 'VENCIDO' ||
-                      c.estado === 'POR_RENOVAR' ||
-                      (d !== null && d <= Math.max(45, c.diasPreaviso || 30));
-                    const esPoliza = c.tipo === 'POLIZA_TODO_RIESGO';
-                    const pilaOk = esPoliza || c.pilaVerificadaPeriodo === estado.periodo;
-                    return (
-                      <tr key={c.id}>
-                        <td className="mono">
-                          <div style={{ fontWeight: 700 }}>{c.codigo}</div>
-                          <small style={{ color: 'var(--muted)' }}>{c.tipo}</small>
-                        </td>
-                        <td>
-                          <div style={{ fontWeight: 600 }}>{c.nombre}</div>
-                          <small className="mono" style={{ color: 'var(--muted)' }}>
-                            Doc: {c.numeroDocumento || '—'}
-                          </small>
-                        </td>
-                        <td>{c.proveedorNombre || '—'}</td>
-                        <td className="mono">
-                          <div>{c.fechaVencimiento || '—'}</div>
-                          {d !== null && (
-                            <small style={{ color: alertaVenc ? '#b45309' : 'var(--muted)' }}>
-                              {d < 0 ? `Vencido hace ${Math.abs(d)}d` : `Vence en ${d}d`}
-                            </small>
-                          )}
-                        </td>
-                        <td className="num mono">
-                          <div>{fmtMoney(c.valorAnual)}</div>
-                          <small style={{ color: 'var(--muted)' }}>{fmtMoney(c.valorMensual)}/mes</small>
-                        </td>
-                        <td>
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                            <Badge tone={c.estado === 'VENCIDO' ? 'error' : alertaVenc ? 'warn' : 'ok'}>
-                              {c.estado}
-                            </Badge>
-                            {!esPoliza && (
-                              <Badge tone={pilaOk ? 'ok' : 'warn'}>
-                                {pilaOk ? `PILA ${estado.periodo} OK` : 'PILA pendiente'}
-                              </Badge>
-                            )}
-                          </div>
-                        </td>
-                        <td>
-                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                            {puedeGestionar && !esPoliza && !pilaOk && (
-                              <Btn size="xs" variant="primary" onClick={() => void verificarPilaContratoMes(c)}>
-                                Verificar PILA
-                              </Btn>
-                            )}
-                            {puedeGestionar && (
-                              <Btn size="xs" variant="outline" onClick={() => abrirModalCtr(c)}>
-                                Editar
-                              </Btn>
-                            )}
-                            {puedeGestionar && (
-                              <Btn
-                                size="xs"
-                                variant="ghost"
-                                onClick={() => {
-                                  void acciones.eliminarContratoPoliza(c.id).then((res) => {
-                                    if (res.ok) toast({ tone: 'info', title: 'Contrato eliminado' });
-                                  });
-                                }}
-                              >
-                                Eliminar
-                              </Btn>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          <h3 style={{ margin: '14px 0 4px', fontSize: 15 }}>Directorio de Personal Operativo, Vigilancia, Aseo y ARL</h3>
-          {personalFiltrado.length === 0 ? (
-            <Empty
-              icon="building"
-              title="Sin personal operativo registrado"
-              text="Importa tu hoja Turnos_Personal_Operativo desde Excel o agrega guardas, aseadores y toderos."
-            />
-          ) : (
-            <div className="table-scroll">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Nombre / Cédula</th>
-                    <th>Cargo y Contratista</th>
-                    <th>Puesto / Turno</th>
-                    <th>Contacto</th>
-                    <th>Estado ARL / Seguridad Social</th>
-                    <th>Acciones</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {personalFiltrado.map((p) => {
-                    const ok = esArlAlDia(p.estadoArl);
-                    const rawTel = (p.telefono ?? '').replace(/\D+/g, '');
-                    const waHref = rawTel
-                      ? `https://wa.me/${rawTel.startsWith('57') ? rawTel : `57${rawTel}`}?text=${encodeURIComponent(
-                          `Hola ${p.nombre}, te escribimos desde Administración de ${empresa.nombreCorto} sobre soporte vigente de ARL / Seguridad Social.`,
-                        )}`
-                      : '';
-                    return (
-                      <tr key={p.id}>
-                        <td>
-                          <div style={{ fontWeight: 600 }}>{p.nombre}</div>
-                          <small className="mono" style={{ color: 'var(--muted)' }}>C.C. {p.documento}</small>
-                        </td>
-                        <td>
-                          <div style={{ fontWeight: 600 }}>{p.cargo || '—'}</div>
-                          <small style={{ color: 'var(--muted)' }}>{p.empresaContratista || '—'}</small>
-                        </td>
-                        <td>
-                          <div>{p.puestoAsignado || '—'}</div>
-                          <small style={{ color: 'var(--muted)' }}>{p.turnoHabitual || '—'}</small>
-                        </td>
-                        <td className="mono">{p.telefono || '—'}</td>
-                        <td>
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                            <Badge tone={ok ? 'ok' : 'error'}>{p.estadoArl}</Badge>
-                            {p.fechaVerificacionPila && (
-                              <small className="mono" style={{ color: 'var(--muted)' }}>
-                                Verif: {p.fechaVerificacionPila}
-                              </small>
-                            )}
-                          </div>
-                        </td>
-                        <td>
-                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                            {puedeGestionar && !ok && (
-                              <Btn size="xs" variant="primary" onClick={() => void verificarArlHoy(p)}>
-                                ARL al día hoy
-                              </Btn>
-                            )}
-                            {waHref && (
-                              <a className="btn btn-xs btn-outline" href={waHref} target="_blank" rel="noopener noreferrer">
-                                WhatsApp
-                              </a>
-                            )}
-                            {puedeGestionar && (
-                              <Btn size="xs" variant="outline" onClick={() => abrirModalPer(p)}>
-                                Editar
-                              </Btn>
-                            )}
-                            {puedeGestionar && (
-                              <Btn
-                                size="xs"
-                                variant="ghost"
-                                onClick={() => {
-                                  void acciones.eliminarPersonalOperativo(p.id).then((res) => {
-                                    if (res.ok) toast({ tone: 'info', title: 'Operario eliminado' });
                                   });
                                 }}
                               >

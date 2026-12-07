@@ -16,6 +16,7 @@ import { Comprobantes } from '../src/views/Comprobantes';
 import { Maestros } from '../src/views/Maestros';
 import { Cierre } from '../src/views/Cierre';
 import { Ajustes } from '../src/views/Ajustes';
+import { Auditoria } from '../src/views/Auditoria';
 import { OperacionPh } from '../src/views/OperacionPh';
 import App from '../src/App';
 
@@ -66,6 +67,7 @@ probar('Comprobantes', createElement(Comprobantes, base));
 probar('Maestros', createElement(Maestros, base));
 probar('Cierre', createElement(Cierre, base));
 probar('Ajustes', createElement(Ajustes, base));
+probar('Auditoria', createElement(Auditoria, base));
 probar('OperacionPh', createElement(OperacionPh, base));
 probar('App completa', createElement(App));
 

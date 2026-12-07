@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { EstadoApp } from '../domain/types';
 import { CUENTAS } from '../domain/puc';
-import { DATOS, acciones } from '../store';
+import { DATOS, acciones, useAuth } from '../store';
 import { fmtPeriodo } from '../domain/format';
 import { Badge, Btn, CompanyAvatar, Modal } from './ui';
 import { Icon, type IconName } from './Icon';
-import type { FiltrosVista, ViewKey } from '../ui-types';
+import { vistaPermitidaParaRol, type FiltrosVista, type ViewKey } from '../ui-types';
 
 const norm = (s: string) =>
   s
@@ -37,114 +37,206 @@ export function CommandPalette({
   const [q, setQ] = useState('');
   const [idx, setIdx] = useState(0);
   const listaRef = useRef<HTMLDivElement>(null);
+  const auth = useAuth();
+  const rol = auth.user.rol;
 
   const items = useMemo<Item[]>(() => {
     const empresaId = estado.activeCompanyId;
     const salida: Item[] = [];
+    const puede = (v: ViewKey) => vistaPermitidaParaRol(v, rol, empresaId);
 
-    for (const c of CUENTAS) {
-      salida.push({
-        id: `c-${c.codigo}`,
-        grupo: 'Cuentas PUC ESAL',
-        titulo: `${c.codigo} · ${c.nombre}`,
-        subtitulo: c.tipo,
-        icon: 'book',
-        keywords: `${c.codigo} ${c.nombre} ${c.tipo}`,
-        run: () => onNavigate('libro', { cuenta: c.codigo }),
-      });
+    if (puede('libro')) {
+      for (const c of CUENTAS) {
+        salida.push({
+          id: `c-${c.codigo}`,
+          grupo: 'Cuentas PUC ESAL',
+          titulo: `${c.codigo} · ${c.nombre}`,
+          subtitulo: c.tipo,
+          icon: 'book',
+          keywords: `${c.codigo} ${c.nombre} ${c.tipo}`,
+          run: () => onNavigate('libro', { cuenta: c.codigo }),
+        });
+      }
     }
 
-    for (const u of DATOS.units.filter((x) => x.empresaId === empresaId)) {
-      salida.push({
-        id: `u-${u.id}`,
-        grupo: 'Unidades',
-        titulo: `${u.torre} ${u.numero}`,
-        subtitulo: `Coeficiente ${u.coeficiente.toFixed(4)}%`,
-        icon: 'building',
-        keywords: `${u.torre} ${u.numero} ${u.matricula} apto unidad`,
-        run: () => onNavigate('cartera', { unidadId: u.id }),
-      });
+    if (puede('cartera') || puede('unidades')) {
+      const targetView: ViewKey = puede('cartera') ? 'cartera' : 'unidades';
+      for (const u of DATOS.units.filter((x) => x.empresaId === empresaId)) {
+        salida.push({
+          id: `u-${u.id}`,
+          grupo: 'Unidades',
+          titulo: `${u.torre} ${u.numero}`,
+          subtitulo: `Coeficiente ${u.coeficiente.toFixed(4)}%`,
+          icon: 'building',
+          keywords: `${u.torre} ${u.numero} ${u.matricula} apto unidad`,
+          run: () => onNavigate(targetView, { unidadId: u.id }),
+        });
+      }
     }
 
-    for (const t of DATOS.terceros.filter((x) => !x.empresaId || x.empresaId === empresaId)) {
-      salida.push({
-        id: `t-${t.id}`,
-        grupo: 'Terceros',
-        titulo: t.nombre,
-        subtitulo: `${t.tipo} · ${t.documento}`,
-        icon: 'users',
-        keywords: `${t.nombre} ${t.documento} ${t.tipo}`,
-        run: () => onNavigate('libro', { terceroId: t.id }),
-      });
+    if (puede('libro') || puede('proveedores')) {
+      const targetView: ViewKey = puede('libro') ? 'libro' : 'proveedores';
+      for (const t of DATOS.terceros.filter((x) => !x.empresaId || x.empresaId === empresaId)) {
+        salida.push({
+          id: `t-${t.id}`,
+          grupo: 'Terceros',
+          titulo: t.nombre,
+          subtitulo: `${t.tipo} · ${t.documento}`,
+          icon: 'users',
+          keywords: `${t.nombre} ${t.documento} ${t.tipo}`,
+          run: () => onNavigate(targetView, { terceroId: t.id }),
+        });
+      }
     }
 
-    for (const c of estado.comprobantes
-      .filter((x) => x.empresaId === empresaId)
-      .slice(-80)
-      .reverse()) {
-      salida.push({
-        id: `cp-${c.id}`,
-        grupo: 'Comprobantes',
-        titulo: `${c.tipo}-${c.consecutivo} · ${c.descripcion}`,
-        subtitulo: `${c.periodo} · ${c.origen.replace(/_/g, ' ')}`,
-        icon: 'file',
-        keywords: `${c.tipo} ${c.consecutivo} ${c.descripcion} ${c.periodo}`,
-        run: () => onNavigate('comprobantes', { comprobanteId: c.id }),
-      });
+    if (puede('comprobantes')) {
+      for (const c of estado.comprobantes
+        .filter((x) => x.empresaId === empresaId)
+        .slice(-80)
+        .reverse()) {
+        salida.push({
+          id: `cp-${c.id}`,
+          grupo: 'Comprobantes',
+          titulo: `${c.tipo}-${c.consecutivo} · ${c.descripcion}`,
+          subtitulo: `${c.periodo} · ${c.origen.replace(/_/g, ' ')}`,
+          icon: 'file',
+          keywords: `${c.tipo} ${c.consecutivo} ${c.descripcion} ${c.periodo}`,
+          run: () => onNavigate('comprobantes', { comprobanteId: c.id }),
+        });
+      }
+    }
+
+    const candidatos: Array<{ v: ViewKey; item: Item }> = [
+      {
+        v: 'cartera',
+        item: {
+          id: 'a-cartera',
+          grupo: 'Acciones',
+          titulo: 'Ir a Cartera y administración',
+          icon: 'wallet',
+          keywords: 'cartera administracion cuotas cobro recibo caja',
+          run: () => onNavigate('cartera', {}),
+        },
+      },
+      {
+        v: 'portal-cobros',
+        item: {
+          id: 'a-portal-cobros',
+          grupo: 'Acciones',
+          titulo: 'Ir a Portal y cobros por WhatsApp',
+          icon: 'card',
+          keywords: 'portal cobros whatsapp programacion envios wompi',
+          run: () => onNavigate('portal-cobros', {}),
+        },
+      },
+      {
+        v: 'mantenimiento',
+        item: {
+          id: 'a-mantenimiento',
+          grupo: 'Acciones',
+          titulo: 'Ir a Mantenimiento preventivo',
+          icon: 'settings',
+          keywords: 'mantenimiento ascensores tanques motobombas',
+          run: () => onNavigate('mantenimiento', {}),
+        },
+      },
+      {
+        v: 'reservas',
+        item: {
+          id: 'a-reservas',
+          grupo: 'Acciones',
+          titulo: 'Ir a Reservas zonas comunes',
+          icon: 'calendar',
+          keywords: 'reservas salon social bbq zonas comunes',
+          run: () => onNavigate('reservas', {}),
+        },
+      },
+      {
+        v: 'pqrs',
+        item: {
+          id: 'a-pqrs',
+          grupo: 'Acciones',
+          titulo: 'Ir a PQRS y convivencia',
+          icon: 'alert',
+          keywords: 'pqrs quejas convivencia radicados',
+          run: () => onNavigate('pqrs', {}),
+        },
+      },
+      {
+        v: 'contratos',
+        item: {
+          id: 'a-contratos',
+          grupo: 'Acciones',
+          titulo: 'Ir a Contratos, pólizas Art. 15 y ARL',
+          icon: 'file',
+          keywords: 'contratos polizas arl pila seguridad social ley 675',
+          run: () => onNavigate('contratos', {}),
+        },
+      },
+      {
+        v: 'proveedores-pagar',
+        item: {
+          id: 'a-proveedores-pagar',
+          grupo: 'Acciones',
+          titulo: 'Ir a Proveedores por pagar',
+          icon: 'card',
+          keywords: 'proveedores pagar cuentas egreso 220505',
+          run: () => onNavigate('proveedores-pagar', {}),
+        },
+      },
+      {
+        v: 'unidades',
+        item: {
+          id: 'a-unidades',
+          grupo: 'Acciones',
+          titulo: 'Ir a Apartamentos y unidades',
+          icon: 'building',
+          keywords: 'apartamentos unidades inmuebles coeficientes csv excel',
+          run: () => onNavigate('unidades', {}),
+        },
+      },
+      {
+        v: 'bandeja',
+        item: {
+          id: 'a-bandeja',
+          grupo: 'Acciones',
+          titulo: 'Ir a Facturas por contabilizar',
+          icon: 'bot',
+          keywords: 'bandeja facturas contabilizar pre asientos ia',
+          run: () => onNavigate('bandeja', {}),
+        },
+      },
+      {
+        v: 'auditoria',
+        item: {
+          id: 'a-auditoria',
+          grupo: 'Acciones',
+          titulo: 'Ir a Bitácora de auditoría',
+          icon: 'shield',
+          keywords: 'auditoria trazabilidad control interno logs',
+          run: () => onNavigate('auditoria', {}),
+        },
+      },
+      {
+        v: 'cierre',
+        item: {
+          id: 'a-cierre',
+          grupo: 'Acciones',
+          titulo: 'Ejecutar cierre mensual',
+          icon: 'lock',
+          keywords: 'cierre mensual periodo',
+          run: () => {
+            onAccion('cierre');
+            onClose();
+          },
+        },
+      },
+    ];
+    for (const c of candidatos) {
+      if (puede(c.v)) salida.push(c.item);
     }
 
     salida.push(
-      {
-        id: 'a-cartera',
-        grupo: 'Acciones',
-        titulo: 'Ir a Cartera y administración',
-        icon: 'wallet',
-        keywords: 'cartera administracion cuotas cobro recibo caja',
-        run: () => onNavigate('cartera', {}),
-      },
-      {
-        id: 'a-portal-cobros',
-        grupo: 'Acciones',
-        titulo: 'Ir a Portal y cobros por WhatsApp',
-        icon: 'card',
-        keywords: 'portal cobros whatsapp programacion envios wompi',
-        run: () => onNavigate('portal-cobros', {}),
-      },
-      {
-        id: 'a-proveedores-pagar',
-        grupo: 'Acciones',
-        titulo: 'Ir a Proveedores por pagar',
-        icon: 'card',
-        keywords: 'proveedores pagar cuentas egreso 220505',
-        run: () => onNavigate('proveedores-pagar', {}),
-      },
-      {
-        id: 'a-unidades',
-        grupo: 'Acciones',
-        titulo: 'Ir a Apartamentos y unidades',
-        icon: 'building',
-        keywords: 'apartamentos unidades inmuebles coeficientes csv excel',
-        run: () => onNavigate('unidades', {}),
-      },
-      {
-        id: 'a-bandeja',
-        grupo: 'Acciones',
-        titulo: 'Ir a Facturas por contabilizar',
-        icon: 'bot',
-        keywords: 'bandeja facturas contabilizar pre asientos ia',
-        run: () => onNavigate('bandeja', {}),
-      },
-      {
-        id: 'a-cierre',
-        grupo: 'Acciones',
-        titulo: 'Ejecutar cierre mensual',
-        icon: 'lock',
-        keywords: 'cierre mensual periodo',
-        run: () => {
-          onAccion('cierre');
-          onClose();
-        },
-      },
       {
         id: 'a-empresas',
         grupo: 'Acciones',
@@ -167,7 +259,9 @@ export function CommandPalette({
           onClose();
         },
       },
-      {
+    );
+    if (rol === 'CONTADOR' || rol === 'SUPER_ADMIN') {
+      salida.push({
         id: 'a-reset',
         grupo: 'Acciones',
         titulo: 'Restablecer datos de demostración',
@@ -177,11 +271,11 @@ export function CommandPalette({
           onAccion('reset');
           onClose();
         },
-      },
-    );
+      });
+    }
 
     return salida;
-  }, [estado.activeCompanyId, estado.comprobantes, onNavigate, onAccion, onClose]);
+  }, [estado.activeCompanyId, estado.comprobantes, onNavigate, onAccion, onClose, rol]);
 
   const resultados = useMemo(() => {
     const needle = norm(q.trim());
