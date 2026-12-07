@@ -4,6 +4,7 @@ mod db;
 mod domain;
 mod error;
 mod mailer;
+mod placetopay;
 mod repo;
 
 use auth::{
@@ -369,6 +370,10 @@ fn build_router(state: Arc<AppState>) -> Router {
             patch(update_company_settings),
         )
         .route(
+            "/api/v1/companies/:company_id/placetopay/test",
+            post(test_company_placetopay),
+        )
+        .route(
             "/api/v1/companies/:company_id/portal-links",
             get(company_portal_links),
         )
@@ -390,10 +395,15 @@ fn build_router(state: Arc<AppState>) -> Router {
             post(portal_unit_checkout),
         )
         .route(
+            "/api/v1/portal/unit/:token/placetopay/status",
+            get(portal_placetopay_status),
+        )
+        .route(
             "/api/v1/portal/unit/:token/simulate-payment",
             post(portal_simulate_payment),
         )
         .route("/api/v1/webhooks/wompi", post(wompi_webhook))
+        .route("/api/v1/webhooks/placetopay", post(placetopay_webhook))
         .with_state(state)
         .layer(middleware::from_fn(security_headers_middleware))
         .layer(build_cors_layer())
@@ -2728,11 +2738,184 @@ async fn portal_unit_statement(
 
 async fn portal_unit_checkout(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Path(token): Path<String>,
     Json(req): Json<PortalCheckoutRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    let checkout = state.store.portal_create_checkout(&token, req).await?;
+    let client_ip = headers
+        .get("x-forwarded-for")
+        .or_else(|| headers.get("x-real-ip"))
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.split(',').next())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("127.0.0.1")
+        .to_string();
+    let user_agent = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("VertikaPortal/1.0")
+        .to_string();
+    let checkout = state
+        .store
+        .portal_create_checkout(&token, req, &client_ip, &user_agent)
+        .await?;
     Ok(Json(serde_json::to_value(checkout).unwrap_or_else(|_| json!({}))))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PlacetoPayStatusQuery {
+    referencia: String,
+}
+
+async fn portal_placetopay_status(
+    State(state): State<Arc<AppState>>,
+    Path(token): Path<String>,
+    Query(q): Query<PlacetoPayStatusQuery>,
+) -> Result<Json<Value>, ApiError> {
+    if q.referencia.trim().is_empty() {
+        return Err(ApiError::BadRequest("Falta parámetro referencia.".into()));
+    }
+    let res = state
+        .store
+        .sync_placetopay_intent_status(&token, &q.referencia)
+        .await?;
+    Ok(Json(res))
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TestPlacetoPayRequest {
+    #[serde(default)]
+    login: Option<String>,
+    #[serde(default)]
+    secret_key: Option<String>,
+    #[serde(default)]
+    base_url: Option<String>,
+    #[serde(default)]
+    sandbox: Option<bool>,
+}
+
+async fn test_company_placetopay(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    body: Option<Json<TestPlacetoPayRequest>>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let mut cfg = state.store.get_company_placetopay_config(&company_id).await?;
+    if let Some(Json(ov)) = body {
+        if let Some(login) = ov.login.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+            cfg.login = login;
+        }
+        if let Some(sec) = ov.secret_key.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+            cfg.secret_key = sec;
+        }
+        if let Some(url) = ov.base_url {
+            cfg.base_url = url.trim().to_string();
+        }
+        if let Some(sb) = ov.sandbox {
+            cfg.sandbox = sb;
+        }
+    }
+    let res = placetopay::test_credentials(&cfg).await;
+    Ok(Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))))
+}
+
+async fn placetopay_webhook(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, ApiError> {
+    let request_id = body.get("requestId").and_then(|v| v.as_i64()).unwrap_or(0);
+    let status = body
+        .pointer("/status/status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let date = body
+        .pointer("/status/date")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let reason = body
+        .pointer("/status/reason")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let signature = body
+        .get("signature")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let reference = body
+        .pointer("/request/payment/reference")
+        .or_else(|| body.get("reference"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+
+    if request_id <= 0 && reference.trim().is_empty() {
+        return Err(ApiError::BadRequest(
+            "Payload PlacetoPay sin requestId ni reference.".into(),
+        ));
+    }
+
+    let payments = body
+        .get("payment")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let chosen = payments
+        .iter()
+        .find(|p| {
+            p.pointer("/status/status")
+                .and_then(|s| s.as_str())
+                .map(|s| s.eq_ignore_ascii_case("APPROVED"))
+                .unwrap_or(false)
+        })
+        .or_else(|| payments.first());
+
+    let tx_id = chosen
+        .and_then(|p| p.get("internalReference"))
+        .and_then(|v| match v {
+            Value::Number(n) => Some(n.to_string()),
+            Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
+            _ => None,
+        })
+        .or_else(|| {
+            chosen
+                .and_then(|p| p.get("authorization"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        });
+    let amount_in_cents = chosen
+        .and_then(|p| {
+            p.pointer("/amount/from/total")
+                .or_else(|| p.pointer("/amount/to/total"))
+        })
+        .and_then(|v| v.as_f64())
+        .map(|t| (t * 100.0).round() as i64)
+        .unwrap_or(0);
+
+    let res = state
+        .store
+        .handle_placetopay_webhook(
+            request_id,
+            &reference,
+            &status,
+            &date,
+            &signature,
+            &reason,
+            tx_id.as_deref(),
+            amount_in_cents,
+        )
+        .await?;
+    Ok(Json(res))
 }
 
 #[derive(Debug, Deserialize)]
@@ -6670,5 +6853,249 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(reset_res.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn placetopay_settings_checkout_webhook_sha256_and_sha1_idempotency_work() {
+        let router = app();
+        let tok_contador = login_as(&router, "contador@vertika.co").await;
+
+        // 1. Fetch signed portal links for Altavista and pick two units with balance
+        let links_res = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/companies/altavista/portal-links")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(links_res.status(), StatusCode::OK);
+        let links = json_body(links_res).await["links"].as_array().unwrap().clone();
+
+        let mut tokens_with_balance: Vec<(String, i64)> = Vec::new();
+        for item in &links {
+            let tok = item["token"].as_str().unwrap().to_string();
+            let st_res = router
+                .clone()
+                .oneshot(
+                    Request::get(format!("/api/v1/portal/unit/{tok}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(st_res.status(), StatusCode::OK);
+            let st_body = json_body(st_res).await;
+            assert_eq!(st_body["pasarelaActiva"], "PLACETOPAY");
+            let saldo = st_body["saldoActual"].as_f64().unwrap_or(0.0);
+            if saldo > 0.0 {
+                tokens_with_balance.push((tok, (saldo * 100.0).round() as i64));
+                if tokens_with_balance.len() == 3 {
+                    break;
+                }
+            }
+        }
+        assert_eq!(tokens_with_balance.len(), 3, "Altavista debe tener >= 3 unidades con saldo");
+
+        // 2. Create 3 PLACETOPAY checkout intentions (before credentials are active so no outbound HTTP happens)
+        let mut refs: Vec<(String, i64)> = Vec::new();
+        for (tok, _) in &tokens_with_balance {
+            let chk_res = router
+                .clone()
+                .oneshot(
+                    Request::post(format!("/api/v1/portal/unit/{tok}/checkout"))
+                        .header("content-type", "application/json")
+                        .body(Body::from(
+                            json!({ "aplicarDescuento": false }).to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(chk_res.status(), StatusCode::OK);
+            let chk_body = json_body(chk_res).await;
+            assert_eq!(chk_body["pasarela"], "PLACETOPAY");
+            assert_eq!(chk_body["sandboxSimulable"], true);
+            refs.push((
+                chk_body["referencia"].as_str().unwrap().to_string(),
+                chk_body["montoEnCentavos"].as_i64().unwrap(),
+            ));
+        }
+
+        // 3. Configure per-copropiedad PlacetoPay credentials on Altavista (secret key must not leak in response)
+        let p2p_secret = "p2p_trankey_altavista_secret_2026";
+        let cfg_res = router
+            .clone()
+            .oneshot(
+                Request::patch("/api/v1/companies/altavista/settings")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "pasarelaActiva": "PLACETOPAY",
+                            "placetopayLogin": "altavista_p2p_login",
+                            "placetopaySecretKey": p2p_secret,
+                            "placetopaySandbox": true
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cfg_res.status(), StatusCode::OK);
+        let cfg_text = serde_json::to_string(&json_body(cfg_res).await).unwrap();
+        assert!(cfg_text.contains("\"placetopayConfigurado\":true"));
+        assert!(!cfg_text.contains(p2p_secret));
+
+        // 4. Reject invalid PlacetoPay webhook signature -> 401
+        let bad_wh = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/webhooks/placetopay")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "requestId": 9001,
+                            "reference": refs[0].0,
+                            "status": {
+                                "status": "APPROVED",
+                                "reason": "00",
+                                "message": "Aprobada",
+                                "date": "2026-12-07T18:30:00-05:00"
+                            },
+                            "signature": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_wh.status(), StatusCode::UNAUTHORIZED);
+
+        // 5. Valid SHA-256 webhook -> 200, auto RC with origen PORTAL_PLACETOPAY, and idempotent replay
+        let date_1 = "2026-12-07T18:30:00-05:00";
+        let sig_1 = format!(
+            "sha256:{}",
+            auth::sha256_hex(&format!("9001APPROVED{date_1}{p2p_secret}"))
+        );
+        let ok_payload = json!({
+            "requestId": 9001,
+            "reference": refs[0].0,
+            "status": {
+                "status": "APPROVED",
+                "reason": "00",
+                "message": "Aprobada",
+                "date": date_1
+            },
+            "signature": sig_1
+        });
+        let good_wh = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/webhooks/placetopay")
+                    .header("content-type", "application/json")
+                    .body(Body::from(ok_payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(good_wh.status(), StatusCode::OK);
+        let good_body = json_body(good_wh).await;
+        assert_eq!(good_body["ok"], true);
+        assert_eq!(good_body["idempotent"], false);
+        assert_eq!(good_body["comprobante"]["tipo"], "RC");
+        assert_eq!(good_body["comprobante"]["origen"], "PORTAL_PLACETOPAY");
+
+        let replay_wh = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/webhooks/placetopay")
+                    .header("content-type", "application/json")
+                    .body(Body::from(ok_payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(replay_wh.status(), StatusCode::OK);
+        assert_eq!(json_body(replay_wh).await["idempotent"], true);
+
+        // 6. Legacy SHA-1 webhook on second unit -> 200 & RC created
+        let date_2 = "2026-12-07T18:31:00-05:00";
+        let sig_2 = placetopay::sha1_hex(format!("9002APPROVED{date_2}{p2p_secret}").as_bytes());
+        let sha1_wh = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/webhooks/placetopay")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "requestId": 9002,
+                            "reference": refs[1].0,
+                            "status": {
+                                "status": "APPROVED",
+                                "reason": "00",
+                                "message": "Aprobada",
+                                "date": date_2
+                            },
+                            "signature": sig_2
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(sha1_wh.status(), StatusCode::OK);
+        assert_eq!(json_body(sha1_wh).await["comprobante"]["origen"], "PORTAL_PLACETOPAY");
+
+        // 7. REJECTED webhook on third unit -> updates intention status without RC
+        let date_3 = "2026-12-07T18:32:00-05:00";
+        let sig_3 = format!(
+            "sha256:{}",
+            auth::sha256_hex(&format!("9003REJECTED{date_3}{p2p_secret}"))
+        );
+        let rej_wh = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/webhooks/placetopay")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "requestId": 9003,
+                            "reference": refs[2].0,
+                            "status": {
+                                "status": "REJECTED",
+                                "reason": "51",
+                                "message": "Fondos insuficientes",
+                                "date": date_3
+                            },
+                            "signature": sig_3
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rej_wh.status(), StatusCode::OK);
+        assert_eq!(json_body(rej_wh).await["status"], "REJECTED");
+
+        let st3_res = router
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/v1/portal/unit/{}", tokens_with_balance[2].0))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let st3_body = json_body(st3_res).await;
+        let last_intent = &st3_body["intenciones"][0];
+        assert_eq!(last_intent["estado"], "RECHAZADA");
+        assert_eq!(last_intent["pasarelaStatus"], "REJECTED");
     }
 }

@@ -737,6 +737,10 @@ export interface UpdateCompanySettingsPayload
       | 'llaveBreB'
       | 'wompiPublicKey'
       | 'wompiSandbox'
+      | 'pasarelaActiva'
+      | 'placetopayLogin'
+      | 'placetopayBaseUrl'
+      | 'placetopaySandbox'
       | 'portalLogoUrl'
       | 'portalCoverUrl'
       | 'portalColorPrimario'
@@ -759,6 +763,7 @@ export interface UpdateCompanySettingsPayload
   > {
   wompiIntegritySecret?: string;
   wompiEventsSecret?: string;
+  placetopaySecretKey?: string;
   matrizRoles?: Copropiedad['matrizRoles'];
   resetMatrizRoles?: boolean;
 }
@@ -804,6 +809,9 @@ export interface PortalIntencionPagoItem {
   estado: string;
   pasarela: string;
   pasarelaTxId?: string | null;
+  pasarelaRequestId?: number | null;
+  pasarelaProcessUrl?: string;
+  pasarelaStatus?: string;
   createdAt: string;
   paidAt?: string | null;
 }
@@ -823,6 +831,9 @@ export interface PortalUnitStatement {
   wompiPublicKey: string;
   wompiSandbox: boolean;
   wompiConfigurado: boolean;
+  pasarelaActiva?: 'PLACETOPAY' | 'WOMPI';
+  placetopaySandbox?: boolean;
+  placetopayConfigurado?: boolean;
   portalLogoUrl?: string;
   portalCoverUrl?: string;
   portalColorPrimario?: string;
@@ -855,6 +866,8 @@ export interface PortalCheckoutResponse {
   montoTotal: number;
   montoEnCentavos: number;
   moneda: string;
+  pasarela?: 'PLACETOPAY' | 'WOMPI';
+  requestId?: number | null;
   wompiPublicKey: string;
   wompiSandbox: boolean;
   signatureIntegrity: string;
@@ -935,6 +948,46 @@ export async function portalSimulatePaymentApi(
   return request<{ ok: boolean; idempotent?: boolean; referencia: string }>(
     `/api/v1/portal/unit/${encodeURIComponent(token)}/simulate-payment`,
     { method: 'POST', body: JSON.stringify(payload) },
+  );
+}
+
+export interface PlacetoPayTestResult {
+  ok: boolean;
+  configured: boolean;
+  environment: string;
+  baseUrl: string;
+  status: string;
+  message: string;
+}
+
+export async function testPlacetoPayCompanyApi(
+  companyId: string,
+  override?: {
+    login?: string;
+    secretKey?: string;
+    baseUrl?: string;
+    sandbox?: boolean;
+  },
+): Promise<PlacetoPayTestResult> {
+  return request<PlacetoPayTestResult>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/placetopay/test`,
+    { method: 'POST', body: JSON.stringify(override ?? {}) },
+  );
+}
+
+export async function portalCheckPlacetoPayStatusApi(
+  token: string,
+  referencia: string,
+): Promise<{
+  ok: boolean;
+  status: string;
+  estado: string;
+  idempotent?: boolean;
+  referencia: string;
+  message?: string;
+}> {
+  return request(
+    `/api/v1/portal/unit/${encodeURIComponent(token)}/placetopay/status?referencia=${encodeURIComponent(referencia)}`,
   );
 }
 

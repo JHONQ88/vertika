@@ -43,6 +43,10 @@ fn default_regla_manual() -> String {
     "MANUAL".into()
 }
 
+fn default_pasarela_activa() -> String {
+    "PLACETOPAY".into()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FrontendCopropiedad {
     pub id: String,
@@ -80,6 +84,16 @@ pub struct FrontendCopropiedad {
     pub wompi_sandbox: bool,
     #[serde(default, rename = "wompiConfigurado")]
     pub wompi_configurado: bool,
+    #[serde(default = "default_pasarela_activa", rename = "pasarelaActiva")]
+    pub pasarela_activa: String,
+    #[serde(default, rename = "placetopayLogin")]
+    pub placetopay_login: String,
+    #[serde(default, rename = "placetopayBaseUrl")]
+    pub placetopay_base_url: String,
+    #[serde(default = "default_true", rename = "placetopaySandbox")]
+    pub placetopay_sandbox: bool,
+    #[serde(default, rename = "placetopayConfigurado")]
+    pub placetopay_configurado: bool,
     #[serde(default, rename = "portalLogoUrl")]
     pub portal_logo_url: String,
     #[serde(default, rename = "portalCoverUrl")]
@@ -904,6 +918,16 @@ pub struct UpdateCompanySettingsRequest {
     pub wompi_events_secret: Option<String>,
     #[serde(rename = "wompiSandbox", alias = "wompi_sandbox", default)]
     pub wompi_sandbox: Option<bool>,
+    #[serde(rename = "pasarelaActiva", alias = "pasarela_activa", default)]
+    pub pasarela_activa: Option<String>,
+    #[serde(rename = "placetopayLogin", alias = "placetopay_login", default)]
+    pub placetopay_login: Option<String>,
+    #[serde(rename = "placetopaySecretKey", alias = "placetopay_secret_key", default)]
+    pub placetopay_secret_key: Option<String>,
+    #[serde(rename = "placetopayBaseUrl", alias = "placetopay_base_url", default)]
+    pub placetopay_base_url: Option<String>,
+    #[serde(rename = "placetopaySandbox", alias = "placetopay_sandbox", default)]
+    pub placetopay_sandbox: Option<bool>,
     #[serde(rename = "portalLogoUrl", alias = "portal_logo_url", default)]
     pub portal_logo_url: Option<String>,
     #[serde(rename = "portalCoverUrl", alias = "portal_cover_url", default)]
@@ -1108,6 +1132,12 @@ pub struct PortalIntencionPagoItem {
     pub estado: String,
     pub pasarela: String,
     pub pasarela_tx_id: Option<String>,
+    #[serde(default)]
+    pub pasarela_request_id: Option<i64>,
+    #[serde(default)]
+    pub pasarela_process_url: String,
+    #[serde(default)]
+    pub pasarela_status: String,
     pub created_at: String,
     pub paid_at: Option<String>,
 }
@@ -1129,6 +1159,12 @@ pub struct PortalUnitStatement {
     pub wompi_public_key: String,
     pub wompi_sandbox: bool,
     pub wompi_configurado: bool,
+    #[serde(default = "default_pasarela_activa")]
+    pub pasarela_activa: String,
+    #[serde(default = "default_true")]
+    pub placetopay_sandbox: bool,
+    #[serde(default)]
+    pub placetopay_configurado: bool,
     pub portal_logo_url: String,
     pub portal_cover_url: String,
     pub portal_color_primario: String,
@@ -1174,6 +1210,10 @@ pub struct PortalCheckoutResponse {
     pub monto_total: Decimal,
     pub monto_en_centavos: i64,
     pub moneda: String,
+    #[serde(default = "default_pasarela_activa")]
+    pub pasarela: String,
+    #[serde(default)]
+    pub request_id: Option<i64>,
     pub wompi_public_key: String,
     pub wompi_sandbox: bool,
     pub signature_integrity: String,

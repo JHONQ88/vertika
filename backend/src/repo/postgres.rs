@@ -33,12 +33,14 @@ use crate::domain::{
     VoidEntryResult,
 };
 use crate::error::ApiError;
+use crate::placetopay::{self, PlacetoPayConfig, PlacetoPaySessionInput};
 use crate::repo::{
-    build_billing_lines, build_portal_rc_lines, build_pre_entry_document, build_reversal_lines,
-    build_wompi_checkout_url, closing_audit_detail, compute_unit_overdue_balances,
-    compute_unit_portal_figures, default_rubros_for_company, derive_sigla, extract_digits,
-    last_day_of_period, next_period_ym, normalize_batch_coefficients, normalize_frontend_lines,
-    normalize_requested_companies, normalize_unit_lookup, origin_from_agent, parse_seed_bundle,
+    append_query_param, build_billing_lines, build_portal_rc_lines, build_pre_entry_document,
+    build_reversal_lines, build_wompi_checkout_url, closing_audit_detail,
+    compute_unit_overdue_balances, compute_unit_portal_figures, default_rubros_for_company,
+    derive_sigla, extract_digits, last_day_of_period, next_period_ym,
+    normalize_batch_coefficients, normalize_frontend_lines, normalize_requested_companies,
+    normalize_unit_lookup, origin_from_agent, parse_seed_bundle, resolve_effective_gateway,
     slugify_company_name, validate_and_hash_frontend_lines, validate_create_pre_entry_input,
     validate_hex_color, validate_portal_image_url, verify_wompi_event_checksum,
 };
@@ -88,10 +90,12 @@ impl PostgresRepo {
     async fn migrate_wompi_secrets_at_rest(&self) -> Result<(), ApiError> {
         let rows = sqlx::query(
             "SELECT id, COALESCE(wompi_integrity_secret, '') AS int_sec,
-                    COALESCE(wompi_events_secret, '') AS ev_sec
+                    COALESCE(wompi_events_secret, '') AS ev_sec,
+                    COALESCE(placetopay_secret_key, '') AS p2p_sec
                FROM copropiedades
               WHERE (COALESCE(wompi_integrity_secret, '') <> '' AND wompi_integrity_secret NOT LIKE 'enc:v1:%')
-                 OR (COALESCE(wompi_events_secret, '') <> '' AND wompi_events_secret NOT LIKE 'enc:v1:%')",
+                 OR (COALESCE(wompi_events_secret, '') <> '' AND wompi_events_secret NOT LIKE 'enc:v1:%')
+                 OR (COALESCE(placetopay_secret_key, '') <> '' AND placetopay_secret_key NOT LIKE 'enc:v1:%')",
         )
         .fetch_all(&self.db.pool)
         .await?;
@@ -100,17 +104,21 @@ impl PostgresRepo {
             let cid: Uuid = row.try_get("id")?;
             let int_sec: String = row.try_get("int_sec")?;
             let ev_sec: String = row.try_get("ev_sec")?;
+            let p2p_sec: String = row.try_get("p2p_sec")?;
             let enc_int = crypto::encrypt_secret(&int_sec)?;
             let enc_ev = crypto::encrypt_secret(&ev_sec)?;
+            let enc_p2p = crypto::encrypt_secret(&p2p_sec)?;
             sqlx::query(
                 "UPDATE copropiedades
                     SET wompi_integrity_secret = $2,
-                        wompi_events_secret = $3
+                        wompi_events_secret = $3,
+                        placetopay_secret_key = $4
                   WHERE id = $1",
             )
             .bind(cid)
             .bind(enc_int)
             .bind(enc_ev)
+            .bind(enc_p2p)
             .execute(&self.db.pool)
             .await?;
         }
@@ -945,6 +953,11 @@ impl PostgresRepo {
                     COALESCE(wompi_public_key, '') AS wompi_public_key,
                     COALESCE(wompi_sandbox, TRUE) AS wompi_sandbox,
                     (COALESCE(wompi_public_key, '') <> '' AND COALESCE(wompi_integrity_secret, '') <> '') AS wompi_configurado,
+                    COALESCE(NULLIF(pasarela_activa, ''), 'PLACETOPAY') AS pasarela_activa,
+                    COALESCE(placetopay_login, '') AS placetopay_login,
+                    COALESCE(placetopay_base_url, '') AS placetopay_base_url,
+                    COALESCE(placetopay_sandbox, TRUE) AS placetopay_sandbox,
+                    (COALESCE(placetopay_login, '') <> '' AND COALESCE(placetopay_secret_key, '') <> '') AS placetopay_configurado,
                     COALESCE(portal_logo_url, '') AS portal_logo_url,
                     COALESCE(portal_cover_url, '') AS portal_cover_url,
                     COALESCE(NULLIF(portal_color_primario, ''), '#0F766E') AS portal_color_primario,
@@ -1001,6 +1014,11 @@ impl PostgresRepo {
                 wompi_public_key: r.try_get("wompi_public_key")?,
                 wompi_sandbox: r.try_get("wompi_sandbox")?,
                 wompi_configurado: r.try_get("wompi_configurado")?,
+                pasarela_activa: r.try_get("pasarela_activa")?,
+                placetopay_login: r.try_get("placetopay_login")?,
+                placetopay_base_url: r.try_get("placetopay_base_url")?,
+                placetopay_sandbox: r.try_get("placetopay_sandbox")?,
+                placetopay_configurado: r.try_get("placetopay_configurado")?,
                 portal_logo_url: r.try_get("portal_logo_url")?,
                 portal_cover_url: r.try_get("portal_cover_url")?,
                 portal_color_primario: r.try_get("portal_color_primario")?,
@@ -3601,6 +3619,11 @@ impl PostgresRepo {
             wompi_public_key: String::new(),
             wompi_sandbox: true,
             wompi_configurado: false,
+            pasarela_activa: "PLACETOPAY".into(),
+            placetopay_login: String::new(),
+            placetopay_base_url: String::new(),
+            placetopay_sandbox: true,
+            placetopay_configurado: false,
             portal_logo_url,
             portal_cover_url,
             portal_color_primario,
@@ -3720,6 +3743,11 @@ impl PostgresRepo {
             wompi_public_key: comp_meta.try_get("wompi_public_key")?,
             wompi_sandbox: comp_meta.try_get("wompi_sandbox")?,
             wompi_configurado: comp_meta.try_get("wompi_configurado")?,
+            pasarela_activa: comp_meta.try_get("pasarela_activa")?,
+            placetopay_login: comp_meta.try_get("placetopay_login")?,
+            placetopay_base_url: comp_meta.try_get("placetopay_base_url")?,
+            placetopay_sandbox: comp_meta.try_get("placetopay_sandbox")?,
+            placetopay_configurado: comp_meta.try_get("placetopay_configurado")?,
             portal_logo_url: comp_meta.try_get("portal_logo_url")?,
             portal_cover_url: comp_meta.try_get("portal_cover_url")?,
             portal_color_primario: comp_meta.try_get("portal_color_primario")?,
@@ -5004,6 +5032,39 @@ impl PostgresRepo {
             .filter(|s| !s.is_empty())
             .map(|s| crypto::encrypt_secret(&s))
             .transpose()?;
+        let pasarela_opt = req
+            .pasarela_activa
+            .map(|s| s.trim().to_uppercase())
+            .map(|up| {
+                if up != "PLACETOPAY" && up != "WOMPI" {
+                    Err(ApiError::unprocessable(
+                        "pasarelaActiva debe ser PLACETOPAY o WOMPI.",
+                    ))
+                } else {
+                    Ok(up)
+                }
+            })
+            .transpose()?;
+        let p2p_login_opt = req
+            .placetopay_login
+            .map(|s| s.trim().to_string());
+        let p2p_sec_opt = req
+            .placetopay_secret_key
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .map(|s| crypto::encrypt_secret(&s))
+            .transpose()?;
+        let p2p_base_url_opt = req
+            .placetopay_base_url
+            .map(|s| {
+                let clean = s.trim().to_string();
+                if clean.is_empty() {
+                    Ok(String::new())
+                } else {
+                    placetopay::resolve_base_url(&clean, req.placetopay_sandbox.unwrap_or(true))
+                }
+            })
+            .transpose()?;
         let reset_matriz = req.reset_matriz_roles.unwrap_or(false);
         let matriz_roles_opt = if reset_matriz {
             None
@@ -5071,7 +5132,12 @@ impl PostgresRepo {
                     contador_tp = COALESCE($29, contador_tp),
                     revisor_fiscal_nombre = COALESCE($30, revisor_fiscal_nombre),
                     revisor_fiscal_tp = COALESCE($31, revisor_fiscal_tp),
-                    codigo_dane_mpio = COALESCE(NULLIF(TRIM($32), ''), codigo_dane_mpio)
+                    codigo_dane_mpio = COALESCE(NULLIF(TRIM($32), ''), codigo_dane_mpio),
+                    pasarela_activa = COALESCE($33, pasarela_activa),
+                    placetopay_login = COALESCE($34, placetopay_login),
+                    placetopay_secret_key = COALESCE($35, placetopay_secret_key),
+                    placetopay_base_url = COALESCE($36, placetopay_base_url),
+                    placetopay_sandbox = COALESCE($37, placetopay_sandbox)
               WHERE id = $1
              RETURNING nit, razon_social, COALESCE(nombre_corto, razon_social) AS nombre_corto,
                        sigla, ciudad, direccion, grupo_niif,
@@ -5083,6 +5149,11 @@ impl PostgresRepo {
                        COALESCE(wompi_public_key, '') AS wompi_public_key,
                        COALESCE(wompi_sandbox, TRUE) AS wompi_sandbox,
                        (COALESCE(wompi_public_key, '') <> '' AND COALESCE(wompi_integrity_secret, '') <> '') AS wompi_configurado,
+                       COALESCE(NULLIF(pasarela_activa, ''), 'PLACETOPAY') AS pasarela_activa,
+                       COALESCE(placetopay_login, '') AS placetopay_login,
+                       COALESCE(placetopay_base_url, '') AS placetopay_base_url,
+                       COALESCE(placetopay_sandbox, TRUE) AS placetopay_sandbox,
+                       (COALESCE(placetopay_login, '') <> '' AND COALESCE(placetopay_secret_key, '') <> '') AS placetopay_configurado,
                        COALESCE(portal_logo_url, '') AS portal_logo_url,
                        COALESCE(portal_cover_url, '') AS portal_cover_url,
                        COALESCE(NULLIF(portal_color_primario, ''), '#0F766E') AS portal_color_primario,
@@ -5135,6 +5206,11 @@ impl PostgresRepo {
         .bind(req.revisor_fiscal_nombre.map(|s| s.trim().to_string()))
         .bind(req.revisor_fiscal_tp.map(|s| s.trim().to_string()))
         .bind(req.codigo_dane_mpio)
+        .bind(pasarela_opt)
+        .bind(p2p_login_opt)
+        .bind(p2p_sec_opt)
+        .bind(p2p_base_url_opt)
+        .bind(req.placetopay_sandbox)
         .fetch_one(&mut *tx)
         .await?;
 
@@ -5167,6 +5243,11 @@ impl PostgresRepo {
             wompi_public_key: r.try_get("wompi_public_key")?,
             wompi_sandbox: r.try_get("wompi_sandbox")?,
             wompi_configurado: r.try_get("wompi_configurado")?,
+            pasarela_activa: r.try_get("pasarela_activa")?,
+            placetopay_login: r.try_get("placetopay_login")?,
+            placetopay_base_url: r.try_get("placetopay_base_url")?,
+            placetopay_sandbox: r.try_get("placetopay_sandbox")?,
+            placetopay_configurado: r.try_get("placetopay_configurado")?,
             portal_logo_url: r.try_get("portal_logo_url")?,
             portal_cover_url: r.try_get("portal_cover_url")?,
             portal_color_primario: r.try_get("portal_color_primario")?,
@@ -5435,6 +5516,11 @@ impl PostgresRepo {
             wompi_public_key: String::new(),
             wompi_sandbox: true,
             wompi_configurado: false,
+            pasarela_activa: "PLACETOPAY".into(),
+            placetopay_login: String::new(),
+            placetopay_base_url: String::new(),
+            placetopay_sandbox: true,
+            placetopay_configurado: false,
             portal_logo_url: String::new(),
             portal_cover_url: String::new(),
             portal_color_primario: "#0F766E".into(),
@@ -5483,7 +5569,7 @@ impl PostgresRepo {
         tx: &mut Transaction<'_, Postgres>,
         company_id: &str,
         unit_id: &str,
-    ) -> Result<(FrontendCopropiedad, Uuid, FrontendUnidad, String, String, String, Option<String>, String), ApiError> {
+    ) -> Result<(FrontendCopropiedad, Uuid, FrontendUnidad, String, String, String, Option<String>, String, String), ApiError> {
         let company_row = Self::resolve_company_tx(tx, company_id).await?;
         let comp_meta = sqlx::query(
             "SELECT nit, razon_social, COALESCE(nombre_corto, razon_social) AS nombre_corto,
@@ -5497,6 +5583,12 @@ impl PostgresRepo {
                     COALESCE(wompi_integrity_secret, '') AS wompi_integrity_secret,
                     COALESCE(wompi_sandbox, TRUE) AS wompi_sandbox,
                     (COALESCE(wompi_public_key, '') <> '' AND COALESCE(wompi_integrity_secret, '') <> '') AS wompi_configurado,
+                    COALESCE(NULLIF(pasarela_activa, ''), 'PLACETOPAY') AS pasarela_activa,
+                    COALESCE(placetopay_login, '') AS placetopay_login,
+                    COALESCE(placetopay_secret_key, '') AS placetopay_secret_key,
+                    COALESCE(placetopay_base_url, '') AS placetopay_base_url,
+                    COALESCE(placetopay_sandbox, TRUE) AS placetopay_sandbox,
+                    (COALESCE(placetopay_login, '') <> '' AND COALESCE(placetopay_secret_key, '') <> '') AS placetopay_configurado,
                     COALESCE(portal_logo_url, '') AS portal_logo_url,
                     COALESCE(portal_cover_url, '') AS portal_cover_url,
                     COALESCE(NULLIF(portal_color_primario, ''), '#0F766E') AS portal_color_primario,
@@ -5513,6 +5605,8 @@ impl PostgresRepo {
             serde_json::from_value(company_row.saldos_iniciales.clone()).unwrap_or_default();
         let raw_integrity_secret: String = comp_meta.try_get("wompi_integrity_secret")?;
         let integrity_secret = crypto::decrypt_secret(&raw_integrity_secret)?;
+        let raw_p2p_secret: String = comp_meta.try_get("placetopay_secret_key")?;
+        let p2p_secret = crypto::decrypt_secret(&raw_p2p_secret)?;
         let company_dto = FrontendCopropiedad {
             id: company_row.slug.clone(),
             nit: comp_meta.try_get("nit")?,
@@ -5535,6 +5629,11 @@ impl PostgresRepo {
             wompi_public_key: comp_meta.try_get("wompi_public_key")?,
             wompi_sandbox: comp_meta.try_get("wompi_sandbox")?,
             wompi_configurado: comp_meta.try_get("wompi_configurado")?,
+            pasarela_activa: comp_meta.try_get("pasarela_activa")?,
+            placetopay_login: comp_meta.try_get("placetopay_login")?,
+            placetopay_base_url: comp_meta.try_get("placetopay_base_url")?,
+            placetopay_sandbox: comp_meta.try_get("placetopay_sandbox")?,
+            placetopay_configurado: comp_meta.try_get("placetopay_configurado")?,
             portal_logo_url: comp_meta.try_get("portal_logo_url")?,
             portal_cover_url: comp_meta.try_get("portal_cover_url")?,
             portal_color_primario: comp_meta.try_get("portal_color_primario")?,
@@ -5629,7 +5728,37 @@ impl PostgresRepo {
             prop_email,
             arr_nombre,
             integrity_secret,
+            p2p_secret,
         ))
+    }
+
+    pub async fn get_company_placetopay_config(
+        &self,
+        company_id: &str,
+    ) -> Result<PlacetoPayConfig, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let company_row = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let row = sqlx::query(
+            "SELECT COALESCE(placetopay_login, '') AS placetopay_login,
+                    COALESCE(placetopay_secret_key, '') AS placetopay_secret_key,
+                    COALESCE(placetopay_base_url, '') AS placetopay_base_url,
+                    COALESCE(placetopay_sandbox, TRUE) AS placetopay_sandbox
+               FROM copropiedades
+              WHERE id = $1",
+        )
+        .bind(company_row.uuid)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+
+        let raw_sec: String = row.try_get("placetopay_secret_key")?;
+        let secret_key = crypto::decrypt_secret(&raw_sec)?;
+        Ok(PlacetoPayConfig {
+            login: row.try_get("placetopay_login")?,
+            secret_key,
+            base_url: row.try_get("placetopay_base_url")?,
+            sandbox: row.try_get("placetopay_sandbox")?,
+        })
     }
 
     pub async fn portal_statement(
@@ -5638,14 +5767,17 @@ impl PostgresRepo {
         unit_id: &str,
     ) -> Result<PortalUnitStatement, ApiError> {
         let mut tx = self.db.pool.begin().await?;
-        let (company, company_uuid, unit, prop_nombre, prop_doc, prop_email, arr_nombre, _) =
+        let (company, company_uuid, unit, prop_nombre, prop_doc, prop_email, arr_nombre, _, _) =
             Self::load_portal_company_and_unit_tx(&mut tx, company_id, unit_id).await?;
         let entries = Self::load_entries_query(&mut tx, Some(company_uuid), None).await?;
         let fig = compute_unit_portal_figures(&company, &unit, &entries);
 
         let intent_rows = sqlx::query(
             "SELECT i.id, i.referencia, i.periodo, i.monto_total, i.estado, i.pasarela,
-                    i.pasarela_tx_id, i.created_at, i.paid_at
+                    i.pasarela_tx_id, i.pasarela_request_id,
+                    COALESCE(i.pasarela_process_url, '') AS pasarela_process_url,
+                    COALESCE(i.pasarela_status, '') AS pasarela_status,
+                    i.created_at, i.paid_at
                FROM intenciones_pago i
                JOIN unidades_inmobiliarias u ON u.id = i.unidad_id
               WHERE i.copropiedad_id = $1 AND (u.clave_externa = $2 OR u.id::text = $2)
@@ -5671,6 +5803,9 @@ impl PostgresRepo {
                 estado: ir.try_get("estado")?,
                 pasarela: ir.try_get("pasarela")?,
                 pasarela_tx_id: ir.try_get("pasarela_tx_id")?,
+                pasarela_request_id: ir.try_get("pasarela_request_id")?,
+                pasarela_process_url: ir.try_get("pasarela_process_url")?,
+                pasarela_status: ir.try_get("pasarela_status")?,
                 created_at: created.to_rfc3339(),
                 paid_at: paid.map(|dt| dt.to_rfc3339()),
             });
@@ -5691,6 +5826,9 @@ impl PostgresRepo {
             wompi_public_key: company.wompi_public_key,
             wompi_sandbox: company.wompi_sandbox,
             wompi_configurado: company.wompi_configurado,
+            pasarela_activa: company.pasarela_activa,
+            placetopay_sandbox: company.placetopay_sandbox,
+            placetopay_configurado: company.placetopay_configurado,
             portal_logo_url: company.portal_logo_url,
             portal_cover_url: company.portal_cover_url,
             portal_color_primario: company.portal_color_primario,
@@ -5724,10 +5862,21 @@ impl PostgresRepo {
         company_id: &str,
         unit_id: &str,
         req: PortalCheckoutRequest,
+        client_ip: &str,
+        user_agent: &str,
     ) -> Result<PortalCheckoutResponse, ApiError> {
         let mut tx = self.db.pool.begin().await?;
-        let (company, company_uuid, unit, _, _, _, _, integrity_secret) =
-            Self::load_portal_company_and_unit_tx(&mut tx, company_id, unit_id).await?;
+        let (
+            company,
+            company_uuid,
+            unit,
+            prop_nombre,
+            prop_doc,
+            prop_email,
+            _,
+            integrity_secret,
+            p2p_secret,
+        ) = Self::load_portal_company_and_unit_tx(&mut tx, company_id, unit_id).await?;
         let entries = Self::load_entries_query(&mut tx, Some(company_uuid), None).await?;
         let fig = compute_unit_portal_figures(&company, &unit, &entries);
         if fig.saldo_actual <= Decimal::ZERO {
@@ -5786,11 +5935,18 @@ impl PostgresRepo {
             .await?
         };
 
+        let effective_gateway = resolve_effective_gateway(&company);
+        let initial_p2p_status = if effective_gateway == "PLACETOPAY" {
+            "PENDING"
+        } else {
+            ""
+        };
+
         sqlx::query(
             "INSERT INTO intenciones_pago (
                 id, copropiedad_id, unidad_id, tercero_id, referencia, periodo,
-                monto_capital, monto_mora, monto_descuento, monto_total, estado, pasarela
-             ) VALUES ($1,$2,$3,$4,$5,$6,$7,0,$8,$9,'PENDIENTE','WOMPI')",
+                monto_capital, monto_mora, monto_descuento, monto_total, estado, pasarela, pasarela_status
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,0,$8,$9,'PENDIENTE',$10,$11)",
         )
         .bind(Uuid::new_v4())
         .bind(company_uuid)
@@ -5801,12 +5957,92 @@ impl PostgresRepo {
         .bind(requested + descuento_aplicado)
         .bind(descuento_aplicado)
         .bind(requested)
+        .bind(effective_gateway)
+        .bind(initial_p2p_status)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
 
         let cents_str = (requested * Decimal::from(100)).round_dp(0).to_string();
         let amount_in_cents: i64 = cents_str.parse().unwrap_or(0);
+
+        if effective_gateway == "PLACETOPAY" {
+            if company.placetopay_configurado && !p2p_secret.trim().is_empty() {
+                let raw_ret = req
+                    .redirect_url
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("https://vertika-lac.vercel.app/");
+                let return_url = append_query_param(raw_ret, "p2p_ref", &referencia);
+                let cfg = PlacetoPayConfig {
+                    login: company.placetopay_login.clone(),
+                    secret_key: p2p_secret,
+                    base_url: company.placetopay_base_url.clone(),
+                    sandbox: company.placetopay_sandbox,
+                };
+                let session = placetopay::create_session(
+                    &cfg,
+                    &PlacetoPaySessionInput {
+                        reference: referencia.clone(),
+                        description: format!(
+                            "Administración {} · {} {}",
+                            company.nombre_corto, unit.torre, unit.numero
+                        ),
+                        total_cop: requested,
+                        buyer_name: prop_nombre,
+                        buyer_email: prop_email,
+                        buyer_document: prop_doc,
+                        return_url,
+                        ip_address: client_ip.to_string(),
+                        user_agent: user_agent.to_string(),
+                    },
+                )
+                .await?;
+
+                sqlx::query(
+                    "UPDATE intenciones_pago
+                        SET pasarela_request_id = $2,
+                            pasarela_process_url = $3,
+                            pasarela_status = 'PENDING'
+                      WHERE referencia = $1",
+                )
+                .bind(&referencia)
+                .bind(session.request_id)
+                .bind(&session.process_url)
+                .execute(&self.db.pool)
+                .await?;
+
+                return Ok(PortalCheckoutResponse {
+                    referencia,
+                    monto_total: requested,
+                    monto_en_centavos: amount_in_cents,
+                    moneda: "COP".into(),
+                    pasarela: "PLACETOPAY".into(),
+                    request_id: Some(session.request_id),
+                    wompi_public_key: String::new(),
+                    wompi_sandbox: company.wompi_sandbox,
+                    signature_integrity: String::new(),
+                    checkout_url: session.process_url,
+                    sandbox_simulable: false,
+                });
+            }
+
+            return Ok(PortalCheckoutResponse {
+                referencia,
+                monto_total: requested,
+                monto_en_centavos: amount_in_cents,
+                moneda: "COP".into(),
+                pasarela: "PLACETOPAY".into(),
+                request_id: None,
+                wompi_public_key: String::new(),
+                wompi_sandbox: company.wompi_sandbox,
+                signature_integrity: String::new(),
+                checkout_url: String::new(),
+                sandbox_simulable: company.placetopay_sandbox,
+            });
+        }
+
         let signature_integrity = if !integrity_secret.trim().is_empty() {
             auth::sha256_hex(&format!(
                 "{referencia}{amount_in_cents}COP{}",
@@ -5836,6 +6072,8 @@ impl PostgresRepo {
             monto_total: requested,
             monto_en_centavos: amount_in_cents,
             moneda: "COP".into(),
+            pasarela: "WOMPI".into(),
+            request_id: None,
             wompi_public_key: company.wompi_public_key,
             wompi_sandbox: company.wompi_sandbox,
             signature_integrity,
@@ -5844,69 +6082,18 @@ impl PostgresRepo {
         })
     }
 
-    pub async fn apply_approved_payment(
-        &self,
-        reference: &str,
+    async fn finalize_approved_intent_tx(
+        tx: &mut Transaction<'_, Postgres>,
+        row: &sqlx::postgres::PgRow,
         pasarela_tx_id: &str,
         amount_in_cents: i64,
-        events_checksum: Option<(&[String], i64, &str, &Value)>,
-        allow_sandbox_sim: bool,
+        pasarela_request_id: Option<i64>,
     ) -> Result<Value, ApiError> {
-        let ref_clean = reference.trim();
-        let mut tx = self.db.pool.begin().await?;
-        Self::set_rls_bypass_tx(&mut tx, true).await?;
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
-            .bind(format!("wompi-pay:{ref_clean}"))
-            .execute(&mut *tx)
-            .await?;
-
-        let row = sqlx::query(
-            "SELECT i.id, i.copropiedad_id, i.unidad_id, i.tercero_id,
-                    i.referencia, i.monto_descuento, i.monto_total, i.estado, i.comprobante_rc_id,
-                    COALESCE(co.wompi_public_key, '') AS wompi_public_key,
-                    COALESCE(co.wompi_events_secret, '') AS wompi_events_secret,
-                    COALESCE(co.wompi_sandbox, TRUE) AS wompi_sandbox,
-                    COALESCE(u.clave_externa, u.id::text) AS unit_ext,
-                    u.grupo_torre, u.numero_unidad, u.tipo AS u_tipo, COALESCE(u.area, 0) AS area,
-                    u.coeficiente, COALESCE(u.matricula_inmobiliaria, '') AS matricula,
-                    u.cartera_congelada,
-                    COALESCE(t.clave_externa, t.id::text, '') AS tp_ext
-               FROM intenciones_pago i
-               JOIN copropiedades co ON co.id = i.copropiedad_id
-               JOIN unidades_inmobiliarias u ON u.id = i.unidad_id
-               LEFT JOIN terceros t ON t.id = i.tercero_id
-              WHERE i.referencia = $1
-              FOR UPDATE OF i",
-        )
-        .bind(ref_clean)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| ApiError::NotFound("Intención de pago no encontrada.".into()))?;
-
-        let pub_key: String = row.try_get("wompi_public_key")?;
-        let raw_ev_secret: String = row.try_get("wompi_events_secret")?;
-        let ev_secret = crypto::decrypt_secret(&raw_ev_secret)?;
-        let is_sandbox: bool = row.try_get("wompi_sandbox")?;
-
-        if let Some((props, ts, checksum, data_val)) = events_checksum {
-            verify_wompi_event_checksum(props, ts, checksum, data_val, &ev_secret)?;
-        } else if allow_sandbox_sim {
-            let can_sim = is_sandbox && (pub_key.is_empty() || pub_key.starts_with("pub_test_"));
-            if !can_sim {
-                return Err(ApiError::Forbidden(
-                    "La simulación está deshabilitada cuando la pasarela está en producción."
-                        .into(),
-                ));
-            }
-        } else {
-            return Err(ApiError::Unauthorized("Evento sin firma autorizada.".into()));
-        }
-
+        let ref_clean: String = row.try_get("referencia")?;
         let intent_id: Uuid = row.try_get("id")?;
         let estado: String = row.try_get("estado")?;
         let existing_rc: Option<Uuid> = row.try_get("comprobante_rc_id")?;
         if estado == "APROBADA" || existing_rc.is_some() {
-            tx.commit().await?;
             return Ok(json!({
                 "ok": true,
                 "idempotent": true,
@@ -5916,8 +6103,8 @@ impl PostgresRepo {
         }
 
         let comp_uuid: Uuid = row.try_get("copropiedad_id")?;
-        let company = Self::resolve_company_tx(&mut tx, &comp_uuid.to_string()).await?;
-        let puc = Self::fetch_company_puc_tx(&mut tx, company.uuid).await?;
+        let company = Self::resolve_company_tx(tx, &comp_uuid.to_string()).await?;
+        let puc = Self::fetch_company_puc_tx(tx, company.uuid).await?;
 
         let monto_total: Decimal = row.try_get("monto_total")?;
         let monto_descuento: Decimal = row.try_get("monto_descuento")?;
@@ -5958,7 +6145,7 @@ impl PostgresRepo {
         let rc_lines = build_portal_rc_lines(
             &unit_dto,
             &pagador_ext,
-            ref_clean,
+            &ref_clean,
             paid_amount,
             monto_descuento,
         );
@@ -5968,16 +6155,21 @@ impl PostgresRepo {
             unit_dto.torre, unit_dto.numero, ref_clean
         );
 
+        let pasarela: String = row.try_get("pasarela")?;
+        let is_p2p = pasarela.eq_ignore_ascii_case("PLACETOPAY");
+        let origen = if is_p2p { "PORTAL_PLACETOPAY" } else { "PORTAL_WOMPI" };
+        let actor_label = if is_p2p { "Portal PlacetoPay" } else { "Portal Wompi" };
+
         let comp = Self::insert_voucher_tx(
-            &mut tx,
+            tx,
             &company,
             "RC",
             &company.periodo_actual,
             &today,
-            "PORTAL_WOMPI",
+            origen,
             &desc,
-            Some(ref_clean),
-            "Portal Wompi",
+            Some(&ref_clean),
+            actor_label,
             rc_lines,
             &puc,
         )
@@ -5990,13 +6182,15 @@ impl PostgresRepo {
         )
         .bind(company.uuid)
         .bind(&comp.id)
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut **tx)
         .await?;
 
         sqlx::query(
             "UPDATE intenciones_pago
                 SET estado = 'APROBADA',
                     pasarela_tx_id = $2,
+                    pasarela_request_id = COALESCE(pasarela_request_id, $4),
+                    pasarela_status = 'APPROVED',
                     comprobante_rc_id = $3,
                     paid_at = NOW()
               WHERE id = $1",
@@ -6004,13 +6198,14 @@ impl PostgresRepo {
         .bind(intent_id)
         .bind(pasarela_tx_id)
         .bind(rc_uuid)
-        .execute(&mut *tx)
+        .bind(pasarela_request_id)
+        .execute(&mut **tx)
         .await?;
 
         let _ = Self::insert_audit_tx(
-            &mut tx,
+            tx,
             &company,
-            "Portal Wompi",
+            actor_label,
             "RECAUDO_PORTAL",
             &format!(
                 "RC-{} · {} {} · Ref {} · ${}",
@@ -6019,12 +6214,331 @@ impl PostgresRepo {
         )
         .await?;
 
-        tx.commit().await?;
         Ok(json!({
             "ok": true,
             "idempotent": false,
             "referencia": ref_clean,
             "comprobante": comp,
+        }))
+    }
+
+    pub async fn apply_approved_payment(
+        &self,
+        reference: &str,
+        pasarela_tx_id: &str,
+        amount_in_cents: i64,
+        events_checksum: Option<(&[String], i64, &str, &Value)>,
+        allow_sandbox_sim: bool,
+    ) -> Result<Value, ApiError> {
+        let ref_clean = reference.trim();
+        let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
+            .bind(format!("wompi-pay:{ref_clean}"))
+            .execute(&mut *tx)
+            .await?;
+
+        let row = sqlx::query(
+            "SELECT i.id, i.copropiedad_id, i.unidad_id, i.tercero_id,
+                    i.referencia, i.monto_descuento, i.monto_total, i.estado, i.pasarela, i.comprobante_rc_id,
+                    COALESCE(co.wompi_public_key, '') AS wompi_public_key,
+                    COALESCE(co.wompi_events_secret, '') AS wompi_events_secret,
+                    COALESCE(co.wompi_sandbox, TRUE) AS wompi_sandbox,
+                    COALESCE(co.placetopay_login, '') AS placetopay_login,
+                    COALESCE(co.placetopay_secret_key, '') AS placetopay_secret_key,
+                    COALESCE(co.placetopay_sandbox, TRUE) AS placetopay_sandbox,
+                    COALESCE(u.clave_externa, u.id::text) AS unit_ext,
+                    u.grupo_torre, u.numero_unidad, u.tipo AS u_tipo, COALESCE(u.area, 0) AS area,
+                    u.coeficiente, COALESCE(u.matricula_inmobiliaria, '') AS matricula,
+                    u.cartera_congelada,
+                    COALESCE(t.clave_externa, t.id::text, '') AS tp_ext
+               FROM intenciones_pago i
+               JOIN copropiedades co ON co.id = i.copropiedad_id
+               JOIN unidades_inmobiliarias u ON u.id = i.unidad_id
+               LEFT JOIN terceros t ON t.id = i.tercero_id
+              WHERE i.referencia = $1
+              FOR UPDATE OF i",
+        )
+        .bind(ref_clean)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("Intención de pago no encontrada.".into()))?;
+
+        let pasarela: String = row.try_get("pasarela")?;
+        let pub_key: String = row.try_get("wompi_public_key")?;
+        let raw_ev_secret: String = row.try_get("wompi_events_secret")?;
+        let ev_secret = crypto::decrypt_secret(&raw_ev_secret)?;
+        let is_sandbox: bool = row.try_get("wompi_sandbox")?;
+        let p2p_login: String = row.try_get("placetopay_login")?;
+        let p2p_sec: String = row.try_get("placetopay_secret_key")?;
+        let p2p_sandbox: bool = row.try_get("placetopay_sandbox")?;
+
+        if let Some((props, ts, checksum, data_val)) = events_checksum {
+            verify_wompi_event_checksum(props, ts, checksum, data_val, &ev_secret)?;
+        } else if allow_sandbox_sim {
+            let can_sim = if pasarela.eq_ignore_ascii_case("PLACETOPAY") {
+                p2p_sandbox && (p2p_login.is_empty() || p2p_sec.is_empty())
+            } else {
+                is_sandbox && (pub_key.is_empty() || pub_key.starts_with("pub_test_"))
+            };
+            if !can_sim {
+                return Err(ApiError::Forbidden(
+                    "La simulación está deshabilitada cuando la pasarela está en producción."
+                        .into(),
+                ));
+            }
+        } else {
+            return Err(ApiError::Unauthorized("Evento sin firma autorizada.".into()));
+        }
+
+        let res = Self::finalize_approved_intent_tx(&mut tx, &row, pasarela_tx_id, amount_in_cents, None).await?;
+        tx.commit().await?;
+        Ok(res)
+    }
+
+    pub async fn handle_placetopay_webhook(
+        &self,
+        request_id: i64,
+        reference: &str,
+        status: &str,
+        date: &str,
+        signature: &str,
+        _reason: &str,
+        tx_id: Option<&str>,
+        amount_in_cents: i64,
+    ) -> Result<Value, ApiError> {
+        let ref_clean = reference.trim();
+        let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
+        let lock_key = if !ref_clean.is_empty() {
+            format!("p2p-pay:{ref_clean}")
+        } else {
+            format!("p2p-req:{request_id}")
+        };
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
+            .bind(lock_key)
+            .execute(&mut *tx)
+            .await?;
+
+        let row = sqlx::query(
+            "SELECT i.id, i.copropiedad_id, i.unidad_id, i.tercero_id,
+                    i.referencia, i.monto_descuento, i.monto_total, i.estado, i.pasarela, i.comprobante_rc_id,
+                    COALESCE(co.placetopay_secret_key, '') AS placetopay_secret_key,
+                    COALESCE(u.clave_externa, u.id::text) AS unit_ext,
+                    u.grupo_torre, u.numero_unidad, u.tipo AS u_tipo, COALESCE(u.area, 0) AS area,
+                    u.coeficiente, COALESCE(u.matricula_inmobiliaria, '') AS matricula,
+                    u.cartera_congelada,
+                    COALESCE(t.clave_externa, t.id::text, '') AS tp_ext
+               FROM intenciones_pago i
+               JOIN copropiedades co ON co.id = i.copropiedad_id
+               JOIN unidades_inmobiliarias u ON u.id = i.unidad_id
+               LEFT JOIN terceros t ON t.id = i.tercero_id
+              WHERE ($1 <> '' AND i.referencia = $1)
+                 OR ($2 > 0 AND i.pasarela_request_id = $2)
+              LIMIT 1
+              FOR UPDATE OF i",
+        )
+        .bind(ref_clean)
+        .bind(request_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("Intención de pago PlacetoPay no encontrada.".into()))?;
+
+        let raw_secret: String = row.try_get("placetopay_secret_key")?;
+        let secret_key = crypto::decrypt_secret(&raw_secret)?;
+        placetopay::verify_webhook_signature(request_id, status, date, signature, &secret_key)?;
+
+        let intent_id: Uuid = row.try_get("id")?;
+        let intent_ref: String = row.try_get("referencia")?;
+        let intent_estado: String = row.try_get("estado")?;
+        let status_up = status.trim().to_uppercase();
+
+        if status_up == "APPROVED" {
+            let tx_label = tx_id
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("P2P-{request_id}"));
+            let res = Self::finalize_approved_intent_tx(
+                &mut tx,
+                &row,
+                &tx_label,
+                amount_in_cents,
+                if request_id > 0 { Some(request_id) } else { None },
+            )
+            .await?;
+            tx.commit().await?;
+            return Ok(res);
+        }
+
+        let next_estado = if (status_up == "REJECTED" || status_up == "FAILED") && intent_estado != "APROBADA" {
+            "RECHAZADA"
+        } else {
+            intent_estado.as_str()
+        };
+        sqlx::query(
+            "UPDATE intenciones_pago
+                SET estado = $2,
+                    pasarela_status = $3,
+                    pasarela_request_id = COALESCE(pasarela_request_id, $4)
+              WHERE id = $1",
+        )
+        .bind(intent_id)
+        .bind(next_estado)
+        .bind(&status_up)
+        .bind(if request_id > 0 { Some(request_id) } else { None })
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+
+        Ok(json!({
+            "ok": true,
+            "status": status_up,
+            "referencia": intent_ref,
+        }))
+    }
+
+    pub async fn sync_placetopay_intent_status(
+        &self,
+        company_id: &str,
+        unit_id: &str,
+        referencia: &str,
+    ) -> Result<Value, ApiError> {
+        let ref_clean = referencia.trim();
+        let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
+        let company_row = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let row = sqlx::query(
+            "SELECT i.id, i.estado, i.pasarela_request_id, i.comprobante_rc_id,
+                    COALESCE(i.pasarela_status, '') AS pasarela_status,
+                    COALESCE(co.placetopay_login, '') AS placetopay_login,
+                    COALESCE(co.placetopay_secret_key, '') AS placetopay_secret_key,
+                    COALESCE(co.placetopay_base_url, '') AS placetopay_base_url,
+                    COALESCE(co.placetopay_sandbox, TRUE) AS placetopay_sandbox
+               FROM intenciones_pago i
+               JOIN copropiedades co ON co.id = i.copropiedad_id
+               JOIN unidades_inmobiliarias u ON u.id = i.unidad_id
+              WHERE i.copropiedad_id = $1
+                AND (u.clave_externa = $2 OR u.id::text = $2)
+                AND i.referencia = $3
+              LIMIT 1",
+        )
+        .bind(company_row.uuid)
+        .bind(unit_id.trim())
+        .bind(ref_clean)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("Intención de pago no encontrada.".into()))?;
+
+        let intent_id: Uuid = row.try_get("id")?;
+        let estado: String = row.try_get("estado")?;
+        let pasarela_status: String = row.try_get("pasarela_status")?;
+        let req_id_opt: Option<i64> = row.try_get("pasarela_request_id")?;
+        let existing_rc: Option<Uuid> = row.try_get("comprobante_rc_id")?;
+        let p2p_login: String = row.try_get("placetopay_login")?;
+        let raw_sec: String = row.try_get("placetopay_secret_key")?;
+        let p2p_sec = crypto::decrypt_secret(&raw_sec)?;
+        let p2p_base_url: String = row.try_get("placetopay_base_url")?;
+        let p2p_sandbox: bool = row.try_get("placetopay_sandbox")?;
+        tx.commit().await?;
+
+        if estado == "APROBADA" {
+            return Ok(json!({
+                "ok": true,
+                "status": "APPROVED",
+                "estado": "APROBADA",
+                "idempotent": true,
+                "referencia": ref_clean,
+                "comprobanteId": existing_rc.map(|u| u.to_string()),
+            }));
+        }
+
+        if let Some(req_id) = req_id_opt {
+            if !p2p_login.is_empty() && !p2p_sec.is_empty() {
+                let cfg = PlacetoPayConfig {
+                    login: p2p_login,
+                    secret_key: p2p_sec,
+                    base_url: p2p_base_url,
+                    sandbox: p2p_sandbox,
+                };
+                let q = placetopay::query_session(&cfg, req_id).await?;
+                if q.status == "APPROVED" {
+                    let mut tx2 = self.db.pool.begin().await?;
+                    Self::set_rls_bypass_tx(&mut tx2, true).await?;
+                    sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
+                        .bind(format!("p2p-pay:{ref_clean}"))
+                        .execute(&mut *tx2)
+                        .await?;
+                    let lock_row = sqlx::query(
+                        "SELECT i.id, i.copropiedad_id, i.unidad_id, i.tercero_id,
+                                i.referencia, i.monto_descuento, i.monto_total, i.estado, i.pasarela, i.comprobante_rc_id,
+                                COALESCE(u.clave_externa, u.id::text) AS unit_ext,
+                                u.grupo_torre, u.numero_unidad, u.tipo AS u_tipo, COALESCE(u.area, 0) AS area,
+                                u.coeficiente, COALESCE(u.matricula_inmobiliaria, '') AS matricula,
+                                u.cartera_congelada,
+                                COALESCE(t.clave_externa, t.id::text, '') AS tp_ext
+                           FROM intenciones_pago i
+                           JOIN unidades_inmobiliarias u ON u.id = i.unidad_id
+                           LEFT JOIN terceros t ON t.id = i.tercero_id
+                          WHERE i.id = $1
+                          FOR UPDATE OF i",
+                    )
+                    .bind(intent_id)
+                    .fetch_one(&mut *tx2)
+                    .await?;
+                    let tx_label = q
+                        .internal_reference
+                        .or(q.authorization)
+                        .unwrap_or_else(|| format!("P2P-{req_id}"));
+                    let mut res = Self::finalize_approved_intent_tx(
+                        &mut tx2,
+                        &lock_row,
+                        &tx_label,
+                        q.amount_in_cents,
+                        Some(req_id),
+                    )
+                    .await?;
+                    tx2.commit().await?;
+                    if let Some(obj) = res.as_object_mut() {
+                        obj.insert("status".into(), json!("APPROVED"));
+                        obj.insert("estado".into(), json!("APROBADA"));
+                        obj.insert("message".into(), json!(q.message));
+                    }
+                    return Ok(res);
+                }
+
+                let next_estado = if (q.status == "REJECTED" || q.status == "FAILED") && estado != "APROBADA" {
+                    "RECHAZADA".to_string()
+                } else {
+                    estado.clone()
+                };
+                sqlx::query(
+                    "UPDATE intenciones_pago
+                        SET estado = $2,
+                            pasarela_status = $3
+                      WHERE id = $1",
+                )
+                .bind(intent_id)
+                .bind(&next_estado)
+                .bind(&q.status)
+                .execute(&self.db.pool)
+                .await?;
+
+                return Ok(json!({
+                    "ok": true,
+                    "status": q.status,
+                    "estado": next_estado,
+                    "referencia": ref_clean,
+                    "message": q.message,
+                }));
+            }
+        }
+
+        Ok(json!({
+            "ok": true,
+            "status": if pasarela_status.is_empty() { estado.clone() } else { pasarela_status },
+            "estado": estado,
+            "referencia": ref_clean,
         }))
     }
 
@@ -8789,6 +9303,11 @@ impl PostgresRepo {
                     COALESCE(wompi_public_key, '') AS wompi_public_key,
                     COALESCE(wompi_sandbox, TRUE) AS wompi_sandbox,
                     (COALESCE(wompi_public_key, '') <> '' AND COALESCE(wompi_integrity_secret, '') <> '') AS wompi_configurado,
+                    COALESCE(NULLIF(pasarela_activa, ''), 'PLACETOPAY') AS pasarela_activa,
+                    COALESCE(placetopay_login, '') AS placetopay_login,
+                    COALESCE(placetopay_base_url, '') AS placetopay_base_url,
+                    COALESCE(placetopay_sandbox, TRUE) AS placetopay_sandbox,
+                    (COALESCE(placetopay_login, '') <> '' AND COALESCE(placetopay_secret_key, '') <> '') AS placetopay_configurado,
                     COALESCE(portal_logo_url, '') AS portal_logo_url,
                     COALESCE(portal_cover_url, '') AS portal_cover_url,
                     COALESCE(NULLIF(portal_color_primario, ''), '#0F766E') AS portal_color_primario,
@@ -8865,6 +9384,11 @@ impl PostgresRepo {
             wompi_public_key: comp_meta.try_get("wompi_public_key")?,
             wompi_sandbox: comp_meta.try_get("wompi_sandbox")?,
             wompi_configurado: comp_meta.try_get("wompi_configurado")?,
+            pasarela_activa: comp_meta.try_get("pasarela_activa")?,
+            placetopay_login: comp_meta.try_get("placetopay_login")?,
+            placetopay_base_url: comp_meta.try_get("placetopay_base_url")?,
+            placetopay_sandbox: comp_meta.try_get("placetopay_sandbox")?,
+            placetopay_configurado: comp_meta.try_get("placetopay_configurado")?,
             portal_logo_url: comp_meta.try_get("portal_logo_url")?,
             portal_cover_url: comp_meta.try_get("portal_cover_url")?,
             portal_color_primario: comp_meta.try_get("portal_color_primario")?,
@@ -9115,6 +9639,11 @@ impl PostgresRepo {
                     COALESCE(wompi_public_key, '') AS wompi_public_key,
                     COALESCE(wompi_sandbox, TRUE) AS wompi_sandbox,
                     (COALESCE(wompi_public_key, '') <> '' AND COALESCE(wompi_integrity_secret, '') <> '') AS wompi_configurado,
+                    COALESCE(NULLIF(pasarela_activa, ''), 'PLACETOPAY') AS pasarela_activa,
+                    COALESCE(placetopay_login, '') AS placetopay_login,
+                    COALESCE(placetopay_base_url, '') AS placetopay_base_url,
+                    COALESCE(placetopay_sandbox, TRUE) AS placetopay_sandbox,
+                    (COALESCE(placetopay_login, '') <> '' AND COALESCE(placetopay_secret_key, '') <> '') AS placetopay_configurado,
                     COALESCE(portal_logo_url, '') AS portal_logo_url,
                     COALESCE(portal_cover_url, '') AS portal_cover_url,
                     COALESCE(NULLIF(portal_color_primario, ''), '#0F766E') AS portal_color_primario,
@@ -9164,6 +9693,11 @@ impl PostgresRepo {
                 wompi_public_key: r.try_get("wompi_public_key")?,
                 wompi_sandbox: r.try_get("wompi_sandbox")?,
                 wompi_configurado: r.try_get("wompi_configurado")?,
+                pasarela_activa: r.try_get("pasarela_activa")?,
+                placetopay_login: r.try_get("placetopay_login")?,
+                placetopay_base_url: r.try_get("placetopay_base_url")?,
+                placetopay_sandbox: r.try_get("placetopay_sandbox")?,
+                placetopay_configurado: r.try_get("placetopay_configurado")?,
                 portal_logo_url: r.try_get("portal_logo_url")?,
                 portal_cover_url: r.try_get("portal_cover_url")?,
                 portal_color_primario: r.try_get("portal_color_primario")?,

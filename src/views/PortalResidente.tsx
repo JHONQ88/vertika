@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   fetchPortalCompanyApi,
   fetchPortalStatementApi,
+  portalCheckPlacetoPayStatusApi,
   portalCreateCheckoutApi,
   portalLookupApi,
   portalSimulatePaymentApi,
@@ -140,19 +141,49 @@ export function PortalResidente({
   useEffect(() => {
     if (!token) return;
     let active = true;
-    fetchPortalStatementApi(token)
-      .then((data) => {
+    const params = new URLSearchParams(window.location.search);
+    const p2pRef = params.get('p2p_ref')?.trim();
+
+    const loadAll = async () => {
+      try {
+        if (p2pRef) {
+          try {
+            const st = await portalCheckPlacetoPayStatusApi(token, p2pRef);
+            if (active) {
+              if (st.status === 'APPROVED' || st.estado === 'APROBADA') {
+                setAviso(
+                  `Pago confirmado por PlacetoPay (Ref. ${p2pRef}). El Recibo de Caja fue registrado automáticamente en la copropiedad.`,
+                );
+              } else if (st.status === 'REJECTED' || st.status === 'FAILED' || st.estado === 'RECHAZADA') {
+                setError(
+                  `La transacción ${p2pRef} no fue aprobada${st.message ? `: ${st.message}` : '.'}`,
+                );
+              } else {
+                setAviso(
+                  `Transacción ${p2pRef} en validación (${st.status || st.estado}). Actualiza en unos segundos si ya debitó de tu banco.`,
+                );
+              }
+            }
+          } finally {
+            params.delete('p2p_ref');
+            const qs = params.toString();
+            const cleanUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}`;
+            window.history.replaceState(null, '', cleanUrl);
+          }
+        }
+        const data = await fetchPortalStatementApi(token);
         if (!active) return;
         setStmt(data);
         setError(null);
-      })
-      .catch((e: unknown) => {
+      } catch (e: unknown) {
         if (!active) return;
         setError(e instanceof Error ? e.message : 'No se pudo cargar el estado de cuenta.');
-      })
-      .finally(() => {
+      } finally {
         if (active) setCargando(false);
-      });
+      }
+    };
+
+    void loadAll();
     return () => {
       active = false;
     };
@@ -436,7 +467,7 @@ export function PortalResidente({
       }
 
       setAviso(
-        `Referencia ${checkout.referencia} generada. Configura las llaves Wompi en Ajustes para habilitar PSE / Nequi en línea o paga usando la Llave Bre-B.`,
+        `Referencia ${checkout.referencia} generada. Configura las credenciales de PlacetoPay (o Wompi) en Ajustes para habilitar PSE / Nequi en línea o paga usando la Llave Bre-B.`,
       );
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'No se pudo iniciar el pago.');
@@ -602,7 +633,7 @@ export function PortalResidente({
           </p>
           <p style={{ margin: 0 }}>
             Los enlaces personalizados están firmados criptográficamente (HMAC-SHA256) y las transacciones electrónicas se procesan
-            directamente mediante pasarela autorizada (Wompi / PSE / Nequi / Bre-B) sin almacenar números de tarjetas en Vértika.
+            directamente mediante pasarela autorizada (PlacetoPay / Wompi / PSE / Nequi / Bre-B) sin almacenar números de tarjetas en Vértika.
           </p>
         </div>
       ) : (
@@ -1839,9 +1870,15 @@ export function PortalResidente({
                         >
                           {procesandoPago
                             ? 'Preparando pasarela…'
-                            : stmt.wompiConfigurado && stmt.wompiPublicKey
-                              ? `Pagar ${fmtMoney(valorFinalAPagar)}`
-                              : `Simular pago ${fmtMoney(valorFinalAPagar)}`}
+                            : stmt.pasarelaActiva === 'WOMPI'
+                              ? stmt.wompiConfigurado && stmt.wompiPublicKey
+                                ? `Pagar ${fmtMoney(valorFinalAPagar)}`
+                                : `Simular pago ${fmtMoney(valorFinalAPagar)}`
+                              : stmt.placetopayConfigurado
+                                ? `Pagar ${fmtMoney(valorFinalAPagar)} con PlacetoPay`
+                                : stmt.wompiConfigurado && stmt.wompiPublicKey
+                                  ? `Pagar ${fmtMoney(valorFinalAPagar)}`
+                                  : `Simular pago ${fmtMoney(valorFinalAPagar)}`}
                         </Btn>
                       )}
 

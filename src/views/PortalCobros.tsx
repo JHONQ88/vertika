@@ -415,7 +415,7 @@ export function PortalCobros(props: VistaProps) {
         actions={
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <Btn size="sm" variant="outline" icon="settings" onClick={() => setView('ajustes')}>
-              Personalizar portal y Wompi
+              Personalizar portal y pasarela
             </Btn>
             <Btn size="sm" variant="outline" icon="wallet" onClick={() => setView('cartera')}>
               Ir a Cartera
@@ -470,9 +470,15 @@ export function PortalCobros(props: VistaProps) {
             </div>
 
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-              <Badge tone={empresa.wompiConfigurado ? 'ok' : 'info'}>
-                Wompi: {empresa.wompiConfigurado ? (empresa.wompiSandbox ? 'Sandbox' : 'Producción') : 'Modo pruebas'}
-              </Badge>
+              {empresa.pasarelaActiva === 'WOMPI' ? (
+                <Badge tone={empresa.wompiConfigurado ? 'ok' : 'info'}>
+                  Wompi: {empresa.wompiConfigurado ? (empresa.wompiSandbox ? 'Sandbox' : 'Producción') : 'Modo pruebas'}
+                </Badge>
+              ) : (
+                <Badge tone={empresa.placetopayConfigurado ? 'ok' : 'info'}>
+                  PlacetoPay: {empresa.placetopayConfigurado ? (empresa.placetopaySandbox ? 'Pruebas' : 'Producción') : 'Pendiente credenciales'}
+                </Badge>
+              )}
               <Badge tone={empresa.llaveBreB ? 'ok' : 'neutral'}>
                 Bre-B: {empresa.llaveBreB || 'Sin configurar'}
               </Badge>

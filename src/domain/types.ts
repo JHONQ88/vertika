@@ -13,6 +13,7 @@ export type Origen =
   | 'WEBHOOK_NFC'
   | 'WEBHOOK_BRE_B'
   | 'PORTAL_WOMPI'
+  | 'PORTAL_PLACETOPAY'
   | 'IMPORTACION_CSV'
   | 'TESORERIA_PAYOUT'
   | 'CIERRE_AUTOMATICO'
@@ -53,6 +54,11 @@ export interface Copropiedad {
   wompiPublicKey?: string;
   wompiSandbox?: boolean;
   wompiConfigurado?: boolean;
+  pasarelaActiva?: 'PLACETOPAY' | 'WOMPI';
+  placetopayLogin?: string;
+  placetopayBaseUrl?: string;
+  placetopaySandbox?: boolean;
+  placetopayConfigurado?: boolean;
   portalLogoUrl?: string;
   portalCoverUrl?: string;
   portalColorPrimario?: string;

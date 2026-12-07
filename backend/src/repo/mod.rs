@@ -511,16 +511,87 @@ impl Store {
         &self,
         token: &str,
         req: PortalCheckoutRequest,
+        client_ip: &str,
+        user_agent: &str,
     ) -> Result<PortalCheckoutResponse, ApiError> {
         let payload: PortalTokenPayload = auth::verify_portal_token(token)?;
         match self {
             Store::Memory(r) => {
-                r.portal_create_checkout(&payload.company_id, &payload.unit_id, req)
+                r.portal_create_checkout(&payload.company_id, &payload.unit_id, req, client_ip, user_agent)
                     .await
             }
             Store::Postgres(r) => {
-                r.portal_create_checkout(&payload.company_id, &payload.unit_id, req)
+                r.portal_create_checkout(&payload.company_id, &payload.unit_id, req, client_ip, user_agent)
                     .await
+            }
+        }
+    }
+
+    pub async fn get_company_placetopay_config(
+        &self,
+        company_id: &str,
+    ) -> Result<crate::placetopay::PlacetoPayConfig, ApiError> {
+        match self {
+            Store::Memory(r) => r.get_company_placetopay_config(company_id).await,
+            Store::Postgres(r) => r.get_company_placetopay_config(company_id).await,
+        }
+    }
+
+    pub async fn sync_placetopay_intent_status(
+        &self,
+        token: &str,
+        referencia: &str,
+    ) -> Result<Value, ApiError> {
+        let payload: PortalTokenPayload = auth::verify_portal_token(token)?;
+        match self {
+            Store::Memory(r) => {
+                r.sync_placetopay_intent_status(&payload.company_id, &payload.unit_id, referencia)
+                    .await
+            }
+            Store::Postgres(r) => {
+                r.sync_placetopay_intent_status(&payload.company_id, &payload.unit_id, referencia)
+                    .await
+            }
+        }
+    }
+
+    pub async fn handle_placetopay_webhook(
+        &self,
+        request_id: i64,
+        reference: &str,
+        status: &str,
+        date: &str,
+        signature: &str,
+        reason: &str,
+        tx_id: Option<&str>,
+        amount_in_cents: i64,
+    ) -> Result<Value, ApiError> {
+        match self {
+            Store::Memory(r) => {
+                r.handle_placetopay_webhook(
+                    request_id,
+                    reference,
+                    status,
+                    date,
+                    signature,
+                    reason,
+                    tx_id,
+                    amount_in_cents,
+                )
+                .await
+            }
+            Store::Postgres(r) => {
+                r.handle_placetopay_webhook(
+                    request_id,
+                    reference,
+                    status,
+                    date,
+                    signature,
+                    reason,
+                    tx_id,
+                    amount_in_cents,
+                )
+                .await
             }
         }
     }
@@ -1627,6 +1698,29 @@ pub fn url_encode_component(raw: &str) -> String {
         }
     }
     out
+}
+
+pub fn resolve_effective_gateway(company: &FrontendCopropiedad) -> &'static str {
+    if company.pasarela_activa.eq_ignore_ascii_case("WOMPI") {
+        "WOMPI"
+    } else if !company.placetopay_configurado && company.wompi_configurado {
+        "WOMPI"
+    } else {
+        "PLACETOPAY"
+    }
+}
+
+pub fn append_query_param(url: &str, key: &str, val: &str) -> String {
+    let base = url.trim();
+    if base.is_empty() {
+        return String::new();
+    }
+    let sep = if base.contains('?') { '&' } else { '?' };
+    format!(
+        "{base}{sep}{}={}",
+        url_encode_component(key),
+        url_encode_component(val)
+    )
 }
 
 pub fn build_wompi_checkout_url(

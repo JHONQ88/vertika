@@ -31,15 +31,16 @@ use crate::domain::models::{
     normalize_torre_abbrev, normalize_vacunacion, normalize_vehiculo_estado, validate_matriz_roles,
 };
 use crate::error::ApiError;
+use crate::placetopay::{self, PlacetoPayConfig, PlacetoPaySessionInput};
 use crate::repo::{
-    build_billing_lines, build_portal_rc_lines, build_pre_entry_document, build_reversal_lines,
-    build_wompi_checkout_url, closing_audit_detail, compute_cartera_total, compute_traslado_fondo,
-    compute_unit_overdue_balances, compute_unit_portal_figures, default_rubros_for_company,
-    derive_sigla, extract_digits, last_day_of_period, next_period_ym, normalize_batch_coefficients,
-    normalize_frontend_lines, normalize_requested_companies, normalize_unit_lookup,
-    origin_from_agent, parse_seed_bundle, slugify_company_name, validate_and_hash_frontend_lines,
-    validate_create_pre_entry_input, validate_hex_color, validate_portal_image_url,
-    verify_wompi_event_checksum,
+    append_query_param, build_billing_lines, build_portal_rc_lines, build_pre_entry_document,
+    build_reversal_lines, build_wompi_checkout_url, closing_audit_detail, compute_cartera_total,
+    compute_traslado_fondo, compute_unit_overdue_balances, compute_unit_portal_figures,
+    default_rubros_for_company, derive_sigla, extract_digits, last_day_of_period, next_period_ym,
+    normalize_batch_coefficients, normalize_frontend_lines, normalize_requested_companies,
+    normalize_unit_lookup, origin_from_agent, parse_seed_bundle, resolve_effective_gateway,
+    slugify_company_name, validate_and_hash_frontend_lines, validate_create_pre_entry_input,
+    validate_hex_color, validate_portal_image_url, verify_wompi_event_checksum,
 };
 use chrono::{Duration, Utc};
 use rust_decimal::Decimal;
@@ -75,6 +76,9 @@ struct StoredPaymentIntent {
     estado: String,
     pasarela: String,
     pasarela_tx_id: Option<String>,
+    pasarela_request_id: Option<i64>,
+    pasarela_process_url: String,
+    pasarela_status: String,
     comprobante_rc_id: Option<String>,
     created_at: String,
     paid_at: Option<String>,
@@ -89,6 +93,7 @@ struct MemoryData {
     users: Vec<StoredUser>,
     company_owners: HashMap<String, String>,
     wompi_secrets: HashMap<String, WompiSecrets>,
+    placetopay_secrets: HashMap<String, String>,
     payment_intents: Vec<StoredPaymentIntent>,
     email_dispatches: Vec<(String, PortalEmailDispatchItem)>,
     legacy_override: Option<Value>,
@@ -266,6 +271,7 @@ impl MemoryRepo {
             users,
             company_owners,
             wompi_secrets: HashMap::new(),
+            placetopay_secrets: HashMap::new(),
             payment_intents: Vec::new(),
             email_dispatches: Vec::new(),
             legacy_override: None,
@@ -848,6 +854,11 @@ impl MemoryRepo {
             wompi_public_key: String::new(),
             wompi_sandbox: true,
             wompi_configurado: false,
+            pasarela_activa: "PLACETOPAY".into(),
+            placetopay_login: String::new(),
+            placetopay_base_url: String::new(),
+            placetopay_sandbox: true,
+            placetopay_configurado: false,
             portal_logo_url,
             portal_cover_url,
             portal_color_primario,
@@ -2414,6 +2425,29 @@ impl MemoryRepo {
         if let Some(v) = req.wompi_sandbox {
             c.wompi_sandbox = v;
         }
+        if let Some(v) = req.pasarela_activa {
+            let up = v.trim().to_uppercase();
+            if up != "PLACETOPAY" && up != "WOMPI" {
+                return Err(ApiError::unprocessable(
+                    "pasarelaActiva debe ser PLACETOPAY o WOMPI.",
+                ));
+            }
+            c.pasarela_activa = up;
+        }
+        if let Some(v) = req.placetopay_login {
+            c.placetopay_login = v.trim().to_string();
+        }
+        if let Some(v) = req.placetopay_base_url {
+            let clean = v.trim().to_string();
+            if !clean.is_empty() {
+                c.placetopay_base_url = placetopay::resolve_base_url(&clean, c.placetopay_sandbox)?;
+            } else {
+                c.placetopay_base_url = String::new();
+            }
+        }
+        if let Some(v) = req.placetopay_sandbox {
+            c.placetopay_sandbox = v;
+        }
         if let Some(v) = req.portal_logo_url {
             c.portal_logo_url = validate_portal_image_url(&v, "Logo del portal")?;
         }
@@ -2477,7 +2511,8 @@ impl MemoryRepo {
         }
         let cid_key = c.id.clone();
         let updated_pub = c.wompi_public_key.clone();
-        let entry = g.wompi_secrets.entry(cid_key).or_default();
+        let updated_p2p_login = c.placetopay_login.clone();
+        let entry = g.wompi_secrets.entry(cid_key.clone()).or_default();
         if let Some(sec) = req.wompi_integrity_secret.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
             entry.integrity_secret = sec;
         }
@@ -2485,7 +2520,16 @@ impl MemoryRepo {
             entry.events_secret = ev_sec;
         }
         let configured = !updated_pub.is_empty() && !entry.integrity_secret.is_empty();
+        if let Some(p2p_sec) = req.placetopay_secret_key.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+            g.placetopay_secrets.insert(cid_key.clone(), p2p_sec);
+        }
+        let p2p_has_sec = g
+            .placetopay_secrets
+            .get(&cid_key)
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false);
         g.datos.companies[idx].wompi_configurado = configured;
+        g.datos.companies[idx].placetopay_configurado = !updated_p2p_login.is_empty() && p2p_has_sec;
         let updated = g.datos.companies[idx].clone();
         let ev = Self::make_audit(
             company_id,
@@ -2687,6 +2731,9 @@ impl MemoryRepo {
                 estado: i.estado.clone(),
                 pasarela: i.pasarela.clone(),
                 pasarela_tx_id: i.pasarela_tx_id.clone(),
+                pasarela_request_id: i.pasarela_request_id,
+                pasarela_process_url: i.pasarela_process_url.clone(),
+                pasarela_status: i.pasarela_status.clone(),
                 created_at: i.created_at.clone(),
                 paid_at: i.paid_at.clone(),
             })
@@ -2707,6 +2754,9 @@ impl MemoryRepo {
             wompi_public_key: company.wompi_public_key.clone(),
             wompi_sandbox: company.wompi_sandbox,
             wompi_configurado: company.wompi_configurado,
+            pasarela_activa: company.pasarela_activa.clone(),
+            placetopay_sandbox: company.placetopay_sandbox,
+            placetopay_configurado: company.placetopay_configurado,
             portal_logo_url: company.portal_logo_url.clone(),
             portal_cover_url: company.portal_cover_url.clone(),
             portal_color_primario: if company.portal_color_primario.trim().is_empty() {
@@ -2739,156 +2789,282 @@ impl MemoryRepo {
         })
     }
 
+    pub async fn get_company_placetopay_config(
+        &self,
+        company_id: &str,
+    ) -> Result<PlacetoPayConfig, ApiError> {
+        let g = self.inner.read().await;
+        let company = Self::find_company(&g.datos, company_id)?;
+        let secret_key = g
+            .placetopay_secrets
+            .get(&company.id)
+            .cloned()
+            .unwrap_or_default();
+        Ok(PlacetoPayConfig {
+            login: company.placetopay_login.clone(),
+            secret_key,
+            base_url: company.placetopay_base_url.clone(),
+            sandbox: company.placetopay_sandbox,
+        })
+    }
+
     pub async fn portal_create_checkout(
         &self,
         company_id: &str,
         unit_id: &str,
         req: PortalCheckoutRequest,
+        client_ip: &str,
+        user_agent: &str,
     ) -> Result<PortalCheckoutResponse, ApiError> {
-        let mut g = self.inner.write().await;
-        let company = Self::find_company(&g.datos, company_id)?.clone();
-        let unit = g
-            .datos
-            .units
-            .iter()
-            .find(|u| u.empresa_id == company.id && u.id == unit_id)
-            .cloned()
-            .ok_or_else(|| ApiError::NotFound("Unidad no encontrada.".into()))?;
+        let (
+            company,
+            unit,
+            prop_name,
+            prop_email,
+            prop_doc,
+            referencia,
+            requested,
+            amount_in_cents,
+            effective_gateway,
+            wompi_sig,
+            wompi_url,
+            wompi_sandbox_sim,
+            p2p_secret,
+        ) = {
+            let mut g = self.inner.write().await;
+            let company = Self::find_company(&g.datos, company_id)?.clone();
+            let unit = g
+                .datos
+                .units
+                .iter()
+                .find(|u| u.empresa_id == company.id && u.id == unit_id)
+                .cloned()
+                .ok_or_else(|| ApiError::NotFound("Unidad no encontrada.".into()))?;
 
-        let fig = compute_unit_portal_figures(&company, &unit, &g.estado.comprobantes);
-        if fig.saldo_actual <= Decimal::ZERO {
-            return Err(ApiError::unprocessable("Esta unidad se encuentra al día ($ 0)."));
-        }
+            let fig = compute_unit_portal_figures(&company, &unit, &g.estado.comprobantes);
+            if fig.saldo_actual <= Decimal::ZERO {
+                return Err(ApiError::unprocessable("Esta unidad se encuentra al día ($ 0)."));
+            }
 
-        let aplicar_desc = req.aplicar_descuento.unwrap_or(true) && fig.descuento_pronto_pago > Decimal::ZERO;
-        let max_payable = if aplicar_desc {
-            fig.total_con_descuento
-        } else {
-            fig.saldo_actual
-        };
-        let requested = req.monto.map(ledger::round_cop).unwrap_or(max_payable);
-        if requested <= Decimal::ZERO || requested > fig.saldo_actual {
-            return Err(ApiError::unprocessable(
-                "El monto a pagar debe ser mayor a $ 0 y no superar el saldo actual.",
-            ));
-        }
+            let aplicar_desc = req.aplicar_descuento.unwrap_or(true)
+                && fig.descuento_pronto_pago > Decimal::ZERO;
+            let max_payable = if aplicar_desc {
+                fig.total_con_descuento
+            } else {
+                fig.saldo_actual
+            };
+            let requested = req.monto.map(ledger::round_cop).unwrap_or(max_payable);
+            if requested <= Decimal::ZERO || requested > fig.saldo_actual {
+                return Err(ApiError::unprocessable(
+                    "El monto a pagar debe ser mayor a $ 0 y no superar el saldo actual.",
+                ));
+            }
 
-        let descuento_aplicado = if aplicar_desc && requested >= fig.total_con_descuento {
-            fig.descuento_pronto_pago
-        } else {
-            Decimal::ZERO
-        };
+            let descuento_aplicado = if aplicar_desc && requested >= fig.total_con_descuento {
+                fig.descuento_pronto_pago
+            } else {
+                Decimal::ZERO
+            };
 
-        let short_id = &Uuid::new_v4().simple().to_string()[..8].to_uppercase();
-        let referencia = format!(
-            "VTK-{}-{}-{}",
-            company.id.to_uppercase(),
-            normalize_unit_lookup(&unit.numero),
-            short_id
-        );
-        let pagador_id = unit
-            .arrendatario_id
-            .clone()
-            .unwrap_or_else(|| unit.propietario_id.clone());
+            let short_id = &Uuid::new_v4().simple().to_string()[..8].to_uppercase();
+            let referencia = format!(
+                "VTK-{}-{}-{}",
+                company.id.to_uppercase(),
+                normalize_unit_lookup(&unit.numero),
+                short_id
+            );
+            let pagador_id = unit
+                .arrendatario_id
+                .clone()
+                .unwrap_or_else(|| unit.propietario_id.clone());
+            let prop = g
+                .datos
+                .terceros
+                .iter()
+                .find(|t| t.id == pagador_id)
+                .cloned()
+                .or_else(|| {
+                    g.datos
+                        .terceros
+                        .iter()
+                        .find(|t| t.id == unit.propietario_id)
+                        .cloned()
+                });
 
-        let cents_str = (requested * Decimal::from(100)).round_dp(0).to_string();
-        let amount_in_cents: i64 = cents_str.parse().unwrap_or(0);
-        let sec = g
-            .wompi_secrets
-            .get(&company.id)
-            .cloned()
-            .unwrap_or_default();
-        let signature_integrity = if !sec.integrity_secret.is_empty() {
-            auth::sha256_hex(&format!("{referencia}{amount_in_cents}COP{}", sec.integrity_secret))
-        } else {
-            String::new()
-        };
+            let cents_str = (requested * Decimal::from(100)).round_dp(0).to_string();
+            let amount_in_cents: i64 = cents_str.parse().unwrap_or(0);
+            let effective_gateway = resolve_effective_gateway(&company);
 
-        let sandbox_simulable = company.wompi_sandbox
-            && (company.wompi_public_key.is_empty()
-                || company.wompi_public_key.starts_with("pub_test_"));
-        let checkout_url = if !company.wompi_public_key.is_empty() && !signature_integrity.is_empty()
-        {
-            build_wompi_checkout_url(
-                &company.wompi_public_key,
+            let sec = g
+                .wompi_secrets
+                .get(&company.id)
+                .cloned()
+                .unwrap_or_default();
+            let signature_integrity = if effective_gateway == "WOMPI" && !sec.integrity_secret.is_empty() {
+                auth::sha256_hex(&format!("{referencia}{amount_in_cents}COP{}", sec.integrity_secret))
+            } else {
+                String::new()
+            };
+
+            let sandbox_simulable = effective_gateway == "WOMPI"
+                && company.wompi_sandbox
+                && (company.wompi_public_key.is_empty()
+                    || company.wompi_public_key.starts_with("pub_test_"));
+            let checkout_url = if effective_gateway == "WOMPI"
+                && !company.wompi_public_key.is_empty()
+                && !signature_integrity.is_empty()
+            {
+                build_wompi_checkout_url(
+                    &company.wompi_public_key,
+                    amount_in_cents,
+                    &referencia,
+                    &signature_integrity,
+                    req.redirect_url.as_deref(),
+                )
+            } else {
+                String::new()
+            };
+            let p2p_secret = g
+                .placetopay_secrets
+                .get(&company.id)
+                .cloned()
+                .unwrap_or_default();
+
+            g.payment_intents.push(StoredPaymentIntent {
+                id: format!("pay-{}", Uuid::new_v4().simple()),
+                company_id: company.id.clone(),
+                unit_id: unit.id.clone(),
+                tercero_id: pagador_id,
+                referencia: referencia.clone(),
+                periodo: company.periodo_actual.clone(),
+                monto_descuento: descuento_aplicado,
+                monto_total: requested,
+                estado: "PENDIENTE".into(),
+                pasarela: effective_gateway.into(),
+                pasarela_tx_id: None,
+                pasarela_request_id: None,
+                pasarela_process_url: String::new(),
+                pasarela_status: if effective_gateway == "PLACETOPAY" {
+                    "PENDING".into()
+                } else {
+                    String::new()
+                },
+                comprobante_rc_id: None,
+                created_at: Utc::now().to_rfc3339(),
+                paid_at: None,
+            });
+
+            (
+                company,
+                unit,
+                prop.as_ref().map(|p| p.nombre.clone()).unwrap_or_default(),
+                prop.as_ref().map(|p| p.email.clone()).unwrap_or_default(),
+                prop.as_ref().map(|p| p.documento.clone()).unwrap_or_default(),
+                referencia,
+                requested,
                 amount_in_cents,
-                &referencia,
-                &signature_integrity,
-                req.redirect_url.as_deref(),
+                effective_gateway,
+                signature_integrity,
+                checkout_url,
+                sandbox_simulable,
+                p2p_secret,
             )
-        } else {
-            String::new()
         };
 
-        g.payment_intents.push(StoredPaymentIntent {
-            id: format!("pay-{}", Uuid::new_v4().simple()),
-            company_id: company.id.clone(),
-            unit_id: unit.id.clone(),
-            tercero_id: pagador_id,
-            referencia: referencia.clone(),
-            periodo: company.periodo_actual.clone(),
-            monto_descuento: descuento_aplicado,
-            monto_total: requested,
-            estado: "PENDIENTE".into(),
-            pasarela: "WOMPI".into(),
-            pasarela_tx_id: None,
-            comprobante_rc_id: None,
-            created_at: Utc::now().to_rfc3339(),
-            paid_at: None,
-        });
+        if effective_gateway == "PLACETOPAY" {
+            if company.placetopay_configurado && !p2p_secret.trim().is_empty() {
+                let raw_ret = req
+                    .redirect_url
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("https://vertika-lac.vercel.app/");
+                let return_url = append_query_param(raw_ret, "p2p_ref", &referencia);
+                let cfg = PlacetoPayConfig {
+                    login: company.placetopay_login.clone(),
+                    secret_key: p2p_secret,
+                    base_url: company.placetopay_base_url.clone(),
+                    sandbox: company.placetopay_sandbox,
+                };
+                let session = placetopay::create_session(
+                    &cfg,
+                    &PlacetoPaySessionInput {
+                        reference: referencia.clone(),
+                        description: format!(
+                            "Administración {} · {} {}",
+                            company.nombre_corto, unit.torre, unit.numero
+                        ),
+                        total_cop: requested,
+                        buyer_name: prop_name,
+                        buyer_email: prop_email,
+                        buyer_document: prop_doc,
+                        return_url,
+                        ip_address: client_ip.to_string(),
+                        user_agent: user_agent.to_string(),
+                    },
+                )
+                .await?;
+
+                let mut g = self.inner.write().await;
+                if let Some(intent) = g.payment_intents.iter_mut().find(|i| i.referencia == referencia) {
+                    intent.pasarela_request_id = Some(session.request_id);
+                    intent.pasarela_process_url = session.process_url.clone();
+                    intent.pasarela_status = "PENDING".into();
+                }
+
+                return Ok(PortalCheckoutResponse {
+                    referencia,
+                    monto_total: requested,
+                    monto_en_centavos: amount_in_cents,
+                    moneda: "COP".into(),
+                    pasarela: "PLACETOPAY".into(),
+                    request_id: Some(session.request_id),
+                    wompi_public_key: String::new(),
+                    wompi_sandbox: company.wompi_sandbox,
+                    signature_integrity: String::new(),
+                    checkout_url: session.process_url,
+                    sandbox_simulable: false,
+                });
+            }
+
+            return Ok(PortalCheckoutResponse {
+                referencia,
+                monto_total: requested,
+                monto_en_centavos: amount_in_cents,
+                moneda: "COP".into(),
+                pasarela: "PLACETOPAY".into(),
+                request_id: None,
+                wompi_public_key: String::new(),
+                wompi_sandbox: company.wompi_sandbox,
+                signature_integrity: String::new(),
+                checkout_url: String::new(),
+                sandbox_simulable: company.placetopay_sandbox,
+            });
+        }
 
         Ok(PortalCheckoutResponse {
             referencia,
             monto_total: requested,
             monto_en_centavos: amount_in_cents,
             moneda: "COP".into(),
+            pasarela: "WOMPI".into(),
+            request_id: None,
             wompi_public_key: company.wompi_public_key,
             wompi_sandbox: company.wompi_sandbox,
-            signature_integrity,
-            checkout_url,
-            sandbox_simulable,
+            signature_integrity: wompi_sig,
+            checkout_url: wompi_url,
+            sandbox_simulable: wompi_sandbox_sim,
         })
     }
 
-    pub async fn apply_approved_payment(
-        &self,
-        reference: &str,
+    fn finalize_approved_intent_mem(
+        g: &mut MemoryData,
+        idx: usize,
         pasarela_tx_id: &str,
         amount_in_cents: i64,
-        events_checksum: Option<(&[String], i64, &str, &Value)>,
-        allow_sandbox_sim: bool,
+        pasarela_request_id: Option<i64>,
     ) -> Result<Value, ApiError> {
-        let mut g = self.inner.write().await;
-        let idx = g
-            .payment_intents
-            .iter()
-            .position(|i| i.referencia == reference.trim())
-            .ok_or_else(|| ApiError::NotFound("Intención de pago no encontrada.".into()))?;
-
         let intent = g.payment_intents[idx].clone();
-        let company = Self::find_company(&g.datos, &intent.company_id)?.clone();
-
-        if let Some((props, ts, checksum, data_val)) = events_checksum {
-            let ev_sec = g
-                .wompi_secrets
-                .get(&company.id)
-                .map(|s| s.events_secret.as_str())
-                .unwrap_or("");
-            verify_wompi_event_checksum(props, ts, checksum, data_val, ev_sec)?;
-        } else if allow_sandbox_sim {
-            let can_sim = company.wompi_sandbox
-                && (company.wompi_public_key.is_empty()
-                    || company.wompi_public_key.starts_with("pub_test_"));
-            if !can_sim {
-                return Err(ApiError::Forbidden(
-                    "La simulación está deshabilitada cuando la pasarela está en producción."
-                        .into(),
-                ));
-            }
-        } else {
-            return Err(ApiError::Unauthorized("Evento sin firma autorizada.".into()));
-        }
-
         if intent.estado == "APROBADA" || intent.comprobante_rc_id.is_some() {
             return Ok(json!({
                 "ok": true,
@@ -2898,6 +3074,7 @@ impl MemoryRepo {
             }));
         }
 
+        let company = Self::find_company(&g.datos, &intent.company_id)?.clone();
         let paid_amount = if amount_in_cents > 0 {
             ledger::round_cop(Decimal::from(amount_in_cents) / Decimal::from(100))
         } else {
@@ -2936,6 +3113,15 @@ impl MemoryRepo {
             &g.puc,
         )?;
 
+        let is_p2p = intent.pasarela.eq_ignore_ascii_case("PLACETOPAY");
+        let origen = if is_p2p { "PORTAL_PLACETOPAY" } else { "PORTAL_WOMPI" };
+        let canal_pago = if is_p2p { "Portal PlacetoPay" } else { "Portal Wompi" };
+        let creado_por = if is_p2p {
+            "Portal de Pagos · PlacetoPay"
+        } else {
+            "Portal de Pagos · Wompi"
+        };
+
         let comp = FrontendComprobante {
             id: comp_id.clone(),
             empresa_id: company.id.clone(),
@@ -2944,27 +3130,33 @@ impl MemoryRepo {
             consecutivo,
             fecha: today,
             estado: "ASENTADO".into(),
-            origen: "PORTAL_WOMPI".into(),
+            origen: origen.into(),
             descripcion: desc,
             lineas: lines,
             total_debito: total_d,
             total_credito: total_c,
             referencia: Some(intent.referencia.clone()),
-            canal_pago: Some("Portal Wompi".into()),
+            canal_pago: Some(canal_pago.into()),
             hash,
-            creado_por: "Portal de Pagos · Wompi".into(),
+            creado_por: creado_por.into(),
             created_at: Utc::now().to_rfc3339(),
         };
 
         let now_iso = Utc::now().to_rfc3339();
         g.payment_intents[idx].estado = "APROBADA".into();
         g.payment_intents[idx].pasarela_tx_id = Some(pasarela_tx_id.to_string());
+        if let Some(req_id) = pasarela_request_id {
+            if g.payment_intents[idx].pasarela_request_id.is_none() {
+                g.payment_intents[idx].pasarela_request_id = Some(req_id);
+            }
+        }
+        g.payment_intents[idx].pasarela_status = "APPROVED".into();
         g.payment_intents[idx].comprobante_rc_id = Some(comp_id);
         g.payment_intents[idx].paid_at = Some(now_iso);
 
         let ev = Self::make_audit(
             &company.id,
-            "Portal Wompi",
+            canal_pago,
             "RECAUDO_PORTAL",
             format!(
                 "RC-{consecutivo} · {} {} · Ref {} · ${}",
@@ -2980,6 +3172,210 @@ impl MemoryRepo {
             "idempotent": false,
             "referencia": intent.referencia,
             "comprobante": comp,
+        }))
+    }
+
+    pub async fn apply_approved_payment(
+        &self,
+        reference: &str,
+        pasarela_tx_id: &str,
+        amount_in_cents: i64,
+        events_checksum: Option<(&[String], i64, &str, &Value)>,
+        allow_sandbox_sim: bool,
+    ) -> Result<Value, ApiError> {
+        let mut g = self.inner.write().await;
+        let idx = g
+            .payment_intents
+            .iter()
+            .position(|i| i.referencia == reference.trim())
+            .ok_or_else(|| ApiError::NotFound("Intención de pago no encontrada.".into()))?;
+
+        let intent = g.payment_intents[idx].clone();
+        let company = Self::find_company(&g.datos, &intent.company_id)?.clone();
+
+        if let Some((props, ts, checksum, data_val)) = events_checksum {
+            let ev_sec = g
+                .wompi_secrets
+                .get(&company.id)
+                .map(|s| s.events_secret.as_str())
+                .unwrap_or("");
+            verify_wompi_event_checksum(props, ts, checksum, data_val, ev_sec)?;
+        } else if allow_sandbox_sim {
+            let can_sim = if intent.pasarela.eq_ignore_ascii_case("PLACETOPAY") {
+                company.placetopay_sandbox && !company.placetopay_configurado
+            } else {
+                company.wompi_sandbox
+                    && (company.wompi_public_key.is_empty()
+                        || company.wompi_public_key.starts_with("pub_test_"))
+            };
+            if !can_sim {
+                return Err(ApiError::Forbidden(
+                    "La simulación está deshabilitada cuando la pasarela está en producción."
+                        .into(),
+                ));
+            }
+        } else {
+            return Err(ApiError::Unauthorized("Evento sin firma autorizada.".into()));
+        }
+
+        Self::finalize_approved_intent_mem(&mut g, idx, pasarela_tx_id, amount_in_cents, None)
+    }
+
+    pub async fn handle_placetopay_webhook(
+        &self,
+        request_id: i64,
+        reference: &str,
+        status: &str,
+        date: &str,
+        signature: &str,
+        _reason: &str,
+        tx_id: Option<&str>,
+        amount_in_cents: i64,
+    ) -> Result<Value, ApiError> {
+        let mut g = self.inner.write().await;
+        let ref_clean = reference.trim();
+        let idx = g
+            .payment_intents
+            .iter()
+            .position(|i| {
+                (!ref_clean.is_empty() && i.referencia == ref_clean)
+                    || (request_id > 0 && i.pasarela_request_id == Some(request_id))
+            })
+            .ok_or_else(|| ApiError::NotFound("Intención de pago PlacetoPay no encontrada.".into()))?;
+
+        let intent = g.payment_intents[idx].clone();
+        let secret_key = g
+            .placetopay_secrets
+            .get(&intent.company_id)
+            .cloned()
+            .unwrap_or_default();
+        placetopay::verify_webhook_signature(request_id, status, date, signature, &secret_key)?;
+
+        let status_up = status.trim().to_uppercase();
+        if status_up == "APPROVED" {
+            let tx_label = tx_id
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("P2P-{request_id}"));
+            return Self::finalize_approved_intent_mem(
+                &mut g,
+                idx,
+                &tx_label,
+                amount_in_cents,
+                if request_id > 0 { Some(request_id) } else { None },
+            );
+        }
+
+        if let Some(target) = g.payment_intents.get_mut(idx) {
+            if target.pasarela_request_id.is_none() && request_id > 0 {
+                target.pasarela_request_id = Some(request_id);
+            }
+            target.pasarela_status = status_up.clone();
+            if (status_up == "REJECTED" || status_up == "FAILED") && target.estado != "APROBADA" {
+                target.estado = "RECHAZADA".into();
+            }
+        }
+        Ok(json!({
+            "ok": true,
+            "status": status_up,
+            "referencia": intent.referencia,
+        }))
+    }
+
+    pub async fn sync_placetopay_intent_status(
+        &self,
+        company_id: &str,
+        unit_id: &str,
+        referencia: &str,
+    ) -> Result<Value, ApiError> {
+        let ref_clean = referencia.trim();
+        let (intent, cfg_opt) = {
+            let g = self.inner.read().await;
+            let company = Self::find_company(&g.datos, company_id)?.clone();
+            let intent = g
+                .payment_intents
+                .iter()
+                .find(|i| {
+                    i.company_id == company.id && i.unit_id == unit_id && i.referencia == ref_clean
+                })
+                .cloned()
+                .ok_or_else(|| ApiError::NotFound("Intención de pago no encontrada.".into()))?;
+            let secret_key = g
+                .placetopay_secrets
+                .get(&company.id)
+                .cloned()
+                .unwrap_or_default();
+            let cfg_opt = if company.placetopay_configurado && !secret_key.is_empty() {
+                Some(PlacetoPayConfig {
+                    login: company.placetopay_login,
+                    secret_key,
+                    base_url: company.placetopay_base_url,
+                    sandbox: company.placetopay_sandbox,
+                })
+            } else {
+                None
+            };
+            (intent, cfg_opt)
+        };
+
+        if intent.estado == "APROBADA" {
+            return Ok(json!({
+                "ok": true,
+                "status": "APPROVED",
+                "estado": "APROBADA",
+                "idempotent": true,
+                "referencia": intent.referencia,
+                "comprobanteId": intent.comprobante_rc_id,
+            }));
+        }
+
+        if let (Some(req_id), Some(cfg)) = (intent.pasarela_request_id, cfg_opt) {
+            let q = placetopay::query_session(&cfg, req_id).await?;
+            let mut g = self.inner.write().await;
+            let idx = g
+                .payment_intents
+                .iter()
+                .position(|i| i.id == intent.id)
+                .ok_or_else(|| ApiError::NotFound("Intención de pago no encontrada.".into()))?;
+            if q.status == "APPROVED" {
+                let tx_label = q
+                    .internal_reference
+                    .or(q.authorization)
+                    .unwrap_or_else(|| format!("P2P-{req_id}"));
+                let mut res = Self::finalize_approved_intent_mem(
+                    &mut g,
+                    idx,
+                    &tx_label,
+                    q.amount_in_cents,
+                    Some(req_id),
+                )?;
+                if let Some(obj) = res.as_object_mut() {
+                    obj.insert("status".into(), json!("APPROVED"));
+                    obj.insert("estado".into(), json!("APROBADA"));
+                    obj.insert("message".into(), json!(q.message));
+                }
+                return Ok(res);
+            }
+
+            g.payment_intents[idx].pasarela_status = q.status.clone();
+            if (q.status == "REJECTED" || q.status == "FAILED") && g.payment_intents[idx].estado != "APROBADA" {
+                g.payment_intents[idx].estado = "RECHAZADA".into();
+            }
+            return Ok(json!({
+                "ok": true,
+                "status": q.status,
+                "estado": g.payment_intents[idx].estado,
+                "referencia": g.payment_intents[idx].referencia,
+                "message": q.message,
+            }));
+        }
+
+        Ok(json!({
+            "ok": true,
+            "status": if intent.pasarela_status.is_empty() { intent.estado.clone() } else { intent.pasarela_status },
+            "estado": intent.estado,
+            "referencia": intent.referencia,
         }))
     }
 
