@@ -68,7 +68,11 @@ export function AuthScreen({
         return;
       }
       const res = await forgotPasswordApi(email, window.location.origin);
-      setInfoMsg(res.message);
+      if (res.emailConfigured === false) {
+        setErrorMsg(res.message);
+      } else {
+        setInfoMsg(res.message);
+      }
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'No se pudo enviar la solicitud.');
     } finally {

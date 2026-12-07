@@ -327,7 +327,7 @@ export function Cartera(props: VistaProps) {
         tone: res.errores > 0 && res.enviados === 0 ? 'error' : 'ok',
         title: dryRun
           ? 'Vista previa lista'
-          : res.modo === 'RESEND'
+          : res.modo !== 'SIMULADO'
             ? 'Envío masivo ejecutado'
             : 'Simulación completada',
         msg: `${res.enviados} enviados · ${res.simulados} simulados · ${res.omitidosSinCorreo} sin correo`,
@@ -1083,8 +1083,10 @@ export function Cartera(props: VistaProps) {
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
                     <strong>Resultado ({resultadoMasivo.modo})</strong>
-                    <Badge tone={resultadoMasivo.modo === 'RESEND' ? 'ok' : 'info'}>
-                      {resultadoMasivo.modo === 'RESEND' ? 'Enviado vía Resend' : 'Modo Simulado'}
+                    <Badge tone={resultadoMasivo.modo !== 'SIMULADO' ? 'ok' : 'info'}>
+                      {resultadoMasivo.modo !== 'SIMULADO'
+                        ? `Enviado vía ${resultadoMasivo.modo}`
+                        : 'Modo Simulado'}
                     </Badge>
                   </div>
                   <div>
@@ -1095,8 +1097,8 @@ export function Cartera(props: VistaProps) {
                   </div>
                   {resultadoMasivo.modo === 'SIMULADO' && (
                     <div style={{ marginTop: 6, color: '#52525B', fontSize: 12 }}>
-                      Para entregar correos reales en producción, configura <code>RESEND_API_KEY</code> y{' '}
-                      <code>RESEND_FROM_EMAIL</code> en el backend de Render.
+                      Para entregar correos reales en producción, configura <code>BREVO_API_KEY</code> (o{' '}
+                      <code>RESEND_API_KEY</code>) y <code>EMAIL_FROM</code> en el backend de Render.
                     </div>
                   )}
                 </div>

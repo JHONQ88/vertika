@@ -649,6 +649,20 @@ impl MemoryRepo {
             .map(|u| (u.user.id.clone(), u.user.email.clone(), u.user.nombre.clone())))
     }
 
+    pub async fn find_user_for_password_reset_by_id(
+        &self,
+        user_id: &str,
+    ) -> Result<Option<(String, String, String)>, ApiError> {
+        let needle = user_id.trim();
+        let g = self.inner.read().await;
+        Ok(g.users
+            .iter()
+            .find(|u| {
+                u.activo && (u.user.id == needle || u.user.email.eq_ignore_ascii_case(needle))
+            })
+            .map(|u| (u.user.id.clone(), u.user.email.clone(), u.user.nombre.clone())))
+    }
+
     pub async fn reset_password_by_id(
         &self,
         user_id: &str,

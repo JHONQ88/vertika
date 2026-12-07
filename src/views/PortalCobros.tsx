@@ -396,7 +396,7 @@ export function PortalCobros(props: VistaProps) {
       }
       toast({
         tone: res.errores > 0 && res.enviados === 0 ? 'error' : 'ok',
-        title: dryRun ? 'Vista previa generada' : res.modo === 'RESEND' ? 'Envío masivo completado' : 'Simulación completada',
+        title: dryRun ? 'Vista previa generada' : res.modo !== 'SIMULADO' ? 'Envío masivo completado' : 'Simulación completada',
         msg: `${res.enviados} enviados · ${res.simulados} simulados · ${res.omitidosSinCorreo} sin correo`,
       });
     } catch (e: unknown) {
@@ -542,8 +542,8 @@ export function PortalCobros(props: VistaProps) {
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                   <strong>Resultado ({resultado.modo})</strong>
-                  <Badge tone={resultado.modo === 'RESEND' ? 'ok' : 'info'}>
-                    {resultado.modo === 'RESEND' ? 'Enviado vía Resend' : 'Modo Simulado'}
+                  <Badge tone={resultado.modo !== 'SIMULADO' ? 'ok' : 'info'}>
+                    {resultado.modo !== 'SIMULADO' ? `Enviado vía ${resultado.modo}` : 'Modo Simulado'}
                   </Badge>
                 </div>
                 <div>

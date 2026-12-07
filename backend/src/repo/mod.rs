@@ -78,6 +78,16 @@ impl Store {
         }
     }
 
+    pub async fn find_user_for_password_reset_by_id(
+        &self,
+        user_id: &str,
+    ) -> Result<Option<(String, String, String)>, ApiError> {
+        match self {
+            Store::Memory(r) => r.find_user_for_password_reset_by_id(user_id).await,
+            Store::Postgres(r) => r.find_user_for_password_reset_by_id(user_id).await,
+        }
+    }
+
     pub async fn reset_password_by_id(
         &self,
         user_id: &str,

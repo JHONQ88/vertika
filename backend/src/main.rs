@@ -3,6 +3,7 @@ mod crypto;
 mod db;
 mod domain;
 mod error;
+mod mailer;
 mod repo;
 
 use auth::{
@@ -216,6 +217,12 @@ fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/v1/admin/overview", get(admin_overview))
         .route("/api/v1/admin/contadores", post(admin_create_contador))
         .route("/api/v1/admin/users/:id", patch(admin_update_user))
+        .route(
+            "/api/v1/admin/users/:id/reset-link",
+            post(admin_generate_reset_link),
+        )
+        .route("/api/v1/email/status", get(email_status))
+        .route("/api/v1/email/test", post(email_test_send))
         .route("/api/v1/bootstrap", get(bootstrap))
         .route("/api/v1/state", get(get_state).put(put_state))
         .route("/api/v1/reset", post(reset_state))
@@ -611,24 +618,29 @@ async fn auth_forgot_password(
         "https://vertika-lac.vercel.app"
     };
 
+    let email_cfg = mailer::EmailConfig::from_env("Vértika <soporte@vertika.co>");
+    if !email_cfg.is_configured() {
+        tracing::warn!(
+            "Recuperación de contraseña solicitada para {email}, pero no hay proveedor de correo configurado"
+        );
+        return Ok(Json(json!({
+            "ok": true,
+            "emailConfigured": false,
+            "provider": "SIMULADO",
+            "message": "El servicio de correo aún no está configurado en el servidor (BREVO_API_KEY o RESEND_API_KEY). Solicita al Administrador o Propietario un enlace de recuperación o restablecimiento de clave."
+        })));
+    }
+
     if let Ok(Some((uid, user_email, user_nombre))) =
         state.store.find_user_for_password_reset(&email).await
     {
         if let Ok(tok) = auth::issue_password_reset_token(&uid, &user_email) {
             let reset_url = format!("{base_url}/?reset_token={}", repo::url_encode_component(&tok));
-            let resend_key = std::env::var("RESEND_API_KEY")
-                .unwrap_or_default()
-                .trim()
-                .to_string();
-            let from_email = std::env::var("RESEND_FROM_EMAIL")
-                .unwrap_or_else(|_| "Vértika <soporte@vertika.co>".into())
-                .trim()
-                .to_string();
-            if !resend_key.is_empty() {
-                if let Ok(client) = reqwest::Client::builder()
-                    .timeout(std::time::Duration::from_secs(10))
-                    .build()
-                {
+            match reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(12))
+                .build()
+            {
+                Ok(client) => {
                     let html = format!(
                         "<div style=\"font-family:Inter,Arial,sans-serif;background:#F8F8F7;padding:24px;color:#0F172A;\">\
                           <div style=\"max-width:520px;margin:0 auto;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:10px;padding:28px;\">\
@@ -643,27 +655,45 @@ async fn auth_forgot_password(
                         esc_html(&user_email),
                         esc_html(&reset_url),
                     );
-                    let _ = client
-                        .post("https://api.resend.com/emails")
-                        .bearer_auth(&resend_key)
-                        .json(&json!({
-                            "from": from_email,
-                            "to": [user_email],
-                            "subject": "Restablece tu contraseña en Vértika",
-                            "html": html,
-                        }))
-                        .send()
-                        .await;
+                    match mailer::send_email(
+                        &client,
+                        &email_cfg,
+                        &user_email,
+                        "Restablece tu contraseña en Vértika",
+                        &html,
+                    )
+                    .await
+                    {
+                        Ok(msg_id) => {
+                            tracing::info!(
+                                "Correo de recuperación enviado vía {} a {} (id={:?})",
+                                email_cfg.mode_label(),
+                                user_email,
+                                msg_id
+                            );
+                        }
+                        Err(err) => {
+                            tracing::error!(
+                                "Error enviando correo de recuperación vía {} a {}: {}",
+                                email_cfg.mode_label(),
+                                user_email,
+                                err
+                            );
+                        }
+                    }
                 }
-            } else {
-                tracing::info!("Recuperación de contraseña solicitada para {user_email} (RESEND_API_KEY no configurado)");
+                Err(err) => {
+                    tracing::error!("No se pudo inicializar cliente HTTP para correo: {err}");
+                }
             }
         }
     }
 
     Ok(Json(json!({
         "ok": true,
-        "message": "Si el correo está registrado, enviamos un enlace de recuperación válido por 30 minutos."
+        "emailConfigured": true,
+        "provider": email_cfg.mode_label(),
+        "message": "Si el correo está registrado, enviamos un enlace de recuperación válido por 30 minutos. Revisa también Spam o Promociones."
     })))
 }
 
@@ -783,6 +813,148 @@ async fn admin_update_user(
     ctx.require_super_admin()?;
     let updated = state.store.admin_update_user(&id, req).await?;
     Ok(Json(json!({ "contador": updated })))
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AdminResetLinkRequest {
+    #[serde(default, alias = "reset_base_url")]
+    reset_base_url: Option<String>,
+}
+
+async fn admin_generate_reset_link(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(user_id): Path<String>,
+    body: Option<Json<AdminResetLinkRequest>>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, true).await?;
+    ctx.require_super_admin()?;
+    let Some((uid, user_email, user_nombre)) = state
+        .store
+        .find_user_for_password_reset_by_id(&user_id)
+        .await?
+    else {
+        return Err(ApiError::NotFound("Usuario activo no encontrado.".into()));
+    };
+    let raw_base = body
+        .as_ref()
+        .and_then(|b| b.reset_base_url.as_deref())
+        .unwrap_or("https://vertika-lac.vercel.app")
+        .trim()
+        .trim_end_matches('/');
+    let base_url = if raw_base.starts_with("https://") || raw_base.starts_with("http://") {
+        raw_base
+    } else {
+        "https://vertika-lac.vercel.app"
+    };
+    let tok = auth::issue_password_reset_token(&uid, &user_email)?;
+    let reset_url = format!("{base_url}/?reset_token={}", repo::url_encode_component(&tok));
+    Ok(Json(json!({
+        "ok": true,
+        "email": user_email,
+        "nombre": user_nombre,
+        "resetUrl": reset_url,
+        "expiresInMinutes": 30,
+    })))
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EmailTestRequest {
+    to: String,
+}
+
+async fn email_status(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_any_role(&[Role::Contador, Role::Administrador])?;
+    let cfg = mailer::EmailConfig::from_env("Vértika <soporte@vertika.co>");
+    Ok(Json(json!({
+        "configured": cfg.is_configured(),
+        "provider": cfg.mode_label(),
+        "fromEmail": cfg.formatted_from(),
+        "usingDefaultFrom": cfg.using_default_from,
+    })))
+}
+
+async fn email_test_send(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<EmailTestRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_any_role(&[Role::Contador, Role::Administrador])?;
+    let to = req.to.trim().to_lowercase();
+    if !to.contains('@') || to.len() < 5 {
+        return Err(ApiError::unprocessable("Ingresa un correo de destino válido."));
+    }
+    let cfg = mailer::EmailConfig::from_env("Vértika <soporte@vertika.co>");
+    if !cfg.is_configured() {
+        return Ok(Json(json!({
+            "ok": false,
+            "provider": "SIMULADO",
+            "fromEmail": cfg.formatted_from(),
+            "usingDefaultFrom": cfg.using_default_from,
+            "error": "No hay proveedor configurado en el backend. Agrega BREVO_API_KEY (o RESEND_API_KEY) y EMAIL_FROM en las variables de entorno del servidor.",
+        })));
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .build()
+        .map_err(|_| ApiError::Internal("No fue posible inicializar cliente HTTP.".into()))?;
+    let html = format!(
+        "<div style=\"font-family:Inter,Arial,sans-serif;background:#F8F8F7;padding:24px;color:#0F172A;\">\
+          <div style=\"max-width:520px;margin:0 auto;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:10px;padding:24px;\">\
+            <div style=\"font-size:12px;color:#108A5E;font-weight:700;\">VÉRTIKA · PRUEBA DE CORREO SALIENTE</div>\
+            <h2 style=\"margin:8px 0 10px;font-size:18px;\">El envío de correos está funcionando</h2>\
+            <p style=\"margin:0;font-size:14px;color:#334155;\">Este es un mensaje de verificación enviado vía <strong>{}</strong> desde <code>{}</code>.</p>\
+          </div>\
+        </div>",
+        esc_html(cfg.mode_label()),
+        esc_html(&cfg.formatted_from()),
+    );
+    match mailer::send_email(
+        &client,
+        &cfg,
+        &to,
+        "Prueba de correo saliente · Vértika",
+        &html,
+    )
+    .await
+    {
+        Ok(provider_id) => {
+            tracing::info!(
+                "Correo de prueba enviado vía {} a {to} por {} (id={:?})",
+                cfg.mode_label(),
+                ctx.actor_label(),
+                provider_id
+            );
+            Ok(Json(json!({
+                "ok": true,
+                "provider": cfg.mode_label(),
+                "fromEmail": cfg.formatted_from(),
+                "usingDefaultFrom": cfg.using_default_from,
+                "providerId": provider_id,
+                "message": format!("Correo de prueba enviado a {to} vía {}.", cfg.mode_label()),
+            })))
+        }
+        Err(err) => {
+            tracing::error!(
+                "Fallo envío de prueba vía {} a {to}: {err}",
+                cfg.mode_label()
+            );
+            Ok(Json(json!({
+                "ok": false,
+                "provider": cfg.mode_label(),
+                "fromEmail": cfg.formatted_from(),
+                "usingDefaultFrom": cfg.using_default_from,
+                "error": err,
+            })))
+        }
+    }
 }
 
 async fn bootstrap(
@@ -1836,18 +2008,16 @@ async fn send_company_portal_emails(
         .await?;
 
     let effective_base = normalize_portal_base_url(&req.portal_base_url);
-    let resend_key = std::env::var("RESEND_API_KEY")
-        .unwrap_or_default()
-        .trim()
-        .to_string();
-    let from_email = std::env::var("RESEND_FROM_EMAIL")
-        .unwrap_or_else(|_| "Vértika Cobros <cobros@vertika.co>".into())
-        .trim()
-        .to_string();
-    let live_resend = !req.dry_run && !resend_key.is_empty();
-    let modo = if live_resend { "RESEND" } else { "SIMULADO" }.to_string();
+    let email_cfg = mailer::EmailConfig::from_env("Vértika Cobros <cobros@vertika.co>");
+    let live_email = !req.dry_run && email_cfg.is_configured();
+    let modo = if live_email {
+        email_cfg.mode_label()
+    } else {
+        "SIMULADO"
+    }
+    .to_string();
 
-    let client = if live_resend {
+    let client = if live_email {
         Some(
             reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(12))
@@ -1865,8 +2035,7 @@ async fn send_company_portal_emails(
             "MANUAL",
             &targets,
             &effective_base,
-            &from_email,
-            &resend_key,
+            &email_cfg,
             client.as_ref(),
         )
         .await;
@@ -2012,8 +2181,7 @@ async fn dispatch_email_targets(
     regla: &str,
     targets: &[PortalEmailTarget],
     effective_base: &str,
-    from_email: &str,
-    resend_key: &str,
+    email_cfg: &mailer::EmailConfig,
     client: Option<&reqwest::Client>,
 ) -> (Vec<RecordPortalDispatchInput>, usize, usize, usize, usize) {
     let mut env_inputs = Vec::with_capacity(targets.len());
@@ -2054,25 +2222,8 @@ async fn dispatch_email_targets(
             let subject = email_subject_for_rule(regla, target_periodo, t, company);
             let html = build_portal_email_html(company, target_periodo, t, &pay_url);
 
-            let resp = http
-                .post("https://api.resend.com/emails")
-                .bearer_auth(resend_key)
-                .json(&json!({
-                    "from": from_email,
-                    "to": [email],
-                    "subject": subject,
-                    "html": html,
-                }))
-                .send()
-                .await;
-
-            match resp {
-                Ok(r) if r.status().is_success() => {
-                    let body_val: Value = r.json().await.unwrap_or_else(|_| json!({}));
-                    let prov_id = body_val
-                        .get("id")
-                        .and_then(|v| v.as_str())
-                        .map(str::to_string);
+            match mailer::send_email(http, email_cfg, email, &subject, &html).await {
+                Ok(prov_id) => {
                     enviados += 1;
                     env_inputs.push(RecordPortalDispatchInput {
                         periodo: target_periodo.to_string(),
@@ -2087,26 +2238,6 @@ async fn dispatch_email_targets(
                         detalle_error: None,
                     });
                 }
-                Ok(r) => {
-                    let status = r.status();
-                    let err_txt = r.text().await.unwrap_or_default();
-                    errores += 1;
-                    env_inputs.push(RecordPortalDispatchInput {
-                        periodo: target_periodo.to_string(),
-                        unit_id: t.unit_id.clone(),
-                        torre: t.torre.clone(),
-                        numero: t.numero.clone(),
-                        email_destino: email.to_string(),
-                        canal: "EMAIL".into(),
-                        regla: regla.to_string(),
-                        estado: "ERROR".into(),
-                        proveedor_id: None,
-                        detalle_error: Some(format!(
-                            "Resend HTTP {status}: {}",
-                            err_txt.chars().take(180).collect::<String>()
-                        )),
-                    });
-                }
                 Err(err) => {
                     errores += 1;
                     env_inputs.push(RecordPortalDispatchInput {
@@ -2119,7 +2250,7 @@ async fn dispatch_email_targets(
                         regla: regla.to_string(),
                         estado: "ERROR".into(),
                         proveedor_id: None,
-                        detalle_error: Some(err.to_string().chars().take(180).collect()),
+                        detalle_error: Some(err.chars().take(180).collect()),
                     });
                 }
             }
@@ -2341,11 +2472,7 @@ async fn run_scheduled_dispatches(
             .unwrap_or("https://vertika-lac.vercel.app"),
     );
 
-    let resend_key = std::env::var("RESEND_API_KEY").unwrap_or_default().trim().to_string();
-    let from_email = std::env::var("RESEND_FROM_EMAIL")
-        .unwrap_or_else(|_| "Vértika Cobros <cobros@vertika.co>".into())
-        .trim()
-        .to_string();
+    let email_cfg = mailer::EmailConfig::from_env("Vértika Cobros <cobros@vertika.co>");
     let wa_token = std::env::var("WHATSAPP_TOKEN").unwrap_or_default().trim().to_string();
     let wa_phone_id = std::env::var("WHATSAPP_PHONE_NUMBER_ID")
         .unwrap_or_default()
@@ -2356,7 +2483,7 @@ async fn run_scheduled_dispatches(
         .trim()
         .to_string();
 
-    let live_email = !req.dry_run && !resend_key.is_empty();
+    let live_email = !req.dry_run && email_cfg.is_configured();
     let live_wa = !req.dry_run && !wa_token.is_empty() && !wa_phone_id.is_empty();
     let http_client = if live_email || live_wa {
         Some(
@@ -2442,8 +2569,7 @@ async fn run_scheduled_dispatches(
                         regla,
                         &pendientes,
                         &effective_base,
-                        &from_email,
-                        &resend_key,
+                        &email_cfg,
                         if live_email { http_client.as_ref() } else { None },
                     )
                     .await;
@@ -2511,7 +2637,7 @@ async fn run_scheduled_dispatches(
         "fecha": fecha_obj.format("%Y-%m-%d").to_string(),
         "periodo": periodo,
         "dryRun": req.dry_run,
-        "modoEmail": if live_email { "RESEND" } else { "SIMULADO" },
+        "modoEmail": if live_email { email_cfg.mode_label() } else { "SIMULADO" },
         "modoWhatsapp": if live_wa { "WHATSAPP_CLOUD_API" } else { "SIMULADO" },
         "enviados": total_enviados,
         "simulados": total_simulados,
@@ -5197,6 +5323,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(forgot_res.status(), StatusCode::OK);
+        let forgot_json = json_body(forgot_res).await;
+        assert!(forgot_json["emailConfigured"].is_boolean());
 
         // 3. Reset-password with signed token updates password and allows login
         let tok_reset = auth::issue_password_reset_token(&uid, "recuperable@vertika.co").unwrap();
@@ -6429,5 +6557,118 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(patch_res.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn email_status_test_and_admin_reset_link_work() {
+        let state = Arc::new(AppState::demo_for_tests_with_auth(true));
+        let router = build_router(state);
+        let tok_sa = login_as(&router, "superadmin@vertika.co").await;
+        let tok_admin = login_as(&router, "admin@vertika.co").await;
+        let tok_consejo = login_as(&router, "consejo@vertika.co").await;
+
+        let st_ok = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/email/status")
+                    .header("authorization", format!("Bearer {tok_admin}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(st_ok.status(), StatusCode::OK);
+        let st_json = json_body(st_ok).await;
+        assert!(st_json["configured"].is_boolean());
+        assert!(st_json["provider"].is_string());
+
+        let st_forbidden = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/email/status")
+                    .header("authorization", format!("Bearer {tok_consejo}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(st_forbidden.status(), StatusCode::FORBIDDEN);
+
+        let test_res = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/email/test")
+                    .header("authorization", format!("Bearer {tok_sa}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "to": "prueba@vertika.co" }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(test_res.status(), StatusCode::OK);
+        let test_json = json_body(test_res).await;
+        if test_json["provider"] == "SIMULADO" {
+            assert_eq!(test_json["ok"], false);
+            assert!(!test_json["error"].as_str().unwrap_or("").is_empty());
+        }
+
+        // SuperAdmin genera enlace de recuperación de 30 minutos para un usuario activo y permite restablecer clave
+        let cr_res = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/admin/contadores")
+                    .header("authorization", format!("Bearer {tok_sa}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "email": "enlace@vertika.co",
+                            "nombre": "Usuario Enlace",
+                            "password": "ClaveInicial2026"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cr_res.status(), StatusCode::CREATED);
+        let uid = json_body(cr_res).await["user"]["id"].as_str().unwrap().to_string();
+
+        let link_res = router
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/v1/admin/users/{uid}/reset-link"))
+                    .header("authorization", format!("Bearer {tok_sa}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "resetBaseUrl": "https://vertika-lac.vercel.app" }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(link_res.status(), StatusCode::OK);
+        let link_json = json_body(link_res).await;
+        assert_eq!(link_json["expiresInMinutes"], 30);
+        let reset_url = link_json["resetUrl"].as_str().unwrap();
+        assert!(reset_url.contains("reset_token="));
+        let tok_enc = reset_url.split("reset_token=").nth(1).unwrap();
+        let tok_raw = tok_enc.replace("%2B", "+").replace("%2F", "/").replace("%3D", "=");
+
+        let reset_res = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/reset-password")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "token": tok_raw,
+                            "newPassword": "ClaveNuevaDesdeLink2026"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(reset_res.status(), StatusCode::OK);
     }
 }

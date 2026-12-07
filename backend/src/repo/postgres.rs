@@ -3168,6 +3168,25 @@ impl PostgresRepo {
         })
     }
 
+    pub async fn find_user_for_password_reset_by_id(
+        &self,
+        user_id: &str,
+    ) -> Result<Option<(String, String, String)>, ApiError> {
+        let row = sqlx::query(
+            "SELECT id::text AS uid, email, nombre
+               FROM usuarios
+              WHERE (id::text = $1 OR LOWER(email) = LOWER($1)) AND activo = TRUE
+              LIMIT 1",
+        )
+        .bind(user_id.trim())
+        .fetch_optional(&self.db.pool)
+        .await?;
+        Ok(match row {
+            Some(r) => Some((r.try_get("uid")?, r.try_get("email")?, r.try_get("nombre")?)),
+            None => None,
+        })
+    }
+
     pub async fn reset_password_by_id(
         &self,
         user_id: &str,

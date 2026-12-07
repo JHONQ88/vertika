@@ -379,14 +379,42 @@ export interface UpdateAdminUserPayload {
   password?: string;
 }
 
+export interface EmailStatusResponse {
+  configured: boolean;
+  provider: 'BREVO' | 'RESEND' | 'SIMULADO' | string;
+  fromEmail: string;
+  usingDefaultFrom: boolean;
+}
+
+export interface EmailTestResponse {
+  ok: boolean;
+  provider: string;
+  fromEmail: string;
+  usingDefaultFrom: boolean;
+  providerId?: string | null;
+  message?: string;
+  error?: string;
+}
+
+export interface AdminResetLinkResponse {
+  ok: boolean;
+  email: string;
+  nombre: string;
+  resetUrl: string;
+  expiresInMinutes: number;
+}
+
 export async function forgotPasswordApi(
   email: string,
   resetBaseUrl?: string,
-): Promise<{ ok: boolean; message: string }> {
-  return request<{ ok: boolean; message: string }>('/api/v1/auth/forgot-password', {
-    method: 'POST',
-    body: JSON.stringify({ email, resetBaseUrl }),
-  });
+): Promise<{ ok: boolean; message: string; emailConfigured?: boolean; provider?: string }> {
+  return request<{ ok: boolean; message: string; emailConfigured?: boolean; provider?: string }>(
+    '/api/v1/auth/forgot-password',
+    {
+      method: 'POST',
+      body: JSON.stringify({ email, resetBaseUrl }),
+    },
+  );
 }
 
 export async function resetPasswordApi(
@@ -397,6 +425,30 @@ export async function resetPasswordApi(
     method: 'POST',
     body: JSON.stringify({ token, newPassword }),
   });
+}
+
+export async function fetchEmailStatusApi(): Promise<EmailStatusResponse> {
+  return request<EmailStatusResponse>('/api/v1/email/status');
+}
+
+export async function sendTestEmailApi(to: string): Promise<EmailTestResponse> {
+  return request<EmailTestResponse>('/api/v1/email/test', {
+    method: 'POST',
+    body: JSON.stringify({ to }),
+  });
+}
+
+export async function adminGenerateResetLinkApi(
+  userId: string,
+  resetBaseUrl?: string,
+): Promise<AdminResetLinkResponse> {
+  return request<AdminResetLinkResponse>(
+    `/api/v1/admin/users/${encodeURIComponent(userId)}/reset-link`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ resetBaseUrl }),
+    },
+  );
 }
 
 export async function fetchAdminOverviewApi(): Promise<AdminOverviewResponse> {

@@ -1,5 +1,12 @@
-import { useState } from 'react';
-import { API_URL } from '../api';
+import { useEffect, useState } from 'react';
+import {
+  API_URL,
+  apiEnabled,
+  fetchEmailStatusApi,
+  sendTestEmailApi,
+  type EmailStatusResponse,
+  type EmailTestResponse,
+} from '../api';
 import { MUNICIPIOS_DANE } from '../domain/exogena';
 import { fmtFechaHora, fmtMoney, fmtPeriodo, fmtPct } from '../domain/format';
 import {
@@ -24,6 +31,48 @@ export function Ajustes(props: VistaProps) {
   const [confirmando, setConfirmando] = useState(false);
   const [editingCompanyId, setEditingCompanyId] = useState<string | null>(null);
   const [guardandoEmpresa, setGuardandoEmpresa] = useState(false);
+  const [emailStatus, setEmailStatus] = useState<EmailStatusResponse | null>(null);
+  const [testEmailTo, setTestEmailTo] = useState('');
+  const [enviandoPruebaEmail, setEnviandoPruebaEmail] = useState(false);
+  const [testEmailRes, setTestEmailRes] = useState<EmailTestResponse | null>(null);
+
+  useEffect(() => {
+    if (!apiEnabled || !puedeEditar) return;
+    let active = true;
+    fetchEmailStatusApi()
+      .then((st) => {
+        if (active) setEmailStatus(st);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [puedeEditar]);
+
+  const enviarPruebaCorreo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!testEmailTo.trim().includes('@')) {
+      toast({ tone: 'error', title: 'Correo inválido', msg: 'Ingresa un correo de destino válido.' });
+      return;
+    }
+    setEnviandoPruebaEmail(true);
+    setTestEmailRes(null);
+    try {
+      const res = await sendTestEmailApi(testEmailTo.trim());
+      setTestEmailRes(res);
+      const st = await fetchEmailStatusApi().catch(() => null);
+      if (st) setEmailStatus(st);
+      if (res.ok) {
+        toast({ tone: 'ok', title: 'Correo de prueba enviado', msg: res.message || `Vía ${res.provider}` });
+      } else {
+        toast({ tone: 'error', title: `Fallo vía ${res.provider}`, msg: res.error || 'No se pudo enviar.' });
+      }
+    } catch (err: unknown) {
+      toast({ tone: 'error', title: 'Error enviando prueba', msg: err instanceof Error ? err.message : 'Error' });
+    } finally {
+      setEnviandoPruebaEmail(false);
+    }
+  };
   const [formEmpresa, setFormEmpresa] = useState({
     razonSocial: empresa.razonSocial,
     direccion: empresa.direccion,
@@ -708,6 +757,62 @@ export function Ajustes(props: VistaProps) {
           )}
         </Card>
       </div>
+
+      {puedeEditar && apiEnabled && (
+        <Card
+          title="Correo saliente y diagnóstico"
+          subtitle="Verifica el envío real de recuperación de contraseñas y notificaciones del conjunto"
+          actions={
+            emailStatus ? (
+              <Badge tone={emailStatus.configured ? 'ok' : 'warn'}>
+                {emailStatus.configured ? `Activo · ${emailStatus.provider}` : 'Sin configurar (SIMULADO)'}
+              </Badge>
+            ) : undefined
+          }
+        >
+          {emailStatus && (
+            <p className="card-note" style={{ marginTop: 0 }}>
+              Remitente actual: <span className="mono">{emailStatus.fromEmail}</span>
+              {emailStatus.usingDefaultFrom && ' (remitente por defecto: configura EMAIL_FROM para usar tu correo verificado)'}
+            </p>
+          )}
+          <form
+            onSubmit={(e) => void enviarPruebaCorreo(e)}
+            style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}
+          >
+            <label className="field" style={{ flex: 1, minWidth: 240 }}>
+              <span>Enviar correo de prueba a</span>
+              <input
+                type="email"
+                required
+                value={testEmailTo}
+                onChange={(e) => setTestEmailTo(e.target.value)}
+                placeholder="tucorreo@gmail.com"
+              />
+            </label>
+            <Btn type="submit" size="sm" variant="primary" disabled={enviandoPruebaEmail}>
+              {enviandoPruebaEmail ? 'Enviando…' : 'Enviar correo de prueba'}
+            </Btn>
+          </form>
+          {testEmailRes && (
+            <div
+              style={{
+                marginTop: 10,
+                padding: '8px 10px',
+                borderRadius: 6,
+                border: `1px solid ${testEmailRes.ok ? '#16a34a' : '#dc2626'}`,
+                background: testEmailRes.ok ? '#f0fdf4' : '#fef2f2',
+                color: testEmailRes.ok ? '#166534' : '#991b1b',
+                fontSize: 12.5,
+              }}
+            >
+              {testEmailRes.ok
+                ? testEmailRes.message || `Correo entregado vía ${testEmailRes.provider}.`
+                : testEmailRes.error || `Fallo vía ${testEmailRes.provider}.`}
+            </div>
+          )}
+        </Card>
+      )}
 
       <Card
         title="Segregación de funciones y parametrización por roles"
