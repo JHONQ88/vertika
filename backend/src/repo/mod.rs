@@ -18,7 +18,9 @@ use crate::domain::{
     PortalEmailDispatchItem, PortalEmailTarget, PortalLookupRequest, PortalLookupResponse,
     PortalMovimientoItem, PortalUnitLinkItem, PortalUnitStatement, PostEntryResult,
     RecordPortalDispatchInput, ThirdParty, UpdateCompanySettingsRequest, UpsertMascotaRequest,
-    UpsertThirdPartyRequest, UpsertUnitRequest, UpsertVehiculoRequest, VoidEntryResult,
+    UpsertThirdPartyRequest, UpsertUnitRequest, UpsertVehiculoRequest, VoidEntryResult, BulkImportOperacionRequest, BulkImportOperacionResult,
+    FrontendMantenimientoPh, FrontendPqrsPh, FrontendReservaZonaPh, UpsertMantenimientoRequest,
+    UpsertPqrsRequest, UpsertReservaZonaRequest,
 };
 use crate::error::ApiError;
 use chrono::{Datelike, NaiveDate, Utc};
@@ -606,6 +608,129 @@ impl Store {
         match self {
             Store::Memory(r) => r.delete_pet(company_id, pet_id, actor).await,
             Store::Postgres(r) => r.delete_pet(company_id, pet_id, actor).await,
+        }
+    }
+
+    pub async fn bulk_import_operacion(
+        &self,
+        company_id: &str,
+        req: BulkImportOperacionRequest,
+        actor: &str,
+    ) -> Result<BulkImportOperacionResult, ApiError> {
+        match self {
+            Store::Memory(r) => r.bulk_import_operacion(company_id, req, actor).await,
+            Store::Postgres(r) => r.bulk_import_operacion(company_id, req, actor).await,
+        }
+    }
+
+    pub async fn create_mantenimiento(
+        &self,
+        company_id: &str,
+        req: UpsertMantenimientoRequest,
+        actor: &str,
+    ) -> Result<FrontendMantenimientoPh, ApiError> {
+        match self {
+            Store::Memory(r) => r.create_mantenimiento(company_id, req, actor).await,
+            Store::Postgres(r) => r.create_mantenimiento(company_id, req, actor).await,
+        }
+    }
+
+    pub async fn update_mantenimiento(
+        &self,
+        company_id: &str,
+        item_id: &str,
+        req: UpsertMantenimientoRequest,
+        actor: &str,
+    ) -> Result<FrontendMantenimientoPh, ApiError> {
+        match self {
+            Store::Memory(r) => r.update_mantenimiento(company_id, item_id, req, actor).await,
+            Store::Postgres(r) => r.update_mantenimiento(company_id, item_id, req, actor).await,
+        }
+    }
+
+    pub async fn delete_mantenimiento(
+        &self,
+        company_id: &str,
+        item_id: &str,
+        actor: &str,
+    ) -> Result<(), ApiError> {
+        match self {
+            Store::Memory(r) => r.delete_mantenimiento(company_id, item_id, actor).await,
+            Store::Postgres(r) => r.delete_mantenimiento(company_id, item_id, actor).await,
+        }
+    }
+
+    pub async fn create_reserva(
+        &self,
+        company_id: &str,
+        req: UpsertReservaZonaRequest,
+        actor: &str,
+    ) -> Result<FrontendReservaZonaPh, ApiError> {
+        match self {
+            Store::Memory(r) => r.create_reserva(company_id, req, actor).await,
+            Store::Postgres(r) => r.create_reserva(company_id, req, actor).await,
+        }
+    }
+
+    pub async fn update_reserva(
+        &self,
+        company_id: &str,
+        item_id: &str,
+        req: UpsertReservaZonaRequest,
+        actor: &str,
+    ) -> Result<FrontendReservaZonaPh, ApiError> {
+        match self {
+            Store::Memory(r) => r.update_reserva(company_id, item_id, req, actor).await,
+            Store::Postgres(r) => r.update_reserva(company_id, item_id, req, actor).await,
+        }
+    }
+
+    pub async fn delete_reserva(
+        &self,
+        company_id: &str,
+        item_id: &str,
+        actor: &str,
+    ) -> Result<(), ApiError> {
+        match self {
+            Store::Memory(r) => r.delete_reserva(company_id, item_id, actor).await,
+            Store::Postgres(r) => r.delete_reserva(company_id, item_id, actor).await,
+        }
+    }
+
+    pub async fn create_pqrs(
+        &self,
+        company_id: &str,
+        req: UpsertPqrsRequest,
+        actor: &str,
+    ) -> Result<FrontendPqrsPh, ApiError> {
+        match self {
+            Store::Memory(r) => r.create_pqrs(company_id, req, actor).await,
+            Store::Postgres(r) => r.create_pqrs(company_id, req, actor).await,
+        }
+    }
+
+    pub async fn update_pqrs(
+        &self,
+        company_id: &str,
+        item_id: &str,
+        req: UpsertPqrsRequest,
+        actor: &str,
+    ) -> Result<FrontendPqrsPh, ApiError> {
+        match self {
+            Store::Memory(r) => r.update_pqrs(company_id, item_id, req, actor).await,
+            Store::Postgres(r) => r.update_pqrs(company_id, item_id, req, actor).await,
+        }
+    }
+
+    pub async fn delete_pqrs(
+        &self,
+        company_id: &str,
+        item_id: &str,
+        actor: &str,
+    ) -> Result<(), ApiError> {
+        match self {
+            Store::Memory(r) => r.delete_pqrs(company_id, item_id, actor).await,
+            Store::Postgres(r) => r.delete_pqrs(company_id, item_id, actor).await,
         }
     }
 

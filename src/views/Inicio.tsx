@@ -1,9 +1,18 @@
 import { useMemo } from 'react';
 import { cartera, ejecucionPresupuestal } from '../domain/engine';
 import { cuotaMensual } from '../domain/seed';
-import { fmtMoney, fmtNum, fmtPeriodo } from '../domain/format';
+import { fmtMoney, fmtNum, fmtPeriodo, hoyISO } from '../domain/format';
 import { puedeFuncion, useMatrizRoles, type PermisoFuncion } from '../domain/roles';
-import { DATOS, esPeriodoBloqueado, mascotasDe, useAuth, vehiculosDe } from '../store';
+import {
+  DATOS,
+  esPeriodoBloqueado,
+  mantenimientosDe,
+  mascotasDe,
+  pqrsDe,
+  reservasDe,
+  useAuth,
+  vehiculosDe,
+} from '../store';
 import { etiquetaRol, type ViewKey, type VistaProps } from '../ui-types';
 import { Badge, Btn, Card, CompanyAvatar, Stat, ViewHeader } from '../components/ui';
 import type { IconName } from '../components/Icon';
@@ -104,6 +113,32 @@ export function Inicio(props: VistaProps) {
     const congeladas = unidadesEmpresa.filter((u) => u.carteraCongelada);
     const vehiculosRestringidos = vehiculos.filter((v) => v.estadoAutorizacion !== 'ACTIVO');
 
+    const mantenimientos = mantenimientosDe(estado);
+    const reservas = reservasDe(estado);
+    const pqrsList = pqrsDe(estado);
+    const hoyMs = Date.parse(`${hoyISO()}T00:00:00Z`);
+    const mantenimientosAlerta = mantenimientos.filter((m) => {
+      const estNorm = m.estadoOperativo
+        .trim()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+      const optimo = estNorm.includes('optimo') || estNorm.includes('normal') || estNorm.includes('programado');
+      if (!optimo) return true;
+      const f = m.proximoMantenimiento.trim().slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(f)) return false;
+      const proxMs = Date.parse(`${f}T00:00:00Z`);
+      const dias = Math.round((proxMs - hoyMs) / 86_400_000);
+      return Number.isFinite(dias) && dias <= 15;
+    });
+    const reservasPendientes = reservas.filter(
+      (r) => !r.estadoReserva.toLowerCase().includes('cancel') && r.estadoReserva.toLowerCase().includes('pendiente'),
+    );
+    const pqrsAbiertas = pqrsList.filter((p) => {
+      const s = p.estado.toLowerCase();
+      return !s.includes('resuelt') && !s.includes('cerrad');
+    });
+
     return {
       torres,
       totales,
@@ -114,6 +149,12 @@ export function Inicio(props: VistaProps) {
       mascotasPendientes,
       congeladas,
       vehiculosRestringidos,
+      mantenimientosTotal: mantenimientos.length,
+      mantenimientosAlerta,
+      reservasTotal: reservas.length,
+      reservasPendientes,
+      pqrsTotal: pqrsList.length,
+      pqrsAbiertas,
     };
   }, [empresa, estado, unidadesEmpresa, filasCartera]);
 
@@ -453,7 +494,10 @@ export function Inicio(props: VistaProps) {
         </Card>
       </div>
 
-      {consolidadoCenso.torres.length > 0 && (
+      {(consolidadoCenso.torres.length > 0 ||
+        consolidadoCenso.mantenimientosTotal > 0 ||
+        consolidadoCenso.reservasTotal > 0 ||
+        consolidadoCenso.pqrsTotal > 0) && (
         <div className="dos-col">
           <Card
             title="Consolidado de copropiedad por torres"
@@ -611,6 +655,80 @@ export function Inicio(props: VistaProps) {
                 </div>
                 <Badge tone={consolidadoCenso.vehiculosRestringidos.length > 0 ? 'warn' : 'ok'}>
                   {consolidadoCenso.vehiculosRestringidos.length}
+                </Badge>
+              </div>
+
+              <div
+                onClick={() => setView('mantenimiento')}
+                style={{
+                  cursor: 'pointer',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 10,
+                  padding: '8px 10px',
+                  border: '1px solid var(--line)',
+                  borderRadius: 8,
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13 }}>Mantenimientos próximos (≤ 15d) o en novedad</div>
+                  <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                    {consolidadoCenso.mantenimientosAlerta.length > 0
+                      ? `Revisar: ${consolidadoCenso.mantenimientosAlerta.slice(0, 4).map((m) => m.codigoEquipo).join(', ')}`
+                      : `Infraestructura al día (${consolidadoCenso.mantenimientosTotal} equipo(s))`}
+                  </div>
+                </div>
+                <Badge tone={consolidadoCenso.mantenimientosAlerta.length > 0 ? 'warn' : 'ok'}>
+                  {consolidadoCenso.mantenimientosAlerta.length}
+                </Badge>
+              </div>
+
+              <div
+                onClick={() => setView('reservas')}
+                style={{
+                  cursor: 'pointer',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 10,
+                  padding: '8px 10px',
+                  border: '1px solid var(--line)',
+                  borderRadius: 8,
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13 }}>Reservas de zonas comunes pendientes de depósito</div>
+                  <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                    Agenda total de {consolidadoCenso.reservasTotal} reserva(s)
+                  </div>
+                </div>
+                <Badge tone={consolidadoCenso.reservasPendientes.length > 0 ? 'warn' : 'ok'}>
+                  {consolidadoCenso.reservasPendientes.length}
+                </Badge>
+              </div>
+
+              <div
+                onClick={() => setView('pqrs')}
+                style={{
+                  cursor: 'pointer',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 10,
+                  padding: '8px 10px',
+                  border: '1px solid var(--line)',
+                  borderRadius: 8,
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13 }}>PQRS y convivencia abiertas / en seguimiento</div>
+                  <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                    Sobre {consolidadoCenso.pqrsTotal} radicado(s) registrados
+                  </div>
+                </div>
+                <Badge tone={consolidadoCenso.pqrsAbiertas.length > 0 ? 'warn' : 'ok'}>
+                  {consolidadoCenso.pqrsAbiertas.length}
                 </Badge>
               </div>
             </div>

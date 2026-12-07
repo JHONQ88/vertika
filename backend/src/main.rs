@@ -21,14 +21,15 @@ use chrono::Datelike;
 use db::Db;
 use domain::{
     ledger::{self, EntryDraft, PreEntryDraft},
-    BalanceRequest, BillPeriodRequest, BulkImportCensoRequest, BulkImportUnitsRequest,
-    ClosePeriodRequest, CopyThirdPartiesRequest, CreateCompanyRequest, CreateEntryRequest,
-    CreatePreEntryRequest, CreatePucAccountRequest, FrontendCopropiedad, Health, LedgerAccount,
-    PortalCheckoutRequest, PortalEmailTarget, PortalLookupRequest, RecordPortalDispatchInput,
-    RunScheduledDispatchesRequest, SendPortalEmailsRequest, SendPortalEmailsResult,
-    UpdateCompanySettingsRequest, UpdatePreEntryLinesRequest, UpdateRubroBudgetRequest,
-    UpsertMascotaRequest, UpsertThirdPartyRequest, UpsertUnitRequest, UpsertVehiculoRequest,
-    ValidationResult, VoidEntryRequest,
+    BalanceRequest, BillPeriodRequest, BulkImportCensoRequest, BulkImportOperacionRequest,
+    BulkImportUnitsRequest, ClosePeriodRequest, CopyThirdPartiesRequest, CreateCompanyRequest,
+    CreateEntryRequest, CreatePreEntryRequest, CreatePucAccountRequest, FrontendCopropiedad,
+    Health, LedgerAccount, PortalCheckoutRequest, PortalEmailTarget, PortalLookupRequest,
+    RecordPortalDispatchInput, RunScheduledDispatchesRequest, SendPortalEmailsRequest,
+    SendPortalEmailsResult, UpdateCompanySettingsRequest, UpdatePreEntryLinesRequest,
+    UpdateRubroBudgetRequest, UpsertMantenimientoRequest, UpsertMascotaRequest,
+    UpsertPqrsRequest, UpsertReservaZonaRequest, UpsertThirdPartyRequest, UpsertUnitRequest,
+    UpsertVehiculoRequest, ValidationResult, VoidEntryRequest,
 };
 use error::ApiError;
 use repo::{memory::MemoryRepo, postgres::PostgresRepo, Store};
@@ -273,6 +274,34 @@ fn build_router(state: Arc<AppState>) -> Router {
             put(update_pet).delete(delete_pet),
         )
         .route(
+            "/api/v1/companies/:company_id/operacion/import",
+            post(bulk_import_operacion),
+        )
+        .route(
+            "/api/v1/companies/:company_id/mantenimientos",
+            post(create_mantenimiento),
+        )
+        .route(
+            "/api/v1/companies/:company_id/mantenimientos/:item_id",
+            put(update_mantenimiento).delete(delete_mantenimiento),
+        )
+        .route(
+            "/api/v1/companies/:company_id/reservas",
+            post(create_reserva),
+        )
+        .route(
+            "/api/v1/companies/:company_id/reservas/:item_id",
+            put(update_reserva).delete(delete_reserva),
+        )
+        .route(
+            "/api/v1/companies/:company_id/pqrs",
+            post(create_pqrs),
+        )
+        .route(
+            "/api/v1/companies/:company_id/pqrs/:item_id",
+            put(update_pqrs).delete(delete_pqrs),
+        )
+        .route(
             "/api/v1/companies/:company_id/units/:unit_id",
             put(update_unit),
         )
@@ -417,6 +446,9 @@ fn filter_bootstrap_by_companies(val: &mut Value, allowed: &[String]) {
         filter_array_by_company(datos, "preAsientos", "empresaId", allowed, false);
         filter_array_by_company(datos, "vehiculos", "empresaId", allowed, false);
         filter_array_by_company(datos, "mascotas", "empresaId", allowed, false);
+        filter_array_by_company(datos, "mantenimientos", "empresaId", allowed, false);
+        filter_array_by_company(datos, "reservas", "empresaId", allowed, false);
+        filter_array_by_company(datos, "pqrs", "empresaId", allowed, false);
     }
     if let Some(estado) = val.get_mut("estado") {
         filter_estado_by_companies(estado, allowed);
@@ -1298,6 +1330,165 @@ async fn delete_pet(
     state
         .store
         .delete_pet(&company_id, &pet_id, &ctx.actor_label())
+        .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn bulk_import_operacion(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<BulkImportOperacionRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .bulk_import_operacion(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+async fn create_mantenimiento(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<UpsertMantenimientoRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .create_mantenimiento(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+async fn update_mantenimiento(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, item_id)): Path<(String, String)>,
+    Json(req): Json<UpsertMantenimientoRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .update_mantenimiento(&company_id, &item_id, req, &ctx.actor_label())
+        .await?;
+    Ok(Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))))
+}
+
+async fn delete_mantenimiento(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, item_id)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    state
+        .store
+        .delete_mantenimiento(&company_id, &item_id, &ctx.actor_label())
+        .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn create_reserva(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<UpsertReservaZonaRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .create_reserva(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+async fn update_reserva(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, item_id)): Path<(String, String)>,
+    Json(req): Json<UpsertReservaZonaRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .update_reserva(&company_id, &item_id, req, &ctx.actor_label())
+        .await?;
+    Ok(Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))))
+}
+
+async fn delete_reserva(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, item_id)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    state
+        .store
+        .delete_reserva(&company_id, &item_id, &ctx.actor_label())
+        .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn create_pqrs(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<UpsertPqrsRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .create_pqrs(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+async fn update_pqrs(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, item_id)): Path<(String, String)>,
+    Json(req): Json<UpsertPqrsRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .update_pqrs(&company_id, &item_id, req, &ctx.actor_label())
+        .await?;
+    Ok(Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))))
+}
+
+async fn delete_pqrs(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, item_id)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    state
+        .store
+        .delete_pqrs(&company_id, &item_id, &ctx.actor_label())
         .await?;
     Ok(Json(json!({ "ok": true })))
 }
@@ -5356,5 +5547,162 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(del_veh.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn operacion_ph_bulk_import_and_crud_work() {
+        let state = Arc::new(AppState::demo_for_tests_with_auth(true));
+        let router = build_router(state);
+        let tok = login_as(&router, "admin@vertika.co").await;
+        let consejo_tok = login_as(&router, "consejo@vertika.co").await;
+
+        let payload = json!({
+            "mantenimientos": [
+                {
+                    "codigoEquipo": "ASC-T01",
+                    "activo": "9 Ascensores de Pasajeros",
+                    "ubicacion": "Torres 1 a 9",
+                    "proveedorNombre": "Ascensores Schindler",
+                    "frecuencia": "Mensual",
+                    "ultimoMantenimiento": "2026-11-20",
+                    "proximoMantenimiento": "2026-12-20",
+                    "costoMensual": 2700000,
+                    "estadoOperativo": "Óptimo"
+                }
+            ],
+            "reservas": [
+                {
+                    "codigoReserva": "RES-201",
+                    "fechaEvento": "2026-12-28",
+                    "horario": "16:00 - 22:00",
+                    "zonaComun": "Zona BBQ 1 (Mirador)",
+                    "unidadCodigo": "101",
+                    "solicitante": "Patricia González",
+                    "valorAlquiler": 75000,
+                    "depositoGarantia": 100000,
+                    "estadoReserva": "Confirmada - Pagada"
+                }
+            ],
+            "pqrs": [
+                {
+                    "radicado": "PQRS-2026-081",
+                    "fechaRadicacion": "2026-11-28",
+                    "unidadCodigo": "101",
+                    "tipoSolicitud": "Queja Convivencia",
+                    "categoria": "Ruido Nocturno",
+                    "descripcion": "Música a alto volumen",
+                    "responsableGestion": "Comité de Convivencia",
+                    "estado": "Cerrado - Llamado Atención",
+                    "fechaRespuesta": "2026-12-01"
+                }
+            ]
+        });
+
+        let imp1 = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/operacion/import")
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(imp1.status(), StatusCode::CREATED);
+        let b1 = json_body(imp1).await;
+        assert_eq!(b1["mantenimientosCreated"], 1);
+        assert_eq!(b1["reservasCreated"], 1);
+        assert_eq!(b1["pqrsCreated"], 1);
+
+        // Idempotente en segunda importación: actualiza en lugar de duplicar
+        let imp2 = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/operacion/import")
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(imp2.status(), StatusCode::CREATED);
+        let b2 = json_body(imp2).await;
+        assert_eq!(b2["mantenimientosCreated"], 0);
+        assert_eq!(b2["mantenimientosUpdated"], 1);
+        assert_eq!(b2["reservasUpdated"], 1);
+        assert_eq!(b2["pqrsUpdated"], 1);
+
+        // CRUD crear/actualizar/eliminar + RBAC CONSEJO read-only
+        let forbidden = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/mantenimientos")
+                    .header("authorization", format!("Bearer {consejo_tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "codigoEquipo": "X-01",
+                            "activo": "Motobomba",
+                            "costoMensual": 100000
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
+
+        let cr_pqrs = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/pqrs")
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "radicado": "PQRS-2026-099",
+                            "fechaRadicacion": "2026-12-06",
+                            "descripcion": "Solicitud de iluminación",
+                            "estado": "Abierto"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cr_pqrs.status(), StatusCode::CREATED);
+        let pq_id = json_body(cr_pqrs).await["id"].as_str().unwrap().to_string();
+
+        let boot = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/bootstrap")
+                    .header("authorization", format!("Bearer {tok}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(boot.status(), StatusCode::OK);
+        let boot_json = json_body(boot).await;
+        assert!(!boot_json["datos"]["mantenimientos"].as_array().unwrap().is_empty());
+        assert!(!boot_json["datos"]["reservas"].as_array().unwrap().is_empty());
+        assert_eq!(boot_json["datos"]["pqrs"].as_array().unwrap().len(), 2);
+
+        let del_pq = router
+            .clone()
+            .oneshot(
+                Request::delete(format!("/api/v1/companies/altavista/pqrs/{pq_id}"))
+                    .header("authorization", format!("Bearer {tok}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(del_pq.status(), StatusCode::OK);
     }
 }

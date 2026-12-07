@@ -26,6 +26,7 @@ import { Maestros } from './views/Maestros';
 import { Cierre } from './views/Cierre';
 import { Ajustes } from './views/Ajustes';
 import { AdminPanel } from './views/AdminPanel';
+import { OperacionPh } from './views/OperacionPh';
 
 type Overlay = 'palette' | 'empresas' | 'periodos' | 'ayuda' | 'auth' | 'eve' | 'nueva-empresa' | null;
 
@@ -47,6 +48,9 @@ export default function App() {
     cartera: 0,
     'portal-cobros': 0,
     unidades: 0,
+    mantenimiento: 0,
+    reservas: 0,
+    pqrs: 0,
     'proveedores-pagar': 0,
     proveedores: 0,
     comprobantes: 0,
@@ -302,6 +306,12 @@ export default function App() {
         return <PortalCobros {...vistaProps} />;
       case 'unidades':
         return <Maestros {...vistaProps} lockedTab="unidades" />;
+      case 'mantenimiento':
+        return <OperacionPh {...vistaProps} lockedTab="mantenimiento" />;
+      case 'reservas':
+        return <OperacionPh {...vistaProps} lockedTab="reservas" />;
+      case 'pqrs':
+        return <OperacionPh {...vistaProps} lockedTab="pqrs" />;
       case 'proveedores-pagar':
         return <ProveedoresPagar {...vistaProps} />;
       case 'proveedores':

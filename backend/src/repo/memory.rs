@@ -6,17 +6,20 @@ use crate::auth::{
 use crate::domain::{
     demo_puc, ledger, third_parties_from_seed, ApproveResult, BalanceRequest, BillPeriodRequest,
     BillPeriodResult, BootstrapDatos, BulkImportCensoRequest, BulkImportCensoResult,
-    BulkImportUnitsRequest, BulkImportUnitsResult, ClosePeriodRequest, ClosePeriodResult,
-    CopyThirdPartiesRequest, CopyThirdPartiesResult, CreateCompanyRequest, CreateCompanyResult,
-    CreateEntryRequest, CreatePreEntryRequest, CreatePreEntryResult, CreatePucAccountRequest,
-    FrontendAuditoria, FrontendComprobante, FrontendCopropiedad, FrontendEstadoApp, FrontendLinea,
-    FrontendMascota, FrontendPreAsiento, FrontendRubro, FrontendTercero, FrontendUnidad,
-    FrontendVehiculo, ImportUnitRow, LedgerAccount, OpenNextPeriodResult, PortalCheckoutRequest,
+    BulkImportOperacionRequest, BulkImportOperacionResult, BulkImportUnitsRequest,
+    BulkImportUnitsResult, ClosePeriodRequest, ClosePeriodResult, CopyThirdPartiesRequest,
+    CopyThirdPartiesResult, CreateCompanyRequest, CreateCompanyResult, CreateEntryRequest,
+    CreatePreEntryRequest, CreatePreEntryResult, CreatePucAccountRequest, FrontendAuditoria,
+    FrontendComprobante, FrontendCopropiedad, FrontendEstadoApp, FrontendLinea,
+    FrontendMantenimientoPh, FrontendMascota, FrontendPqrsPh, FrontendPreAsiento,
+    FrontendReservaZonaPh, FrontendRubro, FrontendTercero, FrontendUnidad, FrontendVehiculo,
+    ImportUnitRow, LedgerAccount, OpenNextPeriodResult, PortalCheckoutRequest,
     PortalCheckoutResponse, PortalCompanyPublicInfo, PortalEmailDispatchItem, PortalEmailTarget,
     PortalIntencionPagoItem, PortalLookupRequest, PortalLookupResponse, PortalLookupUnitMatch,
     PortalUnitLinkItem, PortalUnitStatement, PostEntryResult, RecordPortalDispatchInput,
-    ThirdParty, UpdateCompanySettingsRequest, UpsertMascotaRequest, UpsertThirdPartyRequest,
-    UpsertUnitRequest, UpsertVehiculoRequest, VoidEntryResult,
+    ThirdParty, UpdateCompanySettingsRequest, UpsertMantenimientoRequest, UpsertMascotaRequest,
+    UpsertPqrsRequest, UpsertReservaZonaRequest, UpsertThirdPartyRequest, UpsertUnitRequest,
+    UpsertVehiculoRequest, VoidEntryResult,
 };
 use crate::domain::models::{
     compute_dian_dv, derive_codigo_unidad, normalize_tipo_documento, normalize_tipo_ocupacion,
@@ -3277,6 +3280,632 @@ impl MemoryRepo {
             .ok_or_else(|| ApiError::NotFound("Mascota no encontrada.".into()))?;
         g.datos.mascotas.remove(pos);
         let ev = Self::make_audit(company_id, actor, "Eliminó mascota", pet_id.into());
+        g.estado.auditoria.insert(0, ev);
+        g.estado.auditoria.truncate(200);
+        Ok(())
+    }
+
+    fn resolve_operacion_unit_mem(
+        units: &[FrontendUnidad],
+        company_id: &str,
+        unidad_id: &Option<String>,
+        unidad_codigo: &str,
+    ) -> (Option<String>, String) {
+        if let Some(uid) = unidad_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(u) = units.iter().find(|u| u.empresa_id == company_id && u.id == uid) {
+                let code = if u.codigo_unidad.trim().is_empty() {
+                    derive_codigo_unidad(&u.torre, &u.numero, "")
+                } else {
+                    u.codigo_unidad.clone()
+                };
+                return (Some(u.id.clone()), code);
+            }
+        }
+        let clean_code = unidad_codigo.trim();
+        if clean_code.is_empty() {
+            return (None, String::new());
+        }
+        if let Some(uid) = Self::resolve_unit_id_mem(units, company_id, clean_code, "", "") {
+            if let Some(u) = units.iter().find(|u| u.id == uid) {
+                let code = if u.codigo_unidad.trim().is_empty() {
+                    clean_code.to_ascii_uppercase()
+                } else {
+                    u.codigo_unidad.clone()
+                };
+                return (Some(uid), code);
+            }
+        }
+        (None, clean_code.to_ascii_uppercase())
+    }
+
+    fn resolve_operacion_provider_mem(
+        terceros: &[FrontendTercero],
+        company_id: &str,
+        proveedor_id: &Option<String>,
+        proveedor_nombre: &str,
+    ) -> Option<String> {
+        if let Some(pid) = proveedor_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if terceros.iter().any(|t| {
+                t.id == pid && (t.empresa_id.is_none() || t.empresa_id.as_deref() == Some(company_id))
+            }) {
+                return Some(pid.to_string());
+            }
+        }
+        let needle = proveedor_nombre.trim();
+        if needle.is_empty() {
+            return None;
+        }
+        terceros
+            .iter()
+            .find(|t| {
+                (t.empresa_id.is_none() || t.empresa_id.as_deref() == Some(company_id))
+                    && t.nombre.trim().eq_ignore_ascii_case(needle)
+            })
+            .map(|t| t.id.clone())
+    }
+
+    fn validate_mantenimiento_req(req: &UpsertMantenimientoRequest) -> Result<(), ApiError> {
+        if req.codigo_equipo.trim().is_empty() || req.activo.trim().is_empty() {
+            return Err(ApiError::unprocessable(
+                "El código de equipo y el nombre del activo son obligatorios.",
+            ));
+        }
+        if req.costo_mensual < Decimal::ZERO {
+            return Err(ApiError::unprocessable("El costo mensual no puede ser negativo."));
+        }
+        Ok(())
+    }
+
+    fn validate_reserva_req(req: &UpsertReservaZonaRequest) -> Result<(), ApiError> {
+        if req.codigo_reserva.trim().is_empty()
+            || req.fecha_evento.trim().is_empty()
+            || req.zona_comun.trim().is_empty()
+        {
+            return Err(ApiError::unprocessable(
+                "Código de reserva, fecha del evento y zona común son obligatorios.",
+            ));
+        }
+        if req.valor_alquiler < Decimal::ZERO || req.deposito_garantia < Decimal::ZERO {
+            return Err(ApiError::unprocessable(
+                "El alquiler y el depósito de garantía no pueden ser negativos.",
+            ));
+        }
+        Ok(())
+    }
+
+    fn validate_pqrs_req(req: &UpsertPqrsRequest) -> Result<(), ApiError> {
+        if req.radicado.trim().is_empty()
+            || req.fecha_radicacion.trim().is_empty()
+            || req.descripcion.trim().is_empty()
+        {
+            return Err(ApiError::unprocessable(
+                "Radicado, fecha de radicación y descripción son obligatorios.",
+            ));
+        }
+        Ok(())
+    }
+
+    fn build_mantenimiento_mem(
+        datos: &BootstrapDatos,
+        company_id: &str,
+        id: String,
+        req: &UpsertMantenimientoRequest,
+    ) -> FrontendMantenimientoPh {
+        let proveedor_id = Self::resolve_operacion_provider_mem(
+            &datos.terceros,
+            company_id,
+            &req.proveedor_id,
+            &req.proveedor_nombre,
+        );
+        FrontendMantenimientoPh {
+            id,
+            empresa_id: company_id.to_string(),
+            codigo_equipo: req.codigo_equipo.trim().to_ascii_uppercase(),
+            activo: req.activo.trim().to_string(),
+            ubicacion: req.ubicacion.trim().to_string(),
+            proveedor_nombre: req.proveedor_nombre.trim().to_string(),
+            proveedor_id,
+            frecuencia: if req.frecuencia.trim().is_empty() {
+                "Mensual".into()
+            } else {
+                req.frecuencia.trim().to_string()
+            },
+            ultimo_mantenimiento: req.ultimo_mantenimiento.trim().to_string(),
+            proximo_mantenimiento: req.proximo_mantenimiento.trim().to_string(),
+            costo_mensual: req.costo_mensual,
+            estado_operativo: if req.estado_operativo.trim().is_empty() {
+                "Óptimo".into()
+            } else {
+                req.estado_operativo.trim().to_string()
+            },
+            observaciones: req.observaciones.trim().to_string(),
+        }
+    }
+
+    fn build_reserva_mem(
+        datos: &BootstrapDatos,
+        company_id: &str,
+        id: String,
+        req: &UpsertReservaZonaRequest,
+    ) -> FrontendReservaZonaPh {
+        let (unidad_id, unidad_codigo) = Self::resolve_operacion_unit_mem(
+            &datos.units,
+            company_id,
+            &req.unidad_id,
+            &req.unidad_codigo,
+        );
+        FrontendReservaZonaPh {
+            id,
+            empresa_id: company_id.to_string(),
+            codigo_reserva: req.codigo_reserva.trim().to_ascii_uppercase(),
+            fecha_evento: req.fecha_evento.trim().to_string(),
+            horario: req.horario.trim().to_string(),
+            zona_comun: req.zona_comun.trim().to_string(),
+            unidad_id,
+            unidad_codigo,
+            solicitante: req.solicitante.trim().to_string(),
+            valor_alquiler: req.valor_alquiler,
+            deposito_garantia: req.deposito_garantia,
+            estado_reserva: if req.estado_reserva.trim().is_empty() {
+                "Pendiente Depósito".into()
+            } else {
+                req.estado_reserva.trim().to_string()
+            },
+            deposito_devuelto: req.deposito_devuelto,
+            comprobante_id: req.comprobante_id.trim().to_string(),
+            observaciones: req.observaciones.trim().to_string(),
+        }
+    }
+
+    fn build_pqrs_mem(
+        datos: &BootstrapDatos,
+        company_id: &str,
+        id: String,
+        req: &UpsertPqrsRequest,
+    ) -> FrontendPqrsPh {
+        let (unidad_id, unidad_codigo) = Self::resolve_operacion_unit_mem(
+            &datos.units,
+            company_id,
+            &req.unidad_id,
+            &req.unidad_codigo,
+        );
+        FrontendPqrsPh {
+            id,
+            empresa_id: company_id.to_string(),
+            radicado: req.radicado.trim().to_ascii_uppercase(),
+            fecha_radicacion: req.fecha_radicacion.trim().to_string(),
+            unidad_id,
+            unidad_codigo,
+            tipo_solicitud: if req.tipo_solicitud.trim().is_empty() {
+                "Petición".into()
+            } else {
+                req.tipo_solicitud.trim().to_string()
+            },
+            categoria: req.categoria.trim().to_string(),
+            descripcion: req.descripcion.trim().to_string(),
+            responsable_gestion: if req.responsable_gestion.trim().is_empty() {
+                "Administración".into()
+            } else {
+                req.responsable_gestion.trim().to_string()
+            },
+            estado: if req.estado.trim().is_empty() {
+                "Abierto".into()
+            } else {
+                req.estado.trim().to_string()
+            },
+            fecha_respuesta: req.fecha_respuesta.trim().to_string(),
+            respuesta: req.respuesta.trim().to_string(),
+        }
+    }
+
+    pub async fn bulk_import_operacion(
+        &self,
+        company_id: &str,
+        req: BulkImportOperacionRequest,
+        actor: &str,
+    ) -> Result<BulkImportOperacionResult, ApiError> {
+        if req.mantenimientos.is_empty() && req.reservas.is_empty() && req.pqrs.is_empty() {
+            return Err(ApiError::unprocessable("No hay registros operativos para importar."));
+        }
+        for m in &req.mantenimientos {
+            Self::validate_mantenimiento_req(m)?;
+        }
+        for r in &req.reservas {
+            Self::validate_reserva_req(r)?;
+        }
+        for p in &req.pqrs {
+            Self::validate_pqrs_req(p)?;
+        }
+
+        let mut g = self.inner.write().await;
+        Self::find_company(&g.datos, company_id)?;
+
+        let mut m_created = 0usize;
+        let mut m_updated = 0usize;
+        let mut r_created = 0usize;
+        let mut r_updated = 0usize;
+        let mut p_created = 0usize;
+        let mut p_updated = 0usize;
+
+        for m in &req.mantenimientos {
+            let code = m.codigo_equipo.trim().to_ascii_uppercase();
+            if let Some(pos) = g
+                .datos
+                .mantenimientos
+                .iter()
+                .position(|x| x.empresa_id == company_id && x.codigo_equipo.eq_ignore_ascii_case(&code))
+            {
+                let id = g.datos.mantenimientos[pos].id.clone();
+                g.datos.mantenimientos[pos] = Self::build_mantenimiento_mem(&g.datos, company_id, id, m);
+                m_updated += 1;
+            } else {
+                let item = Self::build_mantenimiento_mem(
+                    &g.datos,
+                    company_id,
+                    format!("mnt-{}", Uuid::new_v4().simple()),
+                    m,
+                );
+                g.datos.mantenimientos.push(item);
+                m_created += 1;
+            }
+        }
+
+        for r in &req.reservas {
+            let code = r.codigo_reserva.trim().to_ascii_uppercase();
+            if let Some(pos) = g
+                .datos
+                .reservas
+                .iter()
+                .position(|x| x.empresa_id == company_id && x.codigo_reserva.eq_ignore_ascii_case(&code))
+            {
+                let id = g.datos.reservas[pos].id.clone();
+                let prev_comp = g.datos.reservas[pos].comprobante_id.clone();
+                let mut built = Self::build_reserva_mem(&g.datos, company_id, id, r);
+                if built.comprobante_id.is_empty() {
+                    built.comprobante_id = prev_comp;
+                }
+                g.datos.reservas[pos] = built;
+                r_updated += 1;
+            } else {
+                let item = Self::build_reserva_mem(
+                    &g.datos,
+                    company_id,
+                    format!("res-{}", Uuid::new_v4().simple()),
+                    r,
+                );
+                g.datos.reservas.push(item);
+                r_created += 1;
+            }
+        }
+
+        for p in &req.pqrs {
+            let rad = p.radicado.trim().to_ascii_uppercase();
+            if let Some(pos) = g
+                .datos
+                .pqrs
+                .iter()
+                .position(|x| x.empresa_id == company_id && x.radicado.eq_ignore_ascii_case(&rad))
+            {
+                let id = g.datos.pqrs[pos].id.clone();
+                g.datos.pqrs[pos] = Self::build_pqrs_mem(&g.datos, company_id, id, p);
+                p_updated += 1;
+            } else {
+                let item = Self::build_pqrs_mem(
+                    &g.datos,
+                    company_id,
+                    format!("pqrs-{}", Uuid::new_v4().simple()),
+                    p,
+                );
+                g.datos.pqrs.push(item);
+                p_created += 1;
+            }
+        }
+
+        let ev = Self::make_audit(
+            company_id,
+            actor,
+            "Importó operación del conjunto P.H.",
+            format!(
+                "{} mant., {} reservas, {} PQRS",
+                m_created + m_updated,
+                r_created + r_updated,
+                p_created + p_updated
+            ),
+        );
+        g.estado.auditoria.insert(0, ev.clone());
+        g.estado.auditoria.truncate(200);
+
+        Ok(BulkImportOperacionResult {
+            mantenimientos_created: m_created,
+            mantenimientos_updated: m_updated,
+            reservas_created: r_created,
+            reservas_updated: r_updated,
+            pqrs_created: p_created,
+            pqrs_updated: p_updated,
+            mantenimientos: g
+                .datos
+                .mantenimientos
+                .iter()
+                .filter(|x| x.empresa_id == company_id)
+                .cloned()
+                .collect(),
+            reservas: g
+                .datos
+                .reservas
+                .iter()
+                .filter(|x| x.empresa_id == company_id)
+                .cloned()
+                .collect(),
+            pqrs: g
+                .datos
+                .pqrs
+                .iter()
+                .filter(|x| x.empresa_id == company_id)
+                .cloned()
+                .collect(),
+            auditoria: ev,
+        })
+    }
+
+    pub async fn create_mantenimiento(
+        &self,
+        company_id: &str,
+        req: UpsertMantenimientoRequest,
+        actor: &str,
+    ) -> Result<FrontendMantenimientoPh, ApiError> {
+        Self::validate_mantenimiento_req(&req)?;
+        let mut g = self.inner.write().await;
+        Self::find_company(&g.datos, company_id)?;
+        let code = req.codigo_equipo.trim().to_ascii_uppercase();
+        if g.datos
+            .mantenimientos
+            .iter()
+            .any(|x| x.empresa_id == company_id && x.codigo_equipo.eq_ignore_ascii_case(&code))
+        {
+            return Err(ApiError::Conflict(format!(
+                "Ya existe un equipo con el código '{code}'."
+            )));
+        }
+        let item = Self::build_mantenimiento_mem(
+            &g.datos,
+            company_id,
+            format!("mnt-{}", Uuid::new_v4().simple()),
+            &req,
+        );
+        let ev = Self::make_audit(
+            company_id,
+            actor,
+            "Registró equipo / mantenimiento P.H.",
+            format!("{} · {}", item.codigo_equipo, item.activo),
+        );
+        g.datos.mantenimientos.push(item.clone());
+        g.estado.auditoria.insert(0, ev);
+        g.estado.auditoria.truncate(200);
+        Ok(item)
+    }
+
+    pub async fn update_mantenimiento(
+        &self,
+        company_id: &str,
+        item_id: &str,
+        req: UpsertMantenimientoRequest,
+        actor: &str,
+    ) -> Result<FrontendMantenimientoPh, ApiError> {
+        Self::validate_mantenimiento_req(&req)?;
+        let mut g = self.inner.write().await;
+        Self::find_company(&g.datos, company_id)?;
+        let pos = g
+            .datos
+            .mantenimientos
+            .iter()
+            .position(|x| x.empresa_id == company_id && x.id == item_id)
+            .ok_or_else(|| ApiError::NotFound("Equipo de mantenimiento no encontrado.".into()))?;
+        let item = Self::build_mantenimiento_mem(&g.datos, company_id, item_id.into(), &req);
+        g.datos.mantenimientos[pos] = item.clone();
+        let ev = Self::make_audit(
+            company_id,
+            actor,
+            "Actualizó mantenimiento P.H.",
+            format!("{} · {}", item.codigo_equipo, item.estado_operativo),
+        );
+        g.estado.auditoria.insert(0, ev);
+        g.estado.auditoria.truncate(200);
+        Ok(item)
+    }
+
+    pub async fn delete_mantenimiento(
+        &self,
+        company_id: &str,
+        item_id: &str,
+        actor: &str,
+    ) -> Result<(), ApiError> {
+        let mut g = self.inner.write().await;
+        Self::find_company(&g.datos, company_id)?;
+        let pos = g
+            .datos
+            .mantenimientos
+            .iter()
+            .position(|x| x.empresa_id == company_id && x.id == item_id)
+            .ok_or_else(|| ApiError::NotFound("Equipo de mantenimiento no encontrado.".into()))?;
+        let code = g.datos.mantenimientos[pos].codigo_equipo.clone();
+        g.datos.mantenimientos.remove(pos);
+        let ev = Self::make_audit(company_id, actor, "Eliminó mantenimiento P.H.", code);
+        g.estado.auditoria.insert(0, ev);
+        g.estado.auditoria.truncate(200);
+        Ok(())
+    }
+
+    pub async fn create_reserva(
+        &self,
+        company_id: &str,
+        req: UpsertReservaZonaRequest,
+        actor: &str,
+    ) -> Result<FrontendReservaZonaPh, ApiError> {
+        Self::validate_reserva_req(&req)?;
+        let mut g = self.inner.write().await;
+        Self::find_company(&g.datos, company_id)?;
+        let code = req.codigo_reserva.trim().to_ascii_uppercase();
+        if g.datos
+            .reservas
+            .iter()
+            .any(|x| x.empresa_id == company_id && x.codigo_reserva.eq_ignore_ascii_case(&code))
+        {
+            return Err(ApiError::Conflict(format!(
+                "Ya existe la reserva '{code}'."
+            )));
+        }
+        let item = Self::build_reserva_mem(
+            &g.datos,
+            company_id,
+            format!("res-{}", Uuid::new_v4().simple()),
+            &req,
+        );
+        let ev = Self::make_audit(
+            company_id,
+            actor,
+            "Registró reserva zona común",
+            format!("{} · {} {}", item.codigo_reserva, item.zona_comun, item.fecha_evento),
+        );
+        g.datos.reservas.push(item.clone());
+        g.estado.auditoria.insert(0, ev);
+        g.estado.auditoria.truncate(200);
+        Ok(item)
+    }
+
+    pub async fn update_reserva(
+        &self,
+        company_id: &str,
+        item_id: &str,
+        req: UpsertReservaZonaRequest,
+        actor: &str,
+    ) -> Result<FrontendReservaZonaPh, ApiError> {
+        Self::validate_reserva_req(&req)?;
+        let mut g = self.inner.write().await;
+        Self::find_company(&g.datos, company_id)?;
+        let pos = g
+            .datos
+            .reservas
+            .iter()
+            .position(|x| x.empresa_id == company_id && x.id == item_id)
+            .ok_or_else(|| ApiError::NotFound("Reserva no encontrada.".into()))?;
+        let item = Self::build_reserva_mem(&g.datos, company_id, item_id.into(), &req);
+        g.datos.reservas[pos] = item.clone();
+        let ev = Self::make_audit(
+            company_id,
+            actor,
+            "Actualizó reserva zona común",
+            format!("{} · {}", item.codigo_reserva, item.estado_reserva),
+        );
+        g.estado.auditoria.insert(0, ev);
+        g.estado.auditoria.truncate(200);
+        Ok(item)
+    }
+
+    pub async fn delete_reserva(
+        &self,
+        company_id: &str,
+        item_id: &str,
+        actor: &str,
+    ) -> Result<(), ApiError> {
+        let mut g = self.inner.write().await;
+        Self::find_company(&g.datos, company_id)?;
+        let pos = g
+            .datos
+            .reservas
+            .iter()
+            .position(|x| x.empresa_id == company_id && x.id == item_id)
+            .ok_or_else(|| ApiError::NotFound("Reserva no encontrada.".into()))?;
+        let code = g.datos.reservas[pos].codigo_reserva.clone();
+        g.datos.reservas.remove(pos);
+        let ev = Self::make_audit(company_id, actor, "Eliminó reserva zona común", code);
+        g.estado.auditoria.insert(0, ev);
+        g.estado.auditoria.truncate(200);
+        Ok(())
+    }
+
+    pub async fn create_pqrs(
+        &self,
+        company_id: &str,
+        req: UpsertPqrsRequest,
+        actor: &str,
+    ) -> Result<FrontendPqrsPh, ApiError> {
+        Self::validate_pqrs_req(&req)?;
+        let mut g = self.inner.write().await;
+        Self::find_company(&g.datos, company_id)?;
+        let rad = req.radicado.trim().to_ascii_uppercase();
+        if g.datos
+            .pqrs
+            .iter()
+            .any(|x| x.empresa_id == company_id && x.radicado.eq_ignore_ascii_case(&rad))
+        {
+            return Err(ApiError::Conflict(format!(
+                "Ya existe la PQRS radicada '{rad}'."
+            )));
+        }
+        let item = Self::build_pqrs_mem(
+            &g.datos,
+            company_id,
+            format!("pqrs-{}", Uuid::new_v4().simple()),
+            &req,
+        );
+        let ev = Self::make_audit(
+            company_id,
+            actor,
+            "Radicó PQRS / Convivencia",
+            format!("{} · {}", item.radicado, item.tipo_solicitud),
+        );
+        g.datos.pqrs.push(item.clone());
+        g.estado.auditoria.insert(0, ev);
+        g.estado.auditoria.truncate(200);
+        Ok(item)
+    }
+
+    pub async fn update_pqrs(
+        &self,
+        company_id: &str,
+        item_id: &str,
+        req: UpsertPqrsRequest,
+        actor: &str,
+    ) -> Result<FrontendPqrsPh, ApiError> {
+        Self::validate_pqrs_req(&req)?;
+        let mut g = self.inner.write().await;
+        Self::find_company(&g.datos, company_id)?;
+        let pos = g
+            .datos
+            .pqrs
+            .iter()
+            .position(|x| x.empresa_id == company_id && x.id == item_id)
+            .ok_or_else(|| ApiError::NotFound("PQRS no encontrada.".into()))?;
+        let item = Self::build_pqrs_mem(&g.datos, company_id, item_id.into(), &req);
+        g.datos.pqrs[pos] = item.clone();
+        let ev = Self::make_audit(
+            company_id,
+            actor,
+            "Actualizó PQRS / Convivencia",
+            format!("{} · {}", item.radicado, item.estado),
+        );
+        g.estado.auditoria.insert(0, ev);
+        g.estado.auditoria.truncate(200);
+        Ok(item)
+    }
+
+    pub async fn delete_pqrs(
+        &self,
+        company_id: &str,
+        item_id: &str,
+        actor: &str,
+    ) -> Result<(), ApiError> {
+        let mut g = self.inner.write().await;
+        Self::find_company(&g.datos, company_id)?;
+        let pos = g
+            .datos
+            .pqrs
+            .iter()
+            .position(|x| x.empresa_id == company_id && x.id == item_id)
+            .ok_or_else(|| ApiError::NotFound("PQRS no encontrada.".into()))?;
+        let rad = g.datos.pqrs[pos].radicado.clone();
+        g.datos.pqrs.remove(pos);
+        let ev = Self::make_audit(company_id, actor, "Eliminó PQRS", rad);
         g.estado.auditoria.insert(0, ev);
         g.estado.auditoria.truncate(200);
         Ok(())

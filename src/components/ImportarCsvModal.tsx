@@ -4,15 +4,19 @@ import {
   matchUnidadCodigo,
   parseCensoIntegralSheets,
   parseCensoIntegralTexto,
+  parseOperacionPhSheets,
+  parseOperacionPhTexto,
   parsePucCsv,
   parseSaldosInicialesCsv,
   parseTercerosCsv,
+  PLANTILLA_OPERACION_CSV,
   PLANTILLA_PUC_CSV,
   PLANTILLA_SALDOS_CSV,
   PLANTILLA_TERCEROS_CSV,
   PLANTILLA_UNIDADES_CSV,
   type CensoIntegralParseResult,
   type CsvImportKind,
+  type OperacionPhParseResult,
 } from '../domain/csvImport';
 import { CUENTAS } from '../domain/puc';
 import { fmtMoney } from '../domain/format';
@@ -50,6 +54,13 @@ const CONFIG: Record<
     filename: 'plantilla-puc-vertika.csv',
     plantilla: PLANTILLA_PUC_CSV,
   },
+  operacion: {
+    title: 'Importar Operación P.H. (Excel / CSV)',
+    subtitle:
+      'Carga en un paso Mantenimiento Preventivo, Reservas de Zonas Comunes y Bitácora PQRS (sin duplicar códigos)',
+    filename: 'plantilla-operacion-ph-vertika.csv',
+    plantilla: PLANTILLA_OPERACION_CSV,
+  },
 };
 
 export function ImportarCsvModal({
@@ -86,8 +97,17 @@ export function ImportarCsvModal({
     return parseCensoIntegralTexto(rawText);
   }, [kind, xlsxSheets, rawText]);
 
+  const operacionParsed = useMemo<OperacionPhParseResult | null>(() => {
+    if (kind !== 'operacion') return null;
+    if (xlsxSheets && xlsxSheets.length > 0) {
+      return parseOperacionPhSheets(xlsxSheets);
+    }
+    if (!rawText.trim()) return null;
+    return parseOperacionPhTexto(rawText);
+  }, [kind, xlsxSheets, rawText]);
+
   const parsed = useMemo(() => {
-    if (kind === 'unidades') return null;
+    if (kind === 'unidades' || kind === 'operacion') return null;
     if (!rawText.trim()) return null;
     if (kind === 'terceros') return { kind: 'terceros' as const, ...parseTercerosCsv(rawText) };
     if (kind === 'puc') return { kind: 'puc' as const, ...parsePucCsv(rawText) };
@@ -112,7 +132,7 @@ export function ImportarCsvModal({
       try {
         const mod = await import('read-excel-file/browser');
         const sheets = await mod.default(file);
-        if (kind === 'unidades') {
+        if (kind === 'unidades' || kind === 'operacion') {
           setXlsxSheets(sheets);
           const summary = sheets.map((s) => `${s.sheet} (${s.data.length} filas)`).join(' · ');
           setRawText(`[Excel cargado: ${file.name}]\nHojas detectadas: ${summary}`);
@@ -204,6 +224,42 @@ export function ImportarCsvModal({
           onClose();
         } else {
           toast({ tone: 'error', title: 'Error al importar censo', msg: res.error });
+        }
+      } finally {
+        setImportando(false);
+        setProgreso('');
+      }
+      return;
+    }
+
+    if (kind === 'operacion') {
+      if (
+        !operacionParsed ||
+        (operacionParsed.mantenimientos.length === 0 &&
+          operacionParsed.reservas.length === 0 &&
+          operacionParsed.pqrs.length === 0)
+      ) {
+        return;
+      }
+      setImportando(true);
+      setProgreso('Cargando mantenimiento preventivo, reservas y bitácora PQRS…');
+      try {
+        const res = await acciones.importarOperacionPh({
+          mantenimientos: operacionParsed.mantenimientos,
+          reservas: operacionParsed.reservas,
+          pqrs: operacionParsed.pqrs,
+        });
+        if (res.ok) {
+          const d = res.data;
+          toast({
+            tone: 'ok',
+            title: 'Operación del conjunto importada',
+            msg: `${d.mantenimientosCreated + d.mantenimientosUpdated} mant. · ${d.reservasCreated + d.reservasUpdated} reservas · ${d.pqrsCreated + d.pqrsUpdated} PQRS`,
+          });
+          resetModal();
+          onClose();
+        } else {
+          toast({ tone: 'error', title: 'Error al importar operación', msg: res.error });
         }
       } finally {
         setImportando(false);
@@ -358,7 +414,17 @@ export function ImportarCsvModal({
   const censoTotalCount = censoParsed
     ? censoParsed.unidades.length + censoParsed.vehiculos.length + censoParsed.mascotas.length
     : 0;
-  const totalCount = kind === 'unidades' ? censoTotalCount : (parsed?.rows.length ?? 0);
+  const operacionTotalCount = operacionParsed
+    ? operacionParsed.mantenimientos.length +
+      operacionParsed.reservas.length +
+      operacionParsed.pqrs.length
+    : 0;
+  const totalCount =
+    kind === 'unidades'
+      ? censoTotalCount
+      : kind === 'operacion'
+        ? operacionTotalCount
+        : (parsed?.rows.length ?? 0);
 
   return (
     <Modal open={open} onClose={onClose} title={cfg.title} subtitle={cfg.subtitle} width={780}>
@@ -514,6 +580,123 @@ export function ImportarCsvModal({
                         <td className="mono">
                           {r.parqueadero || '—'} / {r.cuartoUtil || '—'}
                         </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {kind === 'operacion' && operacionParsed && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <Badge tone="info">{operacionParsed.mantenimientos.length} equipos / mant.</Badge>
+              <Badge tone="info">{operacionParsed.reservas.length} reservas zonas</Badge>
+              <Badge tone="info">{operacionParsed.pqrs.length} radicados PQRS</Badge>
+              {operacionParsed.errors.length > 0 && (
+                <Badge tone="warn">{operacionParsed.errors.length} aviso(s)</Badge>
+              )}
+            </div>
+            {operacionParsed.errors.length > 0 && (
+              <div
+                style={{
+                  border: '1px solid #d97706',
+                  background: '#fffbeb',
+                  color: '#92400e',
+                  borderRadius: 6,
+                  padding: '8px 10px',
+                  fontSize: 12,
+                  maxHeight: 90,
+                  overflowY: 'auto',
+                }}
+              >
+                {operacionParsed.errors.slice(0, 6).map((err, i) => (
+                  <div key={i}>{err}</div>
+                ))}
+              </div>
+            )}
+            {operacionParsed.mantenimientos.length > 0 && (
+              <div className="table-scroll" style={{ maxHeight: 130, border: '1px solid var(--line)', borderRadius: 6 }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Equipo</th>
+                      <th>Activo</th>
+                      <th>Frecuencia</th>
+                      <th>Próximo</th>
+                      <th className="num">Costo mensual</th>
+                      <th>Estado</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {operacionParsed.mantenimientos.slice(0, 8).map((m, i) => (
+                      <tr key={i}>
+                        <td className="mono">{m.codigoEquipo}</td>
+                        <td>{m.activo}</td>
+                        <td>{m.frecuencia}</td>
+                        <td className="mono">{m.proximoMantenimiento || '—'}</td>
+                        <td className="num mono">{fmtMoney(m.costoMensual)}</td>
+                        <td>{m.estadoOperativo}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {operacionParsed.reservas.length > 0 && (
+              <div className="table-scroll" style={{ maxHeight: 130, border: '1px solid var(--line)', borderRadius: 6 }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Reserva</th>
+                      <th>Fecha y horario</th>
+                      <th>Zona común</th>
+                      <th>Unidad</th>
+                      <th className="num">Alquiler / Dep.</th>
+                      <th>Estado</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {operacionParsed.reservas.slice(0, 8).map((r, i) => (
+                      <tr key={i}>
+                        <td className="mono">{r.codigoReserva}</td>
+                        <td className="mono">{r.fechaEvento} · {r.horario || '—'}</td>
+                        <td>{r.zonaComun}</td>
+                        <td className="mono">{r.unidadCodigo || '—'}</td>
+                        <td className="num mono">
+                          {fmtMoney(r.valorAlquiler)} / {fmtMoney(r.depositoGarantia)}
+                        </td>
+                        <td>{r.estadoReserva}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {operacionParsed.pqrs.length > 0 && (
+              <div className="table-scroll" style={{ maxHeight: 130, border: '1px solid var(--line)', borderRadius: 6 }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Radicado</th>
+                      <th>Fecha</th>
+                      <th>Unidad</th>
+                      <th>Tipo</th>
+                      <th>Descripción</th>
+                      <th>Estado</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {operacionParsed.pqrs.slice(0, 8).map((p, i) => (
+                      <tr key={i}>
+                        <td className="mono">{p.radicado}</td>
+                        <td className="mono">{p.fechaRadicacion}</td>
+                        <td className="mono">{p.unidadCodigo || '—'}</td>
+                        <td>{p.tipoSolicitud}</td>
+                        <td>{p.descripcion}</td>
+                        <td>{p.estado}</td>
                       </tr>
                     ))}
                   </tbody>

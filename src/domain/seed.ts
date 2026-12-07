@@ -3,8 +3,11 @@ import type {
   Copropiedad,
   Documento,
   Linea,
+  MantenimientoPh,
   MascotaUnidad,
+  PqrsPh,
   PreAsiento,
+  ReservaZonaPh,
   Retencion,
   Rubro,
   Tercero,
@@ -939,6 +942,9 @@ export interface SeedData {
   units: Unidad[];
   vehiculos: VehiculoUnidad[];
   mascotas: MascotaUnidad[];
+  mantenimientos: MantenimientoPh[];
+  reservas: ReservaZonaPh[];
+  pqrs: PqrsPh[];
   terceros: Tercero[];
   rubros: Rubro[];
   comprobantes: Comprobante[];
@@ -997,8 +1003,139 @@ export function buildSeed(): SeedData {
   const preAsientos = buildPreAsientos(companies, units, rubros);
   const vehiculos: VehiculoUnidad[] = [];
   const mascotas: MascotaUnidad[] = [];
+  const mantenimientos: MantenimientoPh[] = [];
+  const reservas: ReservaZonaPh[] = [];
+  const pqrs: PqrsPh[] = [];
 
-  return { companies, units, terceros, rubros, comprobantes, preAsientos, vehiculos, mascotas };
+  for (const emp of companies) {
+    const empUnits = units.filter((u) => u.empresaId === emp.id);
+    const u1 = empUnits[0];
+    const u2 = empUnits[1] ?? u1;
+    const u3 = empUnits[2] ?? u1;
+    const uCode1 = u1 ? `${u1.torre} ${u1.numero}` : 'T1-101';
+    const uCode2 = u2 ? `${u2.torre} ${u2.numero}` : 'T1-102';
+    const uCode3 = u3 ? `${u3.torre} ${u3.numero}` : 'T1-103';
+
+    mantenimientos.push(
+      {
+        id: `${emp.id}-mnt-1`,
+        empresaId: emp.id,
+        codigoEquipo: 'ASC-01',
+        activo: 'Ascensores de pasajeros',
+        ubicacion: 'Torres principales',
+        proveedorNombre: 'Ascensores Andinos S.A.S.',
+        frecuencia: 'Mensual',
+        ultimoMantenimiento: '2026-11-20',
+        proximoMantenimiento: '2026-12-20',
+        costoMensual: round100(1_450_000 * emp.escala),
+        estadoOperativo: 'Óptimo',
+      },
+      {
+        id: `${emp.id}-mnt-2`,
+        empresaId: emp.id,
+        codigoEquipo: 'BOMB-01',
+        activo: 'Equipo de presión constante y motobombas',
+        ubicacion: 'Cuarto de máquinas',
+        proveedorNombre: 'Hidroservicios Técnicos Ltda.',
+        frecuencia: 'Trimestral',
+        ultimoMantenimiento: '2026-10-15',
+        proximoMantenimiento: '2027-01-15',
+        costoMensual: round100(380_000 * emp.escala),
+        estadoOperativo: 'Óptimo',
+      },
+      {
+        id: `${emp.id}-mnt-3`,
+        empresaId: emp.id,
+        codigoEquipo: 'TANQ-01',
+        activo: 'Lavado y desinfección de tanques agua potable',
+        ubicacion: 'Cubierta y subterráneo',
+        proveedorNombre: 'Saneamiento Ambiental Ltda.',
+        frecuencia: 'Semestral (Decreto 1575)',
+        ultimoMantenimiento: '2026-09-12',
+        proximoMantenimiento: '2027-03-12',
+        costoMensual: round100(260_000 * emp.escala),
+        estadoOperativo: 'Óptimo',
+      },
+    );
+
+    reservas.push(
+      {
+        id: `${emp.id}-res-1`,
+        empresaId: emp.id,
+        codigoReserva: 'RES-101',
+        fechaEvento: '2026-12-18',
+        horario: '16:00 - 22:00',
+        zonaComun: 'Salón Social Principal',
+        unidadId: u1?.id,
+        unidadCodigo: uCode1,
+        solicitante: terceros.find((t) => t.id === u1?.propietarioId)?.nombre ?? 'Propietario',
+        valorAlquiler: 180_000,
+        depositoGarantia: 200_000,
+        estadoReserva: 'Confirmada - Pagada',
+        depositoDevuelto: false,
+      },
+      {
+        id: `${emp.id}-res-2`,
+        empresaId: emp.id,
+        codigoReserva: 'RES-102',
+        fechaEvento: '2026-12-20',
+        horario: '10:00 - 15:00',
+        zonaComun: 'Zona BBQ',
+        unidadId: u2?.id,
+        unidadCodigo: uCode2,
+        solicitante: terceros.find((t) => t.id === u2?.propietarioId)?.nombre ?? 'Residente',
+        valorAlquiler: 75_000,
+        depositoGarantia: 100_000,
+        estadoReserva: 'Pendiente Depósito',
+        depositoDevuelto: false,
+      },
+    );
+
+    pqrs.push(
+      {
+        id: `${emp.id}-pqrs-1`,
+        empresaId: emp.id,
+        radicado: 'PQRS-2026-001',
+        fechaRadicacion: '2026-11-28',
+        unidadId: u1?.id,
+        unidadCodigo: uCode1,
+        tipoSolicitud: 'Petición',
+        categoria: 'Paz y Salvo',
+        descripcion: 'Solicitud de certificado de paz y salvo para trámite bancario.',
+        responsableGestion: 'Contabilidad',
+        estado: 'Resuelto',
+        fechaRespuesta: '2026-11-30',
+      },
+      {
+        id: `${emp.id}-pqrs-2`,
+        empresaId: emp.id,
+        radicado: 'PQRS-2026-002',
+        fechaRadicacion: '2026-12-02',
+        unidadId: u3?.id,
+        unidadCodigo: uCode3,
+        tipoSolicitud: 'Reclamo Locativo',
+        categoria: 'Humedad / Filtración',
+        descripcion: 'Revisión preventiva de sellado en bajante pluvial exterior.',
+        responsableGestion: 'Administración / Todero',
+        estado: 'En Seguimiento',
+        fechaRespuesta: '',
+      },
+    );
+  }
+
+  return {
+    companies,
+    units,
+    terceros,
+    rubros,
+    comprobantes,
+    preAsientos,
+    vehiculos,
+    mascotas,
+    mantenimientos,
+    reservas,
+    pqrs,
+  };
 }
 
 export const PERIODOS_CERRADOS: Record<string, string[]> = {

@@ -11,18 +11,20 @@ use crate::domain::models::{
 };
 use crate::domain::{
     demo_puc, ledger, ApproveResult, BillPeriodRequest, BillPeriodResult, BootstrapDatos,
-    BulkImportCensoRequest, BulkImportCensoResult, BulkImportUnitsRequest, BulkImportUnitsResult,
-    ClosePeriodRequest, ClosePeriodResult, CopyThirdPartiesRequest, CopyThirdPartiesResult,
-    CreateCompanyRequest, CreateCompanyResult, CreateEntryRequest, CreatePreEntryRequest,
-    CreatePreEntryResult, CreatePucAccountRequest, FrontendAuditoria, FrontendComprobante,
-    FrontendCopropiedad, FrontendEstadoApp, FrontendLinea, FrontendMascota, FrontendPreAsiento,
-    FrontendRubro, FrontendTercero, FrontendUnidad, FrontendVehiculo, ImportUnitRow, LedgerAccount,
-    OpenNextPeriodResult, PortalCheckoutRequest, PortalCheckoutResponse, PortalCompanyPublicInfo,
-    PortalEmailDispatchItem, PortalEmailTarget, PortalIntencionPagoItem, PortalLookupRequest,
-    PortalLookupResponse, PortalLookupUnitMatch, PortalUnitLinkItem, PortalUnitStatement,
-    PostEntryResult, RecordPortalDispatchInput, ThirdParty, UpdateCompanySettingsRequest,
-    UpsertMascotaRequest, UpsertThirdPartyRequest, UpsertUnitRequest, UpsertVehiculoRequest,
-    VoidEntryResult,
+    BulkImportCensoRequest, BulkImportCensoResult, BulkImportOperacionRequest,
+    BulkImportOperacionResult, BulkImportUnitsRequest, BulkImportUnitsResult, ClosePeriodRequest,
+    ClosePeriodResult, CopyThirdPartiesRequest, CopyThirdPartiesResult, CreateCompanyRequest,
+    CreateCompanyResult, CreateEntryRequest, CreatePreEntryRequest, CreatePreEntryResult,
+    CreatePucAccountRequest, FrontendAuditoria, FrontendComprobante, FrontendCopropiedad,
+    FrontendEstadoApp, FrontendLinea, FrontendMantenimientoPh, FrontendMascota, FrontendPqrsPh,
+    FrontendPreAsiento, FrontendReservaZonaPh, FrontendRubro, FrontendTercero, FrontendUnidad,
+    FrontendVehiculo, ImportUnitRow, LedgerAccount, OpenNextPeriodResult, PortalCheckoutRequest,
+    PortalCheckoutResponse, PortalCompanyPublicInfo, PortalEmailDispatchItem, PortalEmailTarget,
+    PortalIntencionPagoItem, PortalLookupRequest, PortalLookupResponse, PortalLookupUnitMatch,
+    PortalUnitLinkItem, PortalUnitStatement, PostEntryResult, RecordPortalDispatchInput,
+    ThirdParty, UpdateCompanySettingsRequest, UpsertMantenimientoRequest, UpsertMascotaRequest,
+    UpsertPqrsRequest, UpsertReservaZonaRequest, UpsertThirdPartyRequest, UpsertUnitRequest,
+    UpsertVehiculoRequest, VoidEntryResult,
 };
 use crate::error::ApiError;
 use crate::repo::{
@@ -1120,6 +1122,104 @@ impl PostgresRepo {
             });
         }
 
+        let mnt_rows = sqlx::query(
+            "SELECT m.id, m.copropiedad_id, m.codigo_equipo, m.activo, m.ubicacion,
+                    m.proveedor_nombre, COALESCE(t.clave_externa, t.id::text) AS prov_ext,
+                    m.frecuencia, m.ultimo_mantenimiento, m.proximo_mantenimiento,
+                    m.costo_mensual, m.estado_operativo, m.observaciones
+               FROM mantenimientos_ph m
+               LEFT JOIN terceros t ON t.id = m.proveedor_id
+              ORDER BY m.created_at, m.codigo_equipo",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut mantenimientos = Vec::with_capacity(mnt_rows.len());
+        for mr in mnt_rows {
+            let id: Uuid = mr.try_get("id")?;
+            let cid: Uuid = mr.try_get("copropiedad_id")?;
+            mantenimientos.push(FrontendMantenimientoPh {
+                id: id.to_string(),
+                empresa_id: slug_by_uuid.get(&cid).cloned().unwrap_or_else(|| cid.to_string()),
+                codigo_equipo: mr.try_get("codigo_equipo")?,
+                activo: mr.try_get("activo")?,
+                ubicacion: mr.try_get("ubicacion")?,
+                proveedor_nombre: mr.try_get("proveedor_nombre")?,
+                proveedor_id: mr.try_get("prov_ext")?,
+                frecuencia: mr.try_get("frecuencia")?,
+                ultimo_mantenimiento: mr.try_get("ultimo_mantenimiento")?,
+                proximo_mantenimiento: mr.try_get("proximo_mantenimiento")?,
+                costo_mensual: mr.try_get("costo_mensual")?,
+                estado_operativo: mr.try_get("estado_operativo")?,
+                observaciones: mr.try_get("observaciones")?,
+            });
+        }
+
+        let res_rows = sqlx::query(
+            "SELECT r.id, r.copropiedad_id, r.codigo_reserva, r.fecha_evento, r.horario,
+                    r.zona_comun, COALESCE(u.clave_externa, u.id::text) AS u_ext,
+                    r.unidad_codigo, r.solicitante, r.valor_alquiler, r.deposito_garantia,
+                    r.estado_reserva, r.deposito_devuelto, r.comprobante_id, r.observaciones
+               FROM reservas_zona_ph r
+               LEFT JOIN unidades_inmobiliarias u ON u.id = r.unidad_id
+              ORDER BY r.fecha_evento DESC, r.codigo_reserva DESC",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut reservas = Vec::with_capacity(res_rows.len());
+        for rr in res_rows {
+            let id: Uuid = rr.try_get("id")?;
+            let cid: Uuid = rr.try_get("copropiedad_id")?;
+            reservas.push(FrontendReservaZonaPh {
+                id: id.to_string(),
+                empresa_id: slug_by_uuid.get(&cid).cloned().unwrap_or_else(|| cid.to_string()),
+                codigo_reserva: rr.try_get("codigo_reserva")?,
+                fecha_evento: rr.try_get("fecha_evento")?,
+                horario: rr.try_get("horario")?,
+                zona_comun: rr.try_get("zona_comun")?,
+                unidad_id: rr.try_get("u_ext")?,
+                unidad_codigo: rr.try_get("unidad_codigo")?,
+                solicitante: rr.try_get("solicitante")?,
+                valor_alquiler: rr.try_get("valor_alquiler")?,
+                deposito_garantia: rr.try_get("deposito_garantia")?,
+                estado_reserva: rr.try_get("estado_reserva")?,
+                deposito_devuelto: rr.try_get("deposito_devuelto")?,
+                comprobante_id: rr.try_get("comprobante_id")?,
+                observaciones: rr.try_get("observaciones")?,
+            });
+        }
+
+        let pq_rows = sqlx::query(
+            "SELECT p.id, p.copropiedad_id, p.radicado, p.fecha_radicacion,
+                    COALESCE(u.clave_externa, u.id::text) AS u_ext, p.unidad_codigo,
+                    p.tipo_solicitud, p.categoria, p.descripcion, p.responsable_gestion,
+                    p.estado, p.fecha_respuesta, p.respuesta
+               FROM pqrs_ph p
+               LEFT JOIN unidades_inmobiliarias u ON u.id = p.unidad_id
+              ORDER BY p.fecha_radicacion DESC, p.radicado DESC",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut pqrs = Vec::with_capacity(pq_rows.len());
+        for qr in pq_rows {
+            let id: Uuid = qr.try_get("id")?;
+            let cid: Uuid = qr.try_get("copropiedad_id")?;
+            pqrs.push(FrontendPqrsPh {
+                id: id.to_string(),
+                empresa_id: slug_by_uuid.get(&cid).cloned().unwrap_or_else(|| cid.to_string()),
+                radicado: qr.try_get("radicado")?,
+                fecha_radicacion: qr.try_get("fecha_radicacion")?,
+                unidad_id: qr.try_get("u_ext")?,
+                unidad_codigo: qr.try_get("unidad_codigo")?,
+                tipo_solicitud: qr.try_get("tipo_solicitud")?,
+                categoria: qr.try_get("categoria")?,
+                descripcion: qr.try_get("descripcion")?,
+                responsable_gestion: qr.try_get("responsable_gestion")?,
+                estado: qr.try_get("estado")?,
+                fecha_respuesta: qr.try_get("fecha_respuesta")?,
+                respuesta: qr.try_get("respuesta")?,
+            });
+        }
+
         let tp_rows = sqlx::query(
             "SELECT id, COALESCE(clave_externa, id::text) AS ext_id, copropiedad_id,
                     nombre, tipo, documento, dv, COALESCE(email, '') AS email,
@@ -1297,6 +1397,9 @@ impl PostgresRepo {
             pre_asientos: pre_asientos.clone(),
             vehiculos,
             mascotas,
+            mantenimientos,
+            reservas,
+            pqrs,
         };
         let estado = FrontendEstadoApp {
             version: 4,
@@ -6357,6 +6460,916 @@ impl PostgresRepo {
             return Err(ApiError::NotFound("Mascota no encontrada.".into()));
         }
         let _ = Self::insert_audit_tx(&mut tx, &company, actor, "Eliminó mascota", pet_id).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn resolve_operacion_unit_pg(
+        tx: &mut Transaction<'_, Postgres>,
+        company_uuid: Uuid,
+        unidad_id: &Option<String>,
+        unidad_codigo: &str,
+    ) -> Result<(Option<Uuid>, Option<String>, String), ApiError> {
+        if let Some(uid_ref) = unidad_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let row = sqlx::query(
+                "SELECT id, COALESCE(clave_externa, id::text) AS ext_id, codigo_unidad, torre, numero
+                   FROM unidades_inmobiliarias
+                  WHERE copropiedad_id = $1 AND (clave_externa = $2 OR id::text = $2)",
+            )
+            .bind(company_uuid)
+            .bind(uid_ref)
+            .fetch_optional(&mut **tx)
+            .await?;
+            if let Some(r) = row {
+                let uid: Uuid = r.try_get("id")?;
+                let ext: String = r.try_get("ext_id")?;
+                let cu: String = r.try_get("codigo_unidad")?;
+                let torre: String = r.try_get("torre")?;
+                let numero: String = r.try_get("numero")?;
+                let code = if cu.trim().is_empty() {
+                    derive_codigo_unidad(&torre, &numero, unidad_codigo)
+                } else {
+                    cu
+                };
+                return Ok((Some(uid), Some(ext), code));
+            }
+        }
+        let clean = unidad_codigo.trim();
+        if clean.is_empty() {
+            return Ok((None, None, String::new()));
+        }
+        let u_rows = sqlx::query(
+            "SELECT id, COALESCE(clave_externa, id::text) AS ext_id, codigo_unidad, torre, numero
+               FROM unidades_inmobiliarias
+              WHERE copropiedad_id = $1",
+        )
+        .bind(company_uuid)
+        .fetch_all(&mut **tx)
+        .await?;
+        let needle = clean.to_ascii_uppercase();
+        for r in u_rows {
+            let cu: String = r.try_get("codigo_unidad")?;
+            let torre: String = r.try_get("torre")?;
+            let numero: String = r.try_get("numero")?;
+            let derived = derive_codigo_unidad(&torre, &numero, "");
+            let direct = format!("{}-{}", torre.trim().to_ascii_uppercase(), numero.trim().to_ascii_uppercase());
+            if cu.trim().eq_ignore_ascii_case(&needle) || derived == needle || direct == needle {
+                let uid: Uuid = r.try_get("id")?;
+                let ext: String = r.try_get("ext_id")?;
+                let code = if cu.trim().is_empty() { derived } else { cu };
+                return Ok((Some(uid), Some(ext), code));
+            }
+        }
+        Ok((None, None, needle))
+    }
+
+    async fn resolve_operacion_provider_pg(
+        tx: &mut Transaction<'_, Postgres>,
+        company_uuid: Uuid,
+        proveedor_id: &Option<String>,
+        proveedor_nombre: &str,
+    ) -> Result<(Option<Uuid>, Option<String>), ApiError> {
+        if let Some(pid_ref) = proveedor_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let row = sqlx::query(
+                "SELECT id, COALESCE(clave_externa, id::text) AS ext_id
+                   FROM terceros
+                  WHERE (copropiedad_id = $1 OR copropiedad_id IS NULL)
+                    AND (clave_externa = $2 OR id::text = $2)",
+            )
+            .bind(company_uuid)
+            .bind(pid_ref)
+            .fetch_optional(&mut **tx)
+            .await?;
+            if let Some(r) = row {
+                return Ok((Some(r.try_get("id")?), Some(r.try_get("ext_id")?)));
+            }
+        }
+        let needle = proveedor_nombre.trim();
+        if needle.is_empty() {
+            return Ok((None, None));
+        }
+        let row = sqlx::query(
+            "SELECT id, COALESCE(clave_externa, id::text) AS ext_id
+               FROM terceros
+              WHERE (copropiedad_id = $1 OR copropiedad_id IS NULL)
+                AND LOWER(TRIM(nombre)) = LOWER($2)
+              ORDER BY (copropiedad_id IS NULL) ASC
+              LIMIT 1",
+        )
+        .bind(company_uuid)
+        .bind(needle)
+        .fetch_optional(&mut **tx)
+        .await?;
+        if let Some(r) = row {
+            Ok((Some(r.try_get("id")?), Some(r.try_get("ext_id")?)))
+        } else {
+            Ok((None, None))
+        }
+    }
+
+    async fn upsert_mantenimiento_pg(
+        tx: &mut Transaction<'_, Postgres>,
+        company: &CompanyRow,
+        req: &UpsertMantenimientoRequest,
+    ) -> Result<(FrontendMantenimientoPh, bool), ApiError> {
+        let codigo_equipo = req.codigo_equipo.trim().to_ascii_uppercase();
+        let activo = req.activo.trim().to_string();
+        if codigo_equipo.is_empty() || activo.is_empty() {
+            return Err(ApiError::unprocessable(
+                "El código de equipo y el nombre del activo son obligatorios.",
+            ));
+        }
+        if req.costo_mensual < Decimal::ZERO {
+            return Err(ApiError::unprocessable("El costo mensual no puede ser negativo."));
+        }
+        let ubicacion = req.ubicacion.trim().to_string();
+        let proveedor_nombre = req.proveedor_nombre.trim().to_string();
+        let (prov_uuid, prov_ext) = Self::resolve_operacion_provider_pg(
+            tx,
+            company.uuid,
+            &req.proveedor_id,
+            &proveedor_nombre,
+        )
+        .await?;
+        let frecuencia = if req.frecuencia.trim().is_empty() {
+            "Mensual".to_string()
+        } else {
+            req.frecuencia.trim().to_string()
+        };
+        let ultimo = req.ultimo_mantenimiento.trim().to_string();
+        let proximo = req.proximo_mantenimiento.trim().to_string();
+        let estado = if req.estado_operativo.trim().is_empty() {
+            "Óptimo".to_string()
+        } else {
+            req.estado_operativo.trim().to_string()
+        };
+        let obs = req.observaciones.trim().to_string();
+        let new_id = Uuid::new_v4();
+
+        let row = sqlx::query(
+            "INSERT INTO mantenimientos_ph (
+                id, copropiedad_id, codigo_equipo, activo, ubicacion, proveedor_nombre,
+                proveedor_id, frecuencia, ultimo_mantenimiento, proximo_mantenimiento,
+                costo_mensual, estado_operativo, observaciones
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+            ON CONFLICT (copropiedad_id, codigo_equipo) DO UPDATE SET
+                activo = EXCLUDED.activo,
+                ubicacion = EXCLUDED.ubicacion,
+                proveedor_nombre = EXCLUDED.proveedor_nombre,
+                proveedor_id = EXCLUDED.proveedor_id,
+                frecuencia = EXCLUDED.frecuencia,
+                ultimo_mantenimiento = EXCLUDED.ultimo_mantenimiento,
+                proximo_mantenimiento = EXCLUDED.proximo_mantenimiento,
+                costo_mensual = EXCLUDED.costo_mensual,
+                estado_operativo = EXCLUDED.estado_operativo,
+                observaciones = EXCLUDED.observaciones
+            RETURNING id, (xmax = 0) AS inserted",
+        )
+        .bind(new_id)
+        .bind(company.uuid)
+        .bind(&codigo_equipo)
+        .bind(&activo)
+        .bind(&ubicacion)
+        .bind(&proveedor_nombre)
+        .bind(prov_uuid)
+        .bind(&frecuencia)
+        .bind(&ultimo)
+        .bind(&proximo)
+        .bind(req.costo_mensual)
+        .bind(&estado)
+        .bind(&obs)
+        .fetch_one(&mut **tx)
+        .await?;
+        let id: Uuid = row.try_get("id")?;
+        let inserted: bool = row.try_get("inserted")?;
+
+        Ok((
+            FrontendMantenimientoPh {
+                id: id.to_string(),
+                empresa_id: company.slug.clone(),
+                codigo_equipo,
+                activo,
+                ubicacion,
+                proveedor_nombre,
+                proveedor_id: prov_ext,
+                frecuencia,
+                ultimo_mantenimiento: ultimo,
+                proximo_mantenimiento: proximo,
+                costo_mensual: req.costo_mensual,
+                estado_operativo: estado,
+                observaciones: obs,
+            },
+            inserted,
+        ))
+    }
+
+    async fn upsert_reserva_pg(
+        tx: &mut Transaction<'_, Postgres>,
+        company: &CompanyRow,
+        req: &UpsertReservaZonaRequest,
+    ) -> Result<(FrontendReservaZonaPh, bool), ApiError> {
+        let codigo_reserva = req.codigo_reserva.trim().to_ascii_uppercase();
+        let fecha_evento = req.fecha_evento.trim().to_string();
+        let zona_comun = req.zona_comun.trim().to_string();
+        if codigo_reserva.is_empty() || fecha_evento.is_empty() || zona_comun.is_empty() {
+            return Err(ApiError::unprocessable(
+                "Código de reserva, fecha del evento y zona común son obligatorios.",
+            ));
+        }
+        if req.valor_alquiler < Decimal::ZERO || req.deposito_garantia < Decimal::ZERO {
+            return Err(ApiError::unprocessable(
+                "El alquiler y el depósito de garantía no pueden ser negativos.",
+            ));
+        }
+        let horario = req.horario.trim().to_string();
+        let (unidad_uuid, unidad_ext, unidad_codigo) =
+            Self::resolve_operacion_unit_pg(tx, company.uuid, &req.unidad_id, &req.unidad_codigo)
+                .await?;
+        let solicitante = req.solicitante.trim().to_string();
+        let estado_reserva = if req.estado_reserva.trim().is_empty() {
+            "Pendiente Depósito".to_string()
+        } else {
+            req.estado_reserva.trim().to_string()
+        };
+        let comprobante_id = req.comprobante_id.trim().to_string();
+        let obs = req.observaciones.trim().to_string();
+        let new_id = Uuid::new_v4();
+
+        let row = sqlx::query(
+            "INSERT INTO reservas_zona_ph (
+                id, copropiedad_id, codigo_reserva, fecha_evento, horario, zona_comun,
+                unidad_id, unidad_codigo, solicitante, valor_alquiler, deposito_garantia,
+                estado_reserva, deposito_devuelto, comprobante_id, observaciones
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+            ON CONFLICT (copropiedad_id, codigo_reserva) DO UPDATE SET
+                fecha_evento = EXCLUDED.fecha_evento,
+                horario = EXCLUDED.horario,
+                zona_comun = EXCLUDED.zona_comun,
+                unidad_id = EXCLUDED.unidad_id,
+                unidad_codigo = EXCLUDED.unidad_codigo,
+                solicitante = EXCLUDED.solicitante,
+                valor_alquiler = EXCLUDED.valor_alquiler,
+                deposito_garantia = EXCLUDED.deposito_garantia,
+                estado_reserva = EXCLUDED.estado_reserva,
+                deposito_devuelto = EXCLUDED.deposito_devuelto,
+                comprobante_id = COALESCE(NULLIF(EXCLUDED.comprobante_id, ''), reservas_zona_ph.comprobante_id),
+                observaciones = EXCLUDED.observaciones
+            RETURNING id, comprobante_id, (xmax = 0) AS inserted",
+        )
+        .bind(new_id)
+        .bind(company.uuid)
+        .bind(&codigo_reserva)
+        .bind(&fecha_evento)
+        .bind(&horario)
+        .bind(&zona_comun)
+        .bind(unidad_uuid)
+        .bind(&unidad_codigo)
+        .bind(&solicitante)
+        .bind(req.valor_alquiler)
+        .bind(req.deposito_garantia)
+        .bind(&estado_reserva)
+        .bind(req.deposito_devuelto)
+        .bind(&comprobante_id)
+        .bind(&obs)
+        .fetch_one(&mut **tx)
+        .await?;
+        let id: Uuid = row.try_get("id")?;
+        let saved_comp: String = row.try_get("comprobante_id")?;
+        let inserted: bool = row.try_get("inserted")?;
+
+        Ok((
+            FrontendReservaZonaPh {
+                id: id.to_string(),
+                empresa_id: company.slug.clone(),
+                codigo_reserva,
+                fecha_evento,
+                horario,
+                zona_comun,
+                unidad_id: unidad_ext,
+                unidad_codigo,
+                solicitante,
+                valor_alquiler: req.valor_alquiler,
+                deposito_garantia: req.deposito_garantia,
+                estado_reserva,
+                deposito_devuelto: req.deposito_devuelto,
+                comprobante_id: saved_comp,
+                observaciones: obs,
+            },
+            inserted,
+        ))
+    }
+
+    async fn upsert_pqrs_pg(
+        tx: &mut Transaction<'_, Postgres>,
+        company: &CompanyRow,
+        req: &UpsertPqrsRequest,
+    ) -> Result<(FrontendPqrsPh, bool), ApiError> {
+        let radicado = req.radicado.trim().to_ascii_uppercase();
+        let fecha_radicacion = req.fecha_radicacion.trim().to_string();
+        let descripcion = req.descripcion.trim().to_string();
+        if radicado.is_empty() || fecha_radicacion.is_empty() || descripcion.is_empty() {
+            return Err(ApiError::unprocessable(
+                "Radicado, fecha de radicación y descripción son obligatorios.",
+            ));
+        }
+        let (unidad_uuid, unidad_ext, unidad_codigo) =
+            Self::resolve_operacion_unit_pg(tx, company.uuid, &req.unidad_id, &req.unidad_codigo)
+                .await?;
+        let tipo_solicitud = if req.tipo_solicitud.trim().is_empty() {
+            "Petición".to_string()
+        } else {
+            req.tipo_solicitud.trim().to_string()
+        };
+        let categoria = req.categoria.trim().to_string();
+        let responsable_gestion = if req.responsable_gestion.trim().is_empty() {
+            "Administración".to_string()
+        } else {
+            req.responsable_gestion.trim().to_string()
+        };
+        let estado = if req.estado.trim().is_empty() {
+            "Abierto".to_string()
+        } else {
+            req.estado.trim().to_string()
+        };
+        let fecha_respuesta = req.fecha_respuesta.trim().to_string();
+        let respuesta = req.respuesta.trim().to_string();
+        let new_id = Uuid::new_v4();
+
+        let row = sqlx::query(
+            "INSERT INTO pqrs_ph (
+                id, copropiedad_id, radicado, fecha_radicacion, unidad_id, unidad_codigo,
+                tipo_solicitud, categoria, descripcion, responsable_gestion, estado,
+                fecha_respuesta, respuesta
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+            ON CONFLICT (copropiedad_id, radicado) DO UPDATE SET
+                fecha_radicacion = EXCLUDED.fecha_radicacion,
+                unidad_id = EXCLUDED.unidad_id,
+                unidad_codigo = EXCLUDED.unidad_codigo,
+                tipo_solicitud = EXCLUDED.tipo_solicitud,
+                categoria = EXCLUDED.categoria,
+                descripcion = EXCLUDED.descripcion,
+                responsable_gestion = EXCLUDED.responsable_gestion,
+                estado = EXCLUDED.estado,
+                fecha_respuesta = EXCLUDED.fecha_respuesta,
+                respuesta = EXCLUDED.respuesta
+            RETURNING id, (xmax = 0) AS inserted",
+        )
+        .bind(new_id)
+        .bind(company.uuid)
+        .bind(&radicado)
+        .bind(&fecha_radicacion)
+        .bind(unidad_uuid)
+        .bind(&unidad_codigo)
+        .bind(&tipo_solicitud)
+        .bind(&categoria)
+        .bind(&descripcion)
+        .bind(&responsable_gestion)
+        .bind(&estado)
+        .bind(&fecha_respuesta)
+        .bind(&respuesta)
+        .fetch_one(&mut **tx)
+        .await?;
+        let id: Uuid = row.try_get("id")?;
+        let inserted: bool = row.try_get("inserted")?;
+
+        Ok((
+            FrontendPqrsPh {
+                id: id.to_string(),
+                empresa_id: company.slug.clone(),
+                radicado,
+                fecha_radicacion,
+                unidad_id: unidad_ext,
+                unidad_codigo,
+                tipo_solicitud,
+                categoria,
+                descripcion,
+                responsable_gestion,
+                estado,
+                fecha_respuesta,
+                respuesta,
+            },
+            inserted,
+        ))
+    }
+
+    pub async fn bulk_import_operacion(
+        &self,
+        company_id: &str,
+        req: BulkImportOperacionRequest,
+        actor: &str,
+    ) -> Result<BulkImportOperacionResult, ApiError> {
+        if req.mantenimientos.is_empty() && req.reservas.is_empty() && req.pqrs.is_empty() {
+            return Err(ApiError::unprocessable("No hay registros operativos para importar."));
+        }
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+
+        let mut m_created = 0usize;
+        let mut m_updated = 0usize;
+        let mut mantenimientos = Vec::with_capacity(req.mantenimientos.len());
+        for m in &req.mantenimientos {
+            let (item, ins) = Self::upsert_mantenimiento_pg(&mut tx, &company, m).await?;
+            if ins { m_created += 1; } else { m_updated += 1; }
+            mantenimientos.push(item);
+        }
+
+        let mut r_created = 0usize;
+        let mut r_updated = 0usize;
+        let mut reservas = Vec::with_capacity(req.reservas.len());
+        for r in &req.reservas {
+            let (item, ins) = Self::upsert_reserva_pg(&mut tx, &company, r).await?;
+            if ins { r_created += 1; } else { r_updated += 1; }
+            reservas.push(item);
+        }
+
+        let mut p_created = 0usize;
+        let mut p_updated = 0usize;
+        let mut pqrs = Vec::with_capacity(req.pqrs.len());
+        for p in &req.pqrs {
+            let (item, ins) = Self::upsert_pqrs_pg(&mut tx, &company, p).await?;
+            if ins { p_created += 1; } else { p_updated += 1; }
+            pqrs.push(item);
+        }
+
+        let detalle = format!(
+            "{} mant., {} reservas, {} PQRS",
+            m_created + m_updated,
+            r_created + r_updated,
+            p_created + p_updated
+        );
+        let auditoria = Self::insert_audit_tx(
+            &mut tx,
+            &company,
+            actor,
+            "Importó operación del conjunto P.H.",
+            &detalle,
+        )
+        .await?;
+        tx.commit().await?;
+
+        Ok(BulkImportOperacionResult {
+            mantenimientos_created: m_created,
+            mantenimientos_updated: m_updated,
+            reservas_created: r_created,
+            reservas_updated: r_updated,
+            pqrs_created: p_created,
+            pqrs_updated: p_updated,
+            mantenimientos,
+            reservas,
+            pqrs,
+            auditoria,
+        })
+    }
+
+    pub async fn create_mantenimiento(
+        &self,
+        company_id: &str,
+        req: UpsertMantenimientoRequest,
+        actor: &str,
+    ) -> Result<FrontendMantenimientoPh, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let exists = sqlx::query(
+            "SELECT 1 FROM mantenimientos_ph WHERE copropiedad_id = $1 AND LOWER(codigo_equipo) = LOWER($2)",
+        )
+        .bind(company.uuid)
+        .bind(req.codigo_equipo.trim())
+        .fetch_optional(&mut *tx)
+        .await?;
+        if exists.is_some() {
+            return Err(ApiError::Conflict(format!(
+                "Ya existe un equipo con el código '{}'.",
+                req.codigo_equipo.trim().to_ascii_uppercase()
+            )));
+        }
+        let (item, _) = Self::upsert_mantenimiento_pg(&mut tx, &company, &req).await?;
+        let _ = Self::insert_audit_tx(
+            &mut tx,
+            &company,
+            actor,
+            "Registró equipo / mantenimiento P.H.",
+            &format!("{} · {}", item.codigo_equipo, item.activo),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(item)
+    }
+
+    pub async fn update_mantenimiento(
+        &self,
+        company_id: &str,
+        item_id: &str,
+        req: UpsertMantenimientoRequest,
+        actor: &str,
+    ) -> Result<FrontendMantenimientoPh, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let mid = Uuid::parse_str(item_id.trim())
+            .map_err(|_| ApiError::NotFound("Equipo de mantenimiento no encontrado.".into()))?;
+        let codigo_equipo = req.codigo_equipo.trim().to_ascii_uppercase();
+        let activo = req.activo.trim().to_string();
+        if codigo_equipo.is_empty() || activo.is_empty() {
+            return Err(ApiError::unprocessable(
+                "El código de equipo y el nombre del activo son obligatorios.",
+            ));
+        }
+        if req.costo_mensual < Decimal::ZERO {
+            return Err(ApiError::unprocessable("El costo mensual no puede ser negativo."));
+        }
+        let proveedor_nombre = req.proveedor_nombre.trim().to_string();
+        let (prov_uuid, prov_ext) = Self::resolve_operacion_provider_pg(
+            &mut tx,
+            company.uuid,
+            &req.proveedor_id,
+            &proveedor_nombre,
+        )
+        .await?;
+        let ubicacion = req.ubicacion.trim().to_string();
+        let frecuencia = if req.frecuencia.trim().is_empty() {
+            "Mensual".into()
+        } else {
+            req.frecuencia.trim().to_string()
+        };
+        let ultimo = req.ultimo_mantenimiento.trim().to_string();
+        let proximo = req.proximo_mantenimiento.trim().to_string();
+        let estado = if req.estado_operativo.trim().is_empty() {
+            "Óptimo".into()
+        } else {
+            req.estado_operativo.trim().to_string()
+        };
+        let obs = req.observaciones.trim().to_string();
+
+        let res = sqlx::query(
+            "UPDATE mantenimientos_ph
+                SET codigo_equipo = $3, activo = $4, ubicacion = $5, proveedor_nombre = $6,
+                    proveedor_id = $7, frecuencia = $8, ultimo_mantenimiento = $9,
+                    proximo_mantenimiento = $10, costo_mensual = $11, estado_operativo = $12,
+                    observaciones = $13
+              WHERE id = $1 AND copropiedad_id = $2",
+        )
+        .bind(mid)
+        .bind(company.uuid)
+        .bind(&codigo_equipo)
+        .bind(&activo)
+        .bind(&ubicacion)
+        .bind(&proveedor_nombre)
+        .bind(prov_uuid)
+        .bind(&frecuencia)
+        .bind(&ultimo)
+        .bind(&proximo)
+        .bind(req.costo_mensual)
+        .bind(&estado)
+        .bind(&obs)
+        .execute(&mut *tx)
+        .await?;
+        if res.rows_affected() == 0 {
+            return Err(ApiError::NotFound("Equipo de mantenimiento no encontrado.".into()));
+        }
+        let _ = Self::insert_audit_tx(
+            &mut tx,
+            &company,
+            actor,
+            "Actualizó mantenimiento P.H.",
+            &format!("{codigo_equipo} · {estado}"),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(FrontendMantenimientoPh {
+            id: mid.to_string(),
+            empresa_id: company.slug,
+            codigo_equipo,
+            activo,
+            ubicacion,
+            proveedor_nombre,
+            proveedor_id: prov_ext,
+            frecuencia,
+            ultimo_mantenimiento: ultimo,
+            proximo_mantenimiento: proximo,
+            costo_mensual: req.costo_mensual,
+            estado_operativo: estado,
+            observaciones: obs,
+        })
+    }
+
+    pub async fn delete_mantenimiento(
+        &self,
+        company_id: &str,
+        item_id: &str,
+        actor: &str,
+    ) -> Result<(), ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let mid = Uuid::parse_str(item_id.trim())
+            .map_err(|_| ApiError::NotFound("Equipo de mantenimiento no encontrado.".into()))?;
+        let res = sqlx::query("DELETE FROM mantenimientos_ph WHERE id = $1 AND copropiedad_id = $2")
+            .bind(mid)
+            .bind(company.uuid)
+            .execute(&mut *tx)
+            .await?;
+        if res.rows_affected() == 0 {
+            return Err(ApiError::NotFound("Equipo de mantenimiento no encontrado.".into()));
+        }
+        let _ = Self::insert_audit_tx(&mut tx, &company, actor, "Eliminó mantenimiento P.H.", item_id).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn create_reserva(
+        &self,
+        company_id: &str,
+        req: UpsertReservaZonaRequest,
+        actor: &str,
+    ) -> Result<FrontendReservaZonaPh, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let exists = sqlx::query(
+            "SELECT 1 FROM reservas_zona_ph WHERE copropiedad_id = $1 AND LOWER(codigo_reserva) = LOWER($2)",
+        )
+        .bind(company.uuid)
+        .bind(req.codigo_reserva.trim())
+        .fetch_optional(&mut *tx)
+        .await?;
+        if exists.is_some() {
+            return Err(ApiError::Conflict(format!(
+                "Ya existe la reserva '{}'.",
+                req.codigo_reserva.trim().to_ascii_uppercase()
+            )));
+        }
+        let (item, _) = Self::upsert_reserva_pg(&mut tx, &company, &req).await?;
+        let _ = Self::insert_audit_tx(
+            &mut tx,
+            &company,
+            actor,
+            "Registró reserva zona común",
+            &format!("{} · {} {}", item.codigo_reserva, item.zona_comun, item.fecha_evento),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(item)
+    }
+
+    pub async fn update_reserva(
+        &self,
+        company_id: &str,
+        item_id: &str,
+        req: UpsertReservaZonaRequest,
+        actor: &str,
+    ) -> Result<FrontendReservaZonaPh, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let rid = Uuid::parse_str(item_id.trim())
+            .map_err(|_| ApiError::NotFound("Reserva no encontrada.".into()))?;
+        let codigo_reserva = req.codigo_reserva.trim().to_ascii_uppercase();
+        let fecha_evento = req.fecha_evento.trim().to_string();
+        let zona_comun = req.zona_comun.trim().to_string();
+        if codigo_reserva.is_empty() || fecha_evento.is_empty() || zona_comun.is_empty() {
+            return Err(ApiError::unprocessable(
+                "Código de reserva, fecha del evento y zona común son obligatorios.",
+            ));
+        }
+        if req.valor_alquiler < Decimal::ZERO || req.deposito_garantia < Decimal::ZERO {
+            return Err(ApiError::unprocessable(
+                "El alquiler y el depósito de garantía no pueden ser negativos.",
+            ));
+        }
+        let horario = req.horario.trim().to_string();
+        let (unidad_uuid, unidad_ext, unidad_codigo) =
+            Self::resolve_operacion_unit_pg(&mut tx, company.uuid, &req.unidad_id, &req.unidad_codigo)
+                .await?;
+        let solicitante = req.solicitante.trim().to_string();
+        let estado_reserva = if req.estado_reserva.trim().is_empty() {
+            "Pendiente Depósito".into()
+        } else {
+            req.estado_reserva.trim().to_string()
+        };
+        let comprobante_id = req.comprobante_id.trim().to_string();
+        let obs = req.observaciones.trim().to_string();
+
+        let res = sqlx::query(
+            "UPDATE reservas_zona_ph
+                SET codigo_reserva = $3, fecha_evento = $4, horario = $5, zona_comun = $6,
+                    unidad_id = $7, unidad_codigo = $8, solicitante = $9, valor_alquiler = $10,
+                    deposito_garantia = $11, estado_reserva = $12, deposito_devuelto = $13,
+                    comprobante_id = $14, observaciones = $15
+              WHERE id = $1 AND copropiedad_id = $2",
+        )
+        .bind(rid)
+        .bind(company.uuid)
+        .bind(&codigo_reserva)
+        .bind(&fecha_evento)
+        .bind(&horario)
+        .bind(&zona_comun)
+        .bind(unidad_uuid)
+        .bind(&unidad_codigo)
+        .bind(&solicitante)
+        .bind(req.valor_alquiler)
+        .bind(req.deposito_garantia)
+        .bind(&estado_reserva)
+        .bind(req.deposito_devuelto)
+        .bind(&comprobante_id)
+        .bind(&obs)
+        .execute(&mut *tx)
+        .await?;
+        if res.rows_affected() == 0 {
+            return Err(ApiError::NotFound("Reserva no encontrada.".into()));
+        }
+        let _ = Self::insert_audit_tx(
+            &mut tx,
+            &company,
+            actor,
+            "Actualizó reserva zona común",
+            &format!("{codigo_reserva} · {estado_reserva}"),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(FrontendReservaZonaPh {
+            id: rid.to_string(),
+            empresa_id: company.slug,
+            codigo_reserva,
+            fecha_evento,
+            horario,
+            zona_comun,
+            unidad_id: unidad_ext,
+            unidad_codigo,
+            solicitante,
+            valor_alquiler: req.valor_alquiler,
+            deposito_garantia: req.deposito_garantia,
+            estado_reserva,
+            deposito_devuelto: req.deposito_devuelto,
+            comprobante_id,
+            observaciones: obs,
+        })
+    }
+
+    pub async fn delete_reserva(
+        &self,
+        company_id: &str,
+        item_id: &str,
+        actor: &str,
+    ) -> Result<(), ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let rid = Uuid::parse_str(item_id.trim())
+            .map_err(|_| ApiError::NotFound("Reserva no encontrada.".into()))?;
+        let res = sqlx::query("DELETE FROM reservas_zona_ph WHERE id = $1 AND copropiedad_id = $2")
+            .bind(rid)
+            .bind(company.uuid)
+            .execute(&mut *tx)
+            .await?;
+        if res.rows_affected() == 0 {
+            return Err(ApiError::NotFound("Reserva no encontrada.".into()));
+        }
+        let _ = Self::insert_audit_tx(&mut tx, &company, actor, "Eliminó reserva zona común", item_id).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn create_pqrs(
+        &self,
+        company_id: &str,
+        req: UpsertPqrsRequest,
+        actor: &str,
+    ) -> Result<FrontendPqrsPh, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let exists = sqlx::query(
+            "SELECT 1 FROM pqrs_ph WHERE copropiedad_id = $1 AND LOWER(radicado) = LOWER($2)",
+        )
+        .bind(company.uuid)
+        .bind(req.radicado.trim())
+        .fetch_optional(&mut *tx)
+        .await?;
+        if exists.is_some() {
+            return Err(ApiError::Conflict(format!(
+                "Ya existe la PQRS radicada '{}'.",
+                req.radicado.trim().to_ascii_uppercase()
+            )));
+        }
+        let (item, _) = Self::upsert_pqrs_pg(&mut tx, &company, &req).await?;
+        let _ = Self::insert_audit_tx(
+            &mut tx,
+            &company,
+            actor,
+            "Radicó PQRS / Convivencia",
+            &format!("{} · {}", item.radicado, item.tipo_solicitud),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(item)
+    }
+
+    pub async fn update_pqrs(
+        &self,
+        company_id: &str,
+        item_id: &str,
+        req: UpsertPqrsRequest,
+        actor: &str,
+    ) -> Result<FrontendPqrsPh, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let qid = Uuid::parse_str(item_id.trim())
+            .map_err(|_| ApiError::NotFound("PQRS no encontrada.".into()))?;
+        let radicado = req.radicado.trim().to_ascii_uppercase();
+        let fecha_radicacion = req.fecha_radicacion.trim().to_string();
+        let descripcion = req.descripcion.trim().to_string();
+        if radicado.is_empty() || fecha_radicacion.is_empty() || descripcion.is_empty() {
+            return Err(ApiError::unprocessable(
+                "Radicado, fecha de radicación y descripción son obligatorios.",
+            ));
+        }
+        let (unidad_uuid, unidad_ext, unidad_codigo) =
+            Self::resolve_operacion_unit_pg(&mut tx, company.uuid, &req.unidad_id, &req.unidad_codigo)
+                .await?;
+        let tipo_solicitud = if req.tipo_solicitud.trim().is_empty() {
+            "Petición".into()
+        } else {
+            req.tipo_solicitud.trim().to_string()
+        };
+        let categoria = req.categoria.trim().to_string();
+        let responsable_gestion = if req.responsable_gestion.trim().is_empty() {
+            "Administración".into()
+        } else {
+            req.responsable_gestion.trim().to_string()
+        };
+        let estado = if req.estado.trim().is_empty() {
+            "Abierto".into()
+        } else {
+            req.estado.trim().to_string()
+        };
+        let fecha_respuesta = req.fecha_respuesta.trim().to_string();
+        let respuesta = req.respuesta.trim().to_string();
+
+        let res = sqlx::query(
+            "UPDATE pqrs_ph
+                SET radicado = $3, fecha_radicacion = $4, unidad_id = $5, unidad_codigo = $6,
+                    tipo_solicitud = $7, categoria = $8, descripcion = $9,
+                    responsable_gestion = $10, estado = $11, fecha_respuesta = $12,
+                    respuesta = $13
+              WHERE id = $1 AND copropiedad_id = $2",
+        )
+        .bind(qid)
+        .bind(company.uuid)
+        .bind(&radicado)
+        .bind(&fecha_radicacion)
+        .bind(unidad_uuid)
+        .bind(&unidad_codigo)
+        .bind(&tipo_solicitud)
+        .bind(&categoria)
+        .bind(&descripcion)
+        .bind(&responsable_gestion)
+        .bind(&estado)
+        .bind(&fecha_respuesta)
+        .bind(&respuesta)
+        .execute(&mut *tx)
+        .await?;
+        if res.rows_affected() == 0 {
+            return Err(ApiError::NotFound("PQRS no encontrada.".into()));
+        }
+        let _ = Self::insert_audit_tx(
+            &mut tx,
+            &company,
+            actor,
+            "Actualizó PQRS / Convivencia",
+            &format!("{radicado} · {estado}"),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(FrontendPqrsPh {
+            id: qid.to_string(),
+            empresa_id: company.slug,
+            radicado,
+            fecha_radicacion,
+            unidad_id: unidad_ext,
+            unidad_codigo,
+            tipo_solicitud,
+            categoria,
+            descripcion,
+            responsable_gestion,
+            estado,
+            fecha_respuesta,
+            respuesta,
+        })
+    }
+
+    pub async fn delete_pqrs(
+        &self,
+        company_id: &str,
+        item_id: &str,
+        actor: &str,
+    ) -> Result<(), ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let qid = Uuid::parse_str(item_id.trim())
+            .map_err(|_| ApiError::NotFound("PQRS no encontrada.".into()))?;
+        let res = sqlx::query("DELETE FROM pqrs_ph WHERE id = $1 AND copropiedad_id = $2")
+            .bind(qid)
+            .bind(company.uuid)
+            .execute(&mut *tx)
+            .await?;
+        if res.rows_affected() == 0 {
+            return Err(ApiError::NotFound("PQRS no encontrada.".into()));
+        }
+        let _ = Self::insert_audit_tx(&mut tx, &company, actor, "Eliminó PQRS", item_id).await?;
         tx.commit().await?;
         Ok(())
     }

@@ -350,6 +350,12 @@ pub struct BootstrapDatos {
     pub vehiculos: Vec<FrontendVehiculo>,
     #[serde(default)]
     pub mascotas: Vec<FrontendMascota>,
+    #[serde(default)]
+    pub mantenimientos: Vec<FrontendMantenimientoPh>,
+    #[serde(default)]
+    pub reservas: Vec<FrontendReservaZonaPh>,
+    #[serde(default)]
+    pub pqrs: Vec<FrontendPqrsPh>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1109,6 +1115,202 @@ pub struct BulkImportCensoResult {
     pub terceros: Vec<FrontendTercero>,
     pub vehiculos: Vec<FrontendVehiculo>,
     pub mascotas: Vec<FrontendMascota>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FrontendMantenimientoPh {
+    pub id: String,
+    pub empresa_id: String,
+    pub codigo_equipo: String,
+    pub activo: String,
+    pub ubicacion: String,
+    pub proveedor_nombre: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proveedor_id: Option<String>,
+    pub frecuencia: String,
+    pub ultimo_mantenimiento: String,
+    pub proximo_mantenimiento: String,
+    pub costo_mensual: Decimal,
+    pub estado_operativo: String,
+    #[serde(default)]
+    pub observaciones: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FrontendReservaZonaPh {
+    pub id: String,
+    pub empresa_id: String,
+    pub codigo_reserva: String,
+    pub fecha_evento: String,
+    pub horario: String,
+    pub zona_comun: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unidad_id: Option<String>,
+    pub unidad_codigo: String,
+    pub solicitante: String,
+    pub valor_alquiler: Decimal,
+    pub deposito_garantia: Decimal,
+    pub estado_reserva: String,
+    #[serde(default)]
+    pub deposito_devuelto: bool,
+    #[serde(default)]
+    pub comprobante_id: String,
+    #[serde(default)]
+    pub observaciones: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FrontendPqrsPh {
+    pub id: String,
+    pub empresa_id: String,
+    pub radicado: String,
+    pub fecha_radicacion: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unidad_id: Option<String>,
+    pub unidad_codigo: String,
+    pub tipo_solicitud: String,
+    pub categoria: String,
+    pub descripcion: String,
+    pub responsable_gestion: String,
+    pub estado: String,
+    pub fecha_respuesta: String,
+    #[serde(default)]
+    pub respuesta: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpsertMantenimientoRequest {
+    #[serde(alias = "codigo_equipo")]
+    pub codigo_equipo: String,
+    pub activo: String,
+    #[serde(default)]
+    pub ubicacion: String,
+    #[serde(default, alias = "proveedor_nombre")]
+    pub proveedor_nombre: String,
+    #[serde(default, alias = "proveedor_id")]
+    pub proveedor_id: Option<String>,
+    #[serde(default = "default_frecuencia")]
+    pub frecuencia: String,
+    #[serde(default, alias = "ultimo_mantenimiento")]
+    pub ultimo_mantenimiento: String,
+    #[serde(default, alias = "proximo_mantenimiento")]
+    pub proximo_mantenimiento: String,
+    #[serde(default, alias = "costo_mensual")]
+    pub costo_mensual: Decimal,
+    #[serde(default = "default_estado_operativo", alias = "estado_operativo")]
+    pub estado_operativo: String,
+    #[serde(default)]
+    pub observaciones: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpsertReservaZonaRequest {
+    #[serde(alias = "codigo_reserva")]
+    pub codigo_reserva: String,
+    #[serde(alias = "fecha_evento")]
+    pub fecha_evento: String,
+    #[serde(default)]
+    pub horario: String,
+    #[serde(alias = "zona_comun")]
+    pub zona_comun: String,
+    #[serde(default, alias = "unidad_id")]
+    pub unidad_id: Option<String>,
+    #[serde(default, alias = "unidad_codigo")]
+    pub unidad_codigo: String,
+    #[serde(default)]
+    pub solicitante: String,
+    #[serde(default, alias = "valor_alquiler")]
+    pub valor_alquiler: Decimal,
+    #[serde(default, alias = "deposito_garantia")]
+    pub deposito_garantia: Decimal,
+    #[serde(default = "default_estado_reserva", alias = "estado_reserva")]
+    pub estado_reserva: String,
+    #[serde(default, alias = "deposito_devuelto")]
+    pub deposito_devuelto: bool,
+    #[serde(default, alias = "comprobante_id")]
+    pub comprobante_id: String,
+    #[serde(default)]
+    pub observaciones: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpsertPqrsRequest {
+    pub radicado: String,
+    #[serde(alias = "fecha_radicacion")]
+    pub fecha_radicacion: String,
+    #[serde(default, alias = "unidad_id")]
+    pub unidad_id: Option<String>,
+    #[serde(default, alias = "unidad_codigo")]
+    pub unidad_codigo: String,
+    #[serde(default = "default_tipo_solicitud", alias = "tipo_solicitud")]
+    pub tipo_solicitud: String,
+    #[serde(default)]
+    pub categoria: String,
+    pub descripcion: String,
+    #[serde(default = "default_responsable_admin", alias = "responsable_gestion")]
+    pub responsable_gestion: String,
+    #[serde(default = "default_estado_pqrs")]
+    pub estado: String,
+    #[serde(default, alias = "fecha_respuesta")]
+    pub fecha_respuesta: String,
+    #[serde(default)]
+    pub respuesta: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkImportOperacionRequest {
+    #[serde(default)]
+    pub mantenimientos: Vec<UpsertMantenimientoRequest>,
+    #[serde(default)]
+    pub reservas: Vec<UpsertReservaZonaRequest>,
+    #[serde(default)]
+    pub pqrs: Vec<UpsertPqrsRequest>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkImportOperacionResult {
+    pub mantenimientos_created: usize,
+    pub mantenimientos_updated: usize,
+    pub reservas_created: usize,
+    pub reservas_updated: usize,
+    pub pqrs_created: usize,
+    pub pqrs_updated: usize,
+    pub mantenimientos: Vec<FrontendMantenimientoPh>,
+    pub reservas: Vec<FrontendReservaZonaPh>,
+    pub pqrs: Vec<FrontendPqrsPh>,
+    pub auditoria: FrontendAuditoria,
+}
+
+fn default_frecuencia() -> String {
+    "Mensual".into()
+}
+
+fn default_estado_operativo() -> String {
+    "Óptimo".into()
+}
+
+fn default_estado_reserva() -> String {
+    "Pendiente Depósito".into()
+}
+
+fn default_tipo_solicitud() -> String {
+    "Petición".into()
+}
+
+fn default_responsable_admin() -> String {
+    "Administración".into()
+}
+
+fn default_estado_pqrs() -> String {
+    "Abierto".into()
 }
 
 fn default_tipo_ocupacion() -> String {

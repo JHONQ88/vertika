@@ -1,6 +1,6 @@
 import type { CuentaPuc, MascotaUnidad, Tercero, TipoOcupacion, Unidad, VehiculoUnidad } from './types';
 
-export type CsvImportKind = 'unidades' | 'terceros' | 'saldos' | 'puc';
+export type CsvImportKind = 'unidades' | 'terceros' | 'saldos' | 'puc' | 'operacion';
 
 export interface PucCsvRow {
   codigo: string;
@@ -77,6 +77,48 @@ export interface MascotaCsvRow {
   cumpleConvivencia: boolean;
 }
 
+export interface OperacionPhParseResult {
+  mantenimientos: Array<{
+    codigoEquipo: string;
+    activo: string;
+    ubicacion: string;
+    proveedorNombre: string;
+    frecuencia: string;
+    ultimoMantenimiento: string;
+    proximoMantenimiento: string;
+    costoMensual: number;
+    estadoOperativo: string;
+    observaciones: string;
+  }>;
+  reservas: Array<{
+    codigoReserva: string;
+    fechaEvento: string;
+    horario: string;
+    zonaComun: string;
+    unidadCodigo: string;
+    solicitante: string;
+    valorAlquiler: number;
+    depositoGarantia: number;
+    estadoReserva: string;
+    depositoDevuelto: boolean;
+    observaciones: string;
+  }>;
+  pqrs: Array<{
+    radicado: string;
+    fechaRadicacion: string;
+    unidadCodigo: string;
+    tipoSolicitud: string;
+    categoria: string;
+    descripcion: string;
+    responsableGestion: string;
+    estado: string;
+    fechaRespuesta: string;
+    respuesta: string;
+  }>;
+  sheetsOmitidas: string[];
+  errors: string[];
+}
+
 export interface CensoIntegralParseResult {
   unidades: UnidadCsvRow[];
   vehiculos: VehiculoCsvRow[];
@@ -126,6 +168,23 @@ export const PLANTILLA_PUC_CSV = [
   '514525;Mantenimiento piscinas y zonas húmedas;GASTO;D;SI;NO;Subcuenta personalizada',
   '417040;Alquiler de salón social;INGRESO;C;SI;SI;Ingreso no operacional PH',
   '111020;Banco cuenta ahorros reserva fachadas;ACTIVO;D;NO;NO;Cuenta bancaria auxiliar',
+].join('\r\n');
+
+export const PLANTILLA_OPERACION_CSV = [
+  'PLAN DE MANTENIMIENTO PREVENTIVO DE INFRAESTRUCTURA',
+  'ID Equipo / Área;Activo / Infraestructura;Ubicación;Proveedor Responsable;Frecuencia;Último Mantenimiento;Próximo Mantenimiento;Costo Mensual;Estado Operativo',
+  'ASC-01;Ascensores de Pasajeros;Torres 1 a 4;Ascensores Andinos;Mensual;2026-11-20;2026-12-20;1800000;Óptimo',
+  'TANQ-01;Lavado y Desinfección Tanques Agua Potable;Cubiertas y Sótano;Saneamiento Ambiental Ltda.;Semestral (Decreto 1575);2026-09-12;2027-03-12;290000;Óptimo',
+  '',
+  'AGENDA Y RESERVAS DE ZONAS COMUNES',
+  'N° Reserva;Fecha Evento;Horario;Zona Común Solicitada;Unidad;Solicitante;Valor Alquiler;Depósito Garantía;Estado Reserva',
+  'RES-201;2026-12-28;16:00 - 22:00;Zona BBQ 1;T1-103;Ana María Torres;75000;100000;Confirmada - Pagada',
+  'RES-202;2026-12-29;10:00 - 15:00;Salón Social Principal;T1-102;Carlos Eduardo Ruiz;180000;200000;Pendiente Depósito',
+  '',
+  'BITÁCORA DE PQRS Y COMITÉ DE CONVIVENCIA',
+  'Radicado PQRS;Fecha Radicación;Unidad Reportante;Tipo Solicitud;Categoría;Descripción Resumida;Responsable Gestión;Estado;Fecha Respuesta',
+  'PQRS-2026-081;2026-11-28;T1-102;Queja Convivencia;Ruido Nocturno;Música a alto volumen después de las 11:00 p.m.;Comité de Convivencia;Cerrado - Llamado Atención;2026-12-01',
+  'PQRS-2026-082;2026-12-02;T2-201;Reclamo Locativo;Humedad / Filtración;Filtración leve en cubierta común;Administración / Todero;En Seguimiento;',
 ].join('\r\n');
 
 export function descargarPlantillaCsv(filename: string, content: string): void {
@@ -251,6 +310,25 @@ const KNOWN_MASCOTAS_HEADERS = new Set([
   'codigounidad', 'torre', 'apto', 'apartamento', 'numero', 'tenedorresponsable',
   'tenenedorresponsable', 'tenedor', 'cantidadyespecieraza', 'especie', 'raza',
   'carnetvacunacion', 'vacunacion', 'cumplemanualconvivencia', 'cumpleconvivencia',
+]);
+
+const KNOWN_MANTENIMIENTO_HEADERS = new Set([
+  'idequipoarea', 'idequipo', 'codigoequipo', 'activoinfraestructura', 'activo', 'equipo',
+  'ubicacion', 'proveedorresponsable', 'proveedor', 'frecuencia', 'ultimomantenimiento',
+  'ultimo', 'proximomantenimiento', 'proximo', 'costomensual', 'costo', 'estadooperativo', 'estado',
+]);
+
+const KNOWN_RESERVAS_HEADERS = new Set([
+  'nreserva', 'noreserva', 'numeroreserva', 'codigoreserva', 'reserva', 'fechaevento', 'fecha',
+  'horario', 'zonacomunsolicitada', 'zonacomun', 'zona', 'unidad', 'codigounidad', 'solicitante',
+  'residente', 'valoralquiler', 'alquiler', 'valor', 'depositogarantia', 'deposito',
+  'estadoreserva', 'estado',
+]);
+
+const KNOWN_PQRS_HEADERS = new Set([
+  'radicadopqrs', 'radicado', 'fecharadicacion', 'fecha', 'unidadreportante', 'unidad',
+  'codigounidad', 'tiposolicitud', 'tipo', 'categoria', 'descripcionresumida', 'descripcion',
+  'responsablegestion', 'responsable', 'estado', 'fecharespuesta',
 ]);
 
 const KNOWN_GENERIC_HEADERS = new Set([
@@ -726,6 +804,228 @@ export function parseCensoIntegralTexto(raw: string): CensoIntegralParseResult {
     data: rawToMatrix(sec.lines.join('\n')),
   }));
   return parseCensoIntegralSheets(sheets);
+}
+
+export function parseOperacionPhSheets(
+  sheets: Array<{ sheet: string; data: unknown[][] }>,
+): OperacionPhParseResult {
+  const mantObjs: Record<string, string>[] = [];
+  const resObjs: Record<string, string>[] = [];
+  const pqrsObjs: Record<string, string>[] = [];
+  const sheetsOmitidas: string[] = [];
+
+  for (const s of sheets) {
+    const matrix = s.data.map((row) => row.map(cellToString));
+    const mIdx = findHeaderRowIndex(matrix, KNOWN_MANTENIMIENTO_HEADERS);
+    const rIdx = findHeaderRowIndex(matrix, KNOWN_RESERVAS_HEADERS);
+    const pIdx = findHeaderRowIndex(matrix, KNOWN_PQRS_HEADERS);
+
+    const mCols = mIdx >= 0 ? matrix[mIdx].map(normalizeHeader) : [];
+    const rCols = rIdx >= 0 ? matrix[rIdx].map(normalizeHeader) : [];
+    const pCols = pIdx >= 0 ? matrix[pIdx].map(normalizeHeader) : [];
+
+    if (
+      mIdx >= 0 &&
+      mCols.some((c) => c === 'idequipoarea' || c === 'codigoequipo' || c === 'activoinfraestructura' || c === 'proximomantenimiento')
+    ) {
+      mantObjs.push(...matrixToObjects(matrix, KNOWN_MANTENIMIENTO_HEADERS));
+    } else if (
+      rIdx >= 0 &&
+      rCols.some((c) => c === 'nreserva' || c === 'noreserva' || c === 'codigoreserva' || c === 'zonacomunsolicitada' || c === 'zonacomun' || c === 'depositogarantia')
+    ) {
+      resObjs.push(...matrixToObjects(matrix, KNOWN_RESERVAS_HEADERS));
+    } else if (
+      pIdx >= 0 &&
+      pCols.some((c) => c === 'radicadopqrs' || c === 'radicado' || c === 'fecharadicacion' || c === 'unidadreportante' || c === 'tiposolicitud')
+    ) {
+      pqrsObjs.push(...matrixToObjects(matrix, KNOWN_PQRS_HEADERS));
+    } else {
+      sheetsOmitidas.push(`${s.sheet} (formato no reconocido)`);
+    }
+  }
+
+  const errors: string[] = [];
+  const mantenimientos = mantObjs
+    .map((r, idx) => {
+      const codigoEquipo = pick(r, ['idequipoarea', 'codigoequipo', 'idequipo', 'codigo']).toUpperCase();
+      const activo = pick(r, ['activoinfraestructura', 'activo', 'equipo']);
+      if (!codigoEquipo || !activo) {
+        errors.push(`Mantenimiento #${idx + 1}: falta ID de equipo o nombre del activo.`);
+        return null;
+      }
+      const costo = Math.max(0, Math.round(parseColombianNumber(pick(r, ['costomensual', 'costo']))));
+      return {
+        codigoEquipo,
+        activo,
+        ubicacion: cleanSentinel(pick(r, ['ubicacion'])),
+        proveedorNombre: cleanSentinel(pick(r, ['proveedorresponsable', 'proveedor'])),
+        frecuencia: cleanSentinel(pick(r, ['frecuencia'])) || 'Mensual',
+        ultimoMantenimiento: cleanSentinel(pick(r, ['ultimomantenimiento', 'ultimo'])),
+        proximoMantenimiento: cleanSentinel(pick(r, ['proximomantenimiento', 'proximo'])),
+        costoMensual: costo,
+        estadoOperativo: cleanSentinel(pick(r, ['estadooperativo', 'estado'])) || 'Óptimo',
+        observaciones: cleanSentinel(pick(r, ['observaciones', 'nota'])),
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  const reservas = resObjs
+    .map((r, idx) => {
+      const codigoReserva = pick(r, ['nreserva', 'noreserva', 'numeroreserva', 'codigoreserva', 'reserva']).toUpperCase();
+      const fechaEvento = cleanSentinel(pick(r, ['fechaevento', 'fecha']));
+      const zonaComun = cleanSentinel(pick(r, ['zonacomunsolicitada', 'zonacomun', 'zona']));
+      if (!codigoReserva || !fechaEvento || !zonaComun) {
+        errors.push(`Reserva #${idx + 1}: falta número de reserva, fecha o zona común.`);
+        return null;
+      }
+      const estadoRaw = cleanSentinel(pick(r, ['estadoreserva', 'estado'])) || 'Pendiente Depósito';
+      return {
+        codigoReserva,
+        fechaEvento,
+        horario: cleanSentinel(pick(r, ['horario'])),
+        zonaComun,
+        unidadCodigo: cleanSentinel(pick(r, ['unidad', 'codigounidad', 'apto'])).toUpperCase(),
+        solicitante: cleanSentinel(pick(r, ['solicitante', 'residente'])),
+        valorAlquiler: Math.max(0, Math.round(parseColombianNumber(pick(r, ['valoralquiler', 'alquiler', 'valor'])))),
+        depositoGarantia: Math.max(0, Math.round(parseColombianNumber(pick(r, ['depositogarantia', 'deposito'])))),
+        estadoReserva: estadoRaw,
+        depositoDevuelto: estadoRaw.toUpperCase().includes('DEVUELT'),
+        observaciones: cleanSentinel(pick(r, ['observaciones', 'nota'])),
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  const pqrs = pqrsObjs
+    .map((r, idx) => {
+      const radicado = pick(r, ['radicadopqrs', 'radicado']).toUpperCase();
+      const fechaRadicacion = cleanSentinel(pick(r, ['fecharadicacion', 'fecha']));
+      const descripcion = cleanSentinel(pick(r, ['descripcionresumida', 'descripcion']));
+      if (!radicado || !fechaRadicacion || !descripcion) {
+        errors.push(`PQRS #${idx + 1}: falta radicado, fecha de radicación o descripción.`);
+        return null;
+      }
+      const fechaRespRaw = pick(r, ['fecharespuesta', 'respuesta']);
+      const fechaRespuesta =
+        fechaRespRaw.trim().toUpperCase() === 'PENDIENTE' ? '' : cleanSentinel(fechaRespRaw);
+      return {
+        radicado,
+        fechaRadicacion,
+        unidadCodigo: cleanSentinel(pick(r, ['unidadreportante', 'unidad', 'codigounidad'])).toUpperCase(),
+        tipoSolicitud: cleanSentinel(pick(r, ['tiposolicitud', 'tipo'])) || 'Petición',
+        categoria: cleanSentinel(pick(r, ['categoria'])),
+        descripcion,
+        responsableGestion: cleanSentinel(pick(r, ['responsablegestion', 'responsable'])) || 'Administración',
+        estado: cleanSentinel(pick(r, ['estado'])) || 'Abierto',
+        fechaRespuesta,
+        respuesta: '',
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  return { mantenimientos, reservas, pqrs, sheetsOmitidas, errors };
+}
+
+function detectOperacionHeaderLineKind(
+  line: string,
+): 'mantenimiento' | 'reservas' | 'pqrs' | null {
+  const delim = detectDelimiter(line);
+  const cols = splitCsvLine(line, delim).map(normalizeHeader).filter(Boolean);
+  if (cols.length < 4) return null;
+  if (
+    cols.some(
+      (c) =>
+        c === 'idequipoarea' ||
+        c === 'codigoequipo' ||
+        c === 'activoinfraestructura' ||
+        c === 'proximomantenimiento',
+    )
+  ) {
+    return 'mantenimiento';
+  }
+  if (
+    cols.some(
+      (c) =>
+        c === 'nreserva' ||
+        c === 'noreserva' ||
+        c === 'codigoreserva' ||
+        c === 'zonacomunsolicitada' ||
+        c === 'zonacomun' ||
+        c === 'depositogarantia',
+    )
+  ) {
+    return 'reservas';
+  }
+  if (
+    cols.some(
+      (c) =>
+        c === 'radicadopqrs' ||
+        c === 'radicado' ||
+        c === 'fecharadicacion' ||
+        c === 'unidadreportante',
+    )
+  ) {
+    return 'pqrs';
+  }
+  return null;
+}
+
+/**
+ * Permite pegar o subir CSV/TSV con una o varias secciones de Operación P.H.
+ * (Mantenimiento Preventivo, Reservas de Zonas Comunes y Bitácora PQRS).
+ */
+export function parseOperacionPhTexto(raw: string): OperacionPhParseResult {
+  const lines = raw
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .split('\n');
+
+  const sections: Array<{ name: string; kindHint: string | null; lines: string[] }> = [];
+  let cur: { name: string; kindHint: string | null; lines: string[] } = {
+    name: 'Tabla 1',
+    kindHint: null,
+    lines: [],
+  };
+
+  for (const l of lines) {
+    const trimmed = l.trim();
+    if (!trimmed) continue;
+    const up = trimmed.toUpperCase();
+    const isBanner =
+      up.includes('PLAN DE MANTENIMIENTO') ||
+      up.includes('AGENDA Y RESERVAS') ||
+      up.includes('RESERVAS DE ZONAS COMUNES') ||
+      up.includes('BITÁCORA DE PQRS') ||
+      up.includes('BITACORA DE PQRS');
+    if (isBanner) {
+      if (cur.lines.length > 0) {
+        sections.push(cur);
+        cur = { name: trimmed.slice(0, 48), kindHint: null, lines: [l] };
+      } else {
+        cur.name = trimmed.slice(0, 48);
+        cur.lines.push(l);
+      }
+      continue;
+    }
+
+    const headerKind = detectOperacionHeaderLineKind(trimmed);
+    if (headerKind && cur.kindHint && cur.kindHint !== headerKind && cur.lines.length > 0) {
+      sections.push(cur);
+      cur = { name: headerKind, kindHint: headerKind, lines: [l] };
+      continue;
+    }
+    if (headerKind && !cur.kindHint) {
+      cur.kindHint = headerKind;
+    }
+    cur.lines.push(l);
+  }
+  if (cur.lines.length > 0) sections.push(cur);
+
+  const sheets = sections.map((sec) => ({
+    sheet: sec.name,
+    data: rawToMatrix(sec.lines.join('\n')),
+  }));
+  return parseOperacionPhSheets(sheets);
 }
 
 export function parseSaldosInicialesCsv(raw: string): { rows: SaldoInicialCsvRow[]; errors: string[] } {

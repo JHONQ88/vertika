@@ -123,6 +123,56 @@ export interface MascotaUnidad {
   cumpleConvivencia: boolean;
 }
 
+export interface MantenimientoPh {
+  id: string;
+  empresaId: string;
+  codigoEquipo: string;
+  activo: string;
+  ubicacion: string;
+  proveedorNombre: string;
+  proveedorId?: string | null;
+  frecuencia: string;
+  ultimoMantenimiento: string;
+  proximoMantenimiento: string;
+  costoMensual: number;
+  estadoOperativo: string;
+  observaciones?: string;
+}
+
+export interface ReservaZonaPh {
+  id: string;
+  empresaId: string;
+  codigoReserva: string;
+  fechaEvento: string;
+  horario: string;
+  zonaComun: string;
+  unidadId?: string | null;
+  unidadCodigo: string;
+  solicitante: string;
+  valorAlquiler: number;
+  depositoGarantia: number;
+  estadoReserva: string;
+  depositoDevuelto?: boolean;
+  comprobanteId?: string;
+  observaciones?: string;
+}
+
+export interface PqrsPh {
+  id: string;
+  empresaId: string;
+  radicado: string;
+  fechaRadicacion: string;
+  unidadId?: string | null;
+  unidadCodigo: string;
+  tipoSolicitud: string;
+  categoria: string;
+  descripcion: string;
+  responsableGestion: string;
+  estado: string;
+  fechaRespuesta: string;
+  respuesta?: string;
+}
+
 export type RolTercero = 'PROPIETARIO' | 'ARRENDATARIO' | 'PROVEEDOR' | 'EMPLEADO';
 
 export interface Tercero {

@@ -5,8 +5,11 @@ import type {
   EstadoApp,
   EventoAuditoria,
   Linea,
+  MantenimientoPh,
   MascotaUnidad,
+  PqrsPh,
   PreAsiento,
+  ReservaZonaPh,
   Rubro,
   Tercero,
   TipoOcupacion,
@@ -996,6 +999,163 @@ export async function updatePetApi(
 export async function deletePetApi(companyId: string, petId: string): Promise<void> {
   await request<{ ok: boolean }>(
     `/api/v1/companies/${encodeURIComponent(companyId)}/pets/${encodeURIComponent(petId)}`,
+    { method: 'DELETE' },
+  );
+}
+
+export interface UpsertMantenimientoPayload {
+  codigoEquipo: string;
+  activo: string;
+  ubicacion: string;
+  proveedorNombre: string;
+  proveedorId?: string | null;
+  frecuencia: string;
+  ultimoMantenimiento: string;
+  proximoMantenimiento: string;
+  costoMensual: number;
+  estadoOperativo: string;
+  observaciones?: string;
+}
+
+export interface UpsertReservaZonaPayload {
+  codigoReserva: string;
+  fechaEvento: string;
+  horario: string;
+  zonaComun: string;
+  unidadId?: string | null;
+  unidadCodigo: string;
+  solicitante: string;
+  valorAlquiler: number;
+  depositoGarantia: number;
+  estadoReserva: string;
+  depositoDevuelto?: boolean;
+  comprobanteId?: string;
+  observaciones?: string;
+}
+
+export interface UpsertPqrsPayload {
+  radicado: string;
+  fechaRadicacion: string;
+  unidadId?: string | null;
+  unidadCodigo: string;
+  tipoSolicitud: string;
+  categoria: string;
+  descripcion: string;
+  responsableGestion: string;
+  estado: string;
+  fechaRespuesta: string;
+  respuesta?: string;
+}
+
+export interface BulkImportOperacionPayload {
+  mantenimientos: UpsertMantenimientoPayload[];
+  reservas: UpsertReservaZonaPayload[];
+  pqrs: UpsertPqrsPayload[];
+}
+
+export interface BulkImportOperacionResult {
+  mantenimientosCreated: number;
+  mantenimientosUpdated: number;
+  reservasCreated: number;
+  reservasUpdated: number;
+  pqrsCreated: number;
+  pqrsUpdated: number;
+  mantenimientos: MantenimientoPh[];
+  reservas: ReservaZonaPh[];
+  pqrs: PqrsPh[];
+  auditoria: EventoAuditoria;
+}
+
+export async function bulkImportOperacionApi(
+  companyId: string,
+  payload: BulkImportOperacionPayload,
+): Promise<BulkImportOperacionResult> {
+  return request<BulkImportOperacionResult>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/operacion/import`,
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+}
+
+export async function createMantenimientoApi(
+  companyId: string,
+  payload: UpsertMantenimientoPayload,
+): Promise<MantenimientoPh> {
+  return request<MantenimientoPh>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/mantenimientos`,
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+}
+
+export async function updateMantenimientoApi(
+  companyId: string,
+  itemId: string,
+  payload: UpsertMantenimientoPayload,
+): Promise<MantenimientoPh> {
+  return request<MantenimientoPh>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/mantenimientos/${encodeURIComponent(itemId)}`,
+    { method: 'PUT', body: JSON.stringify(payload) },
+  );
+}
+
+export async function deleteMantenimientoApi(companyId: string, itemId: string): Promise<void> {
+  await request<{ ok: boolean }>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/mantenimientos/${encodeURIComponent(itemId)}`,
+    { method: 'DELETE' },
+  );
+}
+
+export async function createReservaApi(
+  companyId: string,
+  payload: UpsertReservaZonaPayload,
+): Promise<ReservaZonaPh> {
+  return request<ReservaZonaPh>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/reservas`,
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+}
+
+export async function updateReservaApi(
+  companyId: string,
+  itemId: string,
+  payload: UpsertReservaZonaPayload,
+): Promise<ReservaZonaPh> {
+  return request<ReservaZonaPh>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/reservas/${encodeURIComponent(itemId)}`,
+    { method: 'PUT', body: JSON.stringify(payload) },
+  );
+}
+
+export async function deleteReservaApi(companyId: string, itemId: string): Promise<void> {
+  await request<{ ok: boolean }>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/reservas/${encodeURIComponent(itemId)}`,
+    { method: 'DELETE' },
+  );
+}
+
+export async function createPqrsApi(
+  companyId: string,
+  payload: UpsertPqrsPayload,
+): Promise<PqrsPh> {
+  return request<PqrsPh>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/pqrs`,
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+}
+
+export async function updatePqrsApi(
+  companyId: string,
+  itemId: string,
+  payload: UpsertPqrsPayload,
+): Promise<PqrsPh> {
+  return request<PqrsPh>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/pqrs/${encodeURIComponent(itemId)}`,
+    { method: 'PUT', body: JSON.stringify(payload) },
+  );
+}
+
+export async function deletePqrsApi(companyId: string, itemId: string): Promise<void> {
+  await request<{ ok: boolean }>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/pqrs/${encodeURIComponent(itemId)}`,
     { method: 'DELETE' },
   );
 }

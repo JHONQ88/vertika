@@ -6,8 +6,11 @@ import type {
   EstadoApp,
   EventoAuditoria,
   Linea,
+  MantenimientoPh,
   MascotaUnidad,
+  PqrsPh,
   PreAsiento,
+  ReservaZonaPh,
   Tercero,
   Unidad,
   VehiculoUnidad,
@@ -29,24 +32,33 @@ import {
   approvePreEntryApi,
   billPeriodApi,
   bulkImportCensoApi,
+  bulkImportOperacionApi,
   bulkImportUnitsApi,
   changePasswordApi,
   type BulkImportCensoPayload,
   type BulkImportCensoResult,
+  type BulkImportOperacionPayload,
+  type BulkImportOperacionResult,
   type BulkImportUnitRow,
   type BulkImportUnitsResult,
   closePeriodApi,
   copyThirdPartiesApi,
   createCompanyApi,
   createEntryApi,
+  createMantenimientoApi,
   createPetApi,
+  createPqrsApi,
   createPreEntryApi,
   createPucAccountApi,
+  createReservaApi,
   createThirdPartyApi,
   createUnitApi,
   createUserApi,
   createVehicleApi,
+  deleteMantenimientoApi,
   deletePetApi,
+  deletePqrsApi,
+  deleteReservaApi,
   deleteVehicleApi,
   fetchBootstrap,
   fetchPucApi,
@@ -58,8 +70,11 @@ import {
   resetRemote,
   setAuthToken,
   updateCompanySettingsApi,
+  updateMantenimientoApi,
   updatePetApi,
+  updatePqrsApi,
   updatePreEntryLinesApi,
+  updateReservaApi,
   updateRubroBudgetApi,
   updateThirdPartyApi,
   updateUnitApi,
@@ -72,7 +87,10 @@ import {
   type CreatePreEntryPayload,
   type CreatePucPayload,
   type CreateUserPayload,
+  type UpsertMantenimientoPayload,
   type UpsertMascotaPayload,
+  type UpsertPqrsPayload,
+  type UpsertReservaZonaPayload,
   type UpsertThirdPartyPayload,
   type UpsertUnitPayload,
   type UpsertVehiculoPayload,
@@ -259,6 +277,9 @@ function loadDatos(): ReturnType<typeof buildSeed> {
           rubros: parsed.rubros,
           vehiculos: Array.isArray(parsed.vehiculos) ? parsed.vehiculos : [],
           mascotas: Array.isArray(parsed.mascotas) ? parsed.mascotas : [],
+          mantenimientos: Array.isArray(parsed.mantenimientos) ? parsed.mantenimientos : base.mantenimientos,
+          reservas: Array.isArray(parsed.reservas) ? parsed.reservas : base.reservas,
+          pqrs: Array.isArray(parsed.pqrs) ? parsed.pqrs : base.pqrs,
         };
       }
     }
@@ -283,6 +304,9 @@ function saveDatosLocal() {
           rubros: DATOS.rubros,
           vehiculos: DATOS.vehiculos ?? [],
           mascotas: DATOS.mascotas ?? [],
+          mantenimientos: DATOS.mantenimientos ?? [],
+          reservas: DATOS.reservas ?? [],
+          pqrs: DATOS.pqrs ?? [],
         }),
       );
     }
@@ -423,6 +447,18 @@ export function vehiculosDe(estado: EstadoApp): VehiculoUnidad[] {
 
 export function mascotasDe(estado: EstadoApp): MascotaUnidad[] {
   return (DATOS.mascotas ?? []).filter((m) => m.empresaId === estado.activeCompanyId);
+}
+
+export function mantenimientosDe(estado: EstadoApp): MantenimientoPh[] {
+  return (DATOS.mantenimientos ?? []).filter((m) => m.empresaId === estado.activeCompanyId);
+}
+
+export function reservasDe(estado: EstadoApp): ReservaZonaPh[] {
+  return (DATOS.reservas ?? []).filter((r) => r.empresaId === estado.activeCompanyId);
+}
+
+export function pqrsDe(estado: EstadoApp): PqrsPh[] {
+  return (DATOS.pqrs ?? []).filter((p) => p.empresaId === estado.activeCompanyId);
 }
 
 export function rubrosDe(estado: EstadoApp) {
@@ -1726,6 +1762,418 @@ export const acciones = {
     return { ok: true };
   },
 
+  async importarOperacionPh(
+    payload: BulkImportOperacionPayload,
+  ): Promise<{ ok: true; data: BulkImportOperacionResult } | { ok: false; error: string }> {
+    if (!tienePermiso(authSession.user.rol, 'maestros') && !tienePermiso(authSession.user.rol, 'contabilidad')) {
+      return { ok: false, error: `El rol ${authSession.user.rol} no puede importar operación del conjunto.` };
+    }
+    const empresa = empresaActiva(state);
+    if (apiEnabled) {
+      try {
+        const data = await bulkImportOperacionApi(empresa.id, payload);
+        DATOS = {
+          ...DATOS,
+          mantenimientos: [
+            ...(DATOS.mantenimientos ?? []).filter((m) => m.empresaId !== empresa.id),
+            ...data.mantenimientos,
+          ],
+          reservas: [
+            ...(DATOS.reservas ?? []).filter((r) => r.empresaId !== empresa.id),
+            ...data.reservas,
+          ],
+          pqrs: [
+            ...(DATOS.pqrs ?? []).filter((p) => p.empresaId !== empresa.id),
+            ...data.pqrs,
+          ],
+        };
+        commitLocal({ ...state, auditoria: [data.auditoria, ...state.auditoria].slice(0, 200) });
+        return { ok: true, data };
+      } catch (e: unknown) {
+        return {
+          ok: false,
+          error: e instanceof Error ? e.message : 'No se pudo importar la operación del conjunto.',
+        };
+      }
+    }
+
+    let mCreated = 0;
+    let mUpdated = 0;
+    let rCreated = 0;
+    let rUpdated = 0;
+    let pCreated = 0;
+    let pUpdated = 0;
+    const empUnits = DATOS.units.filter((u) => u.empresaId === empresa.id);
+    const resolveUnitLocal = (code: string) => {
+      const c = code.trim().toUpperCase();
+      if (!c) return undefined;
+      return empUnits.find(
+        (u) =>
+          (u.codigoUnidad && u.codigoUnidad.toUpperCase() === c) ||
+          deriveCodigoUnidad(u.torre, u.numero).toUpperCase() === c ||
+          `${u.torre}-${u.numero}`.toUpperCase() === c,
+      );
+    };
+
+    const nextMnt = [...(DATOS.mantenimientos ?? [])];
+    for (const m of payload.mantenimientos) {
+      const code = m.codigoEquipo.trim().toUpperCase();
+      const idx = nextMnt.findIndex((x) => x.empresaId === empresa.id && x.codigoEquipo.toUpperCase() === code);
+      const item: MantenimientoPh = {
+        id: idx >= 0 ? nextMnt[idx].id : `mnt-${Date.now().toString(36)}-${nextMnt.length}`,
+        empresaId: empresa.id,
+        codigoEquipo: code,
+        activo: m.activo.trim(),
+        ubicacion: m.ubicacion.trim(),
+        proveedorNombre: m.proveedorNombre.trim(),
+        proveedorId: m.proveedorId ?? null,
+        frecuencia: m.frecuencia.trim() || 'Mensual',
+        ultimoMantenimiento: m.ultimoMantenimiento.trim(),
+        proximoMantenimiento: m.proximoMantenimiento.trim(),
+        costoMensual: Math.max(0, m.costoMensual),
+        estadoOperativo: m.estadoOperativo.trim() || 'Óptimo',
+        observaciones: m.observaciones?.trim() ?? '',
+      };
+      if (idx >= 0) {
+        nextMnt[idx] = item;
+        mUpdated += 1;
+      } else {
+        nextMnt.push(item);
+        mCreated += 1;
+      }
+    }
+
+    const nextRes = [...(DATOS.reservas ?? [])];
+    for (const r of payload.reservas) {
+      const code = r.codigoReserva.trim().toUpperCase();
+      const idx = nextRes.findIndex((x) => x.empresaId === empresa.id && x.codigoReserva.toUpperCase() === code);
+      const uMatch = resolveUnitLocal(r.unidadCodigo);
+      const item: ReservaZonaPh = {
+        id: idx >= 0 ? nextRes[idx].id : `res-${Date.now().toString(36)}-${nextRes.length}`,
+        empresaId: empresa.id,
+        codigoReserva: code,
+        fechaEvento: r.fechaEvento.trim(),
+        horario: r.horario.trim(),
+        zonaComun: r.zonaComun.trim(),
+        unidadId: r.unidadId ?? uMatch?.id ?? null,
+        unidadCodigo: r.unidadCodigo.trim().toUpperCase(),
+        solicitante: r.solicitante.trim(),
+        valorAlquiler: Math.max(0, r.valorAlquiler),
+        depositoGarantia: Math.max(0, r.depositoGarantia),
+        estadoReserva: r.estadoReserva.trim() || 'Pendiente Depósito',
+        depositoDevuelto: Boolean(r.depositoDevuelto),
+        comprobanteId: r.comprobanteId ?? (idx >= 0 ? nextRes[idx].comprobanteId : ''),
+        observaciones: r.observaciones?.trim() ?? '',
+      };
+      if (idx >= 0) {
+        nextRes[idx] = item;
+        rUpdated += 1;
+      } else {
+        nextRes.push(item);
+        rCreated += 1;
+      }
+    }
+
+    const nextPqrs = [...(DATOS.pqrs ?? [])];
+    for (const p of payload.pqrs) {
+      const rad = p.radicado.trim().toUpperCase();
+      const idx = nextPqrs.findIndex((x) => x.empresaId === empresa.id && x.radicado.toUpperCase() === rad);
+      const uMatch = resolveUnitLocal(p.unidadCodigo);
+      const item: PqrsPh = {
+        id: idx >= 0 ? nextPqrs[idx].id : `pqrs-${Date.now().toString(36)}-${nextPqrs.length}`,
+        empresaId: empresa.id,
+        radicado: rad,
+        fechaRadicacion: p.fechaRadicacion.trim(),
+        unidadId: p.unidadId ?? uMatch?.id ?? null,
+        unidadCodigo: p.unidadCodigo.trim().toUpperCase(),
+        tipoSolicitud: p.tipoSolicitud.trim() || 'Petición',
+        categoria: p.categoria.trim(),
+        descripcion: p.descripcion.trim(),
+        responsableGestion: p.responsableGestion.trim() || 'Administración',
+        estado: p.estado.trim() || 'Abierto',
+        fechaRespuesta: p.fechaRespuesta.trim(),
+        respuesta: p.respuesta?.trim() ?? '',
+      };
+      if (idx >= 0) {
+        nextPqrs[idx] = item;
+        pUpdated += 1;
+      } else {
+        nextPqrs.push(item);
+        pCreated += 1;
+      }
+    }
+
+    DATOS = { ...DATOS, mantenimientos: nextMnt, reservas: nextRes, pqrs: nextPqrs };
+    saveDatosLocal();
+    const ev = evento(
+      actorActual(),
+      'Importó operación del conjunto P.H.',
+      `${mCreated + mUpdated} mant., ${rCreated + rUpdated} reservas, ${pCreated + pUpdated} PQRS`,
+    );
+    commitLocal({ ...state, auditoria: [ev, ...state.auditoria].slice(0, 200) });
+    return {
+      ok: true,
+      data: {
+        mantenimientosCreated: mCreated,
+        mantenimientosUpdated: mUpdated,
+        reservasCreated: rCreated,
+        reservasUpdated: rUpdated,
+        pqrsCreated: pCreated,
+        pqrsUpdated: pUpdated,
+        mantenimientos: nextMnt.filter((x) => x.empresaId === empresa.id),
+        reservas: nextRes.filter((x) => x.empresaId === empresa.id),
+        pqrs: nextPqrs.filter((x) => x.empresaId === empresa.id),
+        auditoria: ev,
+      },
+    };
+  },
+
+  async crearMantenimiento(payload: UpsertMantenimientoPayload): Promise<Resultado> {
+    if (!tienePermiso(authSession.user.rol, 'maestros') && !tienePermiso(authSession.user.rol, 'contabilidad')) {
+      return { ok: false, error: `El rol ${authSession.user.rol} no puede editar mantenimientos.` };
+    }
+    const empresa = empresaActiva(state);
+    if (apiEnabled) {
+      try {
+        const m = await createMantenimientoApi(empresa.id, payload);
+        DATOS = { ...DATOS, mantenimientos: [...(DATOS.mantenimientos ?? []), m] };
+        commitLocal({ ...state });
+        return { ok: true, detalle: `${m.codigoEquipo} · ${m.activo}` };
+      } catch (e: unknown) {
+        return { ok: false, error: e instanceof Error ? e.message : 'No se pudo registrar el equipo.' };
+      }
+    }
+    const code = payload.codigoEquipo.trim().toUpperCase();
+    if (!code || !payload.activo.trim()) {
+      return { ok: false, error: 'Código de equipo y activo son obligatorios.' };
+    }
+    const item: MantenimientoPh = {
+      id: `mnt-${Date.now().toString(36)}`,
+      empresaId: empresa.id,
+      ...payload,
+      codigoEquipo: code,
+      activo: payload.activo.trim(),
+    };
+    DATOS = { ...DATOS, mantenimientos: [...(DATOS.mantenimientos ?? []), item] };
+    saveDatosLocal();
+    commitLocal({ ...state });
+    return { ok: true, detalle: `${item.codigoEquipo} · ${item.activo}` };
+  },
+
+  async actualizarMantenimiento(itemId: string, payload: UpsertMantenimientoPayload): Promise<Resultado> {
+    if (!tienePermiso(authSession.user.rol, 'maestros') && !tienePermiso(authSession.user.rol, 'contabilidad')) {
+      return { ok: false, error: `El rol ${authSession.user.rol} no puede editar mantenimientos.` };
+    }
+    const empresa = empresaActiva(state);
+    if (apiEnabled) {
+      try {
+        const m = await updateMantenimientoApi(empresa.id, itemId, payload);
+        DATOS = {
+          ...DATOS,
+          mantenimientos: (DATOS.mantenimientos ?? []).map((x) => (x.id === itemId ? m : x)),
+        };
+        commitLocal({ ...state });
+        return { ok: true, detalle: `${m.codigoEquipo} · ${m.estadoOperativo}` };
+      } catch (e: unknown) {
+        return { ok: false, error: e instanceof Error ? e.message : 'No se pudo actualizar el mantenimiento.' };
+      }
+    }
+    DATOS = {
+      ...DATOS,
+      mantenimientos: (DATOS.mantenimientos ?? []).map((x) =>
+        x.id === itemId
+          ? { ...x, ...payload, codigoEquipo: payload.codigoEquipo.trim().toUpperCase(), activo: payload.activo.trim() }
+          : x,
+      ),
+    };
+    saveDatosLocal();
+    commitLocal({ ...state });
+    return { ok: true, detalle: payload.codigoEquipo };
+  },
+
+  async eliminarMantenimiento(itemId: string): Promise<Resultado> {
+    if (!tienePermiso(authSession.user.rol, 'maestros') && !tienePermiso(authSession.user.rol, 'contabilidad')) {
+      return { ok: false, error: `El rol ${authSession.user.rol} no puede eliminar mantenimientos.` };
+    }
+    const empresa = empresaActiva(state);
+    if (apiEnabled) {
+      try {
+        await deleteMantenimientoApi(empresa.id, itemId);
+      } catch (e: unknown) {
+        return { ok: false, error: e instanceof Error ? e.message : 'No se pudo eliminar el mantenimiento.' };
+      }
+    }
+    DATOS = {
+      ...DATOS,
+      mantenimientos: (DATOS.mantenimientos ?? []).filter((x) => x.id !== itemId),
+    };
+    saveDatosLocal();
+    commitLocal({ ...state });
+    return { ok: true };
+  },
+
+  async crearReserva(payload: UpsertReservaZonaPayload): Promise<Resultado> {
+    if (!tienePermiso(authSession.user.rol, 'maestros') && !tienePermiso(authSession.user.rol, 'contabilidad')) {
+      return { ok: false, error: `El rol ${authSession.user.rol} no puede registrar reservas.` };
+    }
+    const empresa = empresaActiva(state);
+    if (apiEnabled) {
+      try {
+        const r = await createReservaApi(empresa.id, payload);
+        DATOS = { ...DATOS, reservas: [r, ...(DATOS.reservas ?? [])] };
+        commitLocal({ ...state });
+        return { ok: true, detalle: `${r.codigoReserva} · ${r.zonaComun}` };
+      } catch (e: unknown) {
+        return { ok: false, error: e instanceof Error ? e.message : 'No se pudo registrar la reserva.' };
+      }
+    }
+    const code = payload.codigoReserva.trim().toUpperCase();
+    if (!code || !payload.fechaEvento.trim() || !payload.zonaComun.trim()) {
+      return { ok: false, error: 'N° Reserva, fecha y zona común son obligatorios.' };
+    }
+    const item: ReservaZonaPh = {
+      id: `res-${Date.now().toString(36)}`,
+      empresaId: empresa.id,
+      ...payload,
+      codigoReserva: code,
+    };
+    DATOS = { ...DATOS, reservas: [item, ...(DATOS.reservas ?? [])] };
+    saveDatosLocal();
+    commitLocal({ ...state });
+    return { ok: true, detalle: `${item.codigoReserva} · ${item.zonaComun}` };
+  },
+
+  async actualizarReserva(itemId: string, payload: UpsertReservaZonaPayload): Promise<Resultado> {
+    if (!tienePermiso(authSession.user.rol, 'maestros') && !tienePermiso(authSession.user.rol, 'contabilidad')) {
+      return { ok: false, error: `El rol ${authSession.user.rol} no puede editar reservas.` };
+    }
+    const empresa = empresaActiva(state);
+    if (apiEnabled) {
+      try {
+        const r = await updateReservaApi(empresa.id, itemId, payload);
+        DATOS = {
+          ...DATOS,
+          reservas: (DATOS.reservas ?? []).map((x) => (x.id === itemId ? r : x)),
+        };
+        commitLocal({ ...state });
+        return { ok: true, detalle: `${r.codigoReserva} · ${r.estadoReserva}` };
+      } catch (e: unknown) {
+        return { ok: false, error: e instanceof Error ? e.message : 'No se pudo actualizar la reserva.' };
+      }
+    }
+    DATOS = {
+      ...DATOS,
+      reservas: (DATOS.reservas ?? []).map((x) =>
+        x.id === itemId ? { ...x, ...payload, codigoReserva: payload.codigoReserva.trim().toUpperCase() } : x,
+      ),
+    };
+    saveDatosLocal();
+    commitLocal({ ...state });
+    return { ok: true, detalle: payload.codigoReserva };
+  },
+
+  async eliminarReserva(itemId: string): Promise<Resultado> {
+    if (!tienePermiso(authSession.user.rol, 'maestros') && !tienePermiso(authSession.user.rol, 'contabilidad')) {
+      return { ok: false, error: `El rol ${authSession.user.rol} no puede eliminar reservas.` };
+    }
+    const empresa = empresaActiva(state);
+    if (apiEnabled) {
+      try {
+        await deleteReservaApi(empresa.id, itemId);
+      } catch (e: unknown) {
+        return { ok: false, error: e instanceof Error ? e.message : 'No se pudo eliminar la reserva.' };
+      }
+    }
+    DATOS = {
+      ...DATOS,
+      reservas: (DATOS.reservas ?? []).filter((x) => x.id !== itemId),
+    };
+    saveDatosLocal();
+    commitLocal({ ...state });
+    return { ok: true };
+  },
+
+  async crearPqrs(payload: UpsertPqrsPayload): Promise<Resultado> {
+    if (!tienePermiso(authSession.user.rol, 'maestros') && !tienePermiso(authSession.user.rol, 'contabilidad')) {
+      return { ok: false, error: `El rol ${authSession.user.rol} no puede radicar PQRS.` };
+    }
+    const empresa = empresaActiva(state);
+    if (apiEnabled) {
+      try {
+        const p = await createPqrsApi(empresa.id, payload);
+        DATOS = { ...DATOS, pqrs: [p, ...(DATOS.pqrs ?? [])] };
+        commitLocal({ ...state });
+        return { ok: true, detalle: `${p.radicado} · ${p.tipoSolicitud}` };
+      } catch (e: unknown) {
+        return { ok: false, error: e instanceof Error ? e.message : 'No se pudo radicar la PQRS.' };
+      }
+    }
+    const rad = payload.radicado.trim().toUpperCase();
+    if (!rad || !payload.fechaRadicacion.trim() || !payload.descripcion.trim()) {
+      return { ok: false, error: 'Radicado, fecha y descripción son obligatorios.' };
+    }
+    const item: PqrsPh = {
+      id: `pqrs-${Date.now().toString(36)}`,
+      empresaId: empresa.id,
+      ...payload,
+      radicado: rad,
+    };
+    DATOS = { ...DATOS, pqrs: [item, ...(DATOS.pqrs ?? [])] };
+    saveDatosLocal();
+    commitLocal({ ...state });
+    return { ok: true, detalle: `${item.radicado} · ${item.tipoSolicitud}` };
+  },
+
+  async actualizarPqrs(itemId: string, payload: UpsertPqrsPayload): Promise<Resultado> {
+    if (!tienePermiso(authSession.user.rol, 'maestros') && !tienePermiso(authSession.user.rol, 'contabilidad')) {
+      return { ok: false, error: `El rol ${authSession.user.rol} no puede actualizar PQRS.` };
+    }
+    const empresa = empresaActiva(state);
+    if (apiEnabled) {
+      try {
+        const p = await updatePqrsApi(empresa.id, itemId, payload);
+        DATOS = {
+          ...DATOS,
+          pqrs: (DATOS.pqrs ?? []).map((x) => (x.id === itemId ? p : x)),
+        };
+        commitLocal({ ...state });
+        return { ok: true, detalle: `${p.radicado} · ${p.estado}` };
+      } catch (e: unknown) {
+        return { ok: false, error: e instanceof Error ? e.message : 'No se pudo actualizar la PQRS.' };
+      }
+    }
+    DATOS = {
+      ...DATOS,
+      pqrs: (DATOS.pqrs ?? []).map((x) =>
+        x.id === itemId ? { ...x, ...payload, radicado: payload.radicado.trim().toUpperCase() } : x,
+      ),
+    };
+    saveDatosLocal();
+    commitLocal({ ...state });
+    return { ok: true, detalle: payload.radicado };
+  },
+
+  async eliminarPqrs(itemId: string): Promise<Resultado> {
+    if (!tienePermiso(authSession.user.rol, 'maestros') && !tienePermiso(authSession.user.rol, 'contabilidad')) {
+      return { ok: false, error: `El rol ${authSession.user.rol} no puede eliminar PQRS.` };
+    }
+    const empresa = empresaActiva(state);
+    if (apiEnabled) {
+      try {
+        await deletePqrsApi(empresa.id, itemId);
+      } catch (e: unknown) {
+        return { ok: false, error: e instanceof Error ? e.message : 'No se pudo eliminar la PQRS.' };
+      }
+    }
+    DATOS = {
+      ...DATOS,
+      pqrs: (DATOS.pqrs ?? []).filter((x) => x.id !== itemId),
+    };
+    saveDatosLocal();
+    commitLocal({ ...state });
+    return { ok: true };
+  },
+
   async actualizarUnidad(unitId: string, payload: UpsertUnitPayload): Promise<Resultado> {
     if (!tienePermiso(authSession.user.rol, 'maestros')) {
       return { ok: false, error: `El rol ${authSession.user.rol} no puede editar maestros.` };
@@ -2103,6 +2551,9 @@ async function bootstrapFromApi() {
         ...boot.datos,
         vehiculos: Array.isArray(boot.datos.vehiculos) ? boot.datos.vehiculos : [],
         mascotas: Array.isArray(boot.datos.mascotas) ? boot.datos.mascotas : [],
+        mantenimientos: Array.isArray(boot.datos.mantenimientos) ? boot.datos.mantenimientos : [],
+        reservas: Array.isArray(boot.datos.reservas) ? boot.datos.reservas : [],
+        pqrs: Array.isArray(boot.datos.pqrs) ? boot.datos.pqrs : [],
       };
       hydrateMatricesFromCompanies(
         DATOS.companies.map((c) => ({
