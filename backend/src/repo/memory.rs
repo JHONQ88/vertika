@@ -3649,6 +3649,10 @@ impl MemoryRepo {
             .map(|t| t.id.clone())
     }
 
+    fn trunc_str(s: &str, max_chars: usize) -> String {
+        s.trim().chars().take(max_chars).collect()
+    }
+
     fn validate_mantenimiento_req(req: &UpsertMantenimientoRequest) -> Result<(), ApiError> {
         if req.codigo_equipo.trim().is_empty() || req.activo.trim().is_empty() {
             return Err(ApiError::unprocessable(
@@ -3679,12 +3683,9 @@ impl MemoryRepo {
     }
 
     fn validate_pqrs_req(req: &UpsertPqrsRequest) -> Result<(), ApiError> {
-        if req.radicado.trim().is_empty()
-            || req.fecha_radicacion.trim().is_empty()
-            || req.descripcion.trim().is_empty()
-        {
+        if req.radicado.trim().is_empty() || req.descripcion.trim().is_empty() {
             return Err(ApiError::unprocessable(
-                "Radicado, fecha de radicación y descripción son obligatorios.",
+                "Radicado y descripción son obligatorios.",
             ));
         }
         Ok(())
@@ -3705,23 +3706,23 @@ impl MemoryRepo {
         FrontendMantenimientoPh {
             id,
             empresa_id: company_id.to_string(),
-            codigo_equipo: req.codigo_equipo.trim().to_ascii_uppercase(),
-            activo: req.activo.trim().to_string(),
-            ubicacion: req.ubicacion.trim().to_string(),
-            proveedor_nombre: req.proveedor_nombre.trim().to_string(),
+            codigo_equipo: Self::trunc_str(&req.codigo_equipo.to_ascii_uppercase(), 40),
+            activo: Self::trunc_str(&req.activo, 220),
+            ubicacion: Self::trunc_str(&req.ubicacion, 180),
+            proveedor_nombre: Self::trunc_str(&req.proveedor_nombre, 180),
             proveedor_id,
             frecuencia: if req.frecuencia.trim().is_empty() {
                 "Mensual".into()
             } else {
-                req.frecuencia.trim().to_string()
+                Self::trunc_str(&req.frecuencia, 80)
             },
-            ultimo_mantenimiento: req.ultimo_mantenimiento.trim().to_string(),
-            proximo_mantenimiento: req.proximo_mantenimiento.trim().to_string(),
+            ultimo_mantenimiento: Self::trunc_str(&req.ultimo_mantenimiento, 20),
+            proximo_mantenimiento: Self::trunc_str(&req.proximo_mantenimiento, 20),
             costo_mensual: req.costo_mensual,
             estado_operativo: if req.estado_operativo.trim().is_empty() {
                 "Óptimo".into()
             } else {
-                req.estado_operativo.trim().to_string()
+                Self::trunc_str(&req.estado_operativo, 120)
             },
             observaciones: req.observaciones.trim().to_string(),
         }
@@ -3733,7 +3734,7 @@ impl MemoryRepo {
         id: String,
         req: &UpsertReservaZonaRequest,
     ) -> FrontendReservaZonaPh {
-        let (unidad_id, unidad_codigo) = Self::resolve_operacion_unit_mem(
+        let (unidad_id, unidad_codigo_raw) = Self::resolve_operacion_unit_mem(
             &datos.units,
             company_id,
             &req.unidad_id,
@@ -3742,22 +3743,22 @@ impl MemoryRepo {
         FrontendReservaZonaPh {
             id,
             empresa_id: company_id.to_string(),
-            codigo_reserva: req.codigo_reserva.trim().to_ascii_uppercase(),
-            fecha_evento: req.fecha_evento.trim().to_string(),
-            horario: req.horario.trim().to_string(),
-            zona_comun: req.zona_comun.trim().to_string(),
+            codigo_reserva: Self::trunc_str(&req.codigo_reserva.to_ascii_uppercase(), 40),
+            fecha_evento: Self::trunc_str(&req.fecha_evento, 20),
+            horario: Self::trunc_str(&req.horario, 60),
+            zona_comun: Self::trunc_str(&req.zona_comun, 140),
             unidad_id,
-            unidad_codigo,
-            solicitante: req.solicitante.trim().to_string(),
+            unidad_codigo: Self::trunc_str(&unidad_codigo_raw, 40),
+            solicitante: Self::trunc_str(&req.solicitante, 180),
             valor_alquiler: req.valor_alquiler,
             deposito_garantia: req.deposito_garantia,
             estado_reserva: if req.estado_reserva.trim().is_empty() {
                 "Pendiente Depósito".into()
             } else {
-                req.estado_reserva.trim().to_string()
+                Self::trunc_str(&req.estado_reserva, 80)
             },
             deposito_devuelto: req.deposito_devuelto,
-            comprobante_id: req.comprobante_id.trim().to_string(),
+            comprobante_id: Self::trunc_str(&req.comprobante_id, 80),
             observaciones: req.observaciones.trim().to_string(),
         }
     }
@@ -3768,37 +3769,43 @@ impl MemoryRepo {
         id: String,
         req: &UpsertPqrsRequest,
     ) -> FrontendPqrsPh {
-        let (unidad_id, unidad_codigo) = Self::resolve_operacion_unit_mem(
+        let (unidad_id, unidad_codigo_raw) = Self::resolve_operacion_unit_mem(
             &datos.units,
             company_id,
             &req.unidad_id,
             &req.unidad_codigo,
         );
+        let fecha_radicacion_raw = Self::trunc_str(&req.fecha_radicacion, 20);
+        let fecha_radicacion = if fecha_radicacion_raw.is_empty() {
+            Utc::now().format("%Y-%m-%d").to_string()
+        } else {
+            fecha_radicacion_raw
+        };
         FrontendPqrsPh {
             id,
             empresa_id: company_id.to_string(),
-            radicado: req.radicado.trim().to_ascii_uppercase(),
-            fecha_radicacion: req.fecha_radicacion.trim().to_string(),
+            radicado: Self::trunc_str(&req.radicado.to_ascii_uppercase(), 40),
+            fecha_radicacion,
             unidad_id,
-            unidad_codigo,
+            unidad_codigo: Self::trunc_str(&unidad_codigo_raw, 40),
             tipo_solicitud: if req.tipo_solicitud.trim().is_empty() {
                 "Petición".into()
             } else {
-                req.tipo_solicitud.trim().to_string()
+                Self::trunc_str(&req.tipo_solicitud, 80)
             },
-            categoria: req.categoria.trim().to_string(),
+            categoria: Self::trunc_str(&req.categoria, 100),
             descripcion: req.descripcion.trim().to_string(),
             responsable_gestion: if req.responsable_gestion.trim().is_empty() {
                 "Administración".into()
             } else {
-                req.responsable_gestion.trim().to_string()
+                Self::trunc_str(&req.responsable_gestion, 140)
             },
             estado: if req.estado.trim().is_empty() {
                 "Abierto".into()
             } else {
-                req.estado.trim().to_string()
+                Self::trunc_str(&req.estado, 80)
             },
-            fecha_respuesta: req.fecha_respuesta.trim().to_string(),
+            fecha_respuesta: Self::trunc_str(&req.fecha_respuesta, 20),
             respuesta: req.respuesta.trim().to_string(),
         }
     }

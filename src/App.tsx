@@ -326,13 +326,13 @@ export default function App() {
       case 'unidades':
         return <Maestros {...vistaProps} lockedTab="unidades" />;
       case 'mantenimiento':
-        return <OperacionPh {...vistaProps} lockedTab="mantenimiento" />;
+        return <OperacionPh key="mantenimiento" {...vistaProps} lockedTab="mantenimiento" />;
       case 'reservas':
-        return <OperacionPh {...vistaProps} lockedTab="reservas" />;
+        return <OperacionPh key="reservas" {...vistaProps} lockedTab="reservas" />;
       case 'pqrs':
-        return <OperacionPh {...vistaProps} lockedTab="pqrs" />;
+        return <OperacionPh key="pqrs" {...vistaProps} lockedTab="pqrs" />;
       case 'contratos':
-        return <OperacionPh {...vistaProps} lockedTab="blindaje" />;
+        return <OperacionPh key="blindaje" {...vistaProps} lockedTab="blindaje" />;
       case 'proveedores-pagar':
         return <ProveedoresPagar {...vistaProps} />;
       case 'proveedores':

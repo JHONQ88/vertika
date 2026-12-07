@@ -1811,20 +1811,16 @@ export const acciones = {
     if (apiEnabled) {
       try {
         const data = await bulkImportOperacionApi(empresa.id, payload);
+        const mergeOperacion = <T extends { id: string }>(prev: T[] | undefined, incoming: T[]): T[] => {
+          if (incoming.length === 0) return prev ?? [];
+          const incomingIds = new Set(incoming.map((x) => x.id));
+          return [...(prev ?? []).filter((x) => !incomingIds.has(x.id)), ...incoming];
+        };
         DATOS = {
           ...DATOS,
-          mantenimientos: [
-            ...(DATOS.mantenimientos ?? []).filter((m) => m.empresaId !== empresa.id),
-            ...data.mantenimientos,
-          ],
-          reservas: [
-            ...(DATOS.reservas ?? []).filter((r) => r.empresaId !== empresa.id),
-            ...data.reservas,
-          ],
-          pqrs: [
-            ...(DATOS.pqrs ?? []).filter((p) => p.empresaId !== empresa.id),
-            ...data.pqrs,
-          ],
+          mantenimientos: mergeOperacion(DATOS.mantenimientos, data.mantenimientos),
+          reservas: mergeOperacion(DATOS.reservas, data.reservas),
+          pqrs: mergeOperacion(DATOS.pqrs, data.pqrs),
         };
         commitLocal({ ...state, auditoria: [data.auditoria, ...state.auditoria].slice(0, 200) });
         return { ok: true, data };

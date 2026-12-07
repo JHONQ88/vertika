@@ -6954,6 +6954,10 @@ impl PostgresRepo {
         Ok(())
     }
 
+    fn trunc_str(s: &str, max_chars: usize) -> String {
+        s.trim().chars().take(max_chars).collect()
+    }
+
     async fn resolve_operacion_unit_pg(
         tx: &mut Transaction<'_, Postgres>,
         company_uuid: Uuid,
@@ -7062,8 +7066,8 @@ impl PostgresRepo {
         company: &CompanyRow,
         req: &UpsertMantenimientoRequest,
     ) -> Result<(FrontendMantenimientoPh, bool), ApiError> {
-        let codigo_equipo = req.codigo_equipo.trim().to_ascii_uppercase();
-        let activo = req.activo.trim().to_string();
+        let codigo_equipo = Self::trunc_str(&req.codigo_equipo.to_ascii_uppercase(), 40);
+        let activo = Self::trunc_str(&req.activo, 220);
         if codigo_equipo.is_empty() || activo.is_empty() {
             return Err(ApiError::unprocessable(
                 "El código de equipo y el nombre del activo son obligatorios.",
@@ -7072,8 +7076,8 @@ impl PostgresRepo {
         if req.costo_mensual < Decimal::ZERO {
             return Err(ApiError::unprocessable("El costo mensual no puede ser negativo."));
         }
-        let ubicacion = req.ubicacion.trim().to_string();
-        let proveedor_nombre = req.proveedor_nombre.trim().to_string();
+        let ubicacion = Self::trunc_str(&req.ubicacion, 180);
+        let proveedor_nombre = Self::trunc_str(&req.proveedor_nombre, 180);
         let (prov_uuid, prov_ext) = Self::resolve_operacion_provider_pg(
             tx,
             company.uuid,
@@ -7084,14 +7088,14 @@ impl PostgresRepo {
         let frecuencia = if req.frecuencia.trim().is_empty() {
             "Mensual".to_string()
         } else {
-            req.frecuencia.trim().to_string()
+            Self::trunc_str(&req.frecuencia, 80)
         };
-        let ultimo = req.ultimo_mantenimiento.trim().to_string();
-        let proximo = req.proximo_mantenimiento.trim().to_string();
+        let ultimo = Self::trunc_str(&req.ultimo_mantenimiento, 20);
+        let proximo = Self::trunc_str(&req.proximo_mantenimiento, 20);
         let estado = if req.estado_operativo.trim().is_empty() {
             "Óptimo".to_string()
         } else {
-            req.estado_operativo.trim().to_string()
+            Self::trunc_str(&req.estado_operativo, 120)
         };
         let obs = req.observaciones.trim().to_string();
         let new_id = Uuid::new_v4();
@@ -7158,9 +7162,9 @@ impl PostgresRepo {
         company: &CompanyRow,
         req: &UpsertReservaZonaRequest,
     ) -> Result<(FrontendReservaZonaPh, bool), ApiError> {
-        let codigo_reserva = req.codigo_reserva.trim().to_ascii_uppercase();
-        let fecha_evento = req.fecha_evento.trim().to_string();
-        let zona_comun = req.zona_comun.trim().to_string();
+        let codigo_reserva = Self::trunc_str(&req.codigo_reserva.to_ascii_uppercase(), 40);
+        let fecha_evento = Self::trunc_str(&req.fecha_evento, 20);
+        let zona_comun = Self::trunc_str(&req.zona_comun, 140);
         if codigo_reserva.is_empty() || fecha_evento.is_empty() || zona_comun.is_empty() {
             return Err(ApiError::unprocessable(
                 "Código de reserva, fecha del evento y zona común son obligatorios.",
@@ -7171,17 +7175,18 @@ impl PostgresRepo {
                 "El alquiler y el depósito de garantía no pueden ser negativos.",
             ));
         }
-        let horario = req.horario.trim().to_string();
-        let (unidad_uuid, unidad_ext, unidad_codigo) =
+        let horario = Self::trunc_str(&req.horario, 60);
+        let (unidad_uuid, unidad_ext, unidad_codigo_raw) =
             Self::resolve_operacion_unit_pg(tx, company.uuid, &req.unidad_id, &req.unidad_codigo)
                 .await?;
-        let solicitante = req.solicitante.trim().to_string();
+        let unidad_codigo = Self::trunc_str(&unidad_codigo_raw, 40);
+        let solicitante = Self::trunc_str(&req.solicitante, 180);
         let estado_reserva = if req.estado_reserva.trim().is_empty() {
             "Pendiente Depósito".to_string()
         } else {
-            req.estado_reserva.trim().to_string()
+            Self::trunc_str(&req.estado_reserva, 80)
         };
-        let comprobante_id = req.comprobante_id.trim().to_string();
+        let comprobante_id = Self::trunc_str(&req.comprobante_id, 80);
         let obs = req.observaciones.trim().to_string();
         let new_id = Uuid::new_v4();
 
@@ -7254,34 +7259,40 @@ impl PostgresRepo {
         company: &CompanyRow,
         req: &UpsertPqrsRequest,
     ) -> Result<(FrontendPqrsPh, bool), ApiError> {
-        let radicado = req.radicado.trim().to_ascii_uppercase();
-        let fecha_radicacion = req.fecha_radicacion.trim().to_string();
+        let radicado = Self::trunc_str(&req.radicado.to_ascii_uppercase(), 40);
+        let fecha_radicacion_raw = Self::trunc_str(&req.fecha_radicacion, 20);
+        let fecha_radicacion = if fecha_radicacion_raw.is_empty() {
+            Utc::now().format("%Y-%m-%d").to_string()
+        } else {
+            fecha_radicacion_raw
+        };
         let descripcion = req.descripcion.trim().to_string();
-        if radicado.is_empty() || fecha_radicacion.is_empty() || descripcion.is_empty() {
+        if radicado.is_empty() || descripcion.is_empty() {
             return Err(ApiError::unprocessable(
-                "Radicado, fecha de radicación y descripción son obligatorios.",
+                "Radicado y descripción son obligatorios.",
             ));
         }
-        let (unidad_uuid, unidad_ext, unidad_codigo) =
+        let (unidad_uuid, unidad_ext, unidad_codigo_raw) =
             Self::resolve_operacion_unit_pg(tx, company.uuid, &req.unidad_id, &req.unidad_codigo)
                 .await?;
+        let unidad_codigo = Self::trunc_str(&unidad_codigo_raw, 40);
         let tipo_solicitud = if req.tipo_solicitud.trim().is_empty() {
             "Petición".to_string()
         } else {
-            req.tipo_solicitud.trim().to_string()
+            Self::trunc_str(&req.tipo_solicitud, 80)
         };
-        let categoria = req.categoria.trim().to_string();
+        let categoria = Self::trunc_str(&req.categoria, 100);
         let responsable_gestion = if req.responsable_gestion.trim().is_empty() {
             "Administración".to_string()
         } else {
-            req.responsable_gestion.trim().to_string()
+            Self::trunc_str(&req.responsable_gestion, 140)
         };
         let estado = if req.estado.trim().is_empty() {
             "Abierto".to_string()
         } else {
-            req.estado.trim().to_string()
+            Self::trunc_str(&req.estado, 80)
         };
-        let fecha_respuesta = req.fecha_respuesta.trim().to_string();
+        let fecha_respuesta = Self::trunc_str(&req.fecha_respuesta, 20);
         let respuesta = req.respuesta.trim().to_string();
         let new_id = Uuid::new_v4();
 
@@ -7759,34 +7770,40 @@ impl PostgresRepo {
         let company = Self::resolve_company_tx(&mut tx, company_id).await?;
         let qid = Uuid::parse_str(item_id.trim())
             .map_err(|_| ApiError::NotFound("PQRS no encontrada.".into()))?;
-        let radicado = req.radicado.trim().to_ascii_uppercase();
-        let fecha_radicacion = req.fecha_radicacion.trim().to_string();
+        let radicado = Self::trunc_str(&req.radicado.to_ascii_uppercase(), 40);
+        let fecha_radicacion_raw = Self::trunc_str(&req.fecha_radicacion, 20);
+        let fecha_radicacion = if fecha_radicacion_raw.is_empty() {
+            Utc::now().format("%Y-%m-%d").to_string()
+        } else {
+            fecha_radicacion_raw
+        };
         let descripcion = req.descripcion.trim().to_string();
-        if radicado.is_empty() || fecha_radicacion.is_empty() || descripcion.is_empty() {
+        if radicado.is_empty() || descripcion.is_empty() {
             return Err(ApiError::unprocessable(
-                "Radicado, fecha de radicación y descripción son obligatorios.",
+                "Radicado y descripción son obligatorios.",
             ));
         }
-        let (unidad_uuid, unidad_ext, unidad_codigo) =
+        let (unidad_uuid, unidad_ext, unidad_codigo_raw) =
             Self::resolve_operacion_unit_pg(&mut tx, company.uuid, &req.unidad_id, &req.unidad_codigo)
                 .await?;
+        let unidad_codigo = Self::trunc_str(&unidad_codigo_raw, 40);
         let tipo_solicitud = if req.tipo_solicitud.trim().is_empty() {
             "Petición".into()
         } else {
-            req.tipo_solicitud.trim().to_string()
+            Self::trunc_str(&req.tipo_solicitud, 80)
         };
-        let categoria = req.categoria.trim().to_string();
+        let categoria = Self::trunc_str(&req.categoria, 100);
         let responsable_gestion = if req.responsable_gestion.trim().is_empty() {
             "Administración".into()
         } else {
-            req.responsable_gestion.trim().to_string()
+            Self::trunc_str(&req.responsable_gestion, 140)
         };
         let estado = if req.estado.trim().is_empty() {
             "Abierto".into()
         } else {
-            req.estado.trim().to_string()
+            Self::trunc_str(&req.estado, 80)
         };
-        let fecha_respuesta = req.fecha_respuesta.trim().to_string();
+        let fecha_respuesta = Self::trunc_str(&req.fecha_respuesta, 20);
         let respuesta = req.respuesta.trim().to_string();
 
         let res = sqlx::query(

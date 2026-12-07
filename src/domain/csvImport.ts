@@ -358,6 +358,38 @@ export function matchUnidadCodigo(unidades: Unidad[], rawCodigo: string): Unidad
   return undefined;
 }
 
+function normalizeIsoDate(raw: string): string {
+  const t = cleanSentinel(raw).trim();
+  if (!t) return '';
+  const up = t.toUpperCase();
+  if (
+    up === 'PENDIENTE' ||
+    up === 'SIN RESPUESTA' ||
+    up === 'EN TRAMITE' ||
+    up === 'EN TRÁMITE' ||
+    up === 'NO APLICA'
+  ) {
+    return '';
+  }
+  const iso = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s].*)?$/.exec(t);
+  if (iso) {
+    const mm = Number(iso[2]);
+    const dd = Number(iso[3]);
+    if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+      return `${iso[1]}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+    }
+  }
+  const dmy = /^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/.exec(t);
+  if (dmy) {
+    const dd = Number(dmy[1]);
+    const mm = Number(dmy[2]);
+    if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+      return `${dmy[3]}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+    }
+  }
+  return '';
+}
+
 function cleanSentinel(raw: string): string {
   const t = raw.trim();
   const up = t.toUpperCase();
@@ -434,9 +466,14 @@ const KNOWN_RESERVAS_HEADERS = new Set([
 ]);
 
 const KNOWN_PQRS_HEADERS = new Set([
-  'radicadopqrs', 'radicado', 'fecharadicacion', 'fecha', 'unidadreportante', 'unidad',
-  'codigounidad', 'tiposolicitud', 'tipo', 'categoria', 'descripcionresumida', 'descripcion',
-  'responsablegestion', 'responsable', 'estado', 'fecharespuesta',
+  'radicadopqrs', 'radicado', 'nradicado', 'noradicado', 'numeroradicado', 'codigo', 'id',
+  'fecharadicacion', 'fechasolicitud', 'fechareporte', 'fecha',
+  'unidadreportante', 'unidad', 'codigounidad', 'apartamento', 'apto', 'inmueble', 'torre',
+  'solicitante', 'residente', 'propietario', 'reportante',
+  'tiposolicitud', 'tipo', 'tipopqrs', 'clase', 'categoria', 'tema', 'asunto', 'motivo',
+  'descripcionresumida', 'descripcion', 'detalle', 'observaciones', 'observacion', 'novedad',
+  'queja', 'solicitud', 'responsablegestion', 'responsable', 'asignado', 'area',
+  'estado', 'estadopqrs', 'fecharespuesta', 'fechacierre', 'respuesta', 'solucion', 'gestion',
 ]);
 
 const KNOWN_RECAUDOS_HEADERS = new Set([
@@ -494,6 +531,7 @@ function findHeaderRowIndex(
   matrix: string[][],
   knownSet: Set<string>,
   maxScan = 12,
+  minHits = 3,
 ): number {
   const limit = Math.min(matrix.length, maxScan);
   let bestIdx = -1;
@@ -501,7 +539,7 @@ function findHeaderRowIndex(
   for (let i = 0; i < limit; i++) {
     const norms = matrix[i].map(normalizeHeader).filter(Boolean);
     const hits = norms.filter((h) => knownSet.has(h)).length;
-    if (hits >= 3 && hits > bestScore) {
+    if (hits >= minHits && hits > bestScore) {
       bestScore = hits;
       bestIdx = i;
     }
@@ -509,8 +547,12 @@ function findHeaderRowIndex(
   return bestIdx;
 }
 
-function matrixToObjects(matrix: string[][], knownSet: Set<string>): Record<string, string>[] {
-  const headerIdx = findHeaderRowIndex(matrix, knownSet);
+function matrixToObjects(
+  matrix: string[][],
+  knownSet: Set<string>,
+  minHits = 3,
+): Record<string, string>[] {
+  const headerIdx = findHeaderRowIndex(matrix, knownSet, 12, minHits);
   const start = headerIdx >= 0 ? headerIdx : 0;
   if (matrix.length - start < 2) return [];
   const headers = matrix[start].map(normalizeHeader);
@@ -951,29 +993,84 @@ export function parseOperacionPhSheets(
 
   for (const s of sheets) {
     const matrix = s.data.map((row) => row.map(cellToString));
-    const mIdx = findHeaderRowIndex(matrix, KNOWN_MANTENIMIENTO_HEADERS);
-    const rIdx = findHeaderRowIndex(matrix, KNOWN_RESERVAS_HEADERS);
-    const pIdx = findHeaderRowIndex(matrix, KNOWN_PQRS_HEADERS);
+    const sheetNorm = normalizeHeader(s.sheet);
+    const hintPqrs =
+      sheetNorm.includes('pqrs') ||
+      sheetNorm.includes('conviv') ||
+      sheetNorm.includes('queja') ||
+      sheetNorm.includes('petic');
+    const hintRes =
+      sheetNorm.includes('reserv') ||
+      sheetNorm.includes('zona') ||
+      sheetNorm.includes('bbq') ||
+      sheetNorm.includes('salon');
+    const hintMnt =
+      sheetNorm.includes('mant') ||
+      sheetNorm.includes('infra') ||
+      sheetNorm.includes('equip');
+
+    const mIdx = findHeaderRowIndex(matrix, KNOWN_MANTENIMIENTO_HEADERS, 12, hintMnt ? 2 : 3);
+    const rIdx = findHeaderRowIndex(matrix, KNOWN_RESERVAS_HEADERS, 12, hintRes ? 2 : 3);
+    const pIdx = findHeaderRowIndex(matrix, KNOWN_PQRS_HEADERS, 12, hintPqrs ? 2 : 3);
 
     const mCols = mIdx >= 0 ? matrix[mIdx].map(normalizeHeader) : [];
     const rCols = rIdx >= 0 ? matrix[rIdx].map(normalizeHeader) : [];
     const pCols = pIdx >= 0 ? matrix[pIdx].map(normalizeHeader) : [];
 
-    if (
+    const isMantDisc =
       mIdx >= 0 &&
-      mCols.some((c) => c === 'idequipoarea' || c === 'codigoequipo' || c === 'activoinfraestructura' || c === 'proximomantenimiento')
-    ) {
-      mantObjs.push(...matrixToObjects(matrix, KNOWN_MANTENIMIENTO_HEADERS));
-    } else if (
+      mCols.some(
+        (c) =>
+          c === 'idequipoarea' ||
+          c === 'codigoequipo' ||
+          c === 'activoinfraestructura' ||
+          c === 'proximomantenimiento',
+      );
+    const isResDisc =
       rIdx >= 0 &&
-      rCols.some((c) => c === 'nreserva' || c === 'noreserva' || c === 'codigoreserva' || c === 'zonacomunsolicitada' || c === 'zonacomun' || c === 'depositogarantia')
-    ) {
-      resObjs.push(...matrixToObjects(matrix, KNOWN_RESERVAS_HEADERS));
-    } else if (
+      rCols.some(
+        (c) =>
+          c === 'nreserva' ||
+          c === 'noreserva' ||
+          c === 'codigoreserva' ||
+          c === 'zonacomunsolicitada' ||
+          c === 'zonacomun' ||
+          c === 'depositogarantia',
+      );
+    const isPqrsDisc =
       pIdx >= 0 &&
-      pCols.some((c) => c === 'radicadopqrs' || c === 'radicado' || c === 'fecharadicacion' || c === 'unidadreportante' || c === 'tiposolicitud')
-    ) {
-      pqrsObjs.push(...matrixToObjects(matrix, KNOWN_PQRS_HEADERS));
+      (hintPqrs ||
+        pCols.some(
+          (c) =>
+            c === 'radicadopqrs' ||
+            c === 'radicado' ||
+            c === 'nradicado' ||
+            c === 'noradicado' ||
+            c === 'numeroradicado' ||
+            c === 'fecharadicacion' ||
+            c === 'fechasolicitud' ||
+            c === 'fechareporte' ||
+            c === 'unidadreportante' ||
+            c === 'tiposolicitud' ||
+            c === 'tipopqrs' ||
+            c === 'descripcionresumida' ||
+            c === 'descripcion' ||
+            c === 'asunto' ||
+            c === 'motivo' ||
+            c === 'detalle' ||
+            c === 'responsablegestion' ||
+            c === 'fecharespuesta' ||
+            c === 'queja',
+        ));
+
+    if (hintPqrs && isPqrsDisc) {
+      pqrsObjs.push(...matrixToObjects(matrix, KNOWN_PQRS_HEADERS, 2));
+    } else if (isMantDisc) {
+      mantObjs.push(...matrixToObjects(matrix, KNOWN_MANTENIMIENTO_HEADERS, hintMnt ? 2 : 3));
+    } else if (isResDisc) {
+      resObjs.push(...matrixToObjects(matrix, KNOWN_RESERVAS_HEADERS, hintRes ? 2 : 3));
+    } else if (isPqrsDisc) {
+      pqrsObjs.push(...matrixToObjects(matrix, KNOWN_PQRS_HEADERS, hintPqrs ? 2 : 3));
     } else {
       sheetsOmitidas.push(`${s.sheet} (formato no reconocido)`);
     }
@@ -1030,29 +1127,65 @@ export function parseOperacionPhSheets(
     })
     .filter((x): x is NonNullable<typeof x> => x !== null);
 
+  const todayIso = new Date().toISOString().slice(0, 10);
   const pqrs = pqrsObjs
     .map((r, idx) => {
-      const radicado = pick(r, ['radicadopqrs', 'radicado']).toUpperCase();
-      const fechaRadicacion = cleanSentinel(pick(r, ['fecharadicacion', 'fecha']));
-      const descripcion = cleanSentinel(pick(r, ['descripcionresumida', 'descripcion']));
-      if (!radicado || !fechaRadicacion || !descripcion) {
-        errors.push(`PQRS #${idx + 1}: falta radicado, fecha de radicación o descripción.`);
+      const categoriaRaw = cleanSentinel(pick(r, ['categoria', 'tema', 'asunto']));
+      const descripcion =
+        cleanSentinel(
+          pick(r, [
+            'descripcionresumida',
+            'descripcion',
+            'detalle',
+            'asunto',
+            'motivo',
+            'novedad',
+            'queja',
+            'solicitud',
+            'observaciones',
+            'observacion',
+          ]),
+        ) || categoriaRaw;
+      if (!descripcion) {
+        errors.push(`PQRS #${idx + 1}: falta la descripción o asunto de la solicitud.`);
         return null;
       }
-      const fechaRespRaw = pick(r, ['fecharespuesta', 'respuesta']);
-      const fechaRespuesta =
-        fechaRespRaw.trim().toUpperCase() === 'PENDIENTE' ? '' : cleanSentinel(fechaRespRaw);
+      const fechaParsed = normalizeIsoDate(
+        pick(r, ['fecharadicacion', 'fechasolicitud', 'fechareporte', 'fecha']),
+      );
+      const fechaRadicacion = fechaParsed || todayIso;
+      const radicadoRaw = cleanSentinel(
+        pick(r, ['radicadopqrs', 'radicado', 'nradicado', 'noradicado', 'numeroradicado', 'codigo']),
+      ).toUpperCase();
+      const radicado =
+        radicadoRaw || `PQRS-${fechaRadicacion.slice(0, 4)}-${String(idx + 1).padStart(3, '0')}`;
+
+      const unidadRaw = cleanSentinel(
+        pick(r, ['unidadreportante', 'unidad', 'codigounidad', 'apartamento', 'apto', 'inmueble']),
+      ).toUpperCase();
+      const torreRaw = cleanSentinel(pick(r, ['torre'])).toUpperCase();
+      const unidadCodigo =
+        torreRaw && unidadRaw && !unidadRaw.includes('-')
+          ? deriveCodigoUnidad(torreRaw, unidadRaw)
+          : unidadRaw;
+
+      const fechaRespuesta = normalizeIsoDate(pick(r, ['fecharespuesta', 'fechacierre'])).slice(0, 20);
+      const respuesta = cleanSentinel(pick(r, ['respuesta', 'solucion', 'gestion']));
+
       return {
         radicado,
         fechaRadicacion,
-        unidadCodigo: cleanSentinel(pick(r, ['unidadreportante', 'unidad', 'codigounidad'])).toUpperCase(),
-        tipoSolicitud: cleanSentinel(pick(r, ['tiposolicitud', 'tipo'])) || 'Petición',
-        categoria: cleanSentinel(pick(r, ['categoria'])),
+        unidadCodigo,
+        tipoSolicitud:
+          cleanSentinel(pick(r, ['tiposolicitud', 'tipopqrs', 'tipo', 'clase'])) || 'Petición',
+        categoria: categoriaRaw,
         descripcion,
-        responsableGestion: cleanSentinel(pick(r, ['responsablegestion', 'responsable'])) || 'Administración',
-        estado: cleanSentinel(pick(r, ['estado'])) || 'Abierto',
+        responsableGestion:
+          cleanSentinel(pick(r, ['responsablegestion', 'responsable', 'asignado', 'area'])) ||
+          'Administración',
+        estado: cleanSentinel(pick(r, ['estado', 'estadopqrs'])) || 'Abierto',
         fechaRespuesta,
-        respuesta: '',
+        respuesta,
       };
     })
     .filter((x): x is NonNullable<typeof x> => x !== null);
@@ -1065,7 +1198,7 @@ function detectOperacionHeaderLineKind(
 ): 'mantenimiento' | 'reservas' | 'pqrs' | null {
   const delim = detectDelimiter(line);
   const cols = splitCsvLine(line, delim).map(normalizeHeader).filter(Boolean);
-  if (cols.length < 4) return null;
+  if (cols.length < 3) return null;
   if (
     cols.some(
       (c) =>
@@ -1095,8 +1228,20 @@ function detectOperacionHeaderLineKind(
       (c) =>
         c === 'radicadopqrs' ||
         c === 'radicado' ||
+        c === 'nradicado' ||
+        c === 'noradicado' ||
+        c === 'numeroradicado' ||
         c === 'fecharadicacion' ||
-        c === 'unidadreportante',
+        c === 'fechasolicitud' ||
+        c === 'fechareporte' ||
+        c === 'unidadreportante' ||
+        c === 'tiposolicitud' ||
+        c === 'tipopqrs' ||
+        c === 'descripcionresumida' ||
+        c === 'descripcion' ||
+        c === 'asunto' ||
+        c === 'responsablegestion' ||
+        c === 'fecharespuesta',
     )
   ) {
     return 'pqrs';

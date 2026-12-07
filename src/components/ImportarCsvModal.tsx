@@ -219,7 +219,16 @@ export function ImportarCsvModal({
 
   const onFile = async (file: File | null) => {
     if (!file) return;
-    if (file.name.toLowerCase().endsWith('.xlsx')) {
+    const lowerName = file.name.toLowerCase();
+    if (lowerName.endsWith('.xls')) {
+      toast({
+        tone: 'error',
+        title: 'Formato .xls antiguo no soportado',
+        msg: 'Guarda el archivo como Libro de Excel (.xlsx) o CSV (.csv) e intenta de nuevo.',
+      });
+      return;
+    }
+    if (lowerName.endsWith('.xlsx')) {
       try {
         const mod = await import('read-excel-file/browser');
         const sheets = await mod.default(file);
@@ -674,7 +683,11 @@ export function ImportarCsvModal({
                 type="file"
                 accept=".xlsx,.csv,.txt"
                 style={{ display: 'none' }}
-                onChange={(e) => void onFile(e.target.files?.[0] ?? null)}
+                onChange={(e) => {
+                  const file = e.target.files?.[0] ?? null;
+                  e.target.value = '';
+                  void onFile(file);
+                }}
               />
             </label>
           </div>
@@ -832,11 +845,14 @@ export function ImportarCsvModal({
               <Badge tone="info">{operacionParsed.mantenimientos.length} equipos / mant.</Badge>
               <Badge tone="info">{operacionParsed.reservas.length} reservas zonas</Badge>
               <Badge tone="info">{operacionParsed.pqrs.length} radicados PQRS</Badge>
+              {operacionParsed.sheetsOmitidas.length > 0 && (
+                <Badge tone="warn">{operacionParsed.sheetsOmitidas.length} hoja(s) omitida(s)</Badge>
+              )}
               {operacionParsed.errors.length > 0 && (
                 <Badge tone="warn">{operacionParsed.errors.length} aviso(s)</Badge>
               )}
             </div>
-            {operacionParsed.errors.length > 0 && (
+            {(operacionParsed.errors.length > 0 || operacionParsed.sheetsOmitidas.length > 0) && (
               <div
                 style={{
                   border: '1px solid #d97706',
@@ -845,10 +861,13 @@ export function ImportarCsvModal({
                   borderRadius: 6,
                   padding: '8px 10px',
                   fontSize: 12,
-                  maxHeight: 90,
+                  maxHeight: 110,
                   overflowY: 'auto',
                 }}
               >
+                {operacionParsed.sheetsOmitidas.map((s, i) => (
+                  <div key={`om-${i}`}>Hoja omitida: {s}</div>
+                ))}
                 {operacionParsed.errors.slice(0, 6).map((err, i) => (
                   <div key={i}>{err}</div>
                 ))}

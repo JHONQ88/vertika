@@ -5968,6 +5968,60 @@ mod tests {
         assert!(!boot_json["datos"]["reservas"].as_array().unwrap().is_empty());
         assert_eq!(boot_json["datos"]["pqrs"].as_array().unwrap().len(), 2);
 
+        // Importación parcial solo PQRS con fechaRadicacion vacía y fechaRespuesta larga (>20 chars)
+        let imp_pqrs_only = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/operacion/import")
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "mantenimientos": [],
+                            "reservas": [],
+                            "pqrs": [
+                                {
+                                    "radicado": "PQRS-2026-100",
+                                    "fechaRadicacion": "",
+                                    "descripcion": "Solicitud sin fecha explícita",
+                                    "fechaRespuesta": "Pendiente por Comité de Convivencia >20 chars"
+                                }
+                            ]
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(imp_pqrs_only.status(), StatusCode::CREATED);
+        let b3 = json_body(imp_pqrs_only).await;
+        assert_eq!(b3["pqrsCreated"], 1);
+        let pq_100 = b3["pqrs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["radicado"] == "PQRS-2026-100")
+            .unwrap();
+        assert_eq!(pq_100["fechaRespuesta"].as_str().unwrap().chars().count(), 20);
+        assert!(!pq_100["fechaRadicacion"].as_str().unwrap().is_empty());
+
+        let boot2 = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/bootstrap")
+                    .header("authorization", format!("Bearer {tok}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(boot2.status(), StatusCode::OK);
+        let boot2_json = json_body(boot2).await;
+        assert!(!boot2_json["datos"]["mantenimientos"].as_array().unwrap().is_empty());
+        assert!(!boot2_json["datos"]["reservas"].as_array().unwrap().is_empty());
+        assert_eq!(boot2_json["datos"]["pqrs"].as_array().unwrap().len(), 3);
+
         let del_pq = router
             .clone()
             .oneshot(
