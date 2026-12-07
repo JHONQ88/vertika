@@ -566,14 +566,20 @@ export function previewCierre(
   const rows = cartera(comprobantes, empresa, unidades, terceros, periodo);
   const carteraTotal = rows.reduce((s, r) => s + r.saldo, 0);
   let trasladoFondo = 0;
+  let ppeSaldo = 0;
   for (const c of comprobantes) {
-    if (!estaActivo(c) || c.empresaId !== empresa.id || c.periodo !== periodo) continue;
+    if (!estaActivo(c) || c.empresaId !== empresa.id || c.periodo > periodo) continue;
     for (const l of c.lineas) {
-      if (l.cuenta === '281510' && l.credito > 0) trasladoFondo += l.credito;
+      if (l.cuenta === '152405' || l.cuenta === '152805') {
+        ppeSaldo += l.debito - l.credito;
+      }
+      if (c.periodo === periodo && l.cuenta === '281510' && l.credito > 0) {
+        trasladoFondo += l.credito;
+      }
     }
   }
   return {
-    depreciacion: round100(2_500_000 * empresa.escala),
+    depreciacion: ppeSaldo > 0 ? round100(2_500_000 * empresa.escala) : 0,
     provision: round100(carteraTotal * 0.05),
     trasladoFondo: round100(trasladoFondo),
     carteraTotal: round100(carteraTotal),
@@ -713,8 +719,8 @@ export function resumenPeriodo(
   for (const c of comprobantes) {
     if (!estaActivo(c) || c.empresaId !== empresa.id || c.periodo !== periodo) continue;
     for (const l of c.lineas) {
-      if (l.cuenta === '417005' && l.credito > 0) facturado += l.credito;
-      if (l.cuenta === '111005' && l.debito > 0) recaudado += l.debito;
+      if ((l.cuenta === '417005' || l.cuenta === '281510') && l.credito > 0) facturado += l.credito;
+      if (c.tipo === 'RC' && l.cuenta === '111005' && l.debito > 0) recaudado += l.debito;
       if (l.cuenta === '417035' && l.debito > 0) descuentos += l.debito;
       if (CUENTA_MAP[l.cuenta]?.tipo === 'GASTO' && l.debito > 0) gastos += l.debito;
     }

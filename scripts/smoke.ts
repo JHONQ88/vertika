@@ -331,7 +331,7 @@ for (const emp of datos.companies) {
 }
 const emp0 = datos.companies[0];
 const xml1001 = generarMediosMagneticosXML(datos.comprobantes, emp0, datos.terceros, '2026');
-const nit0 = emp0.nit.replace(/[^0-9]/g, '');
+const nit0 = emp0.nit.split('-')[0].replace(/[^0-9]/g, '');
 check(
   'DIAN Formato 1001 XML incluye estructura <mas> y NIT informante',
   xml1001.includes('<mas') && xml1001.includes('<Formato>1001</Formato>') && xml1001.includes(nit0),
@@ -340,7 +340,7 @@ const certRows = certificadosRetencion(datos.comprobantes, emp0, datos.terceros,
 const certHtml = generarCertificadosRetencionHTML(emp0, '2026', certRows);
 check(
   'Certificado consolidado de retenciones HTML generado',
-  certHtml.includes('<!DOCTYPE html>') && certHtml.includes('Certificado Anual Consolidado de Retenciones'),
+  certHtml.includes('<!DOCTYPE html>') && certHtml.includes('Certificado de Retención · Art. 381 E.T.'),
 );
 const carteraEmp0 = cartera(
   datos.comprobantes,

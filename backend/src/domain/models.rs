@@ -137,6 +137,63 @@ pub struct FrontendUnidad {
     pub arrendatario_id: Option<String>,
     #[serde(rename = "carteraCongelada")]
     pub cartera_congelada: bool,
+    #[serde(rename = "codigoUnidad", default)]
+    pub codigo_unidad: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub piso: Option<i16>,
+    #[serde(rename = "tipoOcupacion", default = "default_tipo_ocupacion")]
+    pub tipo_ocupacion: String,
+    #[serde(default)]
+    pub inmobiliaria: String,
+    #[serde(rename = "numResidentes", default)]
+    pub num_residentes: i16,
+    #[serde(default)]
+    pub parqueadero: String,
+    #[serde(rename = "cuartoUtil", default)]
+    pub cuarto_util: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FrontendVehiculo {
+    pub id: String,
+    pub empresa_id: String,
+    pub unidad_id: String,
+    #[serde(default)]
+    pub celda_parqueadero: String,
+    #[serde(default)]
+    pub placa_auto: String,
+    #[serde(default)]
+    pub placa_moto: String,
+    #[serde(default)]
+    pub tag_rfid: String,
+    #[serde(default = "default_vehiculo_estado")]
+    pub estado_autorizacion: String,
+    #[serde(default)]
+    pub responsable_nombre: String,
+    #[serde(default)]
+    pub responsable_telefono: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FrontendMascota {
+    pub id: String,
+    pub empresa_id: String,
+    pub unidad_id: String,
+    #[serde(default)]
+    pub tenedor_nombre: String,
+    #[serde(default)]
+    pub tenedor_telefono: String,
+    pub descripcion: String,
+    #[serde(default = "default_especie")]
+    pub especie: String,
+    #[serde(default = "default_uno")]
+    pub cantidad: i16,
+    #[serde(default = "default_vacunacion")]
+    pub carnet_vacunacion: String,
+    #[serde(default = "default_true")]
+    pub cumple_convivencia: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -289,6 +346,10 @@ pub struct BootstrapDatos {
     pub comprobantes: Vec<FrontendComprobante>,
     #[serde(rename = "preAsientos")]
     pub pre_asientos: Vec<FrontendPreAsiento>,
+    #[serde(default)]
+    pub vehiculos: Vec<FrontendVehiculo>,
+    #[serde(default)]
+    pub mascotas: Vec<FrontendMascota>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -491,6 +552,20 @@ pub struct UpsertUnitRequest {
     pub arrendatario_id: Option<String>,
     #[serde(rename = "carteraCongelada", alias = "cartera_congelada", default)]
     pub cartera_congelada: bool,
+    #[serde(rename = "codigoUnidad", alias = "codigo_unidad", default)]
+    pub codigo_unidad: String,
+    #[serde(default)]
+    pub piso: Option<i16>,
+    #[serde(rename = "tipoOcupacion", alias = "tipo_ocupacion", default = "default_tipo_ocupacion")]
+    pub tipo_ocupacion: String,
+    #[serde(default)]
+    pub inmobiliaria: String,
+    #[serde(rename = "numResidentes", alias = "num_residentes", default)]
+    pub num_residentes: i16,
+    #[serde(default)]
+    pub parqueadero: String,
+    #[serde(rename = "cuartoUtil", alias = "cuarto_util", default)]
+    pub cuarto_util: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -880,6 +955,28 @@ pub struct ImportUnitRow {
     pub propietario_telefono: String,
     #[serde(default, alias = "cartera_congelada")]
     pub cartera_congelada: bool,
+    #[serde(default, alias = "codigo_unidad")]
+    pub codigo_unidad: String,
+    #[serde(default)]
+    pub piso: Option<i16>,
+    #[serde(default = "default_tipo_ocupacion", alias = "tipo_ocupacion")]
+    pub tipo_ocupacion: String,
+    #[serde(default)]
+    pub inmobiliaria: String,
+    #[serde(default, alias = "num_residentes")]
+    pub num_residentes: i16,
+    #[serde(default)]
+    pub parqueadero: String,
+    #[serde(default, alias = "cuarto_util")]
+    pub cuarto_util: String,
+    #[serde(default, alias = "arrendatario_nombre")]
+    pub arrendatario_nombre: String,
+    #[serde(default, alias = "arrendatario_documento")]
+    pub arrendatario_documento: String,
+    #[serde(default, alias = "arrendatario_telefono")]
+    pub arrendatario_telefono: String,
+    #[serde(default, alias = "arrendatario_email")]
+    pub arrendatario_email: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -897,6 +994,199 @@ pub struct BulkImportUnitsResult {
     pub errores: Vec<String>,
     pub units: Vec<FrontendUnidad>,
     pub terceros: Vec<FrontendTercero>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpsertVehiculoRequest {
+    pub unidad_id: String,
+    #[serde(default, alias = "celda_parqueadero")]
+    pub celda_parqueadero: String,
+    #[serde(default, alias = "placa_auto")]
+    pub placa_auto: String,
+    #[serde(default, alias = "placa_moto")]
+    pub placa_moto: String,
+    #[serde(default, alias = "tag_rfid")]
+    pub tag_rfid: String,
+    #[serde(default = "default_vehiculo_estado", alias = "estado_autorizacion")]
+    pub estado_autorizacion: String,
+    #[serde(default, alias = "responsable_nombre")]
+    pub responsable_nombre: String,
+    #[serde(default, alias = "responsable_telefono")]
+    pub responsable_telefono: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportVehiculoRow {
+    #[serde(default, alias = "codigo_unidad")]
+    pub codigo_unidad: String,
+    #[serde(default)]
+    pub torre: String,
+    #[serde(default)]
+    pub numero: String,
+    #[serde(default, alias = "celda_parqueadero")]
+    pub celda_parqueadero: String,
+    #[serde(default, alias = "placa_auto")]
+    pub placa_auto: String,
+    #[serde(default, alias = "placa_moto")]
+    pub placa_moto: String,
+    #[serde(default, alias = "tag_rfid")]
+    pub tag_rfid: String,
+    #[serde(default = "default_vehiculo_estado", alias = "estado_autorizacion")]
+    pub estado_autorizacion: String,
+    #[serde(default, alias = "responsable_nombre")]
+    pub responsable_nombre: String,
+    #[serde(default, alias = "responsable_telefono")]
+    pub responsable_telefono: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpsertMascotaRequest {
+    pub unidad_id: String,
+    #[serde(default, alias = "tenedor_nombre")]
+    pub tenedor_nombre: String,
+    #[serde(default, alias = "tenedor_telefono")]
+    pub tenedor_telefono: String,
+    pub descripcion: String,
+    #[serde(default = "default_especie")]
+    pub especie: String,
+    #[serde(default = "default_uno")]
+    pub cantidad: i16,
+    #[serde(default = "default_vacunacion", alias = "carnet_vacunacion")]
+    pub carnet_vacunacion: String,
+    #[serde(default = "default_true", alias = "cumple_convivencia")]
+    pub cumple_convivencia: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportMascotaRow {
+    #[serde(default, alias = "codigo_unidad")]
+    pub codigo_unidad: String,
+    #[serde(default)]
+    pub torre: String,
+    #[serde(default)]
+    pub numero: String,
+    #[serde(default, alias = "tenedor_nombre")]
+    pub tenedor_nombre: String,
+    #[serde(default, alias = "tenedor_telefono")]
+    pub tenedor_telefono: String,
+    pub descripcion: String,
+    #[serde(default = "default_especie")]
+    pub especie: String,
+    #[serde(default = "default_uno")]
+    pub cantidad: i16,
+    #[serde(default = "default_vacunacion", alias = "carnet_vacunacion")]
+    pub carnet_vacunacion: String,
+    #[serde(default = "default_true", alias = "cumple_convivencia")]
+    pub cumple_convivencia: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkImportCensoRequest {
+    #[serde(default)]
+    pub units: Vec<ImportUnitRow>,
+    #[serde(default)]
+    pub vehiculos: Vec<ImportVehiculoRow>,
+    #[serde(default)]
+    pub mascotas: Vec<ImportMascotaRow>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkImportCensoResult {
+    pub unidades_creadas: usize,
+    pub unidades_omitidas: usize,
+    pub propietarios_creados: usize,
+    pub arrendatarios_creados: usize,
+    pub vehiculos_creados: usize,
+    pub mascotas_creadas: usize,
+    pub errores: Vec<String>,
+    pub units: Vec<FrontendUnidad>,
+    pub terceros: Vec<FrontendTercero>,
+    pub vehiculos: Vec<FrontendVehiculo>,
+    pub mascotas: Vec<FrontendMascota>,
+}
+
+fn default_tipo_ocupacion() -> String {
+    "PROPIETARIO_RESIDENTE".into()
+}
+
+fn default_vehiculo_estado() -> String {
+    "ACTIVO".into()
+}
+
+fn default_especie() -> String {
+    "PERRO".into()
+}
+
+fn default_vacunacion() -> String {
+    "VIGENTE".into()
+}
+
+fn default_uno() -> i16 {
+    1
+}
+
+pub fn normalize_tipo_ocupacion(raw: &str, has_arrendatario: bool) -> String {
+    let s = raw.trim().to_ascii_uppercase();
+    if s.contains("DESOCUP") || s.contains("VACI") {
+        "DESOCUPADO".into()
+    } else if s.contains("ARREND") || s.contains("INQUIL") || has_arrendatario {
+        "ARRENDADO".into()
+    } else {
+        "PROPIETARIO_RESIDENTE".into()
+    }
+}
+
+pub fn normalize_vehiculo_estado(raw: &str) -> String {
+    let s = raw.trim().to_ascii_uppercase();
+    if s.contains("SUSPEND") {
+        "SUSPENDIDO".into()
+    } else if s.contains("INACT") {
+        "INACTIVO".into()
+    } else {
+        "ACTIVO".into()
+    }
+}
+
+pub fn normalize_vacunacion(raw: &str) -> String {
+    let s = raw.trim().to_ascii_uppercase();
+    if s.contains("VENC") {
+        "VENCIDO".into()
+    } else if s.contains("PEND") || s.contains("ACTUAL") {
+        "PENDIENTE_ACTUALIZAR".into()
+    } else {
+        "VIGENTE".into()
+    }
+}
+
+pub fn normalize_torre_abbrev(torre: &str) -> String {
+    let t = torre.trim().to_ascii_uppercase();
+    if let Some(rest) = t.strip_prefix("TORRE ") {
+        format!("T{}", rest.trim())
+    } else if let Some(rest) = t.strip_prefix("BLOQUE ") {
+        format!("B{}", rest.trim())
+    } else {
+        t
+    }
+}
+
+pub fn derive_codigo_unidad(torre: &str, numero: &str, explicit: &str) -> String {
+    let e = explicit.trim();
+    if !e.is_empty() {
+        return e.to_ascii_uppercase();
+    }
+    let tab = normalize_torre_abbrev(torre);
+    let num = numero.trim().to_ascii_uppercase();
+    if tab.is_empty() {
+        num
+    } else {
+        format!("{tab}-{num}")
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

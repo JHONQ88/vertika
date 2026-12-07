@@ -74,6 +74,8 @@ export interface Copropiedad {
   codigoDaneMpio?: string;
 }
 
+export type TipoOcupacion = 'PROPIETARIO_RESIDENTE' | 'ARRENDADO' | 'DESOCUPADO';
+
 export interface Unidad {
   id: string;
   empresaId: string;
@@ -86,6 +88,39 @@ export interface Unidad {
   propietarioId: string;
   arrendatarioId?: string;
   carteraCongelada: boolean;
+  codigoUnidad?: string;
+  piso?: number | null;
+  tipoOcupacion?: TipoOcupacion;
+  inmobiliaria?: string;
+  numResidentes?: number;
+  parqueadero?: string;
+  cuartoUtil?: string;
+}
+
+export interface VehiculoUnidad {
+  id: string;
+  empresaId: string;
+  unidadId: string;
+  celdaParqueadero: string;
+  placaAuto: string;
+  placaMoto: string;
+  tagRfid: string;
+  estadoAutorizacion: 'ACTIVO' | 'SUSPENDIDO' | 'INACTIVO';
+  responsableNombre: string;
+  responsableTelefono: string;
+}
+
+export interface MascotaUnidad {
+  id: string;
+  empresaId: string;
+  unidadId: string;
+  tenedorNombre: string;
+  tenedorTelefono: string;
+  descripcion: string;
+  especie: string;
+  cantidad: number;
+  carnetVacunacion: 'VIGENTE' | 'PENDIENTE_ACTUALIZAR' | 'VENCIDO';
+  cumpleConvivencia: boolean;
 }
 
 export type RolTercero = 'PROPIETARIO' | 'ARRENDATARIO' | 'PROVEEDOR' | 'EMPLEADO';

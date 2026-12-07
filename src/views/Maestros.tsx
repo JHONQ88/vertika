@@ -6,18 +6,42 @@ import {
   inferirCodigoDane,
   inferirTipoDocumento,
 } from '../domain/exogena';
+import { deriveCodigoUnidad, descargarPlantillaCsv } from '../domain/csvImport';
 import { CUENTAS, TIPOS_CUENTA } from '../domain/puc';
 import { fmtCoef, fmtMoney } from '../domain/format';
-import type { CuentaPuc, RolTercero, Tercero, Unidad } from '../domain/types';
-import { acciones, DATOS, tercerosDe, tienePermiso, unidadesDe, useAuth } from '../store';
+import type {
+  CuentaPuc,
+  MascotaUnidad,
+  RolTercero,
+  Tercero,
+  TipoOcupacion,
+  Unidad,
+  VehiculoUnidad,
+} from '../domain/types';
+import {
+  acciones,
+  DATOS,
+  mascotasDe,
+  tercerosDe,
+  tienePermiso,
+  unidadesDe,
+  useAuth,
+  vehiculosDe,
+} from '../store';
 import type { VistaProps } from '../ui-types';
 import { Badge, Btn, Card, Modal, Toggle, ViewHeader } from '../components/ui';
 import { ImportarCsvModal } from '../components/ImportarCsvModal';
 
 type Tab = 'puc' | 'unidades' | 'terceros';
+type SubTabUnidades = 'censo' | 'vehiculos' | 'mascotas';
 
 const TIPOS_PUC_EDITABLES: CuentaPuc['tipo'][] = ['ACTIVO', 'PASIVO', 'PATRIMONIO', 'INGRESO', 'GASTO'];
 const TIPOS_UNIDAD: Unidad['tipo'][] = ['APARTAMENTO', 'CASA', 'LOCAL'];
+const OCUPACION_OPCIONES: Array<{ value: TipoOcupacion; label: string }> = [
+  { value: 'PROPIETARIO_RESIDENTE', label: 'Propietario Residente' },
+  { value: 'ARRENDADO', label: 'Arrendado' },
+  { value: 'DESOCUPADO', label: 'Desocupado' },
+];
 const ROLES_TERCERO: RolTercero[] = ['PROPIETARIO', 'ARRENDATARIO', 'PROVEEDOR', 'EMPLEADO'];
 
 export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
@@ -55,6 +79,8 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
 
   const [modalUnidad, setModalUnidad] = useState(false);
   const [editandoUnidadId, setEditandoUnidadId] = useState<string | null>(null);
+  const [subTabUnidades, setSubTabUnidades] = useState<SubTabUnidades>('censo');
+  const [soloVacunacionPendiente, setSoloVacunacionPendiente] = useState(false);
   const [unidadForm, setUnidadForm] = useState<{
     torre: string;
     numero: string;
@@ -65,6 +91,13 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
     propietarioId: string;
     arrendatarioId: string;
     carteraCongelada: boolean;
+    codigoUnidad: string;
+    piso: string;
+    tipoOcupacion: TipoOcupacion;
+    inmobiliaria: string;
+    numResidentes: string;
+    parqueadero: string;
+    cuartoUtil: string;
   }>({
     torre: 'Torre A',
     numero: '',
@@ -75,6 +108,57 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
     propietarioId: '',
     arrendatarioId: '',
     carteraCongelada: false,
+    codigoUnidad: '',
+    piso: '',
+    tipoOcupacion: 'PROPIETARIO_RESIDENTE',
+    inmobiliaria: '',
+    numResidentes: '1',
+    parqueadero: '',
+    cuartoUtil: '',
+  });
+
+  const [modalVehiculo, setModalVehiculo] = useState(false);
+  const [editandoVehId, setEditandoVehId] = useState<string | null>(null);
+  const [vehForm, setVehForm] = useState<{
+    unidadId: string;
+    celdaParqueadero: string;
+    placaAuto: string;
+    placaMoto: string;
+    tagRfid: string;
+    estadoAutorizacion: VehiculoUnidad['estadoAutorizacion'];
+    responsableNombre: string;
+    responsableTelefono: string;
+  }>({
+    unidadId: '',
+    celdaParqueadero: '',
+    placaAuto: '',
+    placaMoto: '',
+    tagRfid: '',
+    estadoAutorizacion: 'ACTIVO',
+    responsableNombre: '',
+    responsableTelefono: '',
+  });
+
+  const [modalMascota, setModalMascota] = useState(false);
+  const [editandoPetId, setEditandoPetId] = useState<string | null>(null);
+  const [petForm, setPetForm] = useState<{
+    unidadId: string;
+    tenedorNombre: string;
+    tenedorTelefono: string;
+    descripcion: string;
+    especie: string;
+    cantidad: string;
+    carnetVacunacion: MascotaUnidad['carnetVacunacion'];
+    cumpleConvivencia: boolean;
+  }>({
+    unidadId: '',
+    tenedorNombre: '',
+    tenedorTelefono: '',
+    descripcion: '',
+    especie: 'PERRO',
+    cantidad: '1',
+    carnetVacunacion: 'VIGENTE',
+    cumpleConvivencia: true,
   });
 
   const [modalTercero, setModalTercero] = useState(false);
@@ -121,6 +205,8 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
   const needle = q.trim().toLowerCase();
   const todasUnidades = unidadesDe(estado);
   const todosTerceros = tercerosDe(estado);
+  const todosVehiculos = vehiculosDe(estado);
+  const todasMascotas = mascotasDe(estado);
   const rubrosEmpresa = DATOS.rubros.filter((r) => r.empresaId === empresa.id);
 
   const puc = CUENTAS.filter((c) => tipo === 'TODOS' || c.tipo === tipo).filter(
@@ -130,14 +216,35 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
   const unidades = todasUnidades.filter((u) => {
     if (!needle) return true;
     const prop = todosTerceros.find((t) => t.id === u.propietarioId);
-    return `${u.torre} ${u.numero} ${u.matricula} ${prop?.nombre ?? ''}`.toLowerCase().includes(needle);
+    const arr = u.arrendatarioId ? todosTerceros.find((t) => t.id === u.arrendatarioId) : undefined;
+    return `${u.codigoUnidad ?? ''} ${u.torre} ${u.numero} ${u.matricula} ${u.parqueadero ?? ''} ${prop?.nombre ?? ''} ${arr?.nombre ?? ''}`
+      .toLowerCase()
+      .includes(needle);
   });
+
+  const vehiculosFiltrados = todosVehiculos.filter((v) => {
+    if (!needle) return true;
+    const u = todasUnidades.find((x) => x.id === v.unidadId);
+    return `${u?.codigoUnidad ?? ''} ${u?.torre ?? ''} ${u?.numero ?? ''} ${v.celdaParqueadero} ${v.placaAuto} ${v.placaMoto} ${v.tagRfid} ${v.responsableNombre}`
+      .toLowerCase()
+      .includes(needle);
+  });
+
+  const mascotasFiltradas = todasMascotas
+    .filter((m) => !soloVacunacionPendiente || m.carnetVacunacion !== 'VIGENTE')
+    .filter((m) => {
+      if (!needle) return true;
+      const u = todasUnidades.find((x) => x.id === m.unidadId);
+      return `${u?.codigoUnidad ?? ''} ${u?.torre ?? ''} ${u?.numero ?? ''} ${m.tenedorNombre} ${m.descripcion} ${m.especie}`
+        .toLowerCase()
+        .includes(needle);
+    });
 
   const terceros = todosTerceros.filter(
     (t) => !needle || `${t.nombre} ${t.documento}`.toLowerCase().includes(needle),
   );
 
-  const coefTotal = unidades.reduce((s, u) => s + u.coeficiente, 0);
+  const coefTotal = todasUnidades.reduce((s, u) => s + u.coeficiente, 0);
 
   const abrirNuevaCuenta = () => {
     setPucForm({
@@ -166,6 +273,13 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
       propietarioId: propDef?.id ?? '',
       arrendatarioId: '',
       carteraCongelada: false,
+      codigoUnidad: '',
+      piso: '',
+      tipoOcupacion: 'PROPIETARIO_RESIDENTE',
+      inmobiliaria: '',
+      numResidentes: '1',
+      parqueadero: '',
+      cuartoUtil: '',
     });
     setModalUnidad(true);
   };
@@ -182,8 +296,172 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
       propietarioId: u.propietarioId,
       arrendatarioId: u.arrendatarioId ?? '',
       carteraCongelada: u.carteraCongelada,
+      codigoUnidad: u.codigoUnidad ?? deriveCodigoUnidad(u.torre, u.numero),
+      piso: u.piso != null ? String(u.piso) : '',
+      tipoOcupacion: u.tipoOcupacion ?? (u.arrendatarioId ? 'ARRENDADO' : 'PROPIETARIO_RESIDENTE'),
+      inmobiliaria: u.inmobiliaria ?? '',
+      numResidentes: String(u.numResidentes ?? 0),
+      parqueadero: u.parqueadero ?? '',
+      cuartoUtil: u.cuartoUtil ?? '',
     });
     setModalUnidad(true);
+  };
+
+  const abrirNuevoVehiculo = () => {
+    const u0 = todasUnidades[0];
+    const prop = u0 ? todosTerceros.find((t) => t.id === (u0.arrendatarioId || u0.propietarioId)) : undefined;
+    setEditandoVehId(null);
+    setVehForm({
+      unidadId: u0?.id ?? '',
+      celdaParqueadero: '',
+      placaAuto: '',
+      placaMoto: '',
+      tagRfid: '',
+      estadoAutorizacion: 'ACTIVO',
+      responsableNombre: prop?.nombre ?? '',
+      responsableTelefono: prop?.telefono ?? '',
+    });
+    setModalVehiculo(true);
+  };
+
+  const abrirEditarVehiculo = (v: VehiculoUnidad) => {
+    setEditandoVehId(v.id);
+    setVehForm({
+      unidadId: v.unidadId,
+      celdaParqueadero: v.celdaParqueadero,
+      placaAuto: v.placaAuto,
+      placaMoto: v.placaMoto,
+      tagRfid: v.tagRfid,
+      estadoAutorizacion: v.estadoAutorizacion,
+      responsableNombre: v.responsableNombre,
+      responsableTelefono: v.responsableTelefono,
+    });
+    setModalVehiculo(true);
+  };
+
+  const guardarVehiculo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!vehForm.unidadId) {
+      toast({ tone: 'error', title: 'Unidad requerida', msg: 'Selecciona el apartamento/unidad.' });
+      return;
+    }
+    setGuardando(true);
+    try {
+      const payload = {
+        unidadId: vehForm.unidadId,
+        celdaParqueadero: vehForm.celdaParqueadero.trim(),
+        placaAuto: vehForm.placaAuto.trim().toUpperCase(),
+        placaMoto: vehForm.placaMoto.trim().toUpperCase(),
+        tagRfid: vehForm.tagRfid.trim().toUpperCase(),
+        estadoAutorizacion: vehForm.estadoAutorizacion,
+        responsableNombre: vehForm.responsableNombre.trim(),
+        responsableTelefono: vehForm.responsableTelefono.trim(),
+      };
+      const res = editandoVehId
+        ? await acciones.actualizarVehiculo(editandoVehId, payload)
+        : await acciones.crearVehiculo(payload);
+      if (res.ok) {
+        toast({
+          tone: 'ok',
+          title: editandoVehId ? 'Vehículo actualizado' : 'Vehículo registrado',
+          msg: res.detalle,
+        });
+        setModalVehiculo(false);
+      } else {
+        toast({ tone: 'error', title: 'No se pudo guardar', msg: res.error });
+      }
+    } finally {
+      setGuardando(false);
+    }
+  };
+
+  const abrirNuevaMascota = () => {
+    const u0 = todasUnidades[0];
+    const prop = u0 ? todosTerceros.find((t) => t.id === (u0.arrendatarioId || u0.propietarioId)) : undefined;
+    setEditandoPetId(null);
+    setPetForm({
+      unidadId: u0?.id ?? '',
+      tenedorNombre: prop?.nombre ?? '',
+      tenedorTelefono: prop?.telefono ?? '',
+      descripcion: '',
+      especie: 'PERRO',
+      cantidad: '1',
+      carnetVacunacion: 'VIGENTE',
+      cumpleConvivencia: true,
+    });
+    setModalMascota(true);
+  };
+
+  const abrirEditarMascota = (m: MascotaUnidad) => {
+    setEditandoPetId(m.id);
+    setPetForm({
+      unidadId: m.unidadId,
+      tenedorNombre: m.tenedorNombre,
+      tenedorTelefono: m.tenedorTelefono,
+      descripcion: m.descripcion,
+      especie: m.especie,
+      cantidad: String(m.cantidad),
+      carnetVacunacion: m.carnetVacunacion,
+      cumpleConvivencia: m.cumpleConvivencia,
+    });
+    setModalMascota(true);
+  };
+
+  const guardarMascota = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!petForm.unidadId || !petForm.descripcion.trim()) {
+      toast({ tone: 'error', title: 'Datos incompletos', msg: 'Selecciona la unidad e indica especie/raza.' });
+      return;
+    }
+    setGuardando(true);
+    try {
+      const payload = {
+        unidadId: petForm.unidadId,
+        tenedorNombre: petForm.tenedorNombre.trim(),
+        tenedorTelefono: petForm.tenedorTelefono.trim(),
+        descripcion: petForm.descripcion.trim(),
+        especie: petForm.especie,
+        cantidad: Math.max(1, Number(petForm.cantidad) || 1),
+        carnetVacunacion: petForm.carnetVacunacion,
+        cumpleConvivencia: petForm.cumpleConvivencia,
+      };
+      const res = editandoPetId
+        ? await acciones.actualizarMascota(editandoPetId, payload)
+        : await acciones.crearMascota(payload);
+      if (res.ok) {
+        toast({
+          tone: 'ok',
+          title: editandoPetId ? 'Mascota actualizada' : 'Mascota registrada',
+          msg: res.detalle,
+        });
+        setModalMascota(false);
+      } else {
+        toast({ tone: 'error', title: 'No se pudo guardar', msg: res.error });
+      }
+    } finally {
+      setGuardando(false);
+    }
+  };
+
+  const exportarPorteriaCsv = () => {
+    const header = 'Codigo;Unidad;Celda;PlacaAuto;PlacaMoto;TagRFID;Estado;Responsable;Telefono';
+    const rows = vehiculosFiltrados.map((v) => {
+      const u = todasUnidades.find((x) => x.id === v.unidadId);
+      const cod = u?.codigoUnidad ?? deriveCodigoUnidad(u?.torre ?? '', u?.numero ?? '');
+      return [
+        cod,
+        u ? `${u.torre} ${u.numero}` : '',
+        v.celdaParqueadero || 'Sin Asignar',
+        v.placaAuto || 'N/A',
+        v.placaMoto || 'N/A',
+        v.tagRfid || 'N/A',
+        v.estadoAutorizacion,
+        v.responsableNombre,
+        v.responsableTelefono,
+      ].join(';');
+    });
+    descargarPlantillaCsv(`porteria-vehiculos-${empresa.id}.csv`, [header, ...rows].join('\r\n'));
+    toast({ tone: 'ok', title: 'Listado de portería exportado', msg: `${rows.length} vehículo(s)` });
   };
 
   const abrirNuevoTercero = () => {
@@ -277,6 +555,15 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
       propietarioId: unidadForm.propietarioId,
       arrendatarioId: unidadForm.arrendatarioId || undefined,
       carteraCongelada: unidadForm.carteraCongelada,
+      codigoUnidad:
+        unidadForm.codigoUnidad.trim() ||
+        deriveCodigoUnidad(unidadForm.torre, unidadForm.numero),
+      piso: unidadForm.piso.trim() ? Number(unidadForm.piso) : null,
+      tipoOcupacion: unidadForm.tipoOcupacion,
+      inmobiliaria: unidadForm.inmobiliaria.trim(),
+      numResidentes: Math.max(0, Number(unidadForm.numResidentes) || 0),
+      parqueadero: unidadForm.parqueadero.trim(),
+      cuartoUtil: unidadForm.cuartoUtil.trim(),
     };
     setGuardando(true);
     try {
@@ -393,11 +680,28 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
             {tab === 'unidades' && puedeEditarMaestros && (
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <Btn variant="outline" size="sm" icon="download" onClick={() => setImportCsvKind('unidades')}>
-                  Importar Excel/CSV
+                  Importar Censo P.H. (Excel / CSV)
                 </Btn>
-                <Btn variant="primary" size="sm" icon="plus" onClick={abrirNuevaUnidad}>
-                  Nueva unidad
-                </Btn>
+                {subTabUnidades === 'vehiculos' && (
+                  <>
+                    <Btn variant="outline" size="sm" icon="download" onClick={exportarPorteriaCsv}>
+                      Exportar portería CSV
+                    </Btn>
+                    <Btn variant="primary" size="sm" icon="plus" onClick={abrirNuevoVehiculo}>
+                      Nuevo vehículo
+                    </Btn>
+                  </>
+                )}
+                {subTabUnidades === 'mascotas' && (
+                  <Btn variant="primary" size="sm" icon="plus" onClick={abrirNuevaMascota}>
+                    Nueva mascota
+                  </Btn>
+                )}
+                {subTabUnidades === 'censo' && (
+                  <Btn variant="primary" size="sm" icon="plus" onClick={abrirNuevaUnidad}>
+                    Nueva unidad
+                  </Btn>
+                )}
               </div>
             )}
             {tab === 'terceros' && puedeEditarMaestros && (
@@ -492,80 +796,323 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
 
       {tab === 'unidades' && (
         <>
-          <div className="table-wrap">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Unidad</th>
-                  <th>Área m²</th>
-                  <th className="num">Coeficiente</th>
-                  <th>Matrícula</th>
-                  <th>Propietario</th>
-                  <th>Arrendatario</th>
-                  <th>Estado</th>
-                  {puedeEditarMaestros && <th>Acciones</th>}
-                </tr>
-              </thead>
-              <tbody>
-                {unidades.map((u) => {
-                  const prop = todosTerceros.find((t) => t.id === u.propietarioId);
-                  const arr = u.arrendatarioId ? todosTerceros.find((t) => t.id === u.arrendatarioId) : undefined;
-                  return (
-                    <tr key={u.id}>
-                      <td>
-                        <strong>
-                          {u.torre} {u.numero}
-                        </strong>
-                        <small className="mono">{u.tipo}</small>
-                      </td>
-                      <td className="num">{u.area}</td>
-                      <td className="num">{fmtCoef(u.coeficiente)}</td>
-                      <td className="mono">{u.matricula}</td>
-                      <td className="celda-tercero">
-                        <span>{prop?.nombre}</span>
-                        <small>{prop?.documento}</small>
-                      </td>
-                      <td className="celda-tercero">
-                        {arr ? (
-                          <>
-                            <span>{arr.nombre}</span>
-                            <small>{arr.documento}</small>
-                          </>
-                        ) : (
-                          '—'
-                        )}
-                      </td>
-                      <td>
-                        {u.carteraCongelada && <Badge tone="info">Congelada</Badge>}
-                        {!u.carteraCongelada && arr && <Badge tone="neutral">Arrendada</Badge>}
-                        {!u.carteraCongelada && !arr && <Badge tone="ok">Habitada</Badge>}
-                      </td>
-                      {puedeEditarMaestros && (
-                        <td>
-                          <Btn size="xs" variant="ghost" onClick={() => abrirEditarUnidad(u)}>
-                            Editar
-                          </Btn>
-                        </td>
-                      )}
-                    </tr>
-                  );
-                })}
-              </tbody>
-              <tfoot>
-                <tr>
-                  <td colSpan={2}>Total {unidades.length} unidades</td>
-                  <td className="num">{coefTotal.toFixed(6)}%</td>
-                  <td colSpan={puedeEditarMaestros ? 5 : 4}>
-                    {Math.abs(coefTotal - 100) < 0.000001 ? (
-                      <Badge tone="ok">Coeficientes cuadran al 100%</Badge>
-                    ) : (
-                      <Badge tone="error">Los coeficientes no cuadran</Badge>
-                    )}
-                  </td>
-                </tr>
-              </tfoot>
-            </table>
+          <div className="toolbar" style={{ marginBottom: 8 }}>
+            <div className="tabs">
+              <button
+                className={subTabUnidades === 'censo' ? 'is-active' : ''}
+                onClick={() => setSubTabUnidades('censo')}
+              >
+                Unidades y residentes ({unidades.length})
+              </button>
+              <button
+                className={subTabUnidades === 'vehiculos' ? 'is-active' : ''}
+                onClick={() => setSubTabUnidades('vehiculos')}
+              >
+                Parqueaderos y vehículos ({vehiculosFiltrados.length})
+              </button>
+              <button
+                className={subTabUnidades === 'mascotas' ? 'is-active' : ''}
+                onClick={() => setSubTabUnidades('mascotas')}
+              >
+                Mascotas ({mascotasFiltradas.length})
+              </button>
+            </div>
+            {subTabUnidades === 'mascotas' && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Toggle
+                  checked={soloVacunacionPendiente}
+                  onChange={setSoloVacunacionPendiente}
+                />
+                <small>Solo vacunación pendiente / vencida</small>
+              </div>
+            )}
           </div>
+
+          {subTabUnidades === 'censo' && (
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Código / Unidad</th>
+                    <th>Área</th>
+                    <th className="num">Coeficiente</th>
+                    <th>Ocupación</th>
+                    <th>Propietario</th>
+                    <th>Arrendatario / Inmob.</th>
+                    <th>Parq. / C. Útil</th>
+                    <th>Estado</th>
+                    {puedeEditarMaestros && <th>Acciones</th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {unidades.map((u) => {
+                    const prop = todosTerceros.find((t) => t.id === u.propietarioId);
+                    const arr = u.arrendatarioId ? todosTerceros.find((t) => t.id === u.arrendatarioId) : undefined;
+                    const cod = u.codigoUnidad || deriveCodigoUnidad(u.torre, u.numero);
+                    const occ = u.tipoOcupacion ?? (arr ? 'ARRENDADO' : 'PROPIETARIO_RESIDENTE');
+                    return (
+                      <tr key={u.id}>
+                        <td>
+                          <strong>
+                            <span className="mono">{cod}</span> · {u.torre} {u.numero}
+                          </strong>
+                          <small className="mono">
+                            {u.tipo}
+                            {u.piso ? ` · Piso ${u.piso}` : ''}
+                            {u.matricula ? ` · Mat. ${u.matricula}` : ''}
+                          </small>
+                        </td>
+                        <td className="num">{u.area} m²</td>
+                        <td className="num">{fmtCoef(u.coeficiente)}</td>
+                        <td>
+                          <Badge
+                            tone={
+                              occ === 'DESOCUPADO'
+                                ? 'warn'
+                                : occ === 'ARRENDADO'
+                                  ? 'info'
+                                  : 'ok'
+                            }
+                          >
+                            {occ === 'PROPIETARIO_RESIDENTE'
+                              ? 'Prop. Residente'
+                              : occ === 'ARRENDADO'
+                                ? 'Arrendado'
+                                : 'Desocupado'}
+                          </Badge>
+                          {(u.numResidentes ?? 0) > 0 && (
+                            <small style={{ display: 'block', marginTop: 2 }}>
+                              {u.numResidentes} res.
+                            </small>
+                          )}
+                        </td>
+                        <td className="celda-tercero">
+                          <span>{prop?.nombre}</span>
+                          <small>{prop?.documento}</small>
+                        </td>
+                        <td className="celda-tercero">
+                          {arr || u.inmobiliaria ? (
+                            <>
+                              <span>{arr?.nombre ?? u.inmobiliaria}</span>
+                              <small>{arr ? `${arr.documento}${u.inmobiliaria ? ` · ${u.inmobiliaria}` : ''}` : 'Inmobiliaria'}</small>
+                            </>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td className="mono">
+                          {u.parqueadero || '—'} / {u.cuartoUtil || '—'}
+                        </td>
+                        <td>
+                          {u.carteraCongelada ? (
+                            <Badge tone="info">Acuerdo / Congelada</Badge>
+                          ) : (
+                            <Badge tone="neutral">Normal</Badge>
+                          )}
+                        </td>
+                        {puedeEditarMaestros && (
+                          <td>
+                            <Btn size="xs" variant="ghost" onClick={() => abrirEditarUnidad(u)}>
+                              Editar
+                            </Btn>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <td colSpan={2}>Total {todasUnidades.length} unidades</td>
+                    <td className="num">{coefTotal.toFixed(6)}%</td>
+                    <td colSpan={puedeEditarMaestros ? 6 : 5}>
+                      {Math.abs(coefTotal - 100) < 0.05 ? (
+                        <Badge tone="ok">Coeficientes cuadran al 100%</Badge>
+                      ) : (
+                        <Badge tone="error">Los coeficientes no cuadran ({coefTotal.toFixed(4)}%)</Badge>
+                      )}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          )}
+
+          {subTabUnidades === 'vehiculos' && (
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Unidad</th>
+                    <th>Celda</th>
+                    <th>Placa Auto / Moto</th>
+                    <th>Tag RFID</th>
+                    <th>Responsable</th>
+                    <th>Estado</th>
+                    {puedeEditarMaestros && <th>Acciones</th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {vehiculosFiltrados.length === 0 ? (
+                    <tr>
+                      <td colSpan={puedeEditarMaestros ? 7 : 6} style={{ textAlign: 'center', color: 'var(--ink-2)', padding: 20 }}>
+                        No hay vehículos ni tags RFID registrados para esta búsqueda.
+                      </td>
+                    </tr>
+                  ) : (
+                    vehiculosFiltrados.map((v) => {
+                      const u = todasUnidades.find((x) => x.id === v.unidadId);
+                      const cod = u?.codigoUnidad || deriveCodigoUnidad(u?.torre ?? '', u?.numero ?? '');
+                      return (
+                        <tr key={v.id}>
+                          <td>
+                            <strong className="mono">{cod}</strong>
+                            <small>{u ? `${u.torre} ${u.numero}` : ''}</small>
+                          </td>
+                          <td className="mono">{v.celdaParqueadero || 'Sin asignar'}</td>
+                          <td className="mono">
+                            {v.placaAuto ? `🚗 ${v.placaAuto}` : ''}
+                            {v.placaAuto && v.placaMoto ? ' · ' : ''}
+                            {v.placaMoto ? `🏍️ ${v.placaMoto}` : ''}
+                            {!v.placaAuto && !v.placaMoto ? '—' : ''}
+                          </td>
+                          <td className="mono">{v.tagRfid || '—'}</td>
+                          <td className="celda-tercero">
+                            <span>{v.responsableNombre || '—'}</span>
+                            <small>{v.responsableTelefono}</small>
+                          </td>
+                          <td>
+                            <Badge
+                              tone={
+                                v.estadoAutorizacion === 'ACTIVO'
+                                  ? 'ok'
+                                  : v.estadoAutorizacion === 'SUSPENDIDO'
+                                    ? 'warn'
+                                    : 'neutral'
+                              }
+                            >
+                              {v.estadoAutorizacion}
+                            </Badge>
+                          </td>
+                          {puedeEditarMaestros && (
+                            <td style={{ display: 'flex', gap: 4 }}>
+                              <Btn size="xs" variant="ghost" onClick={() => abrirEditarVehiculo(v)}>
+                                Editar
+                              </Btn>
+                              <Btn
+                                size="xs"
+                                variant="ghost"
+                                onClick={() => void acciones.eliminarVehiculo(v.id)}
+                              >
+                                Quitar
+                              </Btn>
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {subTabUnidades === 'mascotas' && (
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Unidad</th>
+                    <th>Mascota(s)</th>
+                    <th>Tenedor responsable</th>
+                    <th>Vacunación</th>
+                    <th>Manual convivencia</th>
+                    <th>Acciones</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {mascotasFiltradas.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} style={{ textAlign: 'center', color: 'var(--ink-2)', padding: 20 }}>
+                        No hay mascotas registradas con el filtro actual.
+                      </td>
+                    </tr>
+                  ) : (
+                    mascotasFiltradas.map((m) => {
+                      const u = todasUnidades.find((x) => x.id === m.unidadId);
+                      const cod = u?.codigoUnidad || deriveCodigoUnidad(u?.torre ?? '', u?.numero ?? '');
+                      const telDigits = m.tenedorTelefono.replace(/\D/g, '');
+                      const waUrl = telDigits
+                        ? `https://wa.me/57${telDigits}?text=${encodeURIComponent(
+                            `Hola ${m.tenedorNombre || 'residente'}, te saludamos de la administración de ${empresa.nombreCorto}. Por favor recuerda enviarnos actualizado el carnet de vacunación de ${m.descripcion} (${cod}) según el reglamento de convivencia.`,
+                          )}`
+                        : '';
+                      return (
+                        <tr key={m.id}>
+                          <td>
+                            <strong className="mono">{cod}</strong>
+                            <small>{u ? `${u.torre} ${u.numero}` : ''}</small>
+                          </td>
+                          <td>
+                            <strong>{m.descripcion}</strong>
+                            <small className="mono">{m.especie} · Cant. {m.cantidad}</small>
+                          </td>
+                          <td className="celda-tercero">
+                            <span>{m.tenedorNombre || '—'}</span>
+                            <small>{m.tenedorTelefono}</small>
+                          </td>
+                          <td>
+                            <Badge
+                              tone={
+                                m.carnetVacunacion === 'VIGENTE'
+                                  ? 'ok'
+                                  : m.carnetVacunacion === 'VENCIDO'
+                                    ? 'error'
+                                    : 'warn'
+                              }
+                            >
+                              {m.carnetVacunacion.replace('_', ' ')}
+                            </Badge>
+                          </td>
+                          <td>
+                            <Badge tone={m.cumpleConvivencia ? 'ok' : 'error'}>
+                              {m.cumpleConvivencia ? 'Cumple' : 'No cumple'}
+                            </Badge>
+                          </td>
+                          <td style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                            {m.carnetVacunacion !== 'VIGENTE' && waUrl && (
+                              <a
+                                href={waUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="btn btn-xs btn-outline"
+                              >
+                                Recordar WhatsApp
+                              </a>
+                            )}
+                            {puedeEditarMaestros && (
+                              <>
+                                <Btn size="xs" variant="ghost" onClick={() => abrirEditarMascota(m)}>
+                                  Editar
+                                </Btn>
+                                <Btn
+                                  size="xs"
+                                  variant="ghost"
+                                  onClick={() => void acciones.eliminarMascota(m.id)}
+                                >
+                                  Quitar
+                                </Btn>
+                              </>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
         </>
       )}
 
@@ -826,12 +1373,82 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
             <label className="campo">
               <small>Matrícula inmobiliaria</small>
               <input
-                required
                 value={unidadForm.matricula}
                 placeholder="Ej. 50N-20394810"
                 onChange={(e) => setUnidadForm((prev) => ({ ...prev, matricula: e.target.value }))}
                 style={{ width: '100%', marginTop: 4 }}
               />
+            </label>
+            <label className="campo">
+              <small>Código único (ej. T1-101)</small>
+              <input
+                value={unidadForm.codigoUnidad}
+                placeholder="T1-101"
+                onChange={(e) => setUnidadForm((prev) => ({ ...prev, codigoUnidad: e.target.value.toUpperCase() }))}
+                style={{ width: '100%', marginTop: 4 }}
+              />
+            </label>
+            <label className="campo">
+              <small>Piso</small>
+              <input
+                type="number"
+                value={unidadForm.piso}
+                placeholder="Ej. 4"
+                onChange={(e) => setUnidadForm((prev) => ({ ...prev, piso: e.target.value }))}
+                style={{ width: '100%', marginTop: 4 }}
+              />
+            </label>
+            <label className="campo">
+              <small>Ocupación</small>
+              <select
+                value={unidadForm.tipoOcupacion}
+                onChange={(e) =>
+                  setUnidadForm((prev) => ({ ...prev, tipoOcupacion: e.target.value as TipoOcupacion }))
+                }
+                style={{ width: '100%', marginTop: 4 }}
+              >
+                {OCUPACION_OPCIONES.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="campo">
+              <small>Inmobiliaria (si aplica)</small>
+              <input
+                value={unidadForm.inmobiliaria}
+                placeholder="Directo / Nombre inmobiliaria"
+                onChange={(e) => setUnidadForm((prev) => ({ ...prev, inmobiliaria: e.target.value }))}
+                style={{ width: '100%', marginTop: 4 }}
+              />
+            </label>
+            <label className="campo">
+              <small>No. residentes</small>
+              <input
+                type="number"
+                min="0"
+                value={unidadForm.numResidentes}
+                onChange={(e) => setUnidadForm((prev) => ({ ...prev, numResidentes: e.target.value }))}
+                style={{ width: '100%', marginTop: 4 }}
+              />
+            </label>
+            <label className="campo">
+              <small>Parqueadero / Cuarto útil</small>
+              <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+                <input
+                  value={unidadForm.parqueadero}
+                  placeholder="P-001"
+                  onChange={(e) => setUnidadForm((prev) => ({ ...prev, parqueadero: e.target.value }))}
+                  style={{ width: '50%' }}
+                />
+                <input
+                  value={unidadForm.cuartoUtil}
+                  placeholder="CU-001"
+                  onChange={(e) => setUnidadForm((prev) => ({ ...prev, cuartoUtil: e.target.value }))}
+                  style={{ width: '50%' }}
+                />
+              </div>
             </label>
           </div>
           <div className="campos" style={{ gridTemplateColumns: '1fr 1fr', marginBottom: 12 }}>
@@ -885,6 +1502,216 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
             </Btn>
             <Btn variant="primary" type="submit" icon="check" disabled={guardando}>
               {guardando ? 'Guardando…' : editandoUnidadId ? 'Guardar cambios' : 'Crear unidad'}
+            </Btn>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={modalVehiculo}
+        onClose={() => setModalVehiculo(false)}
+        title={editandoVehId ? 'Editar vehículo / parqueadero' : 'Nuevo vehículo / parqueadero'}
+        subtitle={`${empresa.nombreCorto} · Control de placas y tag RFID`}
+        width={620}
+      >
+        <form onSubmit={(e) => void guardarVehiculo(e)}>
+          <div className="campos" style={{ gridTemplateColumns: '1fr 1fr', marginBottom: 12 }}>
+            <label className="campo">
+              <small>Unidad / Apartamento</small>
+              <select
+                required
+                value={vehForm.unidadId}
+                onChange={(e) => setVehForm((p) => ({ ...p, unidadId: e.target.value }))}
+                style={{ width: '100%', marginTop: 4 }}
+              >
+                <option value="">Seleccionar unidad…</option>
+                {todasUnidades.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.codigoUnidad || deriveCodigoUnidad(u.torre, u.numero)} · {u.torre} {u.numero}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="campo">
+              <small>Celda parqueadero (opcional en motos)</small>
+              <input
+                value={vehForm.celdaParqueadero}
+                placeholder="Ej. P-001"
+                onChange={(e) => setVehForm((p) => ({ ...p, celdaParqueadero: e.target.value }))}
+                style={{ width: '100%', marginTop: 4 }}
+              />
+            </label>
+            <label className="campo">
+              <small>Placa automóvil</small>
+              <input
+                value={vehForm.placaAuto}
+                placeholder="Ej. TSL459"
+                onChange={(e) => setVehForm((p) => ({ ...p, placaAuto: e.target.value.toUpperCase() }))}
+                style={{ width: '100%', marginTop: 4 }}
+              />
+            </label>
+            <label className="campo">
+              <small>Placa motocicleta</small>
+              <input
+                value={vehForm.placaMoto}
+                placeholder="Ej. ABC12D"
+                onChange={(e) => setVehForm((p) => ({ ...p, placaMoto: e.target.value.toUpperCase() }))}
+                style={{ width: '100%', marginTop: 4 }}
+              />
+            </label>
+            <label className="campo">
+              <small>Tag RFID</small>
+              <input
+                value={vehForm.tagRfid}
+                placeholder="Ej. TAG-1001"
+                onChange={(e) => setVehForm((p) => ({ ...p, tagRfid: e.target.value.toUpperCase() }))}
+                style={{ width: '100%', marginTop: 4 }}
+              />
+            </label>
+            <label className="campo">
+              <small>Estado autorización</small>
+              <select
+                value={vehForm.estadoAutorizacion}
+                onChange={(e) =>
+                  setVehForm((p) => ({
+                    ...p,
+                    estadoAutorizacion: e.target.value as VehiculoUnidad['estadoAutorizacion'],
+                  }))
+                }
+                style={{ width: '100%', marginTop: 4 }}
+              >
+                <option value="ACTIVO">Activo</option>
+                <option value="SUSPENDIDO">Suspendido</option>
+                <option value="INACTIVO">Inactivo</option>
+              </select>
+            </label>
+            <label className="campo">
+              <small>Responsable</small>
+              <input
+                value={vehForm.responsableNombre}
+                onChange={(e) => setVehForm((p) => ({ ...p, responsableNombre: e.target.value }))}
+                style={{ width: '100%', marginTop: 4 }}
+              />
+            </label>
+            <label className="campo">
+              <small>Teléfono responsable</small>
+              <input
+                value={vehForm.responsableTelefono}
+                onChange={(e) => setVehForm((p) => ({ ...p, responsableTelefono: e.target.value }))}
+                style={{ width: '100%', marginTop: 4 }}
+              />
+            </label>
+          </div>
+          <div className="cierre-acciones" style={{ justifyContent: 'flex-end' }}>
+            <Btn variant="ghost" type="button" onClick={() => setModalVehiculo(false)}>
+              Cancelar
+            </Btn>
+            <Btn variant="primary" type="submit" icon="check" disabled={guardando}>
+              {guardando ? 'Guardando…' : 'Guardar vehículo'}
+            </Btn>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={modalMascota}
+        onClose={() => setModalMascota(false)}
+        title={editandoPetId ? 'Editar registro de mascota' : 'Registrar mascota'}
+        subtitle={`${empresa.nombreCorto} · Censo Ley 1801 y control de vacunación`}
+        width={620}
+      >
+        <form onSubmit={(e) => void guardarMascota(e)}>
+          <div className="campos" style={{ gridTemplateColumns: '1fr 1fr', marginBottom: 12 }}>
+            <label className="campo">
+              <small>Unidad / Apartamento</small>
+              <select
+                required
+                value={petForm.unidadId}
+                onChange={(e) => setPetForm((p) => ({ ...p, unidadId: e.target.value }))}
+                style={{ width: '100%', marginTop: 4 }}
+              >
+                <option value="">Seleccionar unidad…</option>
+                {todasUnidades.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.codigoUnidad || deriveCodigoUnidad(u.torre, u.numero)} · {u.torre} {u.numero}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="campo">
+              <small>Descripción (cantidad, especie / raza)</small>
+              <input
+                required
+                value={petForm.descripcion}
+                placeholder="Ej. 1 Perro (Golden)"
+                onChange={(e) => setPetForm((p) => ({ ...p, descripcion: e.target.value }))}
+                style={{ width: '100%', marginTop: 4 }}
+              />
+            </label>
+            <label className="campo">
+              <small>Especie</small>
+              <select
+                value={petForm.especie}
+                onChange={(e) => setPetForm((p) => ({ ...p, especie: e.target.value }))}
+                style={{ width: '100%', marginTop: 4 }}
+              >
+                <option value="PERRO">Perro</option>
+                <option value="GATO">Gato</option>
+                <option value="OTRO">Otro</option>
+              </select>
+            </label>
+            <label className="campo">
+              <small>Carnet de vacunación</small>
+              <select
+                value={petForm.carnetVacunacion}
+                onChange={(e) =>
+                  setPetForm((p) => ({
+                    ...p,
+                    carnetVacunacion: e.target.value as MascotaUnidad['carnetVacunacion'],
+                  }))
+                }
+                style={{ width: '100%', marginTop: 4 }}
+              >
+                <option value="VIGENTE">Vigente</option>
+                <option value="PENDIENTE_ACTUALIZAR">Pendiente actualizar</option>
+                <option value="VENCIDO">Vencido</option>
+              </select>
+            </label>
+            <label className="campo">
+              <small>Tenedor responsable</small>
+              <input
+                value={petForm.tenedorNombre}
+                onChange={(e) => setPetForm((p) => ({ ...p, tenedorNombre: e.target.value }))}
+                style={{ width: '100%', marginTop: 4 }}
+              />
+            </label>
+            <label className="campo">
+              <small>Teléfono tenedor</small>
+              <input
+                value={petForm.tenedorTelefono}
+                onChange={(e) => setPetForm((p) => ({ ...p, tenedorTelefono: e.target.value }))}
+                style={{ width: '100%', marginTop: 4 }}
+              />
+            </label>
+          </div>
+          <div className="checklist" style={{ marginBottom: 14 }}>
+            <div className="check-item">
+              <Toggle
+                checked={petForm.cumpleConvivencia}
+                onChange={(v) => setPetForm((p) => ({ ...p, cumpleConvivencia: v }))}
+              />
+              <div>
+                <strong>Cumple manual de convivencia</strong>
+                <small>Registro conforme al reglamento interno y Código Nacional de Policía.</small>
+              </div>
+            </div>
+          </div>
+          <div className="cierre-acciones" style={{ justifyContent: 'flex-end' }}>
+            <Btn variant="ghost" type="button" onClick={() => setModalMascota(false)}>
+              Cancelar
+            </Btn>
+            <Btn variant="primary" type="submit" icon="check" disabled={guardando}>
+              {guardando ? 'Guardando…' : 'Guardar mascota'}
             </Btn>
           </div>
         </form>

@@ -5,30 +5,33 @@ use crate::auth::{
 };
 use crate::domain::{
     demo_puc, ledger, third_parties_from_seed, ApproveResult, BalanceRequest, BillPeriodRequest,
-    BillPeriodResult, BootstrapDatos, BulkImportUnitsRequest, BulkImportUnitsResult,
-    ClosePeriodRequest, ClosePeriodResult, CopyThirdPartiesRequest, CopyThirdPartiesResult,
-    CreateCompanyRequest, CreateCompanyResult, CreateEntryRequest, CreatePreEntryRequest,
-    CreatePreEntryResult, CreatePucAccountRequest, FrontendAuditoria, FrontendComprobante,
-    FrontendCopropiedad, FrontendEstadoApp, FrontendLinea, FrontendPreAsiento, FrontendRubro,
-    FrontendTercero, FrontendUnidad, LedgerAccount, OpenNextPeriodResult, PortalCheckoutRequest,
+    BillPeriodResult, BootstrapDatos, BulkImportCensoRequest, BulkImportCensoResult,
+    BulkImportUnitsRequest, BulkImportUnitsResult, ClosePeriodRequest, ClosePeriodResult,
+    CopyThirdPartiesRequest, CopyThirdPartiesResult, CreateCompanyRequest, CreateCompanyResult,
+    CreateEntryRequest, CreatePreEntryRequest, CreatePreEntryResult, CreatePucAccountRequest,
+    FrontendAuditoria, FrontendComprobante, FrontendCopropiedad, FrontendEstadoApp, FrontendLinea,
+    FrontendMascota, FrontendPreAsiento, FrontendRubro, FrontendTercero, FrontendUnidad,
+    FrontendVehiculo, ImportUnitRow, LedgerAccount, OpenNextPeriodResult, PortalCheckoutRequest,
     PortalCheckoutResponse, PortalCompanyPublicInfo, PortalEmailDispatchItem, PortalEmailTarget,
     PortalIntencionPagoItem, PortalLookupRequest, PortalLookupResponse, PortalLookupUnitMatch,
     PortalUnitLinkItem, PortalUnitStatement, PostEntryResult, RecordPortalDispatchInput,
-    ThirdParty, UpdateCompanySettingsRequest, UpsertThirdPartyRequest, UpsertUnitRequest,
-    VoidEntryResult,
+    ThirdParty, UpdateCompanySettingsRequest, UpsertMascotaRequest, UpsertThirdPartyRequest,
+    UpsertUnitRequest, UpsertVehiculoRequest, VoidEntryResult,
 };
 use crate::domain::models::{
-    compute_dian_dv, normalize_tipo_documento, validate_matriz_roles,
+    compute_dian_dv, derive_codigo_unidad, normalize_tipo_documento, normalize_tipo_ocupacion,
+    normalize_torre_abbrev, normalize_vacunacion, normalize_vehiculo_estado, validate_matriz_roles,
 };
 use crate::error::ApiError;
 use crate::repo::{
     build_billing_lines, build_portal_rc_lines, build_pre_entry_document, build_reversal_lines,
     build_wompi_checkout_url, closing_audit_detail, compute_cartera_total, compute_traslado_fondo,
     compute_unit_overdue_balances, compute_unit_portal_figures, default_rubros_for_company,
-    derive_sigla, extract_digits, last_day_of_period, next_period_ym, normalize_frontend_lines,
-    normalize_requested_companies, normalize_unit_lookup, origin_from_agent, parse_seed_bundle,
-    slugify_company_name, validate_and_hash_frontend_lines, validate_create_pre_entry_input,
-    validate_hex_color, validate_portal_image_url, verify_wompi_event_checksum,
+    derive_sigla, extract_digits, last_day_of_period, next_period_ym, normalize_batch_coefficients,
+    normalize_frontend_lines, normalize_requested_companies, normalize_unit_lookup,
+    origin_from_agent, parse_seed_bundle, slugify_company_name, validate_and_hash_frontend_lines,
+    validate_create_pre_entry_input, validate_hex_color, validate_portal_image_url,
+    verify_wompi_event_checksum,
 };
 use chrono::{Duration, Utc};
 use rust_decimal::Decimal;
@@ -1639,6 +1642,9 @@ impl MemoryRepo {
             return Err(ApiError::Conflict("Ya existe una unidad con esa torre y número.".into()));
         }
 
+        let arr_clean = req.arrendatario_id.filter(|s| !s.trim().is_empty());
+        let codigo_unidad = derive_codigo_unidad(&req.torre, &req.numero, &req.codigo_unidad);
+        let tipo_ocupacion = normalize_tipo_ocupacion(&req.tipo_ocupacion, arr_clean.is_some());
         let unit = FrontendUnidad {
             id: format!("u-{}", Uuid::new_v4().simple()),
             empresa_id: company_id.into(),
@@ -1649,8 +1655,15 @@ impl MemoryRepo {
             coeficiente: req.coeficiente,
             matricula: req.matricula.trim().into(),
             propietario_id: req.propietario_id,
-            arrendatario_id: req.arrendatario_id.filter(|s| !s.trim().is_empty()),
+            arrendatario_id: arr_clean,
             cartera_congelada: req.cartera_congelada,
+            codigo_unidad,
+            piso: req.piso,
+            tipo_ocupacion,
+            inmobiliaria: req.inmobiliaria.trim().into(),
+            num_residentes: req.num_residentes.max(0),
+            parqueadero: req.parqueadero.trim().into(),
+            cuarto_util: req.cuarto_util.trim().into(),
         };
         let ev = Self::make_audit(
             company_id,
@@ -1686,6 +1699,9 @@ impl MemoryRepo {
             .position(|u| u.empresa_id == company_id && u.id == unit_id)
             .ok_or_else(|| ApiError::NotFound(format!("Unidad '{unit_id}' no encontrada.")))?;
 
+        let arr_clean = req.arrendatario_id.filter(|s| !s.trim().is_empty());
+        let codigo_unidad = derive_codigo_unidad(&req.torre, &req.numero, &req.codigo_unidad);
+        let tipo_ocupacion = normalize_tipo_ocupacion(&req.tipo_ocupacion, arr_clean.is_some());
         g.datos.units[idx].torre = req.torre.trim().into();
         g.datos.units[idx].numero = req.numero.trim().into();
         g.datos.units[idx].tipo = req.tipo;
@@ -1693,8 +1709,15 @@ impl MemoryRepo {
         g.datos.units[idx].coeficiente = req.coeficiente;
         g.datos.units[idx].matricula = req.matricula.trim().into();
         g.datos.units[idx].propietario_id = req.propietario_id;
-        g.datos.units[idx].arrendatario_id = req.arrendatario_id.filter(|s| !s.trim().is_empty());
+        g.datos.units[idx].arrendatario_id = arr_clean;
         g.datos.units[idx].cartera_congelada = req.cartera_congelada;
+        g.datos.units[idx].codigo_unidad = codigo_unidad;
+        g.datos.units[idx].piso = req.piso;
+        g.datos.units[idx].tipo_ocupacion = tipo_ocupacion;
+        g.datos.units[idx].inmobiliaria = req.inmobiliaria.trim().into();
+        g.datos.units[idx].num_residentes = req.num_residentes.max(0);
+        g.datos.units[idx].parqueadero = req.parqueadero.trim().into();
+        g.datos.units[idx].cuarto_util = req.cuarto_util.trim().into();
         let updated = g.datos.units[idx].clone();
 
         let ev = Self::make_audit(
@@ -2646,24 +2669,13 @@ impl MemoryRepo {
         }))
     }
 
-    pub async fn bulk_import_units(
-        &self,
+    fn upsert_unit_batch_mem(
+        g: &mut MemoryData,
         company_id: &str,
-        req: BulkImportUnitsRequest,
-        actor: &str,
-    ) -> Result<BulkImportUnitsResult, ApiError> {
-        if req.rows.is_empty() {
-            return Err(ApiError::unprocessable("No hay unidades para importar."));
-        }
-        if req.rows.len() > 1000 {
-            return Err(ApiError::unprocessable(
-                "Cada lote admite máximo 1.000 unidades.",
-            ));
-        }
-
-        let mut g = self.inner.write().await;
-        let company_ciudad = Self::find_company(&g.datos, company_id)?.ciudad.clone();
-
+        company_ciudad: &str,
+        mut rows: Vec<ImportUnitRow>,
+    ) -> (usize, usize, usize, usize, Vec<String>, Vec<FrontendUnidad>, Vec<FrontendTercero>) {
+        normalize_batch_coefficients(&mut rows);
         let mut existing_units: std::collections::HashSet<String> = g
             .datos
             .units
@@ -2680,8 +2692,7 @@ impl MemoryRepo {
 
         let mut doc_to_tp: HashMap<String, String> = HashMap::new();
         for t in &g.datos.terceros {
-            let owned_by_company = t.empresa_id.as_deref().is_none_or(|e| e == company_id);
-            if owned_by_company {
+            if t.empresa_id.as_deref().is_none_or(|e| e == company_id) {
                 let d = extract_digits(&t.documento);
                 let key = if d.is_empty() {
                     t.documento.trim().to_ascii_uppercase()
@@ -2703,11 +2714,12 @@ impl MemoryRepo {
         let mut creadas = 0usize;
         let mut omitidas = 0usize;
         let mut propietarios_creados = 0usize;
+        let mut arrendatarios_creados = 0usize;
         let mut errores = Vec::new();
         let mut new_units = Vec::new();
         let mut new_terceros = Vec::new();
 
-        for (idx, row) in req.rows.into_iter().enumerate() {
+        for (idx, row) in rows.into_iter().enumerate() {
             let torre = row.torre.trim().to_string();
             let numero = row.numero.trim().to_string();
             if torre.is_empty() || numero.is_empty() || row.coeficiente <= Decimal::ZERO {
@@ -2754,7 +2766,7 @@ impl MemoryRepo {
                         dv: None,
                         email: row.propietario_email.trim().to_string(),
                         telefono: row.propietario_telefono.trim().to_string(),
-                        ciudad: company_ciudad.clone(),
+                        ciudad: company_ciudad.to_string(),
                         retefuente_pct: Decimal::ZERO,
                         reteica_pct: Decimal::ZERO,
                         reteiva_pct: Decimal::ZERO,
@@ -2767,7 +2779,7 @@ impl MemoryRepo {
                     };
                     g.datos.terceros.push(tp.clone());
                     new_terceros.push(tp);
-                    doc_to_tp.insert(doc_key, tp_id.clone());
+                    doc_to_tp.insert(doc_key.clone(), tp_id.clone());
                     propietarios_creados += 1;
                     tp_id
                 }
@@ -2781,6 +2793,61 @@ impl MemoryRepo {
                 continue;
             };
 
+            let arr_raw_doc = row.arrendatario_documento.trim().to_string();
+            let arr_digits = extract_digits(&arr_raw_doc);
+            let arr_key = if arr_digits.is_empty() {
+                arr_raw_doc.to_ascii_uppercase()
+            } else {
+                arr_digits
+            };
+            let tipo_occ_hint = normalize_tipo_ocupacion(
+                &row.tipo_ocupacion,
+                !row.arrendatario_nombre.trim().is_empty() && arr_key != doc_key,
+            );
+            let arrendatario_id = if tipo_occ_hint == "ARRENDADO"
+                && !arr_key.is_empty()
+                && arr_key != doc_key
+            {
+                if let Some(id) = doc_to_tp.get(&arr_key) {
+                    Some(id.clone())
+                } else {
+                    let tp_id = format!("tp-{}", Uuid::new_v4().simple());
+                    let nombre = if row.arrendatario_nombre.trim().is_empty() {
+                        format!("Residente {torre} {numero}")
+                    } else {
+                        row.arrendatario_nombre.trim().to_string()
+                    };
+                    let tp = FrontendTercero {
+                        id: tp_id.clone(),
+                        empresa_id: Some(company_id.to_string()),
+                        nombre,
+                        tipo: "ARRENDATARIO".into(),
+                        documento: arr_raw_doc,
+                        dv: None,
+                        email: row.arrendatario_email.trim().to_string(),
+                        telefono: row.arrendatario_telefono.trim().to_string(),
+                        ciudad: company_ciudad.to_string(),
+                        retefuente_pct: Decimal::ZERO,
+                        reteica_pct: Decimal::ZERO,
+                        reteiva_pct: Decimal::ZERO,
+                        no_obligado: true,
+                        regimen_especial: Some(false),
+                        tipo_documento: "13".into(),
+                        direccion: String::new(),
+                        codigo_dane_mpio: "11001".into(),
+                        codigo_pais: "169".into(),
+                    };
+                    g.datos.terceros.push(tp.clone());
+                    new_terceros.push(tp);
+                    doc_to_tp.insert(arr_key, tp_id.clone());
+                    arrendatarios_creados += 1;
+                    Some(tp_id)
+                }
+            } else {
+                None
+            };
+
+            let codigo_unidad = derive_codigo_unidad(&torre, &numero, &row.codigo_unidad);
             let unit = FrontendUnidad {
                 id: format!("u-{}", Uuid::new_v4().simple()),
                 empresa_id: company_id.to_string(),
@@ -2795,14 +2862,86 @@ impl MemoryRepo {
                 coeficiente: row.coeficiente,
                 matricula: row.matricula.trim().to_string(),
                 propietario_id: prop_id,
-                arrendatario_id: None,
+                arrendatario_id,
                 cartera_congelada: row.cartera_congelada,
+                codigo_unidad,
+                piso: row.piso,
+                tipo_ocupacion: tipo_occ_hint,
+                inmobiliaria: row.inmobiliaria.trim().to_string(),
+                num_residentes: row.num_residentes.max(0),
+                parqueadero: row.parqueadero.trim().to_string(),
+                cuarto_util: row.cuarto_util.trim().to_string(),
             };
             g.datos.units.push(unit.clone());
             new_units.push(unit);
             existing_units.insert(u_key);
             creadas += 1;
         }
+        (
+            creadas,
+            omitidas,
+            propietarios_creados,
+            arrendatarios_creados,
+            errores,
+            new_units,
+            new_terceros,
+        )
+    }
+
+    fn resolve_unit_id_mem(
+        units: &[FrontendUnidad],
+        company_id: &str,
+        codigo_unidad: &str,
+        torre: &str,
+        numero: &str,
+    ) -> Option<String> {
+        let cu = codigo_unidad.trim().to_ascii_uppercase();
+        if !cu.is_empty() {
+            if let Some(u) = units.iter().find(|u| {
+                u.empresa_id == company_id
+                    && (u.codigo_unidad.trim().eq_ignore_ascii_case(&cu)
+                        || format!("{}-{}", normalize_torre_abbrev(&u.torre), u.numero.trim())
+                            .eq_ignore_ascii_case(&cu)
+                        || format!("{}-{}", u.torre.trim(), u.numero.trim())
+                            .eq_ignore_ascii_case(&cu))
+            }) {
+                return Some(u.id.clone());
+            }
+        }
+        let t_norm = normalize_torre_abbrev(torre);
+        let num = numero.trim();
+        if !num.is_empty() {
+            if let Some(u) = units.iter().find(|u| {
+                u.empresa_id == company_id
+                    && u.numero.trim().eq_ignore_ascii_case(num)
+                    && (u.torre.trim().eq_ignore_ascii_case(torre.trim())
+                        || normalize_torre_abbrev(&u.torre) == t_norm)
+            }) {
+                return Some(u.id.clone());
+            }
+        }
+        None
+    }
+
+    pub async fn bulk_import_units(
+        &self,
+        company_id: &str,
+        req: BulkImportUnitsRequest,
+        actor: &str,
+    ) -> Result<BulkImportUnitsResult, ApiError> {
+        if req.rows.is_empty() {
+            return Err(ApiError::unprocessable("No hay unidades para importar."));
+        }
+        if req.rows.len() > 1000 {
+            return Err(ApiError::unprocessable(
+                "Cada lote admite máximo 1.000 unidades.",
+            ));
+        }
+
+        let mut g = self.inner.write().await;
+        let company_ciudad = Self::find_company(&g.datos, company_id)?.ciudad.clone();
+        let (creadas, omitidas, propietarios_creados, _, errores, new_units, new_terceros) =
+            Self::upsert_unit_batch_mem(&mut g, company_id, &company_ciudad, req.rows);
 
         let ev = Self::make_audit(
             company_id,
@@ -2821,6 +2960,326 @@ impl MemoryRepo {
             units: new_units,
             terceros: new_terceros,
         })
+    }
+
+    pub async fn bulk_import_censo(
+        &self,
+        company_id: &str,
+        req: BulkImportCensoRequest,
+        actor: &str,
+    ) -> Result<BulkImportCensoResult, ApiError> {
+        if req.units.is_empty() && req.vehiculos.is_empty() && req.mascotas.is_empty() {
+            return Err(ApiError::unprocessable("El censo está vacío."));
+        }
+        if req.units.len() > 1000 {
+            return Err(ApiError::unprocessable("Máximo 1.000 unidades por lote."));
+        }
+        let mut g = self.inner.write().await;
+        let company_ciudad = Self::find_company(&g.datos, company_id)?.ciudad.clone();
+
+        let (
+            unidades_creadas,
+            unidades_omitidas,
+            propietarios_creados,
+            arrendatarios_creados,
+            mut errores,
+            units,
+            terceros,
+        ) = if req.units.is_empty() {
+            (0, 0, 0, 0, Vec::new(), Vec::new(), Vec::new())
+        } else {
+            Self::upsert_unit_batch_mem(&mut g, company_id, &company_ciudad, req.units)
+        };
+
+        let mut vehiculos_creados = 0usize;
+        let mut new_vehiculos = Vec::new();
+        for (idx, v) in req.vehiculos.into_iter().enumerate() {
+            let Some(uid) = Self::resolve_unit_id_mem(
+                &g.datos.units,
+                company_id,
+                &v.codigo_unidad,
+                &v.torre,
+                &v.numero,
+            ) else {
+                errores.push(format!("Vehículo #{}: unidad '{}' no encontrada.", idx + 1, v.codigo_unidad));
+                continue;
+            };
+            let placa_auto = v.placa_auto.trim().to_ascii_uppercase();
+            let placa_moto = v.placa_moto.trim().to_ascii_uppercase();
+            let tag_rfid = v.tag_rfid.trim().to_ascii_uppercase();
+            if placa_auto.is_empty() && placa_moto.is_empty() && tag_rfid.is_empty() {
+                continue;
+            }
+            let dup = g.datos.vehiculos.iter().any(|ex| {
+                ex.empresa_id == company_id
+                    && ex.unidad_id == uid
+                    && ex.placa_auto == placa_auto
+                    && ex.placa_moto == placa_moto
+                    && ex.tag_rfid == tag_rfid
+            });
+            if dup {
+                continue;
+            }
+            let item = FrontendVehiculo {
+                id: format!("veh-{}", Uuid::new_v4().simple()),
+                empresa_id: company_id.to_string(),
+                unidad_id: uid,
+                celda_parqueadero: v.celda_parqueadero.trim().to_string(),
+                placa_auto,
+                placa_moto,
+                tag_rfid,
+                estado_autorizacion: normalize_vehiculo_estado(&v.estado_autorizacion),
+                responsable_nombre: v.responsable_nombre.trim().to_string(),
+                responsable_telefono: v.responsable_telefono.trim().to_string(),
+            };
+            g.datos.vehiculos.push(item.clone());
+            new_vehiculos.push(item);
+            vehiculos_creados += 1;
+        }
+
+        let mut mascotas_creadas = 0usize;
+        let mut new_mascotas = Vec::new();
+        for (idx, m) in req.mascotas.into_iter().enumerate() {
+            let Some(uid) = Self::resolve_unit_id_mem(
+                &g.datos.units,
+                company_id,
+                &m.codigo_unidad,
+                &m.torre,
+                &m.numero,
+            ) else {
+                errores.push(format!("Mascota #{}: unidad '{}' no encontrada.", idx + 1, m.codigo_unidad));
+                continue;
+            };
+            let desc = m.descripcion.trim().to_string();
+            if desc.is_empty() {
+                continue;
+            }
+            let dup = g.datos.mascotas.iter().any(|ex| {
+                ex.empresa_id == company_id
+                    && ex.unidad_id == uid
+                    && ex.descripcion.eq_ignore_ascii_case(&desc)
+            });
+            if dup {
+                continue;
+            }
+            let item = FrontendMascota {
+                id: format!("pet-{}", Uuid::new_v4().simple()),
+                empresa_id: company_id.to_string(),
+                unidad_id: uid,
+                tenedor_nombre: m.tenedor_nombre.trim().to_string(),
+                tenedor_telefono: m.tenedor_telefono.trim().to_string(),
+                descripcion: desc,
+                especie: m.especie.trim().to_ascii_uppercase(),
+                cantidad: m.cantidad.max(1),
+                carnet_vacunacion: normalize_vacunacion(&m.carnet_vacunacion),
+                cumple_convivencia: m.cumple_convivencia,
+            };
+            g.datos.mascotas.push(item.clone());
+            new_mascotas.push(item);
+            mascotas_creadas += 1;
+        }
+
+        let ev = Self::make_audit(
+            company_id,
+            actor,
+            "Importó censo integral P.H.",
+            format!(
+                "{unidades_creadas} unidades, {arrendatarios_creados} arrendatarios, {vehiculos_creados} vehículos, {mascotas_creadas} mascotas"
+            ),
+        );
+        g.estado.auditoria.insert(0, ev);
+        g.estado.auditoria.truncate(200);
+
+        Ok(BulkImportCensoResult {
+            unidades_creadas,
+            unidades_omitidas,
+            propietarios_creados,
+            arrendatarios_creados,
+            vehiculos_creados,
+            mascotas_creadas,
+            errores,
+            units,
+            terceros,
+            vehiculos: new_vehiculos,
+            mascotas: new_mascotas,
+        })
+    }
+
+    pub async fn create_vehicle(
+        &self,
+        company_id: &str,
+        req: UpsertVehiculoRequest,
+        actor: &str,
+    ) -> Result<FrontendVehiculo, ApiError> {
+        let mut g = self.inner.write().await;
+        Self::find_company(&g.datos, company_id)?;
+        if !g
+            .datos
+            .units
+            .iter()
+            .any(|u| u.empresa_id == company_id && u.id == req.unidad_id)
+        {
+            return Err(ApiError::BadRequest("La unidad indicada no existe en esta copropiedad.".into()));
+        }
+        let veh = FrontendVehiculo {
+            id: format!("veh-{}", Uuid::new_v4().simple()),
+            empresa_id: company_id.into(),
+            unidad_id: req.unidad_id,
+            celda_parqueadero: req.celda_parqueadero.trim().into(),
+            placa_auto: req.placa_auto.trim().to_ascii_uppercase(),
+            placa_moto: req.placa_moto.trim().to_ascii_uppercase(),
+            tag_rfid: req.tag_rfid.trim().to_ascii_uppercase(),
+            estado_autorizacion: normalize_vehiculo_estado(&req.estado_autorizacion),
+            responsable_nombre: req.responsable_nombre.trim().into(),
+            responsable_telefono: req.responsable_telefono.trim().into(),
+        };
+        let ev = Self::make_audit(
+            company_id,
+            actor,
+            "Registró vehículo / parqueadero",
+            format!("{} {} {}", veh.celda_parqueadero, veh.placa_auto, veh.placa_moto).trim().to_string(),
+        );
+        g.datos.vehiculos.push(veh.clone());
+        g.estado.auditoria.insert(0, ev);
+        g.estado.auditoria.truncate(200);
+        Ok(veh)
+    }
+
+    pub async fn update_vehicle(
+        &self,
+        company_id: &str,
+        veh_id: &str,
+        req: UpsertVehiculoRequest,
+        actor: &str,
+    ) -> Result<FrontendVehiculo, ApiError> {
+        let mut g = self.inner.write().await;
+        Self::find_company(&g.datos, company_id)?;
+        let idx = g
+            .datos
+            .vehiculos
+            .iter()
+            .position(|v| v.empresa_id == company_id && v.id == veh_id)
+            .ok_or_else(|| ApiError::NotFound("Vehículo no encontrado.".into()))?;
+        g.datos.vehiculos[idx].unidad_id = req.unidad_id;
+        g.datos.vehiculos[idx].celda_parqueadero = req.celda_parqueadero.trim().into();
+        g.datos.vehiculos[idx].placa_auto = req.placa_auto.trim().to_ascii_uppercase();
+        g.datos.vehiculos[idx].placa_moto = req.placa_moto.trim().to_ascii_uppercase();
+        g.datos.vehiculos[idx].tag_rfid = req.tag_rfid.trim().to_ascii_uppercase();
+        g.datos.vehiculos[idx].estado_autorizacion = normalize_vehiculo_estado(&req.estado_autorizacion);
+        g.datos.vehiculos[idx].responsable_nombre = req.responsable_nombre.trim().into();
+        g.datos.vehiculos[idx].responsable_telefono = req.responsable_telefono.trim().into();
+        let out = g.datos.vehiculos[idx].clone();
+        let ev = Self::make_audit(company_id, actor, "Actualizó vehículo", out.tag_rfid.clone());
+        g.estado.auditoria.insert(0, ev);
+        g.estado.auditoria.truncate(200);
+        Ok(out)
+    }
+
+    pub async fn delete_vehicle(
+        &self,
+        company_id: &str,
+        veh_id: &str,
+        actor: &str,
+    ) -> Result<(), ApiError> {
+        let mut g = self.inner.write().await;
+        Self::find_company(&g.datos, company_id)?;
+        let pos = g
+            .datos
+            .vehiculos
+            .iter()
+            .position(|v| v.empresa_id == company_id && v.id == veh_id)
+            .ok_or_else(|| ApiError::NotFound("Vehículo no encontrado.".into()))?;
+        g.datos.vehiculos.remove(pos);
+        let ev = Self::make_audit(company_id, actor, "Eliminó vehículo", veh_id.into());
+        g.estado.auditoria.insert(0, ev);
+        g.estado.auditoria.truncate(200);
+        Ok(())
+    }
+
+    pub async fn create_pet(
+        &self,
+        company_id: &str,
+        req: UpsertMascotaRequest,
+        actor: &str,
+    ) -> Result<FrontendMascota, ApiError> {
+        let mut g = self.inner.write().await;
+        Self::find_company(&g.datos, company_id)?;
+        if !g
+            .datos
+            .units
+            .iter()
+            .any(|u| u.empresa_id == company_id && u.id == req.unidad_id)
+        {
+            return Err(ApiError::BadRequest("La unidad indicada no existe en esta copropiedad.".into()));
+        }
+        let pet = FrontendMascota {
+            id: format!("pet-{}", Uuid::new_v4().simple()),
+            empresa_id: company_id.into(),
+            unidad_id: req.unidad_id,
+            tenedor_nombre: req.tenedor_nombre.trim().into(),
+            tenedor_telefono: req.tenedor_telefono.trim().into(),
+            descripcion: req.descripcion.trim().into(),
+            especie: req.especie.trim().to_ascii_uppercase(),
+            cantidad: req.cantidad.max(1),
+            carnet_vacunacion: normalize_vacunacion(&req.carnet_vacunacion),
+            cumple_convivencia: req.cumple_convivencia,
+        };
+        let ev = Self::make_audit(company_id, actor, "Registró mascota", pet.descripcion.clone());
+        g.datos.mascotas.push(pet.clone());
+        g.estado.auditoria.insert(0, ev);
+        g.estado.auditoria.truncate(200);
+        Ok(pet)
+    }
+
+    pub async fn update_pet(
+        &self,
+        company_id: &str,
+        pet_id: &str,
+        req: UpsertMascotaRequest,
+        actor: &str,
+    ) -> Result<FrontendMascota, ApiError> {
+        let mut g = self.inner.write().await;
+        Self::find_company(&g.datos, company_id)?;
+        let idx = g
+            .datos
+            .mascotas
+            .iter()
+            .position(|m| m.empresa_id == company_id && m.id == pet_id)
+            .ok_or_else(|| ApiError::NotFound("Mascota no encontrada.".into()))?;
+        g.datos.mascotas[idx].unidad_id = req.unidad_id;
+        g.datos.mascotas[idx].tenedor_nombre = req.tenedor_nombre.trim().into();
+        g.datos.mascotas[idx].tenedor_telefono = req.tenedor_telefono.trim().into();
+        g.datos.mascotas[idx].descripcion = req.descripcion.trim().into();
+        g.datos.mascotas[idx].especie = req.especie.trim().to_ascii_uppercase();
+        g.datos.mascotas[idx].cantidad = req.cantidad.max(1);
+        g.datos.mascotas[idx].carnet_vacunacion = normalize_vacunacion(&req.carnet_vacunacion);
+        g.datos.mascotas[idx].cumple_convivencia = req.cumple_convivencia;
+        let out = g.datos.mascotas[idx].clone();
+        let ev = Self::make_audit(company_id, actor, "Actualizó mascota", out.descripcion.clone());
+        g.estado.auditoria.insert(0, ev);
+        g.estado.auditoria.truncate(200);
+        Ok(out)
+    }
+
+    pub async fn delete_pet(
+        &self,
+        company_id: &str,
+        pet_id: &str,
+        actor: &str,
+    ) -> Result<(), ApiError> {
+        let mut g = self.inner.write().await;
+        Self::find_company(&g.datos, company_id)?;
+        let pos = g
+            .datos
+            .mascotas
+            .iter()
+            .position(|m| m.empresa_id == company_id && m.id == pet_id)
+            .ok_or_else(|| ApiError::NotFound("Mascota no encontrada.".into()))?;
+        g.datos.mascotas.remove(pos);
+        let ev = Self::make_audit(company_id, actor, "Eliminó mascota", pet_id.into());
+        g.estado.auditoria.insert(0, ev);
+        g.estado.auditoria.truncate(200);
+        Ok(())
     }
 
     pub async fn list_portal_email_targets(

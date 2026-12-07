@@ -1,4 +1,4 @@
-import type { CuentaPuc, Tercero } from './types';
+import type { CuentaPuc, MascotaUnidad, Tercero, TipoOcupacion, Unidad, VehiculoUnidad } from './types';
 
 export type CsvImportKind = 'unidades' | 'terceros' | 'saldos' | 'puc';
 
@@ -27,16 +27,64 @@ export interface TerceroCsvRow {
 }
 
 export interface UnidadCsvRow {
+  codigoUnidad: string;
   torre: string;
+  piso: number | null;
   numero: string;
   tipo: 'APARTAMENTO' | 'CASA' | 'LOCAL';
   area: number;
   coeficiente: number;
   matricula: string;
+  tipoOcupacion: TipoOcupacion;
+  inmobiliaria: string;
+  numResidentes: number;
+  parqueadero: string;
+  cuartoUtil: string;
+  carteraCongelada: boolean;
   propietarioNombre: string;
   propietarioDocumento: string;
   propietarioEmail: string;
   propietarioTelefono: string;
+  arrendatarioNombre: string;
+  arrendatarioDocumento: string;
+  arrendatarioEmail: string;
+  arrendatarioTelefono: string;
+}
+
+export interface VehiculoCsvRow {
+  codigoUnidad: string;
+  torre: string;
+  numero: string;
+  celdaParqueadero: string;
+  placaAuto: string;
+  placaMoto: string;
+  tagRfid: string;
+  estadoAutorizacion: VehiculoUnidad['estadoAutorizacion'];
+  responsableNombre: string;
+  responsableTelefono: string;
+}
+
+export interface MascotaCsvRow {
+  codigoUnidad: string;
+  torre: string;
+  numero: string;
+  tenedorNombre: string;
+  tenedorTelefono: string;
+  descripcion: string;
+  especie: string;
+  cantidad: number;
+  carnetVacunacion: MascotaUnidad['carnetVacunacion'];
+  cumpleConvivencia: boolean;
+}
+
+export interface CensoIntegralParseResult {
+  unidades: UnidadCsvRow[];
+  vehiculos: VehiculoCsvRow[];
+  mascotas: MascotaCsvRow[];
+  arrendatariosDetectados: number;
+  coefNormalizadoDeDecimal: boolean;
+  sheetsOmitidas: string[];
+  errors: string[];
 }
 
 export interface SaldoInicialCsvRow {
@@ -49,10 +97,10 @@ export interface SaldoInicialCsvRow {
 }
 
 export const PLANTILLA_UNIDADES_CSV = [
-  'torre;numero;tipo;area;coeficiente;matricula;propietario_nombre;propietario_documento;propietario_email;propietario_telefono',
-  'T1;101;APARTAMENTO;68;0.012500;50N-20101;Ana María Torres;52123456;ana.torres@correo.co;3001112233',
-  'T1;102;APARTAMENTO;72;0.013200;50N-20102;Carlos Eduardo Ruiz;79654321;carlos.ruiz@correo.co;3102223344',
-  'T2;201;LOCAL;45;0.009500;50N-20201;Inversiones Norte S.A.S.;900888777;gerencia@invnorte.co;3153334455',
+  'codigo_unidad;torre;piso;numero;tipo;area;coeficiente;matricula;tipo_ocupacion;inmobiliaria;num_residentes;parqueadero;cuarto_util;propietario_nombre;propietario_documento;propietario_email;propietario_telefono;arrendatario_nombre;arrendatario_documento;arrendatario_telefono',
+  'T1-101;Torre 1;1;101;APARTAMENTO;68;1.250000;50N-20101;Propietario Residente;N/A;2;P-001;CU-001;Ana María Torres;52123456;ana.torres@correo.co;3001112233;;;',
+  'T1-102;Torre 1;1;102;APARTAMENTO;72;1.320000;50N-20102;Arrendado;Directo;4;P-002;CU-002;Carlos Eduardo Ruiz;79654321;carlos.ruiz@correo.co;3102223344;Andrés Reyes;1020946335;3008707870',
+  'T2-201;Torre 2;2;201;LOCAL;45;0.950000;50N-20201;Desocupado;N/A;0;N/A;N/A;Inversiones Norte S.A.S.;900888777;gerencia@invnorte.co;3153334455;;;',
 ].join('\r\n');
 
 export const PLANTILLA_TERCEROS_CSV = [
@@ -69,7 +117,7 @@ export const PLANTILLA_SALDOS_CSV = [
   '130505;52123456;T1-101;Cartera inicial expensas T1-101;850000;0',
   '220505;900112233;;Saldo inicial proveedor Vigilancia;0;4850000',
   '281510;;;Fondo de Imprevistos acumulado Ley 675;0;12000000',
-  '311505;;;Patrimonio / Excedentes acumulados iniciales;0;41000000',
+  '310505;;;Fondo social / Excedentes acumulados iniciales;0;41000000',
 ].join('\r\n');
 
 export const PLANTILLA_PUC_CSV = [
@@ -93,14 +141,63 @@ export function descargarPlantillaCsv(filename: string, content: string): void {
   URL.revokeObjectURL(url);
 }
 
-function normalizeHeader(h: string): string {
+export function normalizeHeader(h: string): string {
   return h
     .replace(/^\uFEFF/, '')
     .trim()
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\u00B2/g, '2')
     .replace(/[^a-z0-9]/g, '');
+}
+
+export function normalizeCodigoTorre(raw: string): string {
+  const s = raw.trim().toUpperCase();
+  if (s.startsWith('TORRE ')) return `T${s.slice(6).trim()}`;
+  if (s.startsWith('BLOQUE ')) return `B${s.slice(7).trim()}`;
+  return s;
+}
+
+export function deriveCodigoUnidad(torre: string, numero: string, explicit?: string): string {
+  const e = (explicit ?? '').trim().toUpperCase();
+  if (e) return e;
+  const tab = normalizeCodigoTorre(torre);
+  const num = numero.trim().toUpperCase();
+  return tab ? `${tab}-${num}` : num;
+}
+
+/**
+ * Cruza códigos de unidad como `T1-102`, `Torre 1-102` o número único sin colisiones entre torres.
+ */
+export function matchUnidadCodigo(unidades: Unidad[], rawCodigo: string): Unidad | undefined {
+  const needle = rawCodigo.trim().toUpperCase();
+  if (!needle) return undefined;
+
+  const byExactCode = unidades.find(
+    (u) => (u.codigoUnidad ?? '').trim().toUpperCase() === needle,
+  );
+  if (byExactCode) return byExactCode;
+
+  const byTorreNum = unidades.find(
+    (u) =>
+      `${u.torre}-${u.numero}`.trim().toUpperCase() === needle ||
+      `${normalizeCodigoTorre(u.torre)}-${u.numero.trim()}`.toUpperCase() === needle,
+  );
+  if (byTorreNum) return byTorreNum;
+
+  const byNumber = unidades.filter((u) => u.numero.trim().toUpperCase() === needle);
+  if (byNumber.length === 1) return byNumber[0];
+  return undefined;
+}
+
+function cleanSentinel(raw: string): string {
+  const t = raw.trim();
+  const up = t.toUpperCase();
+  if (!t || up === 'N/A' || up === 'NA' || up === 'SIN ASIGNAR' || up === 'NINGUNO' || up === '-') {
+    return '';
+  }
+  return t;
 }
 
 function detectDelimiter(headerLine: string): string {
@@ -136,27 +233,107 @@ function splitCsvLine(line: string, delim: string): string[] {
   return out;
 }
 
-export function parseCsvObjects(raw: string): Record<string, string>[] {
+const KNOWN_UNIDADES_HEADERS = new Set([
+  'codigounidad', 'codigo', 'torre', 'bloque', 'etapa', 'grupo', 'numero', 'apartamento', 'apto',
+  'unidad', 'inmueble', 'area', 'aream2', 'm2', 'metros', 'coeficiente', 'coeficientecopropiedad',
+  'coef', 'porcentaje', 'matricula', 'matriculainmobiliaria', 'propietario', 'nombrepropietario',
+  'propietarionombre', 'cedulapropietario', 'documentopropietario', 'propietariodocumento',
+  'tipoocupacion', 'ocupacion', 'inmobiliaria', 'parqueadero', 'cuartoutil', 'estadocartera',
+]);
+
+const KNOWN_VEHICULOS_HEADERS = new Set([
+  'codigounidad', 'torre', 'apto', 'apartamento', 'numero', 'celdaparqueadero', 'celda',
+  'placaautomovil', 'placaauto', 'placamotocicleta', 'placamoto', 'placa', 'tagvehicularrfid',
+  'tagrfid', 'tag', 'estadoautorizacion', 'residentepropietario',
+]);
+
+const KNOWN_MASCOTAS_HEADERS = new Set([
+  'codigounidad', 'torre', 'apto', 'apartamento', 'numero', 'tenedorresponsable',
+  'tenenedorresponsable', 'tenedor', 'cantidadyespecieraza', 'especie', 'raza',
+  'carnetvacunacion', 'vacunacion', 'cumplemanualconvivencia', 'cumpleconvivencia',
+]);
+
+const KNOWN_GENERIC_HEADERS = new Set([
+  ...KNOWN_UNIDADES_HEADERS,
+  'nombre', 'razonsocial', 'tercero', 'documento', 'nit', 'cedula', 'cuenta', 'codigo',
+  'codigocuenta', 'puc', 'debito', 'debe', 'credito', 'haber', 'tipocuenta', 'naturaleza',
+]);
+
+function cellToString(cell: unknown): string {
+  if (cell === null || cell === undefined) return '';
+  if (cell instanceof Date) return cell.toISOString().slice(0, 10);
+  return String(cell).replace(/\r?\n/g, ' ').trim();
+}
+
+function isSummaryRow(cols: string[], rowObj?: Record<string, string>): boolean {
+  const firstNonEmpty = cols.find((c) => c.trim().length > 0)?.trim().toUpperCase() ?? '';
+  if (firstNonEmpty === 'TOTAL' || firstNonEmpty === 'TOTALES' || firstNonEmpty.startsWith('TOTALES ')) {
+    return true;
+  }
+  if (rowObj) {
+    const t = (rowObj.torre ?? '').trim().toUpperCase();
+    if (t === 'TOTAL' || t === 'TOTALES') return true;
+  }
+  return false;
+}
+
+function findHeaderRowIndex(
+  matrix: string[][],
+  knownSet: Set<string>,
+  maxScan = 12,
+): number {
+  const limit = Math.min(matrix.length, maxScan);
+  let bestIdx = -1;
+  let bestScore = 0;
+  for (let i = 0; i < limit; i++) {
+    const norms = matrix[i].map(normalizeHeader).filter(Boolean);
+    const hits = norms.filter((h) => knownSet.has(h)).length;
+    if (hits >= 3 && hits > bestScore) {
+      bestScore = hits;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
+function matrixToObjects(matrix: string[][], knownSet: Set<string>): Record<string, string>[] {
+  const headerIdx = findHeaderRowIndex(matrix, knownSet);
+  const start = headerIdx >= 0 ? headerIdx : 0;
+  if (matrix.length - start < 2) return [];
+  const headers = matrix[start].map(normalizeHeader);
+  const rows: Record<string, string>[] = [];
+  for (let i = start + 1; i < matrix.length; i++) {
+    const cols = matrix[i];
+    if (cols.every((c) => c.trim() === '')) continue;
+    if (isSummaryRow(cols)) continue;
+    const obj: Record<string, string> = {};
+    for (let c = 0; c < headers.length; c++) {
+      if (headers[c]) obj[headers[c]] = (cols[c] ?? '').trim();
+    }
+    if (isSummaryRow(cols, obj)) continue;
+    rows.push(obj);
+  }
+  return rows;
+}
+
+function rawToMatrix(raw: string): string[][] {
   const lines = raw
     .replace(/^\uFEFF/, '')
     .replace(/\r\n/g, '\n')
     .replace(/\r/g, '\n')
     .split('\n')
     .filter((l) => l.trim().length > 0);
-  if (lines.length < 2) return [];
-  const delim = detectDelimiter(lines[0]);
-  const headers = splitCsvLine(lines[0], delim).map(normalizeHeader);
-  const rows: Record<string, string>[] = [];
-  for (let i = 1; i < lines.length; i++) {
-    const cols = splitCsvLine(lines[i], delim);
-    if (cols.every((c) => c === '')) continue;
-    const obj: Record<string, string> = {};
-    for (let c = 0; c < headers.length; c++) {
-      if (headers[c]) obj[headers[c]] = (cols[c] ?? '').trim();
-    }
-    rows.push(obj);
-  }
-  return rows;
+  if (lines.length === 0) return [];
+  // Detect delimiter from first row with >= 2 delimiters
+  const probe =
+    lines.slice(0, 10).find((l) => (l.match(/[;\t,]/g) ?? []).length >= 2) ?? lines[0];
+  const delim = detectDelimiter(probe);
+  return lines.map((l) => splitCsvLine(l, delim));
+}
+
+export function parseCsvObjects(raw: string, knownSet: Set<string> = KNOWN_GENERIC_HEADERS): Record<string, string>[] {
+  const matrix = rawToMatrix(raw);
+  return matrixToObjects(matrix, knownSet);
 }
 
 export function parseColombianNumber(raw: string | undefined): number {
@@ -166,16 +343,13 @@ export function parseColombianNumber(raw: string | undefined): number {
   const lastComma = s.lastIndexOf(',');
   const lastDot = s.lastIndexOf('.');
   if (lastComma > lastDot) {
-    // Decimal comma (e.g. "0,0125" or "1.250.000,50")
     s = s.replace(/\./g, '').replace(',', '.');
   } else if (lastDot > lastComma && lastComma === -1) {
-    // Check Colombian thousands-only format like "1.250.000" (multiple dots or 3 digits after dot >= 1000)
     const parts = s.split('.');
     if (parts.length > 2) {
       s = parts.join('');
     }
   } else if (lastDot > lastComma && lastComma !== -1) {
-    // US format "1,250,000.50"
     s = s.replace(/,/g, '');
   }
   const n = Number(s);
@@ -202,6 +376,13 @@ function normalizeUnidadTipo(raw: string): 'APARTAMENTO' | 'CASA' | 'LOCAL' {
   if (s.startsWith('CAS')) return 'CASA';
   if (s.startsWith('LOC') || s.startsWith('OFI')) return 'LOCAL';
   return 'APARTAMENTO';
+}
+
+function normalizeTipoOcupacion(raw: string, hasArrendatario: boolean): TipoOcupacion {
+  const s = raw.trim().toUpperCase();
+  if (s.includes('DESOCUP') || s.includes('VACI')) return 'DESOCUPADO';
+  if (s.includes('ARREND') || s.includes('INQUIL') || hasArrendatario) return 'ARRENDADO';
+  return 'PROPIETARIO_RESIDENTE';
 }
 
 export function parseTercerosCsv(raw: string): { rows: TerceroCsvRow[]; errors: string[] } {
@@ -239,16 +420,20 @@ export function parseTercerosCsv(raw: string): { rows: TerceroCsvRow[]; errors: 
   return { rows, errors };
 }
 
-export function parseUnidadesCsv(raw: string): { rows: UnidadCsvRow[]; errors: string[] } {
-  const objs = parseCsvObjects(raw);
-  const rows: UnidadCsvRow[] = [];
+export function parseUnidadesObjects(
+  objs: Record<string, string>[],
+): { rows: UnidadCsvRow[]; coefNormalizadoDeDecimal: boolean; errors: string[] } {
+  const rawRows: UnidadCsvRow[] = [];
   const errors: string[] = [];
 
   objs.forEach((r, idx) => {
     const line = idx + 2;
-    const torre = pick(r, ['torre', 'bloque', 'etapa', 'grupo']) || 'T1';
+    const codigoExplicit = pick(r, ['codigounidad', 'codigo']);
+    const torre = pick(r, ['torre', 'bloque', 'etapa', 'grupo']) || 'Torre 1';
     const numero = pick(r, ['numero', 'apartamento', 'apto', 'unidad', 'inmueble']);
-    const coef = parseColombianNumber(pick(r, ['coeficiente', 'coef', 'porcentaje']));
+    const coef = parseColombianNumber(
+      pick(r, ['coeficiente', 'coeficientecopropiedad', 'coef', 'porcentaje']),
+    );
     if (!numero) {
       errors.push(`Fila ${line}: falta el número de unidad/apartamento.`);
       return;
@@ -257,26 +442,290 @@ export function parseUnidadesCsv(raw: string): { rows: UnidadCsvRow[]; errors: s
       errors.push(`Fila ${line} (${torre}-${numero}): el coeficiente debe ser mayor a 0.`);
       return;
     }
-    // If user wrote percentage like 1.25 instead of 0.0125, normalize gently only if > 1
-    const coeficiente = coef > 1 ? Number((coef / 100).toFixed(6)) : Number(coef.toFixed(6));
-    rows.push({
+
+    const propNombre = pick(r, ['propietarionombre', 'nombrepropietario', 'propietario', 'nombre']);
+    const propDoc = pick(r, [
+      'propietariodocumento',
+      'documentopropietario',
+      'cedulapropietario',
+      'cedula',
+      'nit',
+      'documento',
+    ]).replace(/[^0-9A-Za-z]/g, '');
+    const propEmail = pick(r, ['propietarioemail', 'correopropietario', 'email', 'correo']);
+    const propTel = pick(r, ['propietariotelefono', 'celularpropietario', 'telefono', 'celular']);
+
+    const arrNombre = pick(r, ['arrendatarionombre', 'nombreresidente', 'arrendatario', 'residente']);
+    const arrDoc = pick(r, ['arrendatariodocumento', 'cedularesidente', 'documentoresidente']).replace(
+      /[^0-9A-Za-z]/g,
+      '',
+    );
+    const arrTel = pick(r, ['arrendatariotelefono', 'celularresidente', 'telefonoresidente']);
+    const arrEmail = pick(r, ['arrendatarioemail', 'correoresidente', 'emailresidente']);
+
+    const hasDistinctTenant = Boolean(arrNombre && arrDoc && arrDoc !== propDoc);
+    const tipoOcupacion = normalizeTipoOcupacion(
+      pick(r, ['tipoocupacion', 'ocupacion']),
+      hasDistinctTenant,
+    );
+    const estadoCartera = pick(r, ['estadocartera', 'estado']).toUpperCase();
+    const carteraCongelada =
+      estadoCartera.includes('ACUERDO') || estadoCartera.includes('CONGELAD');
+    const pisoNum = Math.trunc(parseColombianNumber(pick(r, ['piso', 'nivel'])));
+    const numResidentes = Math.max(
+      0,
+      Math.trunc(parseColombianNumber(pick(r, ['noresidentes', 'numresidentes', 'residentes']))),
+    );
+
+    rawRows.push({
+      codigoUnidad: deriveCodigoUnidad(torre, numero, codigoExplicit),
       torre,
+      piso: pisoNum > 0 ? pisoNum : null,
       numero,
       tipo: normalizeUnidadTipo(pick(r, ['tipo', 'clase'])),
-      area: parseColombianNumber(pick(r, ['area', 'm2', 'metros'])) || 60,
-      coeficiente,
-      matricula: pick(r, ['matricula', 'matriculainmobiliaria', 'folio']),
-      propietarioNombre: pick(r, ['propietarionombre', 'propietario', 'nombrepropietario', 'nombre']),
-      propietarioDocumento: pick(r, ['propietariodocumento', 'documentopropietario', 'cedula', 'nit', 'documento']).replace(/[^0-9A-Za-z]/g, ''),
-      propietarioEmail: pick(r, ['propietarioemail', 'email', 'correo']),
-      propietarioTelefono: pick(r, ['propietariotelefono', 'telefono', 'celular']),
+      area: parseColombianNumber(pick(r, ['area', 'aream2', 'm2', 'metros'])) || 60,
+      coeficiente: coef,
+      matricula: cleanSentinel(pick(r, ['matricula', 'matriculainmobiliaria', 'folio'])),
+      tipoOcupacion,
+      inmobiliaria: cleanSentinel(pick(r, ['inmobiliaria', 'agencia'])),
+      numResidentes,
+      parqueadero: cleanSentinel(pick(r, ['parqueadero', 'celda', 'parq'])),
+      cuartoUtil: cleanSentinel(pick(r, ['cuartoutil', 'deposito', 'bodega'])),
+      carteraCongelada,
+      propietarioNombre: propNombre,
+      propietarioDocumento: propDoc,
+      propietarioEmail: propEmail,
+      propietarioTelefono: propTel,
+      arrendatarioNombre: tipoOcupacion === 'ARRENDADO' && hasDistinctTenant ? arrNombre : '',
+      arrendatarioDocumento: tipoOcupacion === 'ARRENDADO' && hasDistinctTenant ? arrDoc : '',
+      arrendatarioEmail: tipoOcupacion === 'ARRENDADO' && hasDistinctTenant ? arrEmail : '',
+      arrendatarioTelefono: tipoOcupacion === 'ARRENDADO' && hasDistinctTenant ? arrTel : '',
     });
   });
 
+  // Normalización por lote hacia base 0-100 (ej. 0.005796 -> 0.579600)
+  const rawSum = rawRows.reduce((s, r) => s + r.coeficiente, 0);
+  const coefNormalizadoDeDecimal = rawSum > 0 && rawSum <= 1.1;
+  const rows = rawRows.map((r) => ({
+    ...r,
+    coeficiente: coefNormalizadoDeDecimal
+      ? Number((r.coeficiente * 100).toFixed(6))
+      : Number(r.coeficiente.toFixed(6)),
+  }));
+
+  return { rows, coefNormalizadoDeDecimal, errors };
+}
+
+export function parseUnidadesCsv(
+  raw: string,
+): { rows: UnidadCsvRow[]; coefNormalizadoDeDecimal: boolean; errors: string[] } {
+  const objs = parseCsvObjects(raw, KNOWN_UNIDADES_HEADERS);
+  const res = parseUnidadesObjects(objs);
   if (objs.length === 0) {
-    errors.push('No se encontraron filas de datos. Asegúrate de incluir los encabezados en la primera fila.');
+    res.errors.push('No se encontraron filas de unidades. Asegúrate de incluir los encabezados.');
   }
-  return { rows, errors };
+  return res;
+}
+
+export function parseVehiculosObjects(objs: Record<string, string>[]): VehiculoCsvRow[] {
+  const out: VehiculoCsvRow[] = [];
+  for (const r of objs) {
+    const torre = pick(r, ['torre', 'bloque']);
+    const numero = pick(r, ['apto', 'apartamento', 'numero', 'unidad']);
+    const codigoExplicit = pick(r, ['codigounidad', 'codigo']);
+    const codigoUnidad = deriveCodigoUnidad(torre, numero, codigoExplicit);
+    if (!codigoUnidad && !numero) continue;
+
+    const celdaParqueadero = cleanSentinel(pick(r, ['celdaparqueadero', 'celda', 'parqueadero']));
+    const placaAuto = cleanSentinel(pick(r, ['placaautomovil', 'placaauto', 'auto'])).toUpperCase();
+    const placaMoto = cleanSentinel(pick(r, ['placamotocicleta', 'placamoto', 'moto'])).toUpperCase();
+    const tagRfid = cleanSentinel(pick(r, ['tagvehicularrfid', 'tagrfid', 'tag', 'rfid'])).toUpperCase();
+
+    // Omitir filas con celda asignada pero sin vehículo ni tag ('N/A' en placas/tag)
+    if (!placaAuto && !placaMoto && !tagRfid) continue;
+
+    const estadoRaw = pick(r, ['estadoautorizacion', 'estado']).toUpperCase();
+    const estadoAutorizacion: VehiculoUnidad['estadoAutorizacion'] = estadoRaw.includes('SUSPEND')
+      ? 'SUSPENDIDO'
+      : estadoRaw.includes('INACT')
+        ? 'INACTIVO'
+        : 'ACTIVO';
+
+    out.push({
+      codigoUnidad,
+      torre,
+      numero,
+      celdaParqueadero,
+      placaAuto,
+      placaMoto,
+      tagRfid,
+      estadoAutorizacion,
+      responsableNombre: cleanSentinel(pick(r, ['residentepropietario', 'responsable', 'nombre'])),
+      responsableTelefono: cleanSentinel(pick(r, ['celular', 'telefono'])),
+    });
+  }
+  return out;
+}
+
+export function parseMascotasObjects(objs: Record<string, string>[]): MascotaCsvRow[] {
+  const out: MascotaCsvRow[] = [];
+  for (const r of objs) {
+    const torre = pick(r, ['torre', 'bloque']);
+    const numero = pick(r, ['apto', 'apartamento', 'numero', 'unidad']);
+    const codigoExplicit = pick(r, ['codigounidad', 'codigo']);
+    const codigoUnidad = deriveCodigoUnidad(torre, numero, codigoExplicit);
+    if (!codigoUnidad && !numero) continue;
+
+    const descripcion = cleanSentinel(
+      pick(r, ['cantidadyespecieraza', 'descripcion', 'especieraza', 'mascota']),
+    );
+    if (!descripcion) continue;
+
+    const mQty = descripcion.match(/^(\d+)/);
+    const cantidad = mQty ? Math.max(1, Number(mQty[1])) : 1;
+    const descUp = descripcion.toUpperCase();
+    const especie = descUp.includes('GATO') ? 'GATO' : descUp.includes('PERRO') ? 'PERRO' : 'OTRO';
+
+    const vacRaw = pick(r, ['carnetvacunacion', 'vacunacion', 'carnet']).toUpperCase();
+    const carnetVacunacion: MascotaUnidad['carnetVacunacion'] = vacRaw.includes('VENC')
+      ? 'VENCIDO'
+      : vacRaw.includes('PEND') || vacRaw.includes('ACTUAL')
+        ? 'PENDIENTE_ACTUALIZAR'
+        : 'VIGENTE';
+
+    const convRaw = pick(r, ['cumplemanualconvivencia', 'cumpleconvivencia', 'convivencia']).toUpperCase();
+    const cumpleConvivencia = !['NO', 'FALSE', '0'].includes(convRaw);
+
+    out.push({
+      codigoUnidad,
+      torre,
+      numero,
+      tenedorNombre: cleanSentinel(
+        pick(r, ['tenedorresponsable', 'tenenedorresponsable', 'tenedor', 'responsable']),
+      ),
+      tenedorTelefono: cleanSentinel(pick(r, ['telefono', 'celular'])),
+      descripcion,
+      especie,
+      cantidad,
+      carnetVacunacion,
+      cumpleConvivencia,
+    });
+  }
+  return out;
+}
+
+function classifyMatrix(
+  sheetName: string,
+  matrix: string[][],
+): 'unidades' | 'vehiculos' | 'mascotas' | 'dashboard' | 'unknown' {
+  const nameNorm = normalizeHeader(sheetName);
+  if (nameNorm.includes('resumen') || nameNorm.includes('dashboard')) {
+    return 'dashboard';
+  }
+  if (findHeaderRowIndex(matrix, KNOWN_VEHICULOS_HEADERS) >= 0) {
+    const hIdx = findHeaderRowIndex(matrix, KNOWN_VEHICULOS_HEADERS);
+    const cols = matrix[hIdx].map(normalizeHeader);
+    if (cols.some((c) => c.includes('placa') || c.includes('tag') || c === 'celdaparqueadero')) {
+      return 'vehiculos';
+    }
+  }
+  if (findHeaderRowIndex(matrix, KNOWN_MASCOTAS_HEADERS) >= 0) {
+    const hIdx = findHeaderRowIndex(matrix, KNOWN_MASCOTAS_HEADERS);
+    const cols = matrix[hIdx].map(normalizeHeader);
+    if (cols.some((c) => c.includes('vacunacion') || c.includes('tenedor') || c.includes('tenenedor') || c.includes('especie'))) {
+      return 'mascotas';
+    }
+  }
+  if (findHeaderRowIndex(matrix, KNOWN_UNIDADES_HEADERS) >= 0) {
+    const hIdx = findHeaderRowIndex(matrix, KNOWN_UNIDADES_HEADERS);
+    const cols = matrix[hIdx].map(normalizeHeader);
+    if (cols.some((c) => c.includes('coeficiente')) && cols.some((c) => c === 'apto' || c === 'numero' || c === 'apartamento')) {
+      return 'unidades';
+    }
+    if (cols.includes('cantaptos') || cols.includes('facturacionmensual')) {
+      return 'dashboard';
+    }
+  }
+  return 'unknown';
+}
+
+export function parseCensoIntegralSheets(
+  sheets: Array<{ sheet: string; data: unknown[][] }>,
+): CensoIntegralParseResult {
+  const unidadesObjs: Record<string, string>[] = [];
+  const vehiculosObjs: Record<string, string>[] = [];
+  const mascotasObjs: Record<string, string>[] = [];
+  const sheetsOmitidas: string[] = [];
+
+  for (const s of sheets) {
+    const matrix = s.data.map((row) => row.map(cellToString));
+    const kind = classifyMatrix(s.sheet, matrix);
+    if (kind === 'unidades') {
+      unidadesObjs.push(...matrixToObjects(matrix, KNOWN_UNIDADES_HEADERS));
+    } else if (kind === 'vehiculos') {
+      vehiculosObjs.push(...matrixToObjects(matrix, KNOWN_VEHICULOS_HEADERS));
+    } else if (kind === 'mascotas') {
+      mascotasObjs.push(...matrixToObjects(matrix, KNOWN_MASCOTAS_HEADERS));
+    } else {
+      sheetsOmitidas.push(
+        kind === 'dashboard'
+          ? `${s.sheet} (Dashboard omitido: Vértika lo calcula en vivo)`
+          : `${s.sheet} (formato no reconocido)`,
+      );
+    }
+  }
+
+  const uRes = parseUnidadesObjects(unidadesObjs);
+  const vehiculos = parseVehiculosObjects(vehiculosObjs);
+  const mascotas = parseMascotasObjects(mascotasObjs);
+  const arrendatariosDetectados = uRes.rows.filter((r) => Boolean(r.arrendatarioDocumento)).length;
+
+  return {
+    unidades: uRes.rows,
+    vehiculos,
+    mascotas,
+    arrendatariosDetectados,
+    coefNormalizadoDeDecimal: uRes.coefNormalizadoDeDecimal,
+    sheetsOmitidas,
+    errors: uRes.errors,
+  };
+}
+
+/**
+ * Permite pegar texto CSV/TSV con una o varias secciones concatenadas (unidades, parqueaderos, mascotas).
+ */
+export function parseCensoIntegralTexto(raw: string): CensoIntegralParseResult {
+  const lines = raw
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .split('\n');
+
+  const sections: Array<{ name: string; lines: string[] }> = [];
+  let cur: { name: string; lines: string[] } = { name: 'Tabla 1', lines: [] };
+
+  for (const l of lines) {
+    const trimmed = l.trim();
+    if (!trimmed) continue;
+    const isBanner =
+      trimmed.includes('CENSO GENERAL') ||
+      trimmed.includes('PARQUEADEROS Y PARQUE') ||
+      trimmed.includes('CENSO DE MASCOTAS') ||
+      trimmed.includes('DASHBOARD DE COPROPIEDAD');
+    if (isBanner && cur.lines.length > 0) {
+      sections.push(cur);
+      cur = { name: trimmed.slice(0, 48), lines: [l] };
+    } else {
+      cur.lines.push(l);
+    }
+  }
+  if (cur.lines.length > 0) sections.push(cur);
+
+  const sheets = sections.map((sec) => ({
+    sheet: sec.name,
+    data: rawToMatrix(sec.lines.join('\n')),
+  }));
+  return parseCensoIntegralSheets(sheets);
 }
 
 export function parseSaldosInicialesCsv(raw: string): { rows: SaldoInicialCsvRow[]; errors: string[] } {
@@ -304,7 +753,7 @@ export function parseSaldosInicialesCsv(raw: string): { rows: SaldoInicialCsvRow
     rows.push({
       cuenta,
       terceroDocumento: pick(r, ['tercerodocumento', 'documento', 'nit', 'cedula', 'tercero']).replace(/[^0-9A-Za-z]/g, ''),
-      unidadCodigo: pick(r, ['unidad', 'apto', 'apartamento', 'inmueble']),
+      unidadCodigo: pick(r, ['unidad', 'codigounidad', 'apto', 'apartamento', 'inmueble']),
       descripcion: pick(r, ['descripcion', 'concepto', 'detalle']) || `Saldo inicial cuenta ${cuenta}`,
       debito,
       credito,

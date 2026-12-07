@@ -5,10 +5,13 @@ import type {
   EstadoApp,
   EventoAuditoria,
   Linea,
+  MascotaUnidad,
   PreAsiento,
   Rubro,
   Tercero,
+  TipoOcupacion,
   Unidad,
+  VehiculoUnidad,
 } from './domain/types';
 
 export const API_URL: string = (import.meta as any).env?.VITE_API_URL || '';
@@ -148,6 +151,13 @@ export interface UpsertUnitPayload {
   propietarioId: string;
   arrendatarioId?: string;
   carteraCongelada: boolean;
+  codigoUnidad?: string;
+  piso?: number | null;
+  tipoOcupacion?: TipoOcupacion;
+  inmobiliaria?: string;
+  numResidentes?: number;
+  parqueadero?: string;
+  cuartoUtil?: string;
 }
 
 export interface UpsertThirdPartyPayload {
@@ -824,6 +834,17 @@ export interface BulkImportUnitRow {
   propietarioEmail: string;
   propietarioTelefono: string;
   carteraCongelada?: boolean;
+  codigoUnidad?: string;
+  piso?: number | null;
+  tipoOcupacion?: TipoOcupacion;
+  inmobiliaria?: string;
+  numResidentes?: number;
+  parqueadero?: string;
+  cuartoUtil?: string;
+  arrendatarioNombre?: string;
+  arrendatarioDocumento?: string;
+  arrendatarioTelefono?: string;
+  arrendatarioEmail?: string;
 }
 
 export interface BulkImportUnitsResult {
@@ -842,6 +863,140 @@ export async function bulkImportUnitsApi(
   return request<BulkImportUnitsResult>(
     `/api/v1/companies/${encodeURIComponent(companyId)}/units/import-batch`,
     { method: 'POST', body: JSON.stringify({ rows }) },
+  );
+}
+
+export interface BulkImportVehiculoRow {
+  codigoUnidad: string;
+  torre: string;
+  numero: string;
+  celdaParqueadero: string;
+  placaAuto: string;
+  placaMoto: string;
+  tagRfid: string;
+  estadoAutorizacion: VehiculoUnidad['estadoAutorizacion'];
+  responsableNombre: string;
+  responsableTelefono: string;
+}
+
+export interface BulkImportMascotaRow {
+  codigoUnidad: string;
+  torre: string;
+  numero: string;
+  tenedorNombre: string;
+  tenedorTelefono: string;
+  descripcion: string;
+  especie: string;
+  cantidad: number;
+  carnetVacunacion: MascotaUnidad['carnetVacunacion'];
+  cumpleConvivencia: boolean;
+}
+
+export interface BulkImportCensoPayload {
+  units: BulkImportUnitRow[];
+  vehiculos: BulkImportVehiculoRow[];
+  mascotas: BulkImportMascotaRow[];
+}
+
+export interface BulkImportCensoResult {
+  unidadesCreadas: number;
+  unidadesOmitidas: number;
+  propietariosCreados: number;
+  arrendatariosCreados: number;
+  vehiculosCreados: number;
+  mascotasCreadas: number;
+  errores: string[];
+  units: Unidad[];
+  terceros: Tercero[];
+  vehiculos: VehiculoUnidad[];
+  mascotas: MascotaUnidad[];
+}
+
+export async function bulkImportCensoApi(
+  companyId: string,
+  payload: BulkImportCensoPayload,
+): Promise<BulkImportCensoResult> {
+  return request<BulkImportCensoResult>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/censo/import`,
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+}
+
+export interface UpsertVehiculoPayload {
+  unidadId: string;
+  celdaParqueadero: string;
+  placaAuto: string;
+  placaMoto: string;
+  tagRfid: string;
+  estadoAutorizacion: VehiculoUnidad['estadoAutorizacion'];
+  responsableNombre: string;
+  responsableTelefono: string;
+}
+
+export async function createVehicleApi(
+  companyId: string,
+  payload: UpsertVehiculoPayload,
+): Promise<VehiculoUnidad> {
+  return request<VehiculoUnidad>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/vehicles`,
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+}
+
+export async function updateVehicleApi(
+  companyId: string,
+  vehId: string,
+  payload: UpsertVehiculoPayload,
+): Promise<VehiculoUnidad> {
+  return request<VehiculoUnidad>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/vehicles/${encodeURIComponent(vehId)}`,
+    { method: 'PUT', body: JSON.stringify(payload) },
+  );
+}
+
+export async function deleteVehicleApi(companyId: string, vehId: string): Promise<void> {
+  await request<{ ok: boolean }>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/vehicles/${encodeURIComponent(vehId)}`,
+    { method: 'DELETE' },
+  );
+}
+
+export interface UpsertMascotaPayload {
+  unidadId: string;
+  tenedorNombre: string;
+  tenedorTelefono: string;
+  descripcion: string;
+  especie: string;
+  cantidad: number;
+  carnetVacunacion: MascotaUnidad['carnetVacunacion'];
+  cumpleConvivencia: boolean;
+}
+
+export async function createPetApi(
+  companyId: string,
+  payload: UpsertMascotaPayload,
+): Promise<MascotaUnidad> {
+  return request<MascotaUnidad>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/pets`,
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+}
+
+export async function updatePetApi(
+  companyId: string,
+  petId: string,
+  payload: UpsertMascotaPayload,
+): Promise<MascotaUnidad> {
+  return request<MascotaUnidad>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/pets/${encodeURIComponent(petId)}`,
+    { method: 'PUT', body: JSON.stringify(payload) },
+  );
+}
+
+export async function deletePetApi(companyId: string, petId: string): Promise<void> {
+  await request<{ ok: boolean }>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/pets/${encodeURIComponent(petId)}`,
+    { method: 'DELETE' },
   );
 }
 

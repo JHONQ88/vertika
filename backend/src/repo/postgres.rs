@@ -6,30 +6,33 @@ use crate::auth::{
 use crate::crypto;
 use crate::db::Db;
 use crate::domain::models::{
-    compute_dian_dv, normalize_tipo_documento, validate_matriz_roles,
+    compute_dian_dv, derive_codigo_unidad, normalize_tipo_documento, normalize_tipo_ocupacion,
+    normalize_torre_abbrev, normalize_vacunacion, normalize_vehiculo_estado, validate_matriz_roles,
 };
 use crate::domain::{
     demo_puc, ledger, ApproveResult, BillPeriodRequest, BillPeriodResult, BootstrapDatos,
-    BulkImportUnitsRequest, BulkImportUnitsResult, ClosePeriodRequest, ClosePeriodResult,
-    CopyThirdPartiesRequest, CopyThirdPartiesResult, CreateCompanyRequest, CreateCompanyResult,
-    CreateEntryRequest, CreatePreEntryRequest, CreatePreEntryResult, CreatePucAccountRequest,
-    FrontendAuditoria, FrontendComprobante, FrontendCopropiedad, FrontendEstadoApp, FrontendLinea,
-    FrontendPreAsiento, FrontendRubro, FrontendTercero, FrontendUnidad, LedgerAccount,
+    BulkImportCensoRequest, BulkImportCensoResult, BulkImportUnitsRequest, BulkImportUnitsResult,
+    ClosePeriodRequest, ClosePeriodResult, CopyThirdPartiesRequest, CopyThirdPartiesResult,
+    CreateCompanyRequest, CreateCompanyResult, CreateEntryRequest, CreatePreEntryRequest,
+    CreatePreEntryResult, CreatePucAccountRequest, FrontendAuditoria, FrontendComprobante,
+    FrontendCopropiedad, FrontendEstadoApp, FrontendLinea, FrontendMascota, FrontendPreAsiento,
+    FrontendRubro, FrontendTercero, FrontendUnidad, FrontendVehiculo, ImportUnitRow, LedgerAccount,
     OpenNextPeriodResult, PortalCheckoutRequest, PortalCheckoutResponse, PortalCompanyPublicInfo,
     PortalEmailDispatchItem, PortalEmailTarget, PortalIntencionPagoItem, PortalLookupRequest,
     PortalLookupResponse, PortalLookupUnitMatch, PortalUnitLinkItem, PortalUnitStatement,
     PostEntryResult, RecordPortalDispatchInput, ThirdParty, UpdateCompanySettingsRequest,
-    UpsertThirdPartyRequest, UpsertUnitRequest, VoidEntryResult,
+    UpsertMascotaRequest, UpsertThirdPartyRequest, UpsertUnitRequest, UpsertVehiculoRequest,
+    VoidEntryResult,
 };
 use crate::error::ApiError;
 use crate::repo::{
     build_billing_lines, build_portal_rc_lines, build_pre_entry_document, build_reversal_lines,
     build_wompi_checkout_url, closing_audit_detail, compute_unit_overdue_balances,
     compute_unit_portal_figures, default_rubros_for_company, derive_sigla, extract_digits,
-    last_day_of_period, next_period_ym, normalize_frontend_lines, normalize_requested_companies,
-    normalize_unit_lookup, origin_from_agent, parse_seed_bundle, slugify_company_name,
-    validate_and_hash_frontend_lines, validate_create_pre_entry_input, validate_hex_color,
-    validate_portal_image_url, verify_wompi_event_checksum,
+    last_day_of_period, next_period_ym, normalize_batch_coefficients, normalize_frontend_lines,
+    normalize_requested_companies, normalize_unit_lookup, origin_from_agent, parse_seed_bundle,
+    slugify_company_name, validate_and_hash_frontend_lines, validate_create_pre_entry_input,
+    validate_hex_color, validate_portal_image_url, verify_wompi_event_checksum,
 };
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use rust_decimal::Decimal;
@@ -1011,7 +1014,13 @@ impl PostgresRepo {
             "SELECT u.id, COALESCE(u.clave_externa, u.id::text) AS ext_id, u.copropiedad_id,
                     u.grupo_torre, u.numero_unidad, COALESCE(u.tipo, 'APARTAMENTO') AS tipo,
                     COALESCE(u.area, 0) AS area, u.coeficiente,
-                    COALESCE(u.matricula_inmobiliaria, '') AS matricula, u.cartera_congelada
+                    COALESCE(u.matricula_inmobiliaria, '') AS matricula, u.cartera_congelada,
+                    COALESCE(u.codigo_unidad, '') AS codigo_unidad, u.piso,
+                    COALESCE(NULLIF(u.tipo_ocupacion, ''), 'PROPIETARIO_RESIDENTE') AS tipo_ocupacion,
+                    COALESCE(u.inmobiliaria, '') AS inmobiliaria,
+                    COALESCE(u.num_residentes, 0::smallint) AS num_residentes,
+                    COALESCE(u.parqueadero, '') AS parqueadero,
+                    COALESCE(u.cuarto_util, '') AS cuarto_util
                FROM unidades_inmobiliarias u
                JOIN copropiedades co ON co.id = u.copropiedad_id
               ORDER BY COALESCE(co.slug, co.id::text), u.grupo_torre, u.numero_unidad",
@@ -1019,14 +1028,21 @@ impl PostgresRepo {
         .fetch_all(&mut *tx)
         .await?;
         let mut units = Vec::with_capacity(unit_rows.len());
+        let mut unit_ext_by_uuid: HashMap<Uuid, String> = HashMap::with_capacity(unit_rows.len());
         for ur in unit_rows {
             let uid: Uuid = ur.try_get("id")?;
+            let ext_id: String = ur.try_get("ext_id")?;
             let cid: Uuid = ur.try_get("copropiedad_id")?;
+            let torre: String = ur.try_get("grupo_torre")?;
+            let numero: String = ur.try_get("numero_unidad")?;
+            let raw_codigo: String = ur.try_get("codigo_unidad")?;
+            let codigo_unidad = derive_codigo_unidad(&torre, &numero, &raw_codigo);
+            unit_ext_by_uuid.insert(uid, ext_id.clone());
             units.push(FrontendUnidad {
-                id: ur.try_get("ext_id")?,
+                id: ext_id,
                 empresa_id: slug_by_uuid.get(&cid).cloned().unwrap_or_else(|| cid.to_string()),
-                torre: ur.try_get("grupo_torre")?,
-                numero: ur.try_get("numero_unidad")?,
+                torre,
+                numero,
                 tipo: ur.try_get("tipo")?,
                 area: ur.try_get("area")?,
                 coeficiente: ur.try_get("coeficiente")?,
@@ -1034,6 +1050,73 @@ impl PostgresRepo {
                 propietario_id: prop_map.remove(&uid).unwrap_or_default(),
                 arrendatario_id: arr_map.remove(&uid),
                 cartera_congelada: ur.try_get("cartera_congelada")?,
+                codigo_unidad,
+                piso: ur.try_get("piso")?,
+                tipo_ocupacion: ur.try_get("tipo_ocupacion")?,
+                inmobiliaria: ur.try_get("inmobiliaria")?,
+                num_residentes: ur.try_get("num_residentes")?,
+                parqueadero: ur.try_get("parqueadero")?,
+                cuarto_util: ur.try_get("cuarto_util")?,
+            });
+        }
+
+        let veh_rows = sqlx::query(
+            "SELECT id, copropiedad_id, unidad_id, celda_parqueadero, placa_auto, placa_moto,
+                    tag_rfid, estado_autorizacion, responsable_nombre, responsable_telefono
+               FROM vehiculos_unidad
+              ORDER BY created_at, id",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut vehiculos = Vec::with_capacity(veh_rows.len());
+        for vr in veh_rows {
+            let id: Uuid = vr.try_get("id")?;
+            let cid: Uuid = vr.try_get("copropiedad_id")?;
+            let uid: Uuid = vr.try_get("unidad_id")?;
+            let Some(u_ext) = unit_ext_by_uuid.get(&uid).cloned() else {
+                continue;
+            };
+            vehiculos.push(FrontendVehiculo {
+                id: id.to_string(),
+                empresa_id: slug_by_uuid.get(&cid).cloned().unwrap_or_else(|| cid.to_string()),
+                unidad_id: u_ext,
+                celda_parqueadero: vr.try_get("celda_parqueadero")?,
+                placa_auto: vr.try_get("placa_auto")?,
+                placa_moto: vr.try_get("placa_moto")?,
+                tag_rfid: vr.try_get("tag_rfid")?,
+                estado_autorizacion: vr.try_get("estado_autorizacion")?,
+                responsable_nombre: vr.try_get("responsable_nombre")?,
+                responsable_telefono: vr.try_get("responsable_telefono")?,
+            });
+        }
+
+        let pet_rows = sqlx::query(
+            "SELECT id, copropiedad_id, unidad_id, tenedor_nombre, tenedor_telefono,
+                    descripcion, especie, cantidad, carnet_vacunacion, cumple_convivencia
+               FROM mascotas_unidad
+              ORDER BY created_at, id",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut mascotas = Vec::with_capacity(pet_rows.len());
+        for pr in pet_rows {
+            let id: Uuid = pr.try_get("id")?;
+            let cid: Uuid = pr.try_get("copropiedad_id")?;
+            let uid: Uuid = pr.try_get("unidad_id")?;
+            let Some(u_ext) = unit_ext_by_uuid.get(&uid).cloned() else {
+                continue;
+            };
+            mascotas.push(FrontendMascota {
+                id: id.to_string(),
+                empresa_id: slug_by_uuid.get(&cid).cloned().unwrap_or_else(|| cid.to_string()),
+                unidad_id: u_ext,
+                tenedor_nombre: pr.try_get("tenedor_nombre")?,
+                tenedor_telefono: pr.try_get("tenedor_telefono")?,
+                descripcion: pr.try_get("descripcion")?,
+                especie: pr.try_get("especie")?,
+                cantidad: pr.try_get("cantidad")?,
+                carnet_vacunacion: pr.try_get("carnet_vacunacion")?,
+                cumple_convivencia: pr.try_get("cumple_convivencia")?,
             });
         }
 
@@ -1212,6 +1295,8 @@ impl PostgresRepo {
             rubros,
             comprobantes: comprobantes.clone(),
             pre_asientos: pre_asientos.clone(),
+            vehiculos,
+            mascotas,
         };
         let estado = FrontendEstadoApp {
             version: 4,
@@ -3436,18 +3521,34 @@ impl PostgresRepo {
 
         let mut units = Vec::with_capacity(unit_rows.len());
         for ur in unit_rows {
+            let torre: String = ur.try_get("grupo_torre")?;
+            let numero: String = ur.try_get("numero_unidad")?;
+            let codigo_unidad = derive_codigo_unidad(&torre, &numero, "");
+            let arr_id: Option<String> = ur.try_get("arr_ext")?;
+            let tipo_ocupacion = if arr_id.is_some() {
+                "ARRENDADO".into()
+            } else {
+                "PROPIETARIO_RESIDENTE".into()
+            };
             units.push(FrontendUnidad {
                 id: ur.try_get("ext_id")?,
                 empresa_id: company_row.slug.clone(),
-                torre: ur.try_get("grupo_torre")?,
-                numero: ur.try_get("numero_unidad")?,
+                torre,
+                numero,
                 tipo: ur.try_get("tipo")?,
                 area: ur.try_get("area")?,
                 coeficiente: ur.try_get("coeficiente")?,
                 matricula: ur.try_get("matricula")?,
                 propietario_id: ur.try_get("prop_ext")?,
-                arrendatario_id: ur.try_get("arr_ext")?,
+                arrendatario_id: arr_id,
                 cartera_congelada: ur.try_get("cartera_congelada")?,
+                codigo_unidad,
+                piso: None,
+                tipo_ocupacion,
+                inmobiliaria: String::new(),
+                num_residentes: 0,
+                parqueadero: String::new(),
+                cuarto_util: String::new(),
             });
         }
 
@@ -3579,11 +3680,19 @@ impl PostgresRepo {
 
         let uid = Uuid::new_v4();
         let ext_id = format!("u-{}", uid.simple());
+        let codigo_unidad = derive_codigo_unidad(&req.torre, &req.numero, &req.codigo_unidad);
+        let tipo_ocupacion = normalize_tipo_ocupacion(&req.tipo_ocupacion, arr_uuid.is_some());
+        let inmob = req.inmobiliaria.trim().to_string();
+        let parq = req.parqueadero.trim().to_string();
+        let cu = req.cuarto_util.trim().to_string();
+        let num_res = req.num_residentes.max(0);
+
         sqlx::query(
             "INSERT INTO unidades_inmobiliarias (
                 id, clave_externa, copropiedad_id, grupo_torre, numero_unidad, tipo,
-                area, matricula_inmobiliaria, coeficiente, esta_arrendado, cartera_congelada
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
+                area, matricula_inmobiliaria, coeficiente, esta_arrendado, cartera_congelada,
+                codigo_unidad, piso, tipo_ocupacion, inmobiliaria, num_residentes, parqueadero, cuarto_util
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)",
         )
         .bind(uid)
         .bind(&ext_id)
@@ -3596,6 +3705,13 @@ impl PostgresRepo {
         .bind(req.coeficiente)
         .bind(arr_uuid.is_some())
         .bind(req.cartera_congelada)
+        .bind(&codigo_unidad)
+        .bind(req.piso)
+        .bind(&tipo_ocupacion)
+        .bind(&inmob)
+        .bind(num_res)
+        .bind(&parq)
+        .bind(&cu)
         .execute(&mut *tx)
         .await?;
 
@@ -3641,6 +3757,13 @@ impl PostgresRepo {
             propietario_id: req.propietario_id,
             arrendatario_id: req.arrendatario_id.filter(|s| !s.trim().is_empty()),
             cartera_congelada: req.cartera_congelada,
+            codigo_unidad,
+            piso: req.piso,
+            tipo_ocupacion,
+            inmobiliaria: inmob,
+            num_residentes: num_res,
+            parqueadero: parq,
+            cuarto_util: cu,
         })
     }
 
@@ -3681,11 +3804,20 @@ impl PostgresRepo {
             None => None,
         };
 
+        let codigo_unidad = derive_codigo_unidad(&req.torre, &req.numero, &req.codigo_unidad);
+        let tipo_ocupacion = normalize_tipo_ocupacion(&req.tipo_ocupacion, arr_uuid.is_some());
+        let inmob = req.inmobiliaria.trim().to_string();
+        let parq = req.parqueadero.trim().to_string();
+        let cu = req.cuarto_util.trim().to_string();
+        let num_res = req.num_residentes.max(0);
+
         sqlx::query(
             "UPDATE unidades_inmobiliarias
                 SET grupo_torre = $2, numero_unidad = $3, tipo = $4, area = $5,
                     matricula_inmobiliaria = $6, coeficiente = $7, esta_arrendado = $8,
-                    cartera_congelada = $9
+                    cartera_congelada = $9, codigo_unidad = $10, piso = $11,
+                    tipo_ocupacion = $12, inmobiliaria = $13, num_residentes = $14,
+                    parqueadero = $15, cuarto_util = $16
               WHERE id = $1",
         )
         .bind(uid)
@@ -3697,6 +3829,13 @@ impl PostgresRepo {
         .bind(req.coeficiente)
         .bind(arr_uuid.is_some())
         .bind(req.cartera_congelada)
+        .bind(&codigo_unidad)
+        .bind(req.piso)
+        .bind(&tipo_ocupacion)
+        .bind(&inmob)
+        .bind(num_res)
+        .bind(&parq)
+        .bind(&cu)
         .execute(&mut *tx)
         .await?;
 
@@ -3745,6 +3884,13 @@ impl PostgresRepo {
             propietario_id: req.propietario_id,
             arrendatario_id: req.arrendatario_id.filter(|s| !s.trim().is_empty()),
             cartera_congelada: req.cartera_congelada,
+            codigo_unidad,
+            piso: req.piso,
+            tipo_ocupacion,
+            inmobiliaria: inmob,
+            num_residentes: num_res,
+            parqueadero: parq,
+            cuarto_util: cu,
         })
     }
 
@@ -4630,6 +4776,13 @@ impl PostgresRepo {
             let prop_doc = extract_digits(&r.try_get::<String, _>("prop_doc")?);
             let arr_doc = extract_digits(&r.try_get::<String, _>("arr_doc")?);
             if prop_doc == doc_needle || (!arr_doc.is_empty() && arr_doc == doc_needle) {
+                let codigo_unidad = derive_codigo_unidad(&torre, &numero, "");
+                let arr_ext: Option<String> = r.try_get("arr_ext")?;
+                let tipo_ocupacion = if arr_ext.is_some() {
+                    "ARRENDADO".into()
+                } else {
+                    "PROPIETARIO_RESIDENTE".into()
+                };
                 matched.push((
                     FrontendUnidad {
                         id: ext_id,
@@ -4641,8 +4794,15 @@ impl PostgresRepo {
                         coeficiente: r.try_get("coeficiente")?,
                         matricula: mat,
                         propietario_id: r.try_get("prop_ext")?,
-                        arrendatario_id: r.try_get("arr_ext")?,
+                        arrendatario_id: arr_ext,
                         cartera_congelada: r.try_get("cartera_congelada")?,
+                        codigo_unidad,
+                        piso: None,
+                        tipo_ocupacion,
+                        inmobiliaria: String::new(),
+                        num_residentes: 0,
+                        parqueadero: String::new(),
+                        cuarto_util: String::new(),
                     },
                     r.try_get("prop_nombre")?,
                 ));
@@ -4827,18 +4987,33 @@ impl PostgresRepo {
         .await?
         .ok_or_else(|| ApiError::NotFound("Unidad no encontrada en esta copropiedad.".into()))?;
 
+        let u_torre: String = unit_row.try_get("grupo_torre")?;
+        let u_num: String = unit_row.try_get("numero_unidad")?;
+        let u_codigo = derive_codigo_unidad(&u_torre, &u_num, "");
+        let u_arr: Option<String> = unit_row.try_get("arr_ext")?;
         let unit_dto = FrontendUnidad {
             id: unit_row.try_get("ext_id")?,
             empresa_id: company_row.slug.clone(),
-            torre: unit_row.try_get("grupo_torre")?,
-            numero: unit_row.try_get("numero_unidad")?,
+            torre: u_torre,
+            numero: u_num,
             tipo: unit_row.try_get("tipo")?,
             area: unit_row.try_get("area")?,
             coeficiente: unit_row.try_get("coeficiente")?,
             matricula: unit_row.try_get("matricula")?,
             propietario_id: unit_row.try_get("prop_ext")?,
-            arrendatario_id: unit_row.try_get("arr_ext")?,
+            arrendatario_id: u_arr.clone(),
             cartera_congelada: unit_row.try_get("cartera_congelada")?,
+            codigo_unidad: u_codigo,
+            piso: None,
+            tipo_ocupacion: if u_arr.is_some() {
+                "ARRENDADO".into()
+            } else {
+                "PROPIETARIO_RESIDENTE".into()
+            },
+            inmobiliaria: String::new(),
+            num_residentes: 0,
+            parqueadero: String::new(),
+            cuarto_util: String::new(),
         };
         let prop_nombre: String = unit_row.try_get("prop_nombre")?;
         let prop_doc: String = unit_row.try_get("prop_doc")?;
@@ -5152,11 +5327,14 @@ impl PostgresRepo {
             monto_total
         };
 
+        let pay_torre: String = row.try_get("grupo_torre")?;
+        let pay_num: String = row.try_get("numero_unidad")?;
+        let pay_codigo = derive_codigo_unidad(&pay_torre, &pay_num, "");
         let unit_dto = FrontendUnidad {
             id: row.try_get("unit_ext")?,
             empresa_id: company.slug.clone(),
-            torre: row.try_get("grupo_torre")?,
-            numero: row.try_get("numero_unidad")?,
+            torre: pay_torre,
+            numero: pay_num,
             tipo: row.try_get("u_tipo")?,
             area: row.try_get("area")?,
             coeficiente: row.try_get("coeficiente")?,
@@ -5164,6 +5342,13 @@ impl PostgresRepo {
             propietario_id: row.try_get("tp_ext")?,
             arrendatario_id: None,
             cartera_congelada: row.try_get("cartera_congelada")?,
+            codigo_unidad: pay_codigo,
+            piso: None,
+            tipo_ocupacion: "PROPIETARIO_RESIDENTE".into(),
+            inmobiliaria: String::new(),
+            num_residentes: 0,
+            parqueadero: String::new(),
+            cuarto_util: String::new(),
         };
         let pagador_ext = unit_dto.propietario_id.clone();
         let rc_lines = build_portal_rc_lines(
@@ -5256,48 +5441,54 @@ impl PostgresRepo {
         Ok(slug)
     }
 
-    pub async fn bulk_import_units(
-        &self,
-        company_id: &str,
-        req: BulkImportUnitsRequest,
-        actor: &str,
-    ) -> Result<BulkImportUnitsResult, ApiError> {
-        if req.rows.is_empty() {
-            return Err(ApiError::unprocessable("No hay unidades para importar."));
-        }
-        if req.rows.len() > 1000 {
-            return Err(ApiError::unprocessable(
-                "Cada lote admite máximo 1.000 unidades.",
-            ));
-        }
-
-        let mut tx = self.db.pool.begin().await?;
-        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
-        let company_ciudad: String = sqlx::query_scalar("SELECT ciudad FROM copropiedades WHERE id = $1")
-            .bind(company.uuid)
-            .fetch_one(&mut *tx)
-            .await?;
+    async fn upsert_unit_batch_pg(
+        tx: &mut Transaction<'_, Postgres>,
+        company: &CompanyRow,
+        mut rows: Vec<ImportUnitRow>,
+    ) -> Result<
+        (
+            usize,
+            usize,
+            usize,
+            usize,
+            Vec<String>,
+            Vec<FrontendUnidad>,
+            Vec<FrontendTercero>,
+            HashMap<String, Uuid>,
+        ),
+        ApiError,
+    > {
+        normalize_batch_coefficients(&mut rows);
+        let company_ciudad: String =
+            sqlx::query_scalar("SELECT ciudad FROM copropiedades WHERE id = $1")
+                .bind(company.uuid)
+                .fetch_one(&mut **tx)
+                .await?;
 
         let existing_rows = sqlx::query(
-            "SELECT grupo_torre, numero_unidad
+            "SELECT id, grupo_torre, numero_unidad, COALESCE(codigo_unidad, '') AS codigo_unidad
                FROM unidades_inmobiliarias
               WHERE copropiedad_id = $1",
         )
         .bind(company.uuid)
-        .fetch_all(&mut *tx)
+        .fetch_all(&mut **tx)
         .await?;
-        let mut existing_units: std::collections::HashSet<String> = existing_rows
-            .into_iter()
-            .filter_map(|r| {
-                let t: String = r.try_get("grupo_torre").ok()?;
-                let n: String = r.try_get("numero_unidad").ok()?;
-                Some(format!(
-                    "{}|{}",
-                    t.trim().to_ascii_uppercase(),
-                    n.trim().to_ascii_uppercase()
-                ))
-            })
-            .collect();
+        let mut existing_units: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
+        let mut unit_uuid_lookup: HashMap<String, Uuid> = HashMap::new();
+        for r in existing_rows {
+            let uid: Uuid = r.try_get("id")?;
+            let t: String = r.try_get("grupo_torre")?;
+            let n: String = r.try_get("numero_unidad")?;
+            let cu: String = r.try_get("codigo_unidad")?;
+            let t_up = t.trim().to_ascii_uppercase();
+            let n_up = n.trim().to_ascii_uppercase();
+            existing_units.insert(format!("{t_up}|{n_up}"));
+            let derived = derive_codigo_unidad(&t, &n, &cu);
+            unit_uuid_lookup.insert(derived, uid);
+            unit_uuid_lookup.insert(format!("{t_up}-{n_up}"), uid);
+            unit_uuid_lookup.insert(format!("{}-{}", normalize_torre_abbrev(&t), n_up), uid);
+        }
 
         let tp_rows = sqlx::query(
             "SELECT id, COALESCE(clave_externa, id::text) AS ext_id, documento, tipo
@@ -5305,7 +5496,7 @@ impl PostgresRepo {
               WHERE copropiedad_id = $1 OR copropiedad_id IS NULL",
         )
         .bind(company.uuid)
-        .fetch_all(&mut *tx)
+        .fetch_all(&mut **tx)
         .await?;
 
         let mut doc_to_tp: HashMap<String, (Uuid, String)> = HashMap::new();
@@ -5332,11 +5523,12 @@ impl PostgresRepo {
         let mut creadas = 0usize;
         let mut omitidas = 0usize;
         let mut propietarios_creados = 0usize;
+        let mut arrendatarios_creados = 0usize;
         let mut errores = Vec::new();
         let mut new_units = Vec::new();
         let mut new_terceros = Vec::new();
 
-        for (idx, row) in req.rows.into_iter().enumerate() {
+        for (idx, row) in rows.into_iter().enumerate() {
             let torre = row.torre.trim().to_string();
             let numero = row.numero.trim().to_string();
             if torre.is_empty() || numero.is_empty() || row.coeficiente <= Decimal::ZERO {
@@ -5392,7 +5584,7 @@ impl PostgresRepo {
                     .bind(&email)
                     .bind(&telefono)
                     .bind(&company_ciudad)
-                    .execute(&mut *tx)
+                    .execute(&mut **tx)
                     .await?;
 
                     new_terceros.push(FrontendTercero {
@@ -5415,7 +5607,7 @@ impl PostgresRepo {
                         codigo_dane_mpio: "11001".into(),
                         codigo_pais: "169".into(),
                     });
-                    doc_to_tp.insert(doc_key, (tid, t_ext.clone()));
+                    doc_to_tp.insert(doc_key.clone(), (tid, t_ext.clone()));
                     propietarios_creados += 1;
                     (tid, t_ext)
                 }
@@ -5429,6 +5621,79 @@ impl PostgresRepo {
                 continue;
             };
 
+            let arr_raw_doc = row.arrendatario_documento.trim().to_string();
+            let arr_digits = extract_digits(&arr_raw_doc);
+            let arr_key = if arr_digits.is_empty() {
+                arr_raw_doc.to_ascii_uppercase()
+            } else {
+                arr_digits
+            };
+            let tipo_ocupacion = normalize_tipo_ocupacion(
+                &row.tipo_ocupacion,
+                !row.arrendatario_nombre.trim().is_empty() && arr_key != doc_key,
+            );
+            let arr_pair: Option<(Uuid, String)> = if tipo_ocupacion == "ARRENDADO"
+                && !arr_key.is_empty()
+                && arr_key != doc_key
+            {
+                if let Some(pair) = doc_to_tp.get(&arr_key) {
+                    Some(pair.clone())
+                } else {
+                    let tid = Uuid::new_v4();
+                    let t_ext = format!("tp-{}", tid.simple());
+                    let nombre = if row.arrendatario_nombre.trim().is_empty() {
+                        format!("Residente {torre} {numero}")
+                    } else {
+                        row.arrendatario_nombre.trim().to_string()
+                    };
+                    let email = row.arrendatario_email.trim().to_string();
+                    let telefono = row.arrendatario_telefono.trim().to_string();
+                    sqlx::query(
+                        "INSERT INTO terceros (
+                            id, clave_externa, copropiedad_id, nombre, tipo, documento, dv,
+                            email, telefono, ciudad, retefuente_pct, reteica_pct, reteiva_pct,
+                            regimen_especial, no_obligado
+                        ) VALUES ($1,$2,$3,$4,'ARRENDATARIO',$5,NULL,$6,$7,$8,0,0,0,FALSE,TRUE)",
+                    )
+                    .bind(tid)
+                    .bind(&t_ext)
+                    .bind(company.uuid)
+                    .bind(&nombre)
+                    .bind(&arr_raw_doc)
+                    .bind(&email)
+                    .bind(&telefono)
+                    .bind(&company_ciudad)
+                    .execute(&mut **tx)
+                    .await?;
+
+                    new_terceros.push(FrontendTercero {
+                        id: t_ext.clone(),
+                        empresa_id: Some(company.slug.clone()),
+                        nombre,
+                        tipo: "ARRENDATARIO".into(),
+                        documento: arr_raw_doc,
+                        dv: None,
+                        email,
+                        telefono,
+                        ciudad: company_ciudad.clone(),
+                        retefuente_pct: Decimal::ZERO,
+                        reteica_pct: Decimal::ZERO,
+                        reteiva_pct: Decimal::ZERO,
+                        no_obligado: true,
+                        regimen_especial: Some(false),
+                        tipo_documento: "13".into(),
+                        direccion: String::new(),
+                        codigo_dane_mpio: "11001".into(),
+                        codigo_pais: "169".into(),
+                    });
+                    doc_to_tp.insert(arr_key, (tid, t_ext.clone()));
+                    arrendatarios_creados += 1;
+                    Some((tid, t_ext))
+                }
+            } else {
+                None
+            };
+
             let uid = Uuid::new_v4();
             let u_ext = format!("u-{}", uid.simple());
             let tipo = if row.tipo.trim().is_empty() {
@@ -5437,11 +5702,19 @@ impl PostgresRepo {
                 row.tipo.trim().to_ascii_uppercase()
             };
             let matricula = row.matricula.trim().to_string();
+            let codigo_unidad = derive_codigo_unidad(&torre, &numero, &row.codigo_unidad);
+            let inmob = row.inmobiliaria.trim().to_string();
+            let parq = row.parqueadero.trim().to_string();
+            let cu = row.cuarto_util.trim().to_string();
+            let num_res = row.num_residentes.max(0);
+            let esta_arrendado = arr_pair.is_some() || tipo_ocupacion == "ARRENDADO";
+
             sqlx::query(
                 "INSERT INTO unidades_inmobiliarias (
                     id, clave_externa, copropiedad_id, grupo_torre, numero_unidad, tipo,
-                    area, matricula_inmobiliaria, coeficiente, esta_arrendado, cartera_congelada
-                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,FALSE,$10)",
+                    area, matricula_inmobiliaria, coeficiente, esta_arrendado, cartera_congelada,
+                    codigo_unidad, piso, tipo_ocupacion, inmobiliaria, num_residentes, parqueadero, cuarto_util
+                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)",
             )
             .bind(uid)
             .bind(&u_ext)
@@ -5452,8 +5725,16 @@ impl PostgresRepo {
             .bind(row.area)
             .bind(&matricula)
             .bind(row.coeficiente)
+            .bind(esta_arrendado)
             .bind(row.cartera_congelada)
-            .execute(&mut *tx)
+            .bind(&codigo_unidad)
+            .bind(row.piso)
+            .bind(&tipo_ocupacion)
+            .bind(&inmob)
+            .bind(num_res)
+            .bind(&parq)
+            .bind(&cu)
+            .execute(&mut **tx)
             .await?;
 
             sqlx::query(
@@ -5462,8 +5743,28 @@ impl PostgresRepo {
             )
             .bind(uid)
             .bind(prop_uuid)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
+
+            let arr_ext = if let Some((aid, a_ext)) = arr_pair {
+                sqlx::query(
+                    "INSERT INTO vinculos_unidad_tercero (unidad_id, tercero_id, rol_en_unidad)
+                     VALUES ($1, $2, 'ARRENDATARIO')",
+                )
+                .bind(uid)
+                .bind(aid)
+                .execute(&mut **tx)
+                .await?;
+                Some(a_ext)
+            } else {
+                None
+            };
+
+            let t_up = torre.to_ascii_uppercase();
+            let n_up = numero.to_ascii_uppercase();
+            unit_uuid_lookup.insert(codigo_unidad.clone(), uid);
+            unit_uuid_lookup.insert(format!("{t_up}-{n_up}"), uid);
+            unit_uuid_lookup.insert(format!("{}-{}", normalize_torre_abbrev(&torre), n_up), uid);
 
             new_units.push(FrontendUnidad {
                 id: u_ext,
@@ -5475,12 +5776,51 @@ impl PostgresRepo {
                 coeficiente: row.coeficiente,
                 matricula,
                 propietario_id: prop_ext,
-                arrendatario_id: None,
+                arrendatario_id: arr_ext,
                 cartera_congelada: row.cartera_congelada,
+                codigo_unidad,
+                piso: row.piso,
+                tipo_ocupacion,
+                inmobiliaria: inmob,
+                num_residentes: num_res,
+                parqueadero: parq,
+                cuarto_util: cu,
             });
             existing_units.insert(u_key);
             creadas += 1;
         }
+
+        Ok((
+            creadas,
+            omitidas,
+            propietarios_creados,
+            arrendatarios_creados,
+            errores,
+            new_units,
+            new_terceros,
+            unit_uuid_lookup,
+        ))
+    }
+
+    pub async fn bulk_import_units(
+        &self,
+        company_id: &str,
+        req: BulkImportUnitsRequest,
+        actor: &str,
+    ) -> Result<BulkImportUnitsResult, ApiError> {
+        if req.rows.is_empty() {
+            return Err(ApiError::unprocessable("No hay unidades para importar."));
+        }
+        if req.rows.len() > 1000 {
+            return Err(ApiError::unprocessable(
+                "Cada lote admite máximo 1.000 unidades.",
+            ));
+        }
+
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let (creadas, omitidas, propietarios_creados, _, errores, new_units, new_terceros, _) =
+            Self::upsert_unit_batch_pg(&mut tx, &company, req.rows).await?;
 
         let _ = Self::insert_audit_tx(
             &mut tx,
@@ -5500,6 +5840,525 @@ impl PostgresRepo {
             units: new_units,
             terceros: new_terceros,
         })
+    }
+
+    pub async fn bulk_import_censo(
+        &self,
+        company_id: &str,
+        req: BulkImportCensoRequest,
+        actor: &str,
+    ) -> Result<BulkImportCensoResult, ApiError> {
+        if req.units.is_empty() && req.vehiculos.is_empty() && req.mascotas.is_empty() {
+            return Err(ApiError::unprocessable("El censo está vacío."));
+        }
+        if req.units.len() > 1000 {
+            return Err(ApiError::unprocessable("Máximo 1.000 unidades por lote."));
+        }
+
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let (
+            unidades_creadas,
+            unidades_omitidas,
+            propietarios_creados,
+            arrendatarios_creados,
+            mut errores,
+            new_units,
+            new_terceros,
+            unit_uuid_lookup,
+        ) = Self::upsert_unit_batch_pg(&mut tx, &company, req.units).await?;
+
+        let ext_by_uuid: HashMap<Uuid, String> = {
+            let u_rows = sqlx::query(
+                "SELECT id, COALESCE(clave_externa, id::text) AS ext_id
+                   FROM unidades_inmobiliarias
+                  WHERE copropiedad_id = $1",
+            )
+            .bind(company.uuid)
+            .fetch_all(&mut *tx)
+            .await?;
+            let mut m = HashMap::new();
+            for r in u_rows {
+                let id: Uuid = r.try_get("id")?;
+                let ext: String = r.try_get("ext_id")?;
+                m.insert(id, ext);
+            }
+            m
+        };
+
+        let resolve_lookup = |codigo_unidad: &str, torre: &str, numero: &str| -> Option<Uuid> {
+            let cu = codigo_unidad.trim().to_ascii_uppercase();
+            if !cu.is_empty() {
+                if let Some(id) = unit_uuid_lookup.get(&cu) {
+                    return Some(*id);
+                }
+            }
+            let derived = derive_codigo_unidad(torre, numero, codigo_unidad);
+            unit_uuid_lookup.get(&derived).copied()
+        };
+
+        let mut vehiculos_creados = 0usize;
+        let mut new_vehiculos = Vec::new();
+        for (idx, v) in req.vehiculos.into_iter().enumerate() {
+            let Some(uid) = resolve_lookup(&v.codigo_unidad, &v.torre, &v.numero) else {
+                errores.push(format!("Vehículo #{}: unidad '{}' no encontrada.", idx + 1, v.codigo_unidad));
+                continue;
+            };
+            let placa_auto = v.placa_auto.trim().to_ascii_uppercase();
+            let placa_moto = v.placa_moto.trim().to_ascii_uppercase();
+            let tag_rfid = v.tag_rfid.trim().to_ascii_uppercase();
+            if placa_auto.is_empty() && placa_moto.is_empty() && tag_rfid.is_empty() {
+                continue;
+            }
+            let celda = v.celda_parqueadero.trim().to_string();
+            let estado_aut = normalize_vehiculo_estado(&v.estado_autorizacion);
+            let resp_nom = v.responsable_nombre.trim().to_string();
+            let resp_tel = v.responsable_telefono.trim().to_string();
+            let vid = Uuid::new_v4();
+            let res = sqlx::query(
+                "INSERT INTO vehiculos_unidad (
+                    id, copropiedad_id, unidad_id, celda_parqueadero, placa_auto, placa_moto,
+                    tag_rfid, estado_autorizacion, responsable_nombre, responsable_telefono
+                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+                ON CONFLICT (copropiedad_id, unidad_id, placa_auto, placa_moto, tag_rfid) DO NOTHING",
+            )
+            .bind(vid)
+            .bind(company.uuid)
+            .bind(uid)
+            .bind(&celda)
+            .bind(&placa_auto)
+            .bind(&placa_moto)
+            .bind(&tag_rfid)
+            .bind(&estado_aut)
+            .bind(&resp_nom)
+            .bind(&resp_tel)
+            .execute(&mut *tx)
+            .await?;
+
+            if res.rows_affected() > 0 {
+                let u_ext = ext_by_uuid.get(&uid).cloned().unwrap_or_else(|| uid.to_string());
+                new_vehiculos.push(FrontendVehiculo {
+                    id: vid.to_string(),
+                    empresa_id: company.slug.clone(),
+                    unidad_id: u_ext,
+                    celda_parqueadero: celda,
+                    placa_auto,
+                    placa_moto,
+                    tag_rfid,
+                    estado_autorizacion: estado_aut,
+                    responsable_nombre: resp_nom,
+                    responsable_telefono: resp_tel,
+                });
+                vehiculos_creados += 1;
+            }
+        }
+
+        let mut mascotas_creadas = 0usize;
+        let mut new_mascotas = Vec::new();
+        for (idx, m) in req.mascotas.into_iter().enumerate() {
+            let Some(uid) = resolve_lookup(&m.codigo_unidad, &m.torre, &m.numero) else {
+                errores.push(format!("Mascota #{}: unidad '{}' no encontrada.", idx + 1, m.codigo_unidad));
+                continue;
+            };
+            let desc = m.descripcion.trim().to_string();
+            if desc.is_empty() {
+                continue;
+            }
+            let ten_nom = m.tenedor_nombre.trim().to_string();
+            let ten_tel = m.tenedor_telefono.trim().to_string();
+            let esp = m.especie.trim().to_ascii_uppercase();
+            let cant = m.cantidad.max(1);
+            let carnet = normalize_vacunacion(&m.carnet_vacunacion);
+            let mid = Uuid::new_v4();
+            let res = sqlx::query(
+                "INSERT INTO mascotas_unidad (
+                    id, copropiedad_id, unidad_id, tenedor_nombre, tenedor_telefono,
+                    descripcion, especie, cantidad, carnet_vacunacion, cumple_convivencia
+                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+                ON CONFLICT (copropiedad_id, unidad_id, descripcion) DO NOTHING",
+            )
+            .bind(mid)
+            .bind(company.uuid)
+            .bind(uid)
+            .bind(&ten_nom)
+            .bind(&ten_tel)
+            .bind(&desc)
+            .bind(&esp)
+            .bind(cant)
+            .bind(&carnet)
+            .bind(m.cumple_convivencia)
+            .execute(&mut *tx)
+            .await?;
+
+            if res.rows_affected() > 0 {
+                let u_ext = ext_by_uuid.get(&uid).cloned().unwrap_or_else(|| uid.to_string());
+                new_mascotas.push(FrontendMascota {
+                    id: mid.to_string(),
+                    empresa_id: company.slug.clone(),
+                    unidad_id: u_ext,
+                    tenedor_nombre: ten_nom,
+                    tenedor_telefono: ten_tel,
+                    descripcion: desc,
+                    especie: esp,
+                    cantidad: cant,
+                    carnet_vacunacion: carnet,
+                    cumple_convivencia: m.cumple_convivencia,
+                });
+                mascotas_creadas += 1;
+            }
+        }
+
+        let _ = Self::insert_audit_tx(
+            &mut tx,
+            &company,
+            actor,
+            "Importó censo integral P.H.",
+            &format!(
+                "{unidades_creadas} unidades, {arrendatarios_creados} arrendatarios, {vehiculos_creados} vehículos, {mascotas_creadas} mascotas"
+            ),
+        )
+        .await?;
+        tx.commit().await?;
+
+        Ok(BulkImportCensoResult {
+            unidades_creadas,
+            unidades_omitidas,
+            propietarios_creados,
+            arrendatarios_creados,
+            vehiculos_creados,
+            mascotas_creadas,
+            errores,
+            units: new_units,
+            terceros: new_terceros,
+            vehiculos: new_vehiculos,
+            mascotas: new_mascotas,
+        })
+    }
+
+    pub async fn create_vehicle(
+        &self,
+        company_id: &str,
+        req: UpsertVehiculoRequest,
+        actor: &str,
+    ) -> Result<FrontendVehiculo, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let unit_row = sqlx::query(
+            "SELECT id, COALESCE(clave_externa, id::text) AS ext_id
+               FROM unidades_inmobiliarias
+              WHERE copropiedad_id = $1 AND (clave_externa = $2 OR id::text = $2)",
+        )
+        .bind(company.uuid)
+        .bind(req.unidad_id.trim())
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| ApiError::BadRequest("La unidad indicada no existe en esta copropiedad.".into()))?;
+        let uid: Uuid = unit_row.try_get("id")?;
+        let u_ext: String = unit_row.try_get("ext_id")?;
+
+        let vid = Uuid::new_v4();
+        let celda = req.celda_parqueadero.trim().to_string();
+        let placa_auto = req.placa_auto.trim().to_ascii_uppercase();
+        let placa_moto = req.placa_moto.trim().to_ascii_uppercase();
+        let tag_rfid = req.tag_rfid.trim().to_ascii_uppercase();
+        let estado_aut = normalize_vehiculo_estado(&req.estado_autorizacion);
+        let resp_nom = req.responsable_nombre.trim().to_string();
+        let resp_tel = req.responsable_telefono.trim().to_string();
+
+        sqlx::query(
+            "INSERT INTO vehiculos_unidad (
+                id, copropiedad_id, unidad_id, celda_parqueadero, placa_auto, placa_moto,
+                tag_rfid, estado_autorizacion, responsable_nombre, responsable_telefono
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+        )
+        .bind(vid)
+        .bind(company.uuid)
+        .bind(uid)
+        .bind(&celda)
+        .bind(&placa_auto)
+        .bind(&placa_moto)
+        .bind(&tag_rfid)
+        .bind(&estado_aut)
+        .bind(&resp_nom)
+        .bind(&resp_tel)
+        .execute(&mut *tx)
+        .await?;
+
+        let _ = Self::insert_audit_tx(
+            &mut tx,
+            &company,
+            actor,
+            "Registró vehículo / parqueadero",
+            &format!("{celda} {placa_auto} {placa_moto}"),
+        )
+        .await?;
+        tx.commit().await?;
+
+        Ok(FrontendVehiculo {
+            id: vid.to_string(),
+            empresa_id: company.slug,
+            unidad_id: u_ext,
+            celda_parqueadero: celda,
+            placa_auto,
+            placa_moto,
+            tag_rfid,
+            estado_autorizacion: estado_aut,
+            responsable_nombre: resp_nom,
+            responsable_telefono: resp_tel,
+        })
+    }
+
+    pub async fn update_vehicle(
+        &self,
+        company_id: &str,
+        veh_id: &str,
+        req: UpsertVehiculoRequest,
+        actor: &str,
+    ) -> Result<FrontendVehiculo, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let vid = Uuid::parse_str(veh_id.trim())
+            .map_err(|_| ApiError::NotFound("Vehículo no encontrado.".into()))?;
+        let unit_row = sqlx::query(
+            "SELECT id, COALESCE(clave_externa, id::text) AS ext_id
+               FROM unidades_inmobiliarias
+              WHERE copropiedad_id = $1 AND (clave_externa = $2 OR id::text = $2)",
+        )
+        .bind(company.uuid)
+        .bind(req.unidad_id.trim())
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| ApiError::BadRequest("La unidad indicada no existe en esta copropiedad.".into()))?;
+        let uid: Uuid = unit_row.try_get("id")?;
+        let u_ext: String = unit_row.try_get("ext_id")?;
+
+        let celda = req.celda_parqueadero.trim().to_string();
+        let placa_auto = req.placa_auto.trim().to_ascii_uppercase();
+        let placa_moto = req.placa_moto.trim().to_ascii_uppercase();
+        let tag_rfid = req.tag_rfid.trim().to_ascii_uppercase();
+        let estado_aut = normalize_vehiculo_estado(&req.estado_autorizacion);
+        let resp_nom = req.responsable_nombre.trim().to_string();
+        let resp_tel = req.responsable_telefono.trim().to_string();
+
+        let res = sqlx::query(
+            "UPDATE vehiculos_unidad
+                SET unidad_id = $3, celda_parqueadero = $4, placa_auto = $5, placa_moto = $6,
+                    tag_rfid = $7, estado_autorizacion = $8, responsable_nombre = $9, responsable_telefono = $10
+              WHERE id = $1 AND copropiedad_id = $2",
+        )
+        .bind(vid)
+        .bind(company.uuid)
+        .bind(uid)
+        .bind(&celda)
+        .bind(&placa_auto)
+        .bind(&placa_moto)
+        .bind(&tag_rfid)
+        .bind(&estado_aut)
+        .bind(&resp_nom)
+        .bind(&resp_tel)
+        .execute(&mut *tx)
+        .await?;
+        if res.rows_affected() == 0 {
+            return Err(ApiError::NotFound("Vehículo no encontrado.".into()));
+        }
+
+        let _ = Self::insert_audit_tx(&mut tx, &company, actor, "Actualizó vehículo", &tag_rfid).await?;
+        tx.commit().await?;
+
+        Ok(FrontendVehiculo {
+            id: vid.to_string(),
+            empresa_id: company.slug,
+            unidad_id: u_ext,
+            celda_parqueadero: celda,
+            placa_auto,
+            placa_moto,
+            tag_rfid,
+            estado_autorizacion: estado_aut,
+            responsable_nombre: resp_nom,
+            responsable_telefono: resp_tel,
+        })
+    }
+
+    pub async fn delete_vehicle(
+        &self,
+        company_id: &str,
+        veh_id: &str,
+        actor: &str,
+    ) -> Result<(), ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let vid = Uuid::parse_str(veh_id.trim())
+            .map_err(|_| ApiError::NotFound("Vehículo no encontrado.".into()))?;
+        let res = sqlx::query("DELETE FROM vehiculos_unidad WHERE id = $1 AND copropiedad_id = $2")
+            .bind(vid)
+            .bind(company.uuid)
+            .execute(&mut *tx)
+            .await?;
+        if res.rows_affected() == 0 {
+            return Err(ApiError::NotFound("Vehículo no encontrado.".into()));
+        }
+        let _ = Self::insert_audit_tx(&mut tx, &company, actor, "Eliminó vehículo", veh_id).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn create_pet(
+        &self,
+        company_id: &str,
+        req: UpsertMascotaRequest,
+        actor: &str,
+    ) -> Result<FrontendMascota, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let unit_row = sqlx::query(
+            "SELECT id, COALESCE(clave_externa, id::text) AS ext_id
+               FROM unidades_inmobiliarias
+              WHERE copropiedad_id = $1 AND (clave_externa = $2 OR id::text = $2)",
+        )
+        .bind(company.uuid)
+        .bind(req.unidad_id.trim())
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| ApiError::BadRequest("La unidad indicada no existe en esta copropiedad.".into()))?;
+        let uid: Uuid = unit_row.try_get("id")?;
+        let u_ext: String = unit_row.try_get("ext_id")?;
+
+        let mid = Uuid::new_v4();
+        let ten_nom = req.tenedor_nombre.trim().to_string();
+        let ten_tel = req.tenedor_telefono.trim().to_string();
+        let desc = req.descripcion.trim().to_string();
+        let esp = req.especie.trim().to_ascii_uppercase();
+        let cant = req.cantidad.max(1);
+        let carnet = normalize_vacunacion(&req.carnet_vacunacion);
+
+        sqlx::query(
+            "INSERT INTO mascotas_unidad (
+                id, copropiedad_id, unidad_id, tenedor_nombre, tenedor_telefono,
+                descripcion, especie, cantidad, carnet_vacunacion, cumple_convivencia
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+        )
+        .bind(mid)
+        .bind(company.uuid)
+        .bind(uid)
+        .bind(&ten_nom)
+        .bind(&ten_tel)
+        .bind(&desc)
+        .bind(&esp)
+        .bind(cant)
+        .bind(&carnet)
+        .bind(req.cumple_convivencia)
+        .execute(&mut *tx)
+        .await?;
+
+        let _ = Self::insert_audit_tx(&mut tx, &company, actor, "Registró mascota", &desc).await?;
+        tx.commit().await?;
+
+        Ok(FrontendMascota {
+            id: mid.to_string(),
+            empresa_id: company.slug,
+            unidad_id: u_ext,
+            tenedor_nombre: ten_nom,
+            tenedor_telefono: ten_tel,
+            descripcion: desc,
+            especie: esp,
+            cantidad: cant,
+            carnet_vacunacion: carnet,
+            cumple_convivencia: req.cumple_convivencia,
+        })
+    }
+
+    pub async fn update_pet(
+        &self,
+        company_id: &str,
+        pet_id: &str,
+        req: UpsertMascotaRequest,
+        actor: &str,
+    ) -> Result<FrontendMascota, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let mid = Uuid::parse_str(pet_id.trim())
+            .map_err(|_| ApiError::NotFound("Mascota no encontrada.".into()))?;
+        let unit_row = sqlx::query(
+            "SELECT id, COALESCE(clave_externa, id::text) AS ext_id
+               FROM unidades_inmobiliarias
+              WHERE copropiedad_id = $1 AND (clave_externa = $2 OR id::text = $2)",
+        )
+        .bind(company.uuid)
+        .bind(req.unidad_id.trim())
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| ApiError::BadRequest("La unidad indicada no existe en esta copropiedad.".into()))?;
+        let uid: Uuid = unit_row.try_get("id")?;
+        let u_ext: String = unit_row.try_get("ext_id")?;
+
+        let ten_nom = req.tenedor_nombre.trim().to_string();
+        let ten_tel = req.tenedor_telefono.trim().to_string();
+        let desc = req.descripcion.trim().to_string();
+        let esp = req.especie.trim().to_ascii_uppercase();
+        let cant = req.cantidad.max(1);
+        let carnet = normalize_vacunacion(&req.carnet_vacunacion);
+
+        let res = sqlx::query(
+            "UPDATE mascotas_unidad
+                SET unidad_id = $3, tenedor_nombre = $4, tenedor_telefono = $5,
+                    descripcion = $6, especie = $7, cantidad = $8,
+                    carnet_vacunacion = $9, cumple_convivencia = $10
+              WHERE id = $1 AND copropiedad_id = $2",
+        )
+        .bind(mid)
+        .bind(company.uuid)
+        .bind(uid)
+        .bind(&ten_nom)
+        .bind(&ten_tel)
+        .bind(&desc)
+        .bind(&esp)
+        .bind(cant)
+        .bind(&carnet)
+        .bind(req.cumple_convivencia)
+        .execute(&mut *tx)
+        .await?;
+        if res.rows_affected() == 0 {
+            return Err(ApiError::NotFound("Mascota no encontrada.".into()));
+        }
+
+        let _ = Self::insert_audit_tx(&mut tx, &company, actor, "Actualizó mascota", &desc).await?;
+        tx.commit().await?;
+
+        Ok(FrontendMascota {
+            id: mid.to_string(),
+            empresa_id: company.slug,
+            unidad_id: u_ext,
+            tenedor_nombre: ten_nom,
+            tenedor_telefono: ten_tel,
+            descripcion: desc,
+            especie: esp,
+            cantidad: cant,
+            carnet_vacunacion: carnet,
+            cumple_convivencia: req.cumple_convivencia,
+        })
+    }
+
+    pub async fn delete_pet(
+        &self,
+        company_id: &str,
+        pet_id: &str,
+        actor: &str,
+    ) -> Result<(), ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let mid = Uuid::parse_str(pet_id.trim())
+            .map_err(|_| ApiError::NotFound("Mascota no encontrada.".into()))?;
+        let res = sqlx::query("DELETE FROM mascotas_unidad WHERE id = $1 AND copropiedad_id = $2")
+            .bind(mid)
+            .bind(company.uuid)
+            .execute(&mut *tx)
+            .await?;
+        if res.rows_affected() == 0 {
+            return Err(ApiError::NotFound("Mascota no encontrada.".into()));
+        }
+        let _ = Self::insert_audit_tx(&mut tx, &company, actor, "Eliminó mascota", pet_id).await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     pub async fn list_portal_email_targets(
@@ -5632,18 +6491,33 @@ impl PostgresRepo {
             if !filter_set.is_empty() && !filter_set.contains(ext_id.as_str()) {
                 continue;
             }
+            let tgt_torre: String = r.try_get("grupo_torre")?;
+            let tgt_num: String = r.try_get("numero_unidad")?;
+            let tgt_codigo = derive_codigo_unidad(&tgt_torre, &tgt_num, "");
+            let tgt_arr: Option<String> = r.try_get("arr_ext")?;
             let unit = FrontendUnidad {
                 id: ext_id.clone(),
                 empresa_id: company_row.slug.clone(),
-                torre: r.try_get("grupo_torre")?,
-                numero: r.try_get("numero_unidad")?,
+                torre: tgt_torre,
+                numero: tgt_num,
                 tipo: r.try_get("tipo")?,
                 area: r.try_get("area")?,
                 coeficiente: r.try_get("coeficiente")?,
                 matricula: r.try_get("matricula")?,
                 propietario_id: r.try_get("prop_ext")?,
-                arrendatario_id: r.try_get("arr_ext")?,
+                arrendatario_id: tgt_arr.clone(),
                 cartera_congelada: r.try_get("cartera_congelada")?,
+                codigo_unidad: tgt_codigo,
+                piso: None,
+                tipo_ocupacion: if tgt_arr.is_some() {
+                    "ARRENDADO".into()
+                } else {
+                    "PROPIETARIO_RESIDENTE".into()
+                },
+                inmobiliaria: String::new(),
+                num_residentes: 0,
+                parqueadero: String::new(),
+                cuarto_util: String::new(),
             };
             let fig = compute_unit_portal_figures(&company_dto, &unit, &entries);
             if solo_con_saldo && fig.saldo_actual <= Decimal::ZERO {

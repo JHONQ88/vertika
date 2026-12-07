@@ -3,11 +3,13 @@ import type {
   Copropiedad,
   Documento,
   Linea,
+  MascotaUnidad,
   PreAsiento,
   Retencion,
   Rubro,
   Tercero,
   Unidad,
+  VehiculoUnidad,
 } from './types';
 import { CUENTA_MAP, RUBRO_TEMPLATE } from './puc';
 import { ultimoDia } from './format';
@@ -438,7 +440,7 @@ function lineasCompra(
 }
 
 export function cuotaMensual(empresa: Copropiedad, unidad: Unidad): number {
-  return round1000(((empresa.presupuestoAnual / 12) * unidad.coeficiente) / 100);
+  return round100(((empresa.presupuestoAnual / 12) * unidad.coeficiente) / 100);
 }
 
 function fondoDe(cuota: number, pct: number): number {
@@ -935,6 +937,8 @@ function buildPreAsientos(
 export interface SeedData {
   companies: Copropiedad[];
   units: Unidad[];
+  vehiculos: VehiculoUnidad[];
+  mascotas: MascotaUnidad[];
   terceros: Tercero[];
   rubros: Rubro[];
   comprobantes: Comprobante[];
@@ -991,8 +995,10 @@ export function buildSeed(): SeedData {
   }
 
   const preAsientos = buildPreAsientos(companies, units, rubros);
+  const vehiculos: VehiculoUnidad[] = [];
+  const mascotas: MascotaUnidad[] = [];
 
-  return { companies, units, terceros, rubros, comprobantes, preAsientos };
+  return { companies, units, terceros, rubros, comprobantes, preAsientos, vehiculos, mascotas };
 }
 
 export const PERIODOS_CERRADOS: Record<string, string[]> = {

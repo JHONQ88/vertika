@@ -3,13 +3,17 @@ import { cuentasPorPagar } from '../domain/engine';
 import { fmtMoney, fmtPeriodo, hoyISO } from '../domain/format';
 import { descargarArchivo } from '../domain/reports';
 import { acciones, DATOS, esPeriodoBloqueado, tienePermiso, useAuth } from '../store';
+import { puedeFuncion, useMatrizRoles } from '../domain/roles';
 import type { VistaProps } from '../ui-types';
 import { Badge, Btn, Empty, Modal, Stat, ViewHeader } from '../components/ui';
 
 export function ProveedoresPagar(props: VistaProps) {
   const { empresa, estado, setFiltros, setView, toast } = props;
   const auth = useAuth();
-  const puedePagar = tienePermiso(auth.user.rol, 'contabilidad');
+  useMatrizRoles(empresa.id);
+  const puedePagar =
+    tienePermiso(auth.user.rol, 'contabilidad') ||
+    (tienePermiso(auth.user.rol, 'maestros') && puedeFuncion(auth.user.rol, 'pagar_proveedores', empresa.id));
   const bloqueado = esPeriodoBloqueado(estado, estado.periodo);
 
   const [q, setQ] = useState('');

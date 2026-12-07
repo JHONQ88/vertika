@@ -21,13 +21,14 @@ use chrono::Datelike;
 use db::Db;
 use domain::{
     ledger::{self, EntryDraft, PreEntryDraft},
-    BalanceRequest, BillPeriodRequest, BulkImportUnitsRequest, ClosePeriodRequest,
-    CopyThirdPartiesRequest, CreateCompanyRequest, CreateEntryRequest, CreatePreEntryRequest,
-    CreatePucAccountRequest, FrontendCopropiedad, Health, LedgerAccount, PortalCheckoutRequest,
-    PortalEmailTarget, PortalLookupRequest, RecordPortalDispatchInput,
+    BalanceRequest, BillPeriodRequest, BulkImportCensoRequest, BulkImportUnitsRequest,
+    ClosePeriodRequest, CopyThirdPartiesRequest, CreateCompanyRequest, CreateEntryRequest,
+    CreatePreEntryRequest, CreatePucAccountRequest, FrontendCopropiedad, Health, LedgerAccount,
+    PortalCheckoutRequest, PortalEmailTarget, PortalLookupRequest, RecordPortalDispatchInput,
     RunScheduledDispatchesRequest, SendPortalEmailsRequest, SendPortalEmailsResult,
     UpdateCompanySettingsRequest, UpdatePreEntryLinesRequest, UpdateRubroBudgetRequest,
-    UpsertThirdPartyRequest, UpsertUnitRequest, ValidationResult, VoidEntryRequest,
+    UpsertMascotaRequest, UpsertThirdPartyRequest, UpsertUnitRequest, UpsertVehiculoRequest,
+    ValidationResult, VoidEntryRequest,
 };
 use error::ApiError;
 use repo::{memory::MemoryRepo, postgres::PostgresRepo, Store};
@@ -252,6 +253,26 @@ fn build_router(state: Arc<AppState>) -> Router {
             post(bulk_import_units),
         )
         .route(
+            "/api/v1/companies/:company_id/censo/import",
+            post(bulk_import_censo),
+        )
+        .route(
+            "/api/v1/companies/:company_id/vehicles",
+            post(create_vehicle),
+        )
+        .route(
+            "/api/v1/companies/:company_id/vehicles/:veh_id",
+            put(update_vehicle).delete(delete_vehicle),
+        )
+        .route(
+            "/api/v1/companies/:company_id/pets",
+            post(create_pet),
+        )
+        .route(
+            "/api/v1/companies/:company_id/pets/:pet_id",
+            put(update_pet).delete(delete_pet),
+        )
+        .route(
             "/api/v1/companies/:company_id/units/:unit_id",
             put(update_unit),
         )
@@ -394,6 +415,8 @@ fn filter_bootstrap_by_companies(val: &mut Value, allowed: &[String]) {
         filter_array_by_company(datos, "rubros", "empresaId", allowed, false);
         filter_array_by_company(datos, "comprobantes", "empresaId", allowed, false);
         filter_array_by_company(datos, "preAsientos", "empresaId", allowed, false);
+        filter_array_by_company(datos, "vehiculos", "empresaId", allowed, false);
+        filter_array_by_company(datos, "mascotas", "empresaId", allowed, false);
     }
     if let Some(estado) = val.get_mut("estado") {
         filter_estado_by_companies(estado, allowed);
@@ -877,7 +900,12 @@ async fn create_entry(
     Json(req): Json<CreateEntryRequest>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let ctx = extract_verified_auth(&state, &headers, false).await?;
-    ctx.require_company_roles(&req.company_id, &[Role::Contador])?;
+    let entry_kind = req.entry_type.trim().to_ascii_uppercase();
+    if matches!(entry_kind.as_str(), "RC" | "CE") {
+        ctx.require_company_roles(&req.company_id, &[Role::Contador, Role::Administrador])?;
+    } else {
+        ctx.require_company_roles(&req.company_id, &[Role::Contador])?;
+    }
     let out = state
         .store
         .create_entry(req, &ctx.actor_label())
@@ -1160,6 +1188,118 @@ async fn bulk_import_units(
         StatusCode::CREATED,
         Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))),
     ))
+}
+
+async fn bulk_import_censo(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<BulkImportCensoRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .bulk_import_censo(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+async fn create_vehicle(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<UpsertVehiculoRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .create_vehicle(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+async fn update_vehicle(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, veh_id)): Path<(String, String)>,
+    Json(req): Json<UpsertVehiculoRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .update_vehicle(&company_id, &veh_id, req, &ctx.actor_label())
+        .await?;
+    Ok(Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))))
+}
+
+async fn delete_vehicle(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, veh_id)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    state
+        .store
+        .delete_vehicle(&company_id, &veh_id, &ctx.actor_label())
+        .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn create_pet(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<UpsertMascotaRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .create_pet(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+async fn update_pet(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, pet_id)): Path<(String, String)>,
+    Json(req): Json<UpsertMascotaRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .update_pet(&company_id, &pet_id, req, &ctx.actor_label())
+        .await?;
+    Ok(Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))))
+}
+
+async fn delete_pet(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, pet_id)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    state
+        .store
+        .delete_pet(&company_id, &pet_id, &ctx.actor_label())
+        .await?;
+    Ok(Json(json!({ "ok": true })))
 }
 
 #[derive(Debug, Deserialize)]
@@ -4983,5 +5123,238 @@ mod tests {
         assert_eq!(tp_body["dv"], "9");
         assert_eq!(tp_body["direccion"], "Cra 43A # 1-50");
         assert_eq!(tp_body["codigoDaneMpio"], "05001");
+    }
+
+    #[tokio::test]
+    async fn default_rubros_use_valid_puc_codes() {
+        let rubros = repo::default_rubros_for_company("test-co", rust_decimal::Decimal::from(650_000_000));
+        assert_eq!(rubros.len(), 12);
+        assert!(rubros.iter().any(|r| r.key == "SPU" && r.cuenta == "513525"));
+        assert!(!rubros.iter().any(|r| r.cuenta == "513515"));
+        let sum: rust_decimal::Decimal = rubros.iter().map(|r| r.presupuesto_anual).sum();
+        assert_eq!(sum, rust_decimal::Decimal::from(650_000_000));
+    }
+
+    #[tokio::test]
+    async fn admin_can_post_rc_and_ce_but_not_cc() {
+        let state = Arc::new(AppState::demo_for_tests_with_auth(true));
+        let router = build_router(state);
+        let tok = login_as(&router, "admin@vertika.co").await;
+
+        let rc_res = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/entries")
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "companyId": "altavista",
+                            "period": "2026-11",
+                            "entryType": "RC",
+                            "date": "2026-11-15",
+                            "description": "Recaudo prueba admin",
+                            "origin": "MANUAL",
+                            "lines": [
+                                { "cuenta": "111005", "descripcion": "Banco", "debito": 100000, "credito": 0 },
+                                { "cuenta": "130505", "descripcion": "Cartera", "debito": 0, "credito": 100000, "unidadId": "u-101" }
+                            ]
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rc_res.status(), StatusCode::CREATED);
+
+        let ce_res = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/entries")
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "companyId": "altavista",
+                            "period": "2026-11",
+                            "entryType": "CE",
+                            "date": "2026-11-15",
+                            "description": "Pago proveedor admin",
+                            "origin": "MANUAL",
+                            "lines": [
+                                { "cuenta": "220505", "descripcion": "CxP", "debito": 50000, "credito": 0 },
+                                { "cuenta": "111005", "descripcion": "Banco", "debito": 0, "credito": 50000 }
+                            ]
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ce_res.status(), StatusCode::CREATED);
+
+        let cc_res = router
+            .oneshot(
+                Request::post("/api/v1/entries")
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "companyId": "altavista",
+                            "period": "2026-11",
+                            "entryType": "CC",
+                            "date": "2026-11-15",
+                            "description": "Contable restringido",
+                            "origin": "MANUAL",
+                            "lines": [
+                                { "cuenta": "110505", "descripcion": "Caja", "debito": 10000, "credito": 0 },
+                                { "cuenta": "111005", "descripcion": "Banco", "debito": 0, "credito": 10000 }
+                            ]
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cc_res.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn censo_integral_import_and_vehicles_pets_crud_work() {
+        let state = Arc::new(AppState::demo_for_tests_with_auth(true));
+        let router = build_router(state);
+        let tok = login_as(&router, "admin@vertika.co").await;
+
+        let censo_res = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/censo/import")
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "units": [
+                                {
+                                    "codigoUnidad": "T9-901",
+                                    "torre": "Torre 9",
+                                    "numero": "901",
+                                    "piso": 9,
+                                    "area": 67.0,
+                                    "coeficiente": 0.005796,
+                                    "tipoOcupacion": "ARRENDADO",
+                                    "inmobiliaria": "Directo",
+                                    "numResidentes": 3,
+                                    "parqueadero": "P-901",
+                                    "cuartoUtil": "CU-901",
+                                    "propietarioNombre": "María Jiménez",
+                                    "propietarioDocumento": "1017246316",
+                                    "propietarioEmail": "maria@correo.co",
+                                    "propietarioTelefono": "3182719583",
+                                    "arrendatarioNombre": "Andrés Reyes",
+                                    "arrendatarioDocumento": "1020946335",
+                                    "arrendatarioTelefono": "3008707870",
+                                    "carteraCongelada": true
+                                }
+                            ],
+                            "vehiculos": [
+                                {
+                                    "codigoUnidad": "T9-901",
+                                    "celdaParqueadero": "",
+                                    "placaMoto": "ABC12D",
+                                    "tagRfid": "TAG-9901",
+                                    "estadoAutorizacion": "Activo",
+                                    "responsableNombre": "Andrés Reyes"
+                                }
+                            ],
+                            "mascotas": [
+                                {
+                                    "codigoUnidad": "T9-901",
+                                    "tenedorNombre": "Andrés Reyes",
+                                    "descripcion": "1 Perro (Golden)",
+                                    "especie": "PERRO",
+                                    "cantidad": 1,
+                                    "carnetVacunacion": "Pendiente Actualizar",
+                                    "cumpleConvivencia": true
+                                }
+                            ]
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(censo_res.status(), StatusCode::CREATED);
+        let body = json_body(censo_res).await;
+        assert_eq!(body["unidadesCreadas"], 1);
+        assert_eq!(body["arrendatariosCreados"], 1);
+        assert_eq!(body["vehiculosCreados"], 1);
+        assert_eq!(body["mascotasCreadas"], 1);
+        assert!(
+            (body["units"][0]["coeficiente"].as_f64().unwrap() - 0.5796).abs() < 1e-6
+        );
+        assert_eq!(body["units"][0]["carteraCongelada"], true);
+        let unit_id = body["units"][0]["id"].as_str().unwrap().to_string();
+        let veh_id = body["vehiculos"][0]["id"].as_str().unwrap().to_string();
+        let pet_id = body["mascotas"][0]["id"].as_str().unwrap().to_string();
+
+        let upd_veh = router
+            .clone()
+            .oneshot(
+                Request::put(format!("/api/v1/companies/altavista/vehicles/{veh_id}"))
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "unidadId": unit_id,
+                            "celdaParqueadero": "P-901",
+                            "placaAuto": "XYZ999",
+                            "tagRfid": "TAG-9901",
+                            "estadoAutorizacion": "SUSPENDIDO"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(upd_veh.status(), StatusCode::OK);
+        let upd_pet = router
+            .clone()
+            .oneshot(
+                Request::put(format!("/api/v1/companies/altavista/pets/{pet_id}"))
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "unidadId": unit_id,
+                            "descripcion": "1 Perro (Golden)",
+                            "especie": "PERRO",
+                            "cantidad": 1,
+                            "carnetVacunacion": "VIGENTE",
+                            "cumpleConvivencia": true
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(upd_pet.status(), StatusCode::OK);
+
+        let del_veh = router
+            .clone()
+            .oneshot(
+                Request::delete(format!("/api/v1/companies/altavista/vehicles/{veh_id}"))
+                    .header("authorization", format!("Bearer {tok}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(del_veh.status(), StatusCode::OK);
     }
 }

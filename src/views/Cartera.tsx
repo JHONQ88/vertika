@@ -224,12 +224,13 @@ export function Cartera(props: VistaProps) {
           ? `${window.location.origin}/pagar/${encodeURIComponent(linkItem.token)}`
           : generalUrl;
         const dest = f.arrendatario ?? f.propietario;
+        const email = f.arrendatario?.email?.trim() || f.propietario?.email?.trim() || '';
         return [
           f.unidad.torre,
           f.unidad.numero,
           dest?.nombre ?? f.propietario?.nombre ?? '',
           dest?.documento ?? f.propietario?.documento ?? '',
-          dest?.email ?? f.propietario?.email ?? '',
+          email,
           dest?.telefono ?? f.propietario?.telefono ?? '',
           cuotaMensual(empresa, f.unidad),
           f.saldo,
@@ -622,7 +623,7 @@ export function Cartera(props: VistaProps) {
                       <Btn size="xs" variant="outline" onClick={() => void abrirModalCobro(f)}>
                         Cobro / Link
                       </Btn>
-                      {f.saldo > 0 && puedeContabilizar && !bloqueado && (
+                      {f.saldo > 0 && (puedeContabilizar || puedeCausar) && !bloqueado && (
                         <Btn size="xs" variant="primary" onClick={() => abrirModalRc(f)}>
                           Pagar (RC)
                         </Btn>
@@ -883,13 +884,14 @@ export function Cartera(props: VistaProps) {
                 variant="outline"
                 onClick={() => {
                   const dest = cobroModalFila.arrendatario ?? cobroModalFila.propietario;
+                  const email = cobroModalFila.arrendatario?.email?.trim() || cobroModalFila.propietario?.email?.trim() || '';
                   const subject = encodeURIComponent(
                     `Cuenta de Cobro ${empresa.nombreCorto} · ${cobroModalFila.unidad.torre} ${cobroModalFila.unidad.numero} (${fmtPeriodo(estado.periodo)})`,
                   );
                   const body = encodeURIComponent(
                     `Cordial saludo ${dest?.nombre ?? ''},\n\nAdjunto enlace personalizado para consultar tu Cuenta de Cobro de ${empresa.nombreCorto} (Unidad ${cobroModalFila.unidad.torre} ${cobroModalFila.unidad.numero}), descargar el estado de cuenta y pagar en línea:\n\nSaldo actual: ${fmtMoney(cobroModalFila.saldo)}\nEnlace de pago: ${cobroLinkUrl}\n${empresa.llaveBreB ? `Llave Bre-B: ${empresa.llaveBreB}\n` : ''}\nAdministración ${empresa.nombreCorto}`,
                   );
-                  window.location.href = `mailto:${dest?.email ?? ''}?subject=${subject}&body=${body}`;
+                  window.location.href = `mailto:${email}?subject=${subject}&body=${body}`;
                 }}
               >
                 Enviar por correo
@@ -919,7 +921,9 @@ export function Cartera(props: VistaProps) {
       >
         {(() => {
           const objetivo = soloConSaldoMasivo ? filas.filter((f) => f.saldo > 0) : filas;
-          const conCorreo = objetivo.filter((f) => ((f.arrendatario ?? f.propietario)?.email ?? '').includes('@')).length;
+          const conCorreo = objetivo.filter((f) =>
+            (f.arrendatario?.email?.trim() || f.propietario?.email?.trim() || '').includes('@'),
+          ).length;
           const sinCorreo = objetivo.length - conCorreo;
           return (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>

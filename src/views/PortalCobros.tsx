@@ -254,7 +254,9 @@ export function PortalCobros(props: VistaProps) {
 
   const conteos = useMemo(() => {
     const objetivo = soloConSaldo ? filas.filter((f) => f.saldo > 0) : filas;
-    const conCorreo = objetivo.filter((f) => ((f.arrendatario ?? f.propietario)?.email ?? '').includes('@')).length;
+    const conCorreo = objetivo.filter((f) =>
+      (f.arrendatario?.email?.trim() || f.propietario?.email?.trim() || '').includes('@'),
+    ).length;
     return {
       totalUnidades: filas.length,
       objetivo: objetivo.length,
@@ -332,12 +334,13 @@ export function PortalCobros(props: VistaProps) {
         const li = map[f.unidad.id];
         const payUrl = li ? `${window.location.origin}/pagar/${encodeURIComponent(li.token)}` : portalUrl;
         const dest = f.arrendatario ?? f.propietario;
+        const email = f.arrendatario?.email?.trim() || f.propietario?.email?.trim() || '';
         return [
           f.unidad.torre,
           f.unidad.numero,
           dest?.nombre ?? f.propietario?.nombre ?? '',
           dest?.documento ?? f.propietario?.documento ?? '',
-          dest?.email ?? f.propietario?.email ?? '',
+          email,
           dest?.telefono ?? f.propietario?.telefono ?? '',
           cuotaMensual(empresa, f.unidad),
           f.saldo,

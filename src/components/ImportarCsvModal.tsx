@@ -1,20 +1,22 @@
 import { useMemo, useState } from 'react';
 import {
   descargarPlantillaCsv,
+  matchUnidadCodigo,
+  parseCensoIntegralSheets,
+  parseCensoIntegralTexto,
   parsePucCsv,
   parseSaldosInicialesCsv,
   parseTercerosCsv,
-  parseUnidadesCsv,
   PLANTILLA_PUC_CSV,
   PLANTILLA_SALDOS_CSV,
   PLANTILLA_TERCEROS_CSV,
   PLANTILLA_UNIDADES_CSV,
+  type CensoIntegralParseResult,
   type CsvImportKind,
 } from '../domain/csvImport';
 import { CUENTAS } from '../domain/puc';
 import { fmtMoney } from '../domain/format';
-import { apiEnabled } from '../api';
-import { acciones, DATOS, tercerosDe, unidadesDe } from '../store';
+import { acciones, tercerosDe, unidadesDe } from '../store';
 import type { Copropiedad, EstadoApp } from '../domain/types';
 import type { ToastData } from '../ui-types';
 import { Badge, Btn, Modal } from './ui';
@@ -24,9 +26,10 @@ const CONFIG: Record<
   { title: string; subtitle: string; filename: string; plantilla: string }
 > = {
   unidades: {
-    title: 'Importar unidades y propietarios (Excel / CSV)',
-    subtitle: 'Carga apartamentos, coeficientes y crea automáticamente los propietarios faltantes',
-    filename: 'plantilla-unidades-vertika.csv',
+    title: 'Importar Censo P.H. (Excel / CSV)',
+    subtitle:
+      'Lee todas las hojas del Excel (Unidades, Arrendatarios, Parqueaderos y Mascotas) y normaliza coeficientes a % (0–100)',
+    filename: 'plantilla-censo-ph-vertika.csv',
     plantilla: PLANTILLA_UNIDADES_CSV,
   },
   terceros: {
@@ -65,15 +68,27 @@ export function ImportarCsvModal({
   toast: (t: ToastData) => void;
 }) {
   const [rawText, setRawText] = useState('');
+  const [xlsxSheets, setXlsxSheets] = useState<Array<{ sheet: string; data: unknown[][] }> | null>(
+    null,
+  );
   const [fechaApertura, setFechaApertura] = useState(`${estado.periodo}-01`);
   const [importando, setImportando] = useState(false);
   const [progreso, setProgreso] = useState('');
 
   const cfg = CONFIG[kind];
 
-  const parsed = useMemo(() => {
+  const censoParsed = useMemo<CensoIntegralParseResult | null>(() => {
+    if (kind !== 'unidades') return null;
+    if (xlsxSheets && xlsxSheets.length > 0) {
+      return parseCensoIntegralSheets(xlsxSheets);
+    }
     if (!rawText.trim()) return null;
-    if (kind === 'unidades') return { kind: 'unidades' as const, ...parseUnidadesCsv(rawText) };
+    return parseCensoIntegralTexto(rawText);
+  }, [kind, xlsxSheets, rawText]);
+
+  const parsed = useMemo(() => {
+    if (kind === 'unidades') return null;
+    if (!rawText.trim()) return null;
     if (kind === 'terceros') return { kind: 'terceros' as const, ...parseTercerosCsv(rawText) };
     if (kind === 'puc') return { kind: 'puc' as const, ...parsePucCsv(rawText) };
     return { kind: 'saldos' as const, ...parseSaldosInicialesCsv(rawText) };
@@ -87,17 +102,24 @@ export function ImportarCsvModal({
   }, [parsed]);
 
   const coefTotal = useMemo(() => {
-    if (!parsed || parsed.kind !== 'unidades') return 0;
-    return parsed.rows.reduce((s, r) => s + r.coeficiente, 0);
-  }, [parsed]);
+    if (!censoParsed) return 0;
+    return censoParsed.unidades.reduce((s, r) => s + r.coeficiente, 0);
+  }, [censoParsed]);
 
   const onFile = async (file: File | null) => {
     if (!file) return;
     if (file.name.toLowerCase().endsWith('.xlsx')) {
       try {
-        const { readSheet } = await import('read-excel-file/browser');
-        const rows = await readSheet(file);
-        const lines = rows.map((row) =>
+        const mod = await import('read-excel-file/browser');
+        const sheets = await mod.default(file);
+        if (kind === 'unidades') {
+          setXlsxSheets(sheets);
+          const summary = sheets.map((s) => `${s.sheet} (${s.data.length} filas)`).join(' · ');
+          setRawText(`[Excel cargado: ${file.name}]\nHojas detectadas: ${summary}`);
+          return;
+        }
+        const firstRows = sheets[0]?.data ?? [];
+        const lines = firstRows.map((row) =>
           row
             .map((cell) => {
               if (cell === null || cell === undefined) return '';
@@ -109,6 +131,7 @@ export function ImportarCsvModal({
             })
             .join(';'),
         );
+        setXlsxSheets(null);
         setRawText(lines.join('\r\n'));
       } catch (e: unknown) {
         toast({
@@ -119,11 +142,76 @@ export function ImportarCsvModal({
       }
       return;
     }
+    setXlsxSheets(null);
     const text = await file.text();
     setRawText(text);
   };
 
+  const resetModal = () => {
+    setRawText('');
+    setXlsxSheets(null);
+  };
+
   const ejecutarImportacion = async () => {
+    if (kind === 'unidades') {
+      if (
+        !censoParsed ||
+        (censoParsed.unidades.length === 0 &&
+          censoParsed.vehiculos.length === 0 &&
+          censoParsed.mascotas.length === 0)
+      ) {
+        return;
+      }
+      setImportando(true);
+      setProgreso('Cargando censo integral (unidades, residentes, parqueaderos y mascotas)…');
+      try {
+        const res = await acciones.importarCensoIntegral({
+          units: censoParsed.unidades.map((r) => ({
+            codigoUnidad: r.codigoUnidad,
+            torre: r.torre,
+            piso: r.piso,
+            numero: r.numero,
+            tipo: r.tipo,
+            area: r.area,
+            coeficiente: r.coeficiente,
+            matricula: r.matricula,
+            tipoOcupacion: r.tipoOcupacion,
+            inmobiliaria: r.inmobiliaria,
+            numResidentes: r.numResidentes,
+            parqueadero: r.parqueadero,
+            cuartoUtil: r.cuartoUtil,
+            carteraCongelada: r.carteraCongelada,
+            propietarioNombre: r.propietarioNombre,
+            propietarioDocumento: r.propietarioDocumento,
+            propietarioEmail: r.propietarioEmail,
+            propietarioTelefono: r.propietarioTelefono,
+            arrendatarioNombre: r.arrendatarioNombre,
+            arrendatarioDocumento: r.arrendatarioDocumento,
+            arrendatarioEmail: r.arrendatarioEmail,
+            arrendatarioTelefono: r.arrendatarioTelefono,
+          })),
+          vehiculos: censoParsed.vehiculos,
+          mascotas: censoParsed.mascotas,
+        });
+        if (res.ok) {
+          const d = res.data;
+          toast({
+            tone: d.errores.length > 0 && d.unidadesCreadas === 0 ? 'error' : 'ok',
+            title: 'Censo integral importado',
+            msg: `${d.unidadesCreadas} unidades · ${d.arrendatariosCreados} arrendatarios · ${d.vehiculosCreados} vehículos · ${d.mascotasCreadas} mascotas${d.unidadesOmitidas > 0 ? ` (${d.unidadesOmitidas} ya existían)` : ''}`,
+          });
+          resetModal();
+          onClose();
+        } else {
+          toast({ tone: 'error', title: 'Error al importar censo', msg: res.error });
+        }
+      } finally {
+        setImportando(false);
+        setProgreso('');
+      }
+      return;
+    }
+
     if (!parsed || parsed.rows.length === 0) return;
     setImportando(true);
     setProgreso('Iniciando importación…');
@@ -168,143 +256,7 @@ export function ImportarCsvModal({
           title: 'Importación de terceros completada',
           msg: `${creados} creado(s) · ${omitidos} omitido(s)${fallidos > 0 ? ` · ${fallidos} error(es)` : ''}`,
         });
-        setRawText('');
-        onClose();
-        return;
-      }
-
-      if (parsed.kind === 'unidades') {
-        if (apiEnabled) {
-          let creadas = 0;
-          let propCreados = 0;
-          let omitidas = 0;
-          let fallidas = 0;
-          const chunkSize = 250;
-          for (let start = 0; start < parsed.rows.length; start += chunkSize) {
-            const slice = parsed.rows.slice(start, start + chunkSize);
-            setProgreso(
-              `Importando lote ${Math.floor(start / chunkSize) + 1} (${start + 1}–${Math.min(start + slice.length, parsed.rows.length)} de ${parsed.rows.length})…`,
-            );
-            const res = await acciones.importarUnidadesLote(
-              slice.map((row) => ({
-                torre: row.torre,
-                numero: row.numero,
-                tipo: row.tipo,
-                area: row.area,
-                coeficiente: row.coeficiente,
-                matricula: row.matricula,
-                propietarioNombre: row.propietarioNombre,
-                propietarioDocumento: row.propietarioDocumento,
-                propietarioEmail: row.propietarioEmail,
-                propietarioTelefono: row.propietarioTelefono,
-                carteraCongelada: false,
-              })),
-            );
-            if (res.ok) {
-              creadas += res.data.creadas;
-              omitidas += res.data.omitidas;
-              propCreados += res.data.propietariosCreados;
-              fallidas += res.data.errores.length;
-            } else {
-              fallidas += slice.length;
-              toast({ tone: 'error', title: 'Error en lote', msg: res.error });
-            }
-          }
-          toast({
-            tone: fallidas > 0 && creadas === 0 ? 'error' : 'ok',
-            title: 'Importación en lote completada',
-            msg: `${creadas} unidad(es) · ${propCreados} propietario(s) nuevos · ${omitidas} omitida(s)${fallidas > 0 ? ` · ${fallidas} error(es)` : ''}`,
-          });
-          setRawText('');
-          onClose();
-          return;
-        }
-
-        const docToId = new Map<string, string>();
-        for (const t of tercerosDe(estado)) {
-          docToId.set(t.documento.trim().toLowerCase(), t.id);
-        }
-        const existingUnits = new Set(
-          unidadesDe(estado).map((u) => `${u.torre.toUpperCase()}-${u.numero.toUpperCase()}`),
-        );
-        let creadas = 0;
-        let propCreados = 0;
-        let omitidas = 0;
-        let fallidas = 0;
-
-        for (let i = 0; i < parsed.rows.length; i++) {
-          const row = parsed.rows[i];
-          setProgreso(`Importando unidad ${i + 1} de ${parsed.rows.length} (${row.torre}-${row.numero})…`);
-          const unitKey = `${row.torre.toUpperCase()}-${row.numero.toUpperCase()}`;
-          if (existingUnits.has(unitKey)) {
-            omitidas += 1;
-            continue;
-          }
-
-          let propId = '';
-          const docKey = row.propietarioDocumento.trim().toLowerCase();
-          if (docKey && docToId.has(docKey)) {
-            propId = docToId.get(docKey) ?? '';
-          } else if (row.propietarioNombre && row.propietarioDocumento) {
-            const tpRes = await acciones.crearTercero({
-              nombre: row.propietarioNombre,
-              tipo: 'PROPIETARIO',
-              documento: row.propietarioDocumento,
-              email: row.propietarioEmail,
-              telefono: row.propietarioTelefono,
-              ciudad: empresa.ciudad || 'Bogotá D.C.',
-              retefuentePct: 0,
-              reteicaPct: 0,
-              reteivaPct: 0,
-              noObligado: true,
-            });
-            if (tpRes.ok) {
-              propCreados += 1;
-              const recien = DATOS.terceros.find(
-                (t) =>
-                  t.empresaId === empresa.id &&
-                  t.documento.trim().toLowerCase() === docKey,
-              );
-              if (recien) {
-                propId = recien.id;
-                docToId.set(docKey, recien.id);
-              }
-            }
-          }
-
-          if (!propId) {
-            const fallbackProp = tercerosDe(estado).find((t) => t.tipo === 'PROPIETARIO') ?? tercerosDe(estado)[0];
-            propId = fallbackProp?.id ?? '';
-          }
-          if (!propId) {
-            fallidas += 1;
-            continue;
-          }
-
-          const uRes = await acciones.crearUnidad({
-            torre: row.torre,
-            numero: row.numero,
-            tipo: row.tipo,
-            area: row.area,
-            coeficiente: row.coeficiente,
-            matricula: row.matricula,
-            propietarioId: propId,
-            carteraCongelada: false,
-          });
-          if (uRes.ok) {
-            existingUnits.add(unitKey);
-            creadas += 1;
-          } else {
-            fallidas += 1;
-          }
-        }
-
-        toast({
-          tone: fallidas > 0 && creadas === 0 ? 'error' : 'ok',
-          title: 'Importación de unidades completada',
-          msg: `${creadas} unidad(es) · ${propCreados} propietario(s) nuevos · ${omitidas} omitida(s)${fallidas > 0 ? ` · ${fallidas} error(es)` : ''}`,
-        });
-        setRawText('');
+        resetModal();
         onClose();
         return;
       }
@@ -342,7 +294,7 @@ export function ImportarCsvModal({
           title: 'Importación de PUC completada',
           msg: `${creadas} cuenta(s) creada(s) · ${omitidas} ya existía(n)${fallidas > 0 ? ` · ${fallidas} error(es)` : ''}`,
         });
-        setRawText('');
+        resetModal();
         onClose();
         return;
       }
@@ -363,13 +315,7 @@ export function ImportarCsvModal({
           const ter = r.terceroDocumento
             ? ters.find((t) => t.documento.replace(/[^0-9A-Za-z]/g, '') === r.terceroDocumento)
             : undefined;
-          const uni = r.unidadCodigo
-            ? unis.find(
-                (u) =>
-                  `${u.torre}-${u.numero}`.toUpperCase() === r.unidadCodigo.toUpperCase() ||
-                  u.numero.toUpperCase() === r.unidadCodigo.toUpperCase(),
-              )
-            : undefined;
+          const uni = r.unidadCodigo ? matchUnidadCodigo(unis, r.unidadCodigo) : undefined;
           return {
             id: `ini-${idx + 1}`,
             cuenta: r.cuenta,
@@ -397,7 +343,7 @@ export function ImportarCsvModal({
             title: 'Saldos iniciales asentados',
             msg: `${res.detalle} · ${lines.length} líneas cuadradas`,
           });
-          setRawText('');
+          resetModal();
           onClose();
         } else {
           toast({ tone: 'error', title: 'No se pudo asentar', msg: res.error });
@@ -409,8 +355,13 @@ export function ImportarCsvModal({
     }
   };
 
+  const censoTotalCount = censoParsed
+    ? censoParsed.unidades.length + censoParsed.vehiculos.length + censoParsed.mascotas.length
+    : 0;
+  const totalCount = kind === 'unidades' ? censoTotalCount : (parsed?.rows.length ?? 0);
+
   return (
-    <Modal open={open} onClose={onClose} title={cfg.title} subtitle={cfg.subtitle} width={720}>
+    <Modal open={open} onClose={onClose} title={cfg.title} subtitle={cfg.subtitle} width={780}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div
           style={{
@@ -426,7 +377,7 @@ export function ImportarCsvModal({
           }}
         >
           <div style={{ fontSize: 12.5, color: 'var(--ink-2)' }}>
-            Sube un archivo <strong>Excel (.xlsx)</strong>, <strong>CSV (;/,)</strong> o pega directo desde Excel.
+            Sube el <strong>Excel completo (.xlsx)</strong>, <strong>CSV (;/,)</strong> o pega las filas desde Excel.
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <Btn
@@ -462,11 +413,18 @@ export function ImportarCsvModal({
         )}
 
         <label className="field">
-          <span>O pega aquí las filas directamente desde Excel (incluyendo la primera fila de encabezados)</span>
+          <span>
+            {xlsxSheets
+              ? 'Archivo Excel multi-hoja detectado (limpia este cuadro si deseas pegar texto en su lugar)'
+              : 'O pega aquí las filas directamente desde Excel (con encabezados)'}
+          </span>
           <textarea
-            rows={5}
+            rows={4}
             value={rawText}
-            onChange={(e) => setRawText(e.target.value)}
+            onChange={(e) => {
+              setXlsxSheets(null);
+              setRawText(e.target.value);
+            }}
             placeholder={cfg.plantilla}
             className="mono"
             style={{
@@ -480,15 +438,95 @@ export function ImportarCsvModal({
           />
         </label>
 
+        {kind === 'unidades' && censoParsed && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <Badge tone="info">{censoParsed.unidades.length} unidades</Badge>
+              {censoParsed.arrendatariosDetectados > 0 && (
+                <Badge tone="info">{censoParsed.arrendatariosDetectados} arrendatarios</Badge>
+              )}
+              {censoParsed.vehiculos.length > 0 && (
+                <Badge tone="info">{censoParsed.vehiculos.length} vehículos/RFID</Badge>
+              )}
+              {censoParsed.mascotas.length > 0 && (
+                <Badge tone="info">{censoParsed.mascotas.length} mascotas</Badge>
+              )}
+              {censoParsed.unidades.length > 0 && (
+                <Badge tone={Math.abs(coefTotal - 100) < 0.05 ? 'ok' : 'warn'}>
+                  Suma coeficientes: {coefTotal.toFixed(6)} %
+                  {censoParsed.coefNormalizadoDeDecimal ? ' (convertido de 0–1)' : ''}
+                </Badge>
+              )}
+              {censoParsed.errors.length > 0 && (
+                <Badge tone="warn">{censoParsed.errors.length} aviso(s)</Badge>
+              )}
+            </div>
+
+            {censoParsed.sheetsOmitidas.length > 0 && (
+              <div style={{ fontSize: 12, color: 'var(--ink-2)' }}>
+                {censoParsed.sheetsOmitidas.join(' · ')}
+              </div>
+            )}
+
+            {censoParsed.errors.length > 0 && (
+              <div
+                style={{
+                  border: '1px solid #d97706',
+                  background: '#fffbeb',
+                  color: '#92400e',
+                  borderRadius: 6,
+                  padding: '8px 10px',
+                  fontSize: 12,
+                  maxHeight: 90,
+                  overflowY: 'auto',
+                }}
+              >
+                {censoParsed.errors.slice(0, 6).map((err, i) => (
+                  <div key={i}>{err}</div>
+                ))}
+              </div>
+            )}
+
+            {censoParsed.unidades.length > 0 && (
+              <div className="table-scroll" style={{ maxHeight: 190, border: '1px solid var(--line)', borderRadius: 6 }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Código</th>
+                      <th>Ocupación</th>
+                      <th className="num">Área</th>
+                      <th className="num">Coef.</th>
+                      <th>Propietario / Residente</th>
+                      <th>Parq. / C. Útil</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {censoParsed.unidades.slice(0, 12).map((r, i) => (
+                      <tr key={i}>
+                        <td className="mono">{r.codigoUnidad}</td>
+                        <td>{r.tipoOcupacion.replace('_', ' ')}</td>
+                        <td className="num mono">{r.area} m²</td>
+                        <td className="num mono">{r.coeficiente.toFixed(4)} %</td>
+                        <td>
+                          {r.propietarioNombre || '—'}
+                          {r.arrendatarioNombre ? ` · Arr: ${r.arrendatarioNombre}` : ''}
+                        </td>
+                        <td className="mono">
+                          {r.parqueadero || '—'} / {r.cuartoUtil || '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
         {parsed && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
               <Badge tone="info">{parsed.rows.length} fila(s) válidas</Badge>
-              {parsed.kind === 'unidades' && (
-                <Badge tone={Math.abs(coefTotal - 1) < 0.005 ? 'ok' : 'warn'}>
-                  Suma coeficientes: {(coefTotal * 100).toFixed(2)} %
-                </Badge>
-              )}
               {saldosTotales && (
                 <>
                   <Badge tone={saldosTotales.cuadra ? 'ok' : 'error'}>
@@ -529,15 +567,7 @@ export function ImportarCsvModal({
               <div className="table-scroll" style={{ maxHeight: 190, border: '1px solid var(--line)', borderRadius: 6 }}>
                 <table className="data-table">
                   <thead>
-                    {parsed.kind === 'unidades' ? (
-                      <tr>
-                        <th>Unidad</th>
-                        <th>Tipo</th>
-                        <th className="num">Área</th>
-                        <th className="num">Coef.</th>
-                        <th>Propietario</th>
-                      </tr>
-                    ) : parsed.kind === 'terceros' ? (
+                    {parsed.kind === 'terceros' ? (
                       <tr>
                         <th>Nombre</th>
                         <th>Tipo</th>
@@ -568,16 +598,6 @@ export function ImportarCsvModal({
                           <td>{r.nombre}</td>
                           <td>{r.tipo}</td>
                           <td className="mono">{r.naturaleza}</td>
-                        </tr>
-                      ))}
-                    {parsed.kind === 'unidades' &&
-                      parsed.rows.slice(0, 12).map((r, i) => (
-                        <tr key={i}>
-                          <td className="mono">{r.torre}-{r.numero}</td>
-                          <td>{r.tipo}</td>
-                          <td className="num mono">{r.area} m²</td>
-                          <td className="num mono">{(r.coeficiente * 100).toFixed(4)} %</td>
-                          <td>{r.propietarioNombre || '—'} {r.propietarioDocumento ? `(${r.propietarioDocumento})` : ''}</td>
                         </tr>
                       ))}
                     {parsed.kind === 'terceros' &&
@@ -616,13 +636,12 @@ export function ImportarCsvModal({
               variant="primary"
               disabled={
                 importando ||
-                !parsed ||
-                parsed.rows.length === 0 ||
-                (parsed.kind === 'saldos' && !saldosTotales?.cuadra)
+                totalCount === 0 ||
+                (parsed?.kind === 'saldos' && !saldosTotales?.cuadra)
               }
               onClick={() => void ejecutarImportacion()}
             >
-              {importando ? 'Importando…' : `Importar ${parsed?.rows.length ?? 0} fila(s)`}
+              {importando ? 'Importando…' : `Importar ${totalCount} registro(s)`}
             </Btn>
           </div>
         </div>

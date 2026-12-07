@@ -6,10 +6,15 @@ import type {
   EstadoApp,
   EventoAuditoria,
   Linea,
+  MascotaUnidad,
   PreAsiento,
+  Tercero,
+  Unidad,
+  VehiculoUnidad,
 } from './domain/types';
 import { PERIODOS_CERRADOS, buildSeed } from './domain/seed';
-import { hydrateMatricesFromCompanies } from './domain/roles';
+import { hydrateMatricesFromCompanies, puedeFuncion } from './domain/roles';
+import { deriveCodigoUnidad } from './domain/csvImport';
 import { CUENTAS, CUENTA_MAP } from './domain/puc';
 import {
   cartera,
@@ -23,19 +28,26 @@ import {
   apiEnabled,
   approvePreEntryApi,
   billPeriodApi,
+  bulkImportCensoApi,
   bulkImportUnitsApi,
   changePasswordApi,
+  type BulkImportCensoPayload,
+  type BulkImportCensoResult,
   type BulkImportUnitRow,
   type BulkImportUnitsResult,
   closePeriodApi,
   copyThirdPartiesApi,
   createCompanyApi,
   createEntryApi,
+  createPetApi,
   createPreEntryApi,
   createPucAccountApi,
   createThirdPartyApi,
   createUnitApi,
   createUserApi,
+  createVehicleApi,
+  deletePetApi,
+  deleteVehicleApi,
   fetchBootstrap,
   fetchPucApi,
   getAuthToken,
@@ -46,10 +58,12 @@ import {
   resetRemote,
   setAuthToken,
   updateCompanySettingsApi,
+  updatePetApi,
   updatePreEntryLinesApi,
   updateRubroBudgetApi,
   updateThirdPartyApi,
   updateUnitApi,
+  updateVehicleApi,
   voidEntryApi,
   type AuthUser,
   type BackendLedgerAccount,
@@ -58,8 +72,10 @@ import {
   type CreatePreEntryPayload,
   type CreatePucPayload,
   type CreateUserPayload,
+  type UpsertMascotaPayload,
   type UpsertThirdPartyPayload,
   type UpsertUnitPayload,
+  type UpsertVehiculoPayload,
   type UpdateCompanySettingsPayload,
   type UserRole,
 } from './api';
@@ -241,6 +257,8 @@ function loadDatos(): ReturnType<typeof buildSeed> {
           units: parsed.units,
           terceros: parsed.terceros,
           rubros: parsed.rubros,
+          vehiculos: Array.isArray(parsed.vehiculos) ? parsed.vehiculos : [],
+          mascotas: Array.isArray(parsed.mascotas) ? parsed.mascotas : [],
         };
       }
     }
@@ -263,6 +281,8 @@ function saveDatosLocal() {
           units: DATOS.units,
           terceros: DATOS.terceros,
           rubros: DATOS.rubros,
+          vehiculos: DATOS.vehiculos ?? [],
+          mascotas: DATOS.mascotas ?? [],
         }),
       );
     }
@@ -395,6 +415,14 @@ export function empresaActiva(estado: EstadoApp): Copropiedad {
 
 export function unidadesDe(estado: EstadoApp) {
   return DATOS.units.filter((u) => u.empresaId === estado.activeCompanyId);
+}
+
+export function vehiculosDe(estado: EstadoApp): VehiculoUnidad[] {
+  return (DATOS.vehiculos ?? []).filter((v) => v.empresaId === estado.activeCompanyId);
+}
+
+export function mascotasDe(estado: EstadoApp): MascotaUnidad[] {
+  return (DATOS.mascotas ?? []).filter((m) => m.empresaId === estado.activeCompanyId);
 }
 
 export function rubrosDe(estado: EstadoApp) {
@@ -891,7 +919,13 @@ export const acciones = {
   },
 
   async crearComprobanteManual(payload: CreateEntryPayload): Promise<Resultado> {
-    if (!tienePermiso(authSession.user.rol, 'contabilidad')) {
+    const entryTipo = payload.entryType.trim().toUpperCase();
+    const rol = authSession.user.rol;
+    const permitidoAdmin =
+      tienePermiso(rol, 'maestros') &&
+      ((entryTipo === 'RC' && puedeFuncion(rol, 'cobrar_cuotas', payload.companyId)) ||
+        (entryTipo === 'CE' && puedeFuncion(rol, 'pagar_proveedores', payload.companyId)));
+    if (!tienePermiso(rol, 'contabilidad') && !permitidoAdmin) {
       return { ok: false, error: `El rol ${authSession.user.rol} no puede asentar comprobantes.` };
     }
     if (apiEnabled) {
@@ -1324,6 +1358,374 @@ export const acciones = {
     }
   },
 
+  async importarCensoIntegral(
+    payload: BulkImportCensoPayload,
+  ): Promise<{ ok: true; data: BulkImportCensoResult } | { ok: false; error: string }> {
+    if (!tienePermiso(authSession.user.rol, 'maestros')) {
+      return { ok: false, error: `El rol ${authSession.user.rol} no puede editar maestros.` };
+    }
+    const empresa = empresaActiva(state);
+    if (apiEnabled) {
+      try {
+        const data = await bulkImportCensoApi(empresa.id, payload);
+        const unitIds = new Set(DATOS.units.map((u) => u.id));
+        const tpIds = new Set(DATOS.terceros.map((t) => t.id));
+        const vehIds = new Set((DATOS.vehiculos ?? []).map((v) => v.id));
+        const petIds = new Set((DATOS.mascotas ?? []).map((m) => m.id));
+        DATOS = {
+          ...DATOS,
+          units: [...DATOS.units, ...data.units.filter((u) => !unitIds.has(u.id))],
+          terceros: [...DATOS.terceros, ...data.terceros.filter((t) => !tpIds.has(t.id))],
+          vehiculos: [...(DATOS.vehiculos ?? []), ...data.vehiculos.filter((v) => !vehIds.has(v.id))],
+          mascotas: [...(DATOS.mascotas ?? []), ...data.mascotas.filter((m) => !petIds.has(m.id))],
+        };
+        const ev = evento(
+          actorActual(),
+          'Importó censo integral P.H.',
+          `${data.unidadesCreadas} unidades, ${data.arrendatariosCreados} arrendatarios, ${data.vehiculosCreados} vehículos, ${data.mascotasCreadas} mascotas`,
+        );
+        commitLocal({ ...state, auditoria: [ev, ...state.auditoria].slice(0, 200) });
+        return { ok: true, data };
+      } catch (e: unknown) {
+        return {
+          ok: false,
+          error: e instanceof Error ? e.message : 'No se pudo importar el censo integral.',
+        };
+      }
+    }
+
+    // Fallback local completo para demo sin servidor
+    const newUnits: Unidad[] = [];
+    const newTerceros: Tercero[] = [];
+    const newVehiculos: VehiculoUnidad[] = [];
+    const newMascotas: MascotaUnidad[] = [];
+    const existingKeys = new Set(
+      DATOS.units
+        .filter((u) => u.empresaId === empresa.id)
+        .map((u) => `${u.torre.trim().toUpperCase()}|${u.numero.trim().toUpperCase()}`),
+    );
+    const docMap = new Map<string, Tercero>();
+    DATOS.terceros
+      .filter((t) => !t.empresaId || t.empresaId === empresa.id)
+      .forEach((t) => {
+        const key = t.documento.replace(/\D/g, '') || t.documento.trim().toUpperCase();
+        if (key) docMap.set(key, t);
+      });
+
+    let unidadesOmitidas = 0;
+    let propietariosCreados = 0;
+    let arrendatariosCreados = 0;
+    const errores: string[] = [];
+
+    for (const row of payload.units) {
+      const k = `${row.torre.trim().toUpperCase()}|${row.numero.trim().toUpperCase()}`;
+      if (existingKeys.has(k)) {
+        unidadesOmitidas += 1;
+        continue;
+      }
+      const docKey =
+        row.propietarioDocumento.replace(/\D/g, '') ||
+        row.propietarioDocumento.trim().toUpperCase();
+      let prop = docKey ? docMap.get(docKey) : undefined;
+      if (!prop && docKey) {
+        prop = {
+          id: `tp-${Date.now().toString(36)}-${newTerceros.length + 1}`,
+          empresaId: empresa.id,
+          nombre: row.propietarioNombre || `Propietario ${row.torre} ${row.numero}`,
+          tipo: 'PROPIETARIO',
+          documento: row.propietarioDocumento,
+          email: row.propietarioEmail,
+          telefono: row.propietarioTelefono,
+          ciudad: empresa.ciudad,
+          retefuentePct: 0,
+          reteicaPct: 0,
+          reteivaPct: 0,
+          noObligado: true,
+        };
+        docMap.set(docKey, prop);
+        newTerceros.push(prop);
+        propietariosCreados += 1;
+      }
+      if (!prop) {
+        errores.push(`${row.torre} ${row.numero}: sin documento de propietario.`);
+        continue;
+      }
+      let arrId: string | undefined;
+      const arrKey =
+        (row.arrendatarioDocumento ?? '').replace(/\D/g, '') ||
+        (row.arrendatarioDocumento ?? '').trim().toUpperCase();
+      if (row.tipoOcupacion === 'ARRENDADO' && arrKey && arrKey !== docKey) {
+        let arr = docMap.get(arrKey);
+        if (!arr) {
+          arr = {
+            id: `tp-${Date.now().toString(36)}-${newTerceros.length + 1}`,
+            empresaId: empresa.id,
+            nombre: row.arrendatarioNombre || `Residente ${row.torre} ${row.numero}`,
+            tipo: 'ARRENDATARIO',
+            documento: row.arrendatarioDocumento ?? arrKey,
+            email: row.arrendatarioEmail ?? '',
+            telefono: row.arrendatarioTelefono ?? '',
+            ciudad: empresa.ciudad,
+            retefuentePct: 0,
+            reteicaPct: 0,
+            reteivaPct: 0,
+            noObligado: true,
+          };
+          docMap.set(arrKey, arr);
+          newTerceros.push(arr);
+          arrendatariosCreados += 1;
+        }
+        arrId = arr.id;
+      }
+      const unit: Unidad = {
+        id: `u-${Date.now().toString(36)}-${newUnits.length + 1}`,
+        empresaId: empresa.id,
+        torre: row.torre.trim(),
+        numero: row.numero.trim(),
+        tipo: (row.tipo.toUpperCase() as Unidad['tipo']) || 'APARTAMENTO',
+        area: row.area,
+        coeficiente: row.coeficiente,
+        matricula: row.matricula,
+        propietarioId: prop.id,
+        arrendatarioId: arrId,
+        carteraCongelada: Boolean(row.carteraCongelada),
+        codigoUnidad: deriveCodigoUnidad(row.torre, row.numero, row.codigoUnidad),
+        piso: row.piso ?? null,
+        tipoOcupacion: row.tipoOcupacion ?? 'PROPIETARIO_RESIDENTE',
+        inmobiliaria: row.inmobiliaria ?? '',
+        numResidentes: row.numResidentes ?? 0,
+        parqueadero: row.parqueadero ?? '',
+        cuartoUtil: row.cuartoUtil ?? '',
+      };
+      newUnits.push(unit);
+      existingKeys.add(k);
+    }
+
+    const allCompanyUnits = [...DATOS.units.filter((u) => u.empresaId === empresa.id), ...newUnits];
+    const findUnitId = (codigo: string, torre: string, numero: string) =>
+      allCompanyUnits.find(
+        (u) =>
+          u.codigoUnidad?.toUpperCase() === codigo.toUpperCase() ||
+          deriveCodigoUnidad(u.torre, u.numero) === deriveCodigoUnidad(torre, numero, codigo),
+      )?.id;
+
+    for (const v of payload.vehiculos) {
+      const uid = findUnitId(v.codigoUnidad, v.torre, v.numero);
+      if (!uid) continue;
+      newVehiculos.push({
+        id: `veh-${Date.now().toString(36)}-${newVehiculos.length + 1}`,
+        empresaId: empresa.id,
+        unidadId: uid,
+        celdaParqueadero: v.celdaParqueadero,
+        placaAuto: v.placaAuto,
+        placaMoto: v.placaMoto,
+        tagRfid: v.tagRfid,
+        estadoAutorizacion: v.estadoAutorizacion,
+        responsableNombre: v.responsableNombre,
+        responsableTelefono: v.responsableTelefono,
+      });
+    }
+    for (const m of payload.mascotas) {
+      const uid = findUnitId(m.codigoUnidad, m.torre, m.numero);
+      if (!uid) continue;
+      newMascotas.push({
+        id: `pet-${Date.now().toString(36)}-${newMascotas.length + 1}`,
+        empresaId: empresa.id,
+        unidadId: uid,
+        tenedorNombre: m.tenedorNombre,
+        tenedorTelefono: m.tenedorTelefono,
+        descripcion: m.descripcion,
+        especie: m.especie,
+        cantidad: m.cantidad,
+        carnetVacunacion: m.carnetVacunacion,
+        cumpleConvivencia: m.cumpleConvivencia,
+      });
+    }
+
+    DATOS = {
+      ...DATOS,
+      units: [...DATOS.units, ...newUnits],
+      terceros: [...DATOS.terceros, ...newTerceros],
+      vehiculos: [...(DATOS.vehiculos ?? []), ...newVehiculos],
+      mascotas: [...(DATOS.mascotas ?? []), ...newMascotas],
+    };
+    saveDatosLocal();
+    const ev = evento(
+      actorActual(),
+      'Importó censo integral P.H.',
+      `${newUnits.length} unidades, ${newVehiculos.length} vehículos, ${newMascotas.length} mascotas`,
+    );
+    commitLocal({ ...state, auditoria: [ev, ...state.auditoria].slice(0, 200) });
+    return {
+      ok: true,
+      data: {
+        unidadesCreadas: newUnits.length,
+        unidadesOmitidas,
+        propietariosCreados,
+        arrendatariosCreados,
+        vehiculosCreados: newVehiculos.length,
+        mascotasCreadas: newMascotas.length,
+        errores,
+        units: newUnits,
+        terceros: newTerceros,
+        vehiculos: newVehiculos,
+        mascotas: newMascotas,
+      },
+    };
+  },
+
+  async crearVehiculo(payload: UpsertVehiculoPayload): Promise<Resultado> {
+    if (!tienePermiso(authSession.user.rol, 'maestros')) {
+      return { ok: false, error: `El rol ${authSession.user.rol} no puede editar parqueaderos.` };
+    }
+    const empresa = empresaActiva(state);
+    if (apiEnabled) {
+      try {
+        const veh = await createVehicleApi(empresa.id, payload);
+        DATOS = { ...DATOS, vehiculos: [...(DATOS.vehiculos ?? []), veh] };
+        commitLocal({ ...state });
+        return { ok: true, detalle: veh.placaAuto || veh.placaMoto || veh.celdaParqueadero };
+      } catch (e: unknown) {
+        return { ok: false, error: e instanceof Error ? e.message : 'No se pudo registrar el vehículo.' };
+      }
+    }
+    const veh: VehiculoUnidad = {
+      id: `veh-${Date.now().toString(36)}`,
+      empresaId: empresa.id,
+      ...payload,
+    };
+    DATOS = { ...DATOS, vehiculos: [...(DATOS.vehiculos ?? []), veh] };
+    saveDatosLocal();
+    commitLocal({ ...state });
+    return { ok: true, detalle: veh.placaAuto || veh.placaMoto || veh.celdaParqueadero };
+  },
+
+  async actualizarVehiculo(vehId: string, payload: UpsertVehiculoPayload): Promise<Resultado> {
+    if (!tienePermiso(authSession.user.rol, 'maestros')) {
+      return { ok: false, error: `El rol ${authSession.user.rol} no puede editar parqueaderos.` };
+    }
+    const empresa = empresaActiva(state);
+    if (apiEnabled) {
+      try {
+        const veh = await updateVehicleApi(empresa.id, vehId, payload);
+        DATOS = {
+          ...DATOS,
+          vehiculos: (DATOS.vehiculos ?? []).map((v) => (v.id === vehId ? veh : v)),
+        };
+        commitLocal({ ...state });
+        return { ok: true, detalle: veh.tagRfid || veh.placaAuto || veh.placaMoto };
+      } catch (e: unknown) {
+        return { ok: false, error: e instanceof Error ? e.message : 'No se pudo actualizar el vehículo.' };
+      }
+    }
+    DATOS = {
+      ...DATOS,
+      vehiculos: (DATOS.vehiculos ?? []).map((v) =>
+        v.id === vehId ? { ...v, ...payload } : v,
+      ),
+    };
+    saveDatosLocal();
+    commitLocal({ ...state });
+    return { ok: true };
+  },
+
+  async eliminarVehiculo(vehId: string): Promise<Resultado> {
+    if (!tienePermiso(authSession.user.rol, 'maestros')) {
+      return { ok: false, error: `El rol ${authSession.user.rol} no puede editar parqueaderos.` };
+    }
+    const empresa = empresaActiva(state);
+    if (apiEnabled) {
+      try {
+        await deleteVehicleApi(empresa.id, vehId);
+      } catch (e: unknown) {
+        return { ok: false, error: e instanceof Error ? e.message : 'No se pudo eliminar el vehículo.' };
+      }
+    }
+    DATOS = {
+      ...DATOS,
+      vehiculos: (DATOS.vehiculos ?? []).filter((v) => v.id !== vehId),
+    };
+    saveDatosLocal();
+    commitLocal({ ...state });
+    return { ok: true };
+  },
+
+  async crearMascota(payload: UpsertMascotaPayload): Promise<Resultado> {
+    if (!tienePermiso(authSession.user.rol, 'maestros')) {
+      return { ok: false, error: `El rol ${authSession.user.rol} no puede editar mascotas.` };
+    }
+    const empresa = empresaActiva(state);
+    if (apiEnabled) {
+      try {
+        const pet = await createPetApi(empresa.id, payload);
+        DATOS = { ...DATOS, mascotas: [...(DATOS.mascotas ?? []), pet] };
+        commitLocal({ ...state });
+        return { ok: true, detalle: pet.descripcion };
+      } catch (e: unknown) {
+        return { ok: false, error: e instanceof Error ? e.message : 'No se pudo registrar la mascota.' };
+      }
+    }
+    const pet: MascotaUnidad = {
+      id: `pet-${Date.now().toString(36)}`,
+      empresaId: empresa.id,
+      ...payload,
+    };
+    DATOS = { ...DATOS, mascotas: [...(DATOS.mascotas ?? []), pet] };
+    saveDatosLocal();
+    commitLocal({ ...state });
+    return { ok: true, detalle: pet.descripcion };
+  },
+
+  async actualizarMascota(petId: string, payload: UpsertMascotaPayload): Promise<Resultado> {
+    if (!tienePermiso(authSession.user.rol, 'maestros')) {
+      return { ok: false, error: `El rol ${authSession.user.rol} no puede editar mascotas.` };
+    }
+    const empresa = empresaActiva(state);
+    if (apiEnabled) {
+      try {
+        const pet = await updatePetApi(empresa.id, petId, payload);
+        DATOS = {
+          ...DATOS,
+          mascotas: (DATOS.mascotas ?? []).map((m) => (m.id === petId ? pet : m)),
+        };
+        commitLocal({ ...state });
+        return { ok: true, detalle: pet.descripcion };
+      } catch (e: unknown) {
+        return { ok: false, error: e instanceof Error ? e.message : 'No se pudo actualizar la mascota.' };
+      }
+    }
+    DATOS = {
+      ...DATOS,
+      mascotas: (DATOS.mascotas ?? []).map((m) =>
+        m.id === petId ? { ...m, ...payload } : m,
+      ),
+    };
+    saveDatosLocal();
+    commitLocal({ ...state });
+    return { ok: true };
+  },
+
+  async eliminarMascota(petId: string): Promise<Resultado> {
+    if (!tienePermiso(authSession.user.rol, 'maestros')) {
+      return { ok: false, error: `El rol ${authSession.user.rol} no puede editar mascotas.` };
+    }
+    const empresa = empresaActiva(state);
+    if (apiEnabled) {
+      try {
+        await deletePetApi(empresa.id, petId);
+      } catch (e: unknown) {
+        return { ok: false, error: e instanceof Error ? e.message : 'No se pudo eliminar la mascota.' };
+      }
+    }
+    DATOS = {
+      ...DATOS,
+      mascotas: (DATOS.mascotas ?? []).filter((m) => m.id !== petId),
+    };
+    saveDatosLocal();
+    commitLocal({ ...state });
+    return { ok: true };
+  },
+
   async actualizarUnidad(unitId: string, payload: UpsertUnitPayload): Promise<Resultado> {
     if (!tienePermiso(authSession.user.rol, 'maestros')) {
       return { ok: false, error: `El rol ${authSession.user.rol} no puede editar maestros.` };
@@ -1697,7 +2099,11 @@ async function bootstrapFromApi() {
   try {
     const boot = await fetchBootstrap();
     if (boot?.datos) {
-      DATOS = boot.datos;
+      DATOS = {
+        ...boot.datos,
+        vehiculos: Array.isArray(boot.datos.vehiculos) ? boot.datos.vehiculos : [],
+        mascotas: Array.isArray(boot.datos.mascotas) ? boot.datos.mascotas : [],
+      };
       hydrateMatricesFromCompanies(
         DATOS.companies.map((c) => ({
           id: c.id,

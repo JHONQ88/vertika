@@ -262,6 +262,7 @@ export function useMatrizRoles(companyId: string): MatrizRoles {
       };
     },
     () => getMatrizRoles(companyId),
+    () => getMatrizRoles(companyId),
   );
 }
 

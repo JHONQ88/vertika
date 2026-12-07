@@ -7,17 +7,18 @@ use crate::auth::{
 };
 use crate::domain::{
     ledger::{self, CARTERA_ACCOUNTS},
-    ApproveResult, BillPeriodRequest, BillPeriodResult, BootstrapDatos, BulkImportUnitsRequest,
-    BulkImportUnitsResult, ClosePeriodRequest, ClosePeriodResult, CopyThirdPartiesRequest,
-    CopyThirdPartiesResult, CreateCompanyRequest, CreateCompanyResult, CreateEntryRequest,
-    CreatePreEntryRequest, CreatePreEntryResult, CreatePucAccountRequest, FrontendAuditoria,
-    FrontendComprobante, FrontendCopropiedad, FrontendEstadoApp, FrontendLinea, FrontendPreAsiento,
-    FrontendRubro, FrontendTercero, FrontendUnidad, LedgerAccount, OpenNextPeriodResult,
-    PortalCheckoutRequest, PortalCheckoutResponse, PortalCompanyPublicInfo,
+    ApproveResult, BillPeriodRequest, BillPeriodResult, BootstrapDatos, BulkImportCensoRequest,
+    BulkImportCensoResult, BulkImportUnitsRequest, BulkImportUnitsResult, ClosePeriodRequest,
+    ClosePeriodResult, CopyThirdPartiesRequest, CopyThirdPartiesResult, CreateCompanyRequest,
+    CreateCompanyResult, CreateEntryRequest, CreatePreEntryRequest, CreatePreEntryResult,
+    CreatePucAccountRequest, FrontendAuditoria, FrontendComprobante, FrontendCopropiedad,
+    FrontendEstadoApp, FrontendLinea, FrontendMascota, FrontendPreAsiento, FrontendRubro,
+    FrontendTercero, FrontendUnidad, FrontendVehiculo, ImportUnitRow, LedgerAccount,
+    OpenNextPeriodResult, PortalCheckoutRequest, PortalCheckoutResponse, PortalCompanyPublicInfo,
     PortalEmailDispatchItem, PortalEmailTarget, PortalLookupRequest, PortalLookupResponse,
     PortalMovimientoItem, PortalUnitLinkItem, PortalUnitStatement, PostEntryResult,
-    RecordPortalDispatchInput, ThirdParty, UpdateCompanySettingsRequest, UpsertThirdPartyRequest,
-    UpsertUnitRequest, VoidEntryResult,
+    RecordPortalDispatchInput, ThirdParty, UpdateCompanySettingsRequest, UpsertMascotaRequest,
+    UpsertThirdPartyRequest, UpsertUnitRequest, UpsertVehiculoRequest, VoidEntryResult,
 };
 use crate::error::ApiError;
 use chrono::{Datelike, NaiveDate, Utc};
@@ -519,6 +520,92 @@ impl Store {
         match self {
             Store::Memory(r) => r.bulk_import_units(company_id, req, actor).await,
             Store::Postgres(r) => r.bulk_import_units(company_id, req, actor).await,
+        }
+    }
+
+    pub async fn bulk_import_censo(
+        &self,
+        company_id: &str,
+        req: BulkImportCensoRequest,
+        actor: &str,
+    ) -> Result<BulkImportCensoResult, ApiError> {
+        match self {
+            Store::Memory(r) => r.bulk_import_censo(company_id, req, actor).await,
+            Store::Postgres(r) => r.bulk_import_censo(company_id, req, actor).await,
+        }
+    }
+
+    pub async fn create_vehicle(
+        &self,
+        company_id: &str,
+        req: UpsertVehiculoRequest,
+        actor: &str,
+    ) -> Result<FrontendVehiculo, ApiError> {
+        match self {
+            Store::Memory(r) => r.create_vehicle(company_id, req, actor).await,
+            Store::Postgres(r) => r.create_vehicle(company_id, req, actor).await,
+        }
+    }
+
+    pub async fn update_vehicle(
+        &self,
+        company_id: &str,
+        veh_id: &str,
+        req: UpsertVehiculoRequest,
+        actor: &str,
+    ) -> Result<FrontendVehiculo, ApiError> {
+        match self {
+            Store::Memory(r) => r.update_vehicle(company_id, veh_id, req, actor).await,
+            Store::Postgres(r) => r.update_vehicle(company_id, veh_id, req, actor).await,
+        }
+    }
+
+    pub async fn delete_vehicle(
+        &self,
+        company_id: &str,
+        veh_id: &str,
+        actor: &str,
+    ) -> Result<(), ApiError> {
+        match self {
+            Store::Memory(r) => r.delete_vehicle(company_id, veh_id, actor).await,
+            Store::Postgres(r) => r.delete_vehicle(company_id, veh_id, actor).await,
+        }
+    }
+
+    pub async fn create_pet(
+        &self,
+        company_id: &str,
+        req: UpsertMascotaRequest,
+        actor: &str,
+    ) -> Result<FrontendMascota, ApiError> {
+        match self {
+            Store::Memory(r) => r.create_pet(company_id, req, actor).await,
+            Store::Postgres(r) => r.create_pet(company_id, req, actor).await,
+        }
+    }
+
+    pub async fn update_pet(
+        &self,
+        company_id: &str,
+        pet_id: &str,
+        req: UpsertMascotaRequest,
+        actor: &str,
+    ) -> Result<FrontendMascota, ApiError> {
+        match self {
+            Store::Memory(r) => r.update_pet(company_id, pet_id, req, actor).await,
+            Store::Postgres(r) => r.update_pet(company_id, pet_id, req, actor).await,
+        }
+    }
+
+    pub async fn delete_pet(
+        &self,
+        company_id: &str,
+        pet_id: &str,
+        actor: &str,
+    ) -> Result<(), ApiError> {
+        match self {
+            Store::Memory(r) => r.delete_pet(company_id, pet_id, actor).await,
+            Store::Postgres(r) => r.delete_pet(company_id, pet_id, actor).await,
         }
     }
 
@@ -1135,29 +1222,52 @@ pub fn derive_sigla(name: &str) -> String {
     }
 }
 
+pub fn normalize_batch_coefficients(rows: &mut [ImportUnitRow]) {
+    let sum: Decimal = rows
+        .iter()
+        .filter(|r| r.coeficiente > Decimal::ZERO)
+        .map(|r| r.coeficiente)
+        .sum();
+    if sum > Decimal::ZERO && sum <= Decimal::new(11, 1) {
+        let hundred = Decimal::from(100);
+        for r in rows.iter_mut() {
+            if r.coeficiente > Decimal::ZERO {
+                r.coeficiente = (r.coeficiente * hundred).round_dp(6);
+            }
+        }
+    }
+}
+
 pub fn default_rubros_for_company(company_id: &str, presupuesto_anual: Decimal) -> Vec<FrontendRubro> {
     let base = if presupuesto_anual > Decimal::ZERO {
         presupuesto_anual
     } else {
         Decimal::from(120_000_000)
     };
-    let defs: [(&str, &str, &str, i64); 6] = [
-        ("vigilancia", "Vigilancia y seguridad", "513505", 38),
-        ("aseo", "Aseo y jardinería", "513510", 18),
-        ("energia", "Energía eléctrica áreas comunes", "513515", 12),
-        ("acueducto", "Acueducto y alcantarillado", "513525", 10),
-        ("mantenimiento", "Mantenimiento general y ascensores", "514505", 12),
-        ("honorarios", "Honorarios y gastos administrativos", "511005", 10),
+    let defs: [(&str, &str, &str, &str, i64); 12] = [
+        ("ADM", "Administración y nómina", "Administración", "510506", 150),
+        ("VIG", "Vigilancia y seguridad", "Portería y seguridad", "513505", 222),
+        ("ASE", "Aseo y cafetería", "Zonas comunes", "513510", 58),
+        ("SPU", "Servicios públicos", "Zonas comunes", "513525", 60),
+        ("MAN", "Mantenimiento general", "Infraestructura", "514510", 42),
+        ("ASC", "Ascensores", "Infraestructura", "514505", 30),
+        ("ZON", "Zonas comunes y comunicación", "Zonas comunes", "519530", 14),
+        ("SEG", "Seguros", "Administración", "513010", 12),
+        ("HON", "Honorarios contables y revisoría", "Administración", "511005", 44),
+        ("ASM", "Asamblea y gastos legales", "Administración", "519510", 8),
+        ("FIN", "Gastos financieros", "Tesorería", "519505", 6),
+        ("IMP", "Imprevistos", "Administración", "519905", 4),
     ];
+    let total_weight = Decimal::from(650);
     defs.iter()
-        .map(|(key, nombre, cuenta, pct)| FrontendRubro {
+        .map(|(key, nombre, centro, cuenta, weight)| FrontendRubro {
             id: format!("rub-{company_id}-{key}"),
             empresa_id: company_id.into(),
             key: (*key).into(),
             nombre: (*nombre).into(),
-            centro: "GENERAL".into(),
+            centro: (*centro).into(),
             cuenta: (*cuenta).into(),
-            presupuesto_anual: (base * Decimal::from(*pct) / Decimal::from(100)).round_dp(0),
+            presupuesto_anual: (base * Decimal::from(*weight) / total_weight).round_dp(0),
         })
         .collect()
 }

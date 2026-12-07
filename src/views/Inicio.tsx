@@ -1,8 +1,9 @@
 import { useMemo } from 'react';
 import { cartera, ejecucionPresupuestal } from '../domain/engine';
-import { fmtMoney, fmtPeriodo } from '../domain/format';
+import { cuotaMensual } from '../domain/seed';
+import { fmtMoney, fmtNum, fmtPeriodo } from '../domain/format';
 import { puedeFuncion, useMatrizRoles, type PermisoFuncion } from '../domain/roles';
-import { DATOS, esPeriodoBloqueado, useAuth } from '../store';
+import { DATOS, esPeriodoBloqueado, mascotasDe, useAuth, vehiculosDe } from '../store';
 import { etiquetaRol, type ViewKey, type VistaProps } from '../ui-types';
 import { Badge, Btn, Card, CompanyAvatar, Stat, ViewHeader } from '../components/ui';
 import type { IconName } from '../components/Icon';
@@ -21,17 +22,100 @@ export function Inicio(props: VistaProps) {
   const bloqueado = esPeriodoBloqueado(estado, estado.periodo);
   const primerNombre = auth.user.nombre.trim().split(/\s+/)[0] || auth.user.nombre;
 
-  const filasCartera = useMemo(
-    () =>
-      cartera(
-        estado.comprobantes,
-        empresa,
-        DATOS.units.filter((u) => u.empresaId === empresa.id),
-        DATOS.terceros,
-        estado.periodo,
-      ),
-    [estado.comprobantes, empresa, estado.periodo],
+  const unidadesEmpresa = useMemo(
+    () => DATOS.units.filter((u) => u.empresaId === empresa.id),
+    [empresa.id],
   );
+
+  const filasCartera = useMemo(
+    () => cartera(estado.comprobantes, empresa, unidadesEmpresa, DATOS.terceros, estado.periodo),
+    [estado.comprobantes, empresa, unidadesEmpresa, estado.periodo],
+  );
+
+  const consolidadoCenso = useMemo(() => {
+    const vehiculos = vehiculosDe(estado);
+    const mascotas = mascotasDe(estado);
+    const estadoPorUnidad = new Map(filasCartera.map((f) => [f.unidad.id, f.estado]));
+    const torresMap = new Map<
+      string,
+      {
+        torre: string;
+        aptos: number;
+        area: number;
+        coeficiente: number;
+        cuotas: number;
+        residentes: number;
+        alDia: number;
+      }
+    >();
+    const ocupacion = { PROPIETARIO: 0, ARRENDADO: 0, DESOCUPADO: 0, SIN_DATO: 0 };
+
+    for (const u of unidadesEmpresa) {
+      const t = u.torre.trim() || 'General';
+      const cur = torresMap.get(t) ?? {
+        torre: t,
+        aptos: 0,
+        area: 0,
+        coeficiente: 0,
+        cuotas: 0,
+        residentes: 0,
+        alDia: 0,
+      };
+      cur.aptos += 1;
+      cur.area += u.area;
+      cur.coeficiente += u.coeficiente;
+      cur.cuotas += cuotaMensual(empresa, u);
+      cur.residentes += u.numResidentes ?? 0;
+      if (estadoPorUnidad.get(u.id) === 'AL_DIA') cur.alDia += 1;
+      torresMap.set(t, cur);
+
+      if (u.tipoOcupacion === 'PROPIETARIO_RESIDENTE') ocupacion.PROPIETARIO += 1;
+      else if (u.tipoOcupacion === 'ARRENDADO') ocupacion.ARRENDADO += 1;
+      else if (u.tipoOcupacion === 'DESOCUPADO') ocupacion.DESOCUPADO += 1;
+      else ocupacion.SIN_DATO += 1;
+    }
+
+    const torres = Array.from(torresMap.values()).sort((a, b) =>
+      a.torre.localeCompare(b.torre, 'es', { numeric: true }),
+    );
+    const totales = torres.reduce(
+      (acc, r) => ({
+        aptos: acc.aptos + r.aptos,
+        area: acc.area + r.area,
+        coeficiente: acc.coeficiente + r.coeficiente,
+        cuotas: acc.cuotas + r.cuotas,
+        residentes: acc.residentes + r.residentes,
+        alDia: acc.alDia + r.alDia,
+      }),
+      { aptos: 0, area: 0, coeficiente: 0, cuotas: 0, residentes: 0, alDia: 0 },
+    );
+
+    const unidadById = new Map(unidadesEmpresa.map((u) => [u.id, u]));
+    const desocupadasConRfidMap = new Map<string, string>();
+    for (const v of vehiculos) {
+      if (v.estadoAutorizacion !== 'ACTIVO') continue;
+      const u = unidadById.get(v.unidadId);
+      if (u?.tipoOcupacion === 'DESOCUPADO') {
+        desocupadasConRfidMap.set(u.id, u.codigoUnidad || `${u.torre} ${u.numero}`);
+      }
+    }
+    const desocupadasConRfid = Array.from(desocupadasConRfidMap.values());
+    const mascotasPendientes = mascotas.filter((m) => m.carnetVacunacion !== 'VIGENTE');
+    const congeladas = unidadesEmpresa.filter((u) => u.carteraCongelada);
+    const vehiculosRestringidos = vehiculos.filter((v) => v.estadoAutorizacion !== 'ACTIVO');
+
+    return {
+      torres,
+      totales,
+      ocupacion,
+      vehiculosTotal: vehiculos.length,
+      mascotasTotal: mascotas.length,
+      desocupadasConRfid,
+      mascotasPendientes,
+      congeladas,
+      vehiculosRestringidos,
+    };
+  }, [empresa, estado, unidadesEmpresa, filasCartera]);
 
   const resumenCartera = useMemo(() => {
     const total = filasCartera.reduce((s, f) => s + Math.max(0, f.saldo), 0);
@@ -368,6 +452,171 @@ export function Inicio(props: VistaProps) {
           )}
         </Card>
       </div>
+
+      {consolidadoCenso.torres.length > 0 && (
+        <div className="dos-col">
+          <Card
+            title="Consolidado de copropiedad por torres"
+            subtitle={`${consolidadoCenso.totales.aptos} unidades · ${consolidadoCenso.vehiculosTotal} vehículo(s) · ${consolidadoCenso.mascotasTotal} mascota(s)`}
+            actions={
+              <Btn size="xs" variant="outline" onClick={() => setView('maestros')}>
+                Ir al censo P.H.
+              </Btn>
+            }
+          >
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
+              <Badge tone="ok">Propietario: {consolidadoCenso.ocupacion.PROPIETARIO}</Badge>
+              <Badge tone="info">Arrendado: {consolidadoCenso.ocupacion.ARRENDADO}</Badge>
+              <Badge tone={consolidadoCenso.ocupacion.DESOCUPADO > 0 ? 'warn' : 'neutral'}>
+                Desocupado: {consolidadoCenso.ocupacion.DESOCUPADO}
+              </Badge>
+            </div>
+            <div className="table-scroll">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Torre</th>
+                    <th className="num">Aptos</th>
+                    <th className="num">Área m²</th>
+                    <th className="num">Coef. (%)</th>
+                    <th className="num">Cuota mensual</th>
+                    <th className="num">Res.</th>
+                    <th className="num">Al día</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {consolidadoCenso.torres.map((t) => (
+                    <tr key={t.torre}>
+                      <td style={{ fontWeight: 600 }}>{t.torre}</td>
+                      <td className="num mono">{t.aptos}</td>
+                      <td className="num mono">{fmtNum(t.area, 1)}</td>
+                      <td className="num mono">{fmtNum(t.coeficiente, 4)}%</td>
+                      <td className="num mono">{fmtMoney(t.cuotas)}</td>
+                      <td className="num mono">{t.residentes}</td>
+                      <td className="num mono">
+                        {t.alDia}/{t.aptos}
+                      </td>
+                    </tr>
+                  ))}
+                  <tr style={{ background: 'var(--bg-2)', fontWeight: 700 }}>
+                    <td>Total copropiedad</td>
+                    <td className="num mono">{consolidadoCenso.totales.aptos}</td>
+                    <td className="num mono">{fmtNum(consolidadoCenso.totales.area, 1)}</td>
+                    <td className="num mono">{fmtNum(consolidadoCenso.totales.coeficiente, 4)}%</td>
+                    <td className="num mono">{fmtMoney(consolidadoCenso.totales.cuotas)}</td>
+                    <td className="num mono">{consolidadoCenso.totales.residentes}</td>
+                    <td className="num mono">
+                      {consolidadoCenso.totales.alDia}/{consolidadoCenso.totales.aptos}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </Card>
+
+          <Card
+            title="Alertas operativas P.H."
+            subtitle="Seguridad RFID, Ley 1801 de mascotas y acuerdos de cartera"
+            actions={
+              <Btn size="xs" variant="outline" onClick={() => setView('cartera')}>
+                Ver cartera
+              </Btn>
+            }
+          >
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 10,
+                  padding: '8px 10px',
+                  border: '1px solid var(--line)',
+                  borderRadius: 8,
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13 }}>Unidades desocupadas con Tag RFID activo</div>
+                  <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                    {consolidadoCenso.desocupadasConRfid.length > 0
+                      ? `Revisar ingreso en portería: ${consolidadoCenso.desocupadasConRfid.slice(0, 6).join(', ')}`
+                      : 'Sin tags RFID activos en unidades desocupadas'}
+                  </div>
+                </div>
+                <Badge tone={consolidadoCenso.desocupadasConRfid.length > 0 ? 'warn' : 'ok'}>
+                  {consolidadoCenso.desocupadasConRfid.length}
+                </Badge>
+              </div>
+
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 10,
+                  padding: '8px 10px',
+                  border: '1px solid var(--line)',
+                  borderRadius: 8,
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13 }}>Mascotas con carnet pendiente o vencido</div>
+                  <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                    Control de vacunación Ley 1801 sobre {consolidadoCenso.mascotasTotal} registro(s)
+                  </div>
+                </div>
+                <Badge tone={consolidadoCenso.mascotasPendientes.length > 0 ? 'warn' : 'ok'}>
+                  {consolidadoCenso.mascotasPendientes.length}
+                </Badge>
+              </div>
+
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 10,
+                  padding: '8px 10px',
+                  border: '1px solid var(--line)',
+                  borderRadius: 8,
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13 }}>Acuerdos de pago / Cartera congelada</div>
+                  <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                    Unidades con mora congelada por acuerdo de pago vigente
+                  </div>
+                </div>
+                <Badge tone={consolidadoCenso.congeladas.length > 0 ? 'info' : 'neutral'}>
+                  {consolidadoCenso.congeladas.length}
+                </Badge>
+              </div>
+
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 10,
+                  padding: '8px 10px',
+                  border: '1px solid var(--line)',
+                  borderRadius: 8,
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13 }}>Vehículos suspendidos, bloqueados o pendientes</div>
+                  <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                    Control de acceso vehicular sobre {consolidadoCenso.vehiculosTotal} vehículo(s)
+                  </div>
+                </div>
+                <Badge tone={consolidadoCenso.vehiculosRestringidos.length > 0 ? 'warn' : 'ok'}>
+                  {consolidadoCenso.vehiculosRestringidos.length}
+                </Badge>
+              </div>
+            </div>
+          </Card>
+        </div>
+      )}
     </div>
   );
 }
