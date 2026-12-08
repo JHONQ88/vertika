@@ -8,8 +8,9 @@ mod placetopay;
 mod repo;
 
 use auth::{
-    ChangePasswordRequest, CreateContadorRequest, CreateUserRequest, ForgotPasswordRequest,
-    LoginRequest, LoginResponse, ResetPasswordRequest, Role, UpdateAdminUserRequest,
+    AdminSupportSessionRequest, ChangePasswordRequest, CreateContadorRequest, CreateUserRequest,
+    ForgotPasswordRequest, LoginRequest, LoginResponse, ResetPasswordRequest, Role,
+    UpdateAdminPlanRequest, UpdateAdminUserRequest,
 };
 use axum::{
     extract::{Path, Query, Request as AxumRequest, State},
@@ -222,6 +223,8 @@ fn build_router(state: Arc<AppState>) -> Router {
             "/api/v1/admin/users/:id/reset-link",
             post(admin_generate_reset_link),
         )
+        .route("/api/v1/admin/plans/:codigo", put(admin_update_plan))
+        .route("/api/v1/admin/support-session", post(admin_start_support_session))
         .route("/api/v1/email/status", get(email_status))
         .route("/api/v1/email/test", post(email_test_send))
         .route("/api/v1/bootstrap", get(bootstrap))
@@ -810,6 +813,15 @@ async fn admin_create_contador(
     let ctx = extract_verified_auth(&state, &headers, true).await?;
     ctx.require_super_admin()?;
     let user = state.store.create_contador(req, &ctx.user.id).await?;
+    state
+        .store
+        .admin_log_platform_audit(
+            &ctx.actor_label(),
+            "CREO_FIRMA_CONTADOR",
+            &format!("{} ({}) · Plan {}", user.nombre, user.email, user.plan_nombre),
+            None,
+        )
+        .await;
     Ok((StatusCode::CREATED, Json(json!({ "user": user }))))
 }
 
@@ -821,8 +833,50 @@ async fn admin_update_user(
 ) -> Result<Json<Value>, ApiError> {
     let ctx = extract_verified_auth(&state, &headers, true).await?;
     ctx.require_super_admin()?;
+    let revoking = req.revoke_sessions.unwrap_or(false);
     let updated = state.store.admin_update_user(&id, req).await?;
+    state
+        .store
+        .admin_log_platform_audit(
+            &ctx.actor_label(),
+            if revoking { "REVOCO_SESIONES" } else { "ACTUALIZO_CUENTA" },
+            &format!(
+                "{} · activo={} · plan={} · tarifa=${}",
+                updated.email, updated.activo, updated.plan_nombre, updated.precio_mensual_efectivo
+            ),
+            None,
+        )
+        .await;
     Ok(Json(json!({ "contador": updated })))
+}
+
+async fn admin_update_plan(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(codigo): Path<String>,
+    Json(req): Json<UpdateAdminPlanRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, true).await?;
+    ctx.require_super_admin()?;
+    let plan = state
+        .store
+        .admin_update_plan(&codigo, req, &ctx.actor_label())
+        .await?;
+    Ok(Json(json!({ "plan": plan })))
+}
+
+async fn admin_start_support_session(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<AdminSupportSessionRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, true).await?;
+    ctx.require_super_admin()?;
+    let session = state
+        .store
+        .admin_start_support_session(&req.company_id, &req.reason, &ctx.actor_label())
+        .await?;
+    Ok(Json(json!(session)))
 }
 
 #[derive(Debug, Default, serde::Deserialize)]
@@ -860,6 +914,15 @@ async fn admin_generate_reset_link(
     };
     let tok = auth::issue_password_reset_token(&uid, &user_email)?;
     let reset_url = format!("{base_url}/?reset_token={}", repo::url_encode_component(&tok));
+    state
+        .store
+        .admin_log_platform_audit(
+            &ctx.actor_label(),
+            "GENERO_RESET_LINK",
+            &format!("Enlace 30 min para {user_email}"),
+            None,
+        )
+        .await;
     Ok(Json(json!({
         "ok": true,
         "email": user_email,
@@ -7097,5 +7160,217 @@ mod tests {
         let last_intent = &st3_body["intenciones"][0];
         assert_eq!(last_intent["estado"], "RECHAZADA");
         assert_eq!(last_intent["pasarelaStatus"], "REJECTED");
+    }
+
+    #[tokio::test]
+    async fn superadmin_console_plans_mrr_all_users_and_audited_support_work() {
+        let router = app();
+        let tok_sa = login_as(&router, "superadmin@vertika.co").await;
+        let tok_contador = login_as(&router, "contador@vertika.co").await;
+
+        // 1. Non-superadmin cannot update SaaS plans or open support session
+        let denied_plan = router
+            .clone()
+            .oneshot(
+                Request::put("/api/v1/admin/plans/FIRMA")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "precioMensualCop": 450000 }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(denied_plan.status(), StatusCode::FORBIDDEN);
+
+        let denied_sup = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/admin/support-session")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "companyId": "altavista", "reason": "Intento sin permiso" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(denied_sup.status(), StatusCode::FORBIDDEN);
+
+        // 2. SuperAdmin updates FIRMA plan price and assigns a CONTADOR to FIRMA
+        let upd_plan = router
+            .clone()
+            .oneshot(
+                Request::put("/api/v1/admin/plans/FIRMA")
+                    .header("authorization", format!("Bearer {tok_sa}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "precioMensualCop": 420000,
+                            "maxCopropiedadesSugerido": 6
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(upd_plan.status(), StatusCode::OK);
+        assert_eq!(json_body(upd_plan).await["plan"]["precioMensualCop"], 420000.0);
+
+        let cr_res = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/admin/contadores")
+                    .header("authorization", format!("Bearer {tok_sa}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "email": "firma-saas@vertika.co",
+                            "nombre": "Firma SaaS Demo",
+                            "password": auth::DEMO_PASSWORD,
+                            "planNombre": "FIRMA",
+                            "maxCopropiedades": 6
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cr_res.status(), StatusCode::CREATED);
+        let firma_id = json_body(cr_res).await["user"]["id"].as_str().unwrap().to_string();
+
+        // 3. Overview includes MRR, ARR, all roles, tenant health, planes, activity, platform audit
+        let ov_res = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/admin/overview")
+                    .header("authorization", format!("Bearer {tok_sa}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ov_res.status(), StatusCode::OK);
+        let ov = json_body(ov_res).await;
+        assert_eq!(ov["mrrCop"].as_f64().unwrap(), 420000.0);
+        assert_eq!(ov["arrCop"].as_f64().unwrap(), 420000.0 * 12.0);
+        assert!(ov["planes"].as_array().unwrap().len() >= 4);
+        assert!(ov["usuarios"].as_array().unwrap().len() >= 4);
+        assert_eq!(ov["copropiedades"].as_array().unwrap().len(), 3);
+        assert!(ov["totalUnidades"].as_u64().unwrap() >= 54);
+        assert!(!ov["auditoriaPlataforma"].as_array().unwrap().is_empty());
+
+        // 4. Custom per-firm price override & remote session revocation
+        let tok_firma = login_as(&router, "firma-saas@vertika.co").await;
+        let ov_price_res = router
+            .clone()
+            .oneshot(
+                Request::patch(format!("/api/v1/admin/users/{firma_id}"))
+                    .header("authorization", format!("Bearer {tok_sa}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "precioMensualOverride": 350000,
+                            "revokeSessions": true
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ov_price_res.status(), StatusCode::OK);
+        let upd_firma = json_body(ov_price_res).await;
+        assert_eq!(upd_firma["contador"]["precioMensualEfectivo"].as_f64().unwrap(), 350000.0);
+
+        // Old JWT for firma must now fail verification
+        let me_revoked = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/auth/me")
+                    .header("authorization", format!("Bearer {tok_firma}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(me_revoked.status(), StatusCode::UNAUTHORIZED);
+
+        // Clearing price override reverts to plan price
+        let clear_res = router
+            .clone()
+            .oneshot(
+                Request::patch(format!("/api/v1/admin/users/{firma_id}"))
+                    .header("authorization", format!("Bearer {tok_sa}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "clearPrecioOverride": true }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(clear_res.status(), StatusCode::OK);
+        assert_eq!(
+            json_body(clear_res).await["contador"]["precioMensualEfectivo"].as_f64().unwrap(),
+            420000.0
+        );
+
+        // 5. Audited Support Session enforces detailed reason (>=10 chars) and logs in both company & platform audits
+        let bad_sup = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/admin/support-session")
+                    .header("authorization", format!("Bearer {tok_sa}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "companyId": "altavista", "reason": "corto" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_sup.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        let ok_sup = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/admin/support-session")
+                    .header("authorization", format!("Bearer {tok_sa}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "companyId": "altavista",
+                            "reason": "Ticket #401 revisión configuración PlacetoPay"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ok_sup.status(), StatusCode::OK);
+        let sup_body = json_body(ok_sup).await;
+        assert_eq!(sup_body["companyId"], "altavista");
+        assert_eq!(sup_body["durationMinutes"], 30);
+
+        let boot_res = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/bootstrap")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(boot_res.status(), StatusCode::OK);
+        let boot_json = json_body(boot_res).await;
+        let has_audit = boot_json["estado"]["auditoria"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["accion"] == "SOPORTE_PLATAFORMA");
+        assert!(has_audit, "La bitácora del conjunto debe registrar el soporte auditado");
     }
 }

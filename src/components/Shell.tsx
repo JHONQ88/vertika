@@ -19,6 +19,7 @@ export function Topbar({
   onAuth,
   onCopiloto,
   onMenu,
+  supportLocked = false,
 }: {
   empresa: {
     nombreCorto: string;
@@ -39,6 +40,7 @@ export function Topbar({
   onAuth?: () => void;
   onCopiloto?: () => void;
   onMenu?: () => void;
+  supportLocked?: boolean;
 }) {
   return (
     <header className="topbar">
@@ -64,27 +66,39 @@ export function Topbar({
             <span>Propiedad horizontal</span>
           </div>
         </div>
-        <button
-          type="button"
-          className="mobile-context-pill"
-          onClick={onEmpresas}
-          title="Cambiar de copropiedad"
-        >
-          <span className="mobile-context-dot" style={{ background: empresa.color }} />
-          <span className="mobile-context-label">{empresa.nombreCorto}</span>
-          <Icon name="chevronDown" size={12} />
-        </button>
+        {!supportLocked && (
+          <button
+            type="button"
+            className="mobile-context-pill"
+            onClick={onEmpresas}
+            title="Cambiar de copropiedad"
+          >
+            <span className="mobile-context-dot" style={{ background: empresa.color }} />
+            <span className="mobile-context-label">{empresa.nombreCorto}</span>
+            <Icon name="chevronDown" size={12} />
+          </button>
+        )}
       </div>
 
       <div className="topbar-center">
-        <button className="selector" onClick={onEmpresas}>
-          <CompanyAvatar empresa={empresa} size={28} radius={8} />
-          <span className="selector-text">
-            <small>{empresa.nit}</small>
-            <strong>{empresa.nombreCorto}</strong>
-          </span>
-          <Icon name="chevronDown" size={14} />
-        </button>
+        {!supportLocked ? (
+          <button className="selector" onClick={onEmpresas}>
+            <CompanyAvatar empresa={empresa} size={28} radius={8} />
+            <span className="selector-text">
+              <small>{empresa.nit}</small>
+              <strong>{empresa.nombreCorto}</strong>
+            </span>
+            <Icon name="chevronDown" size={14} />
+          </button>
+        ) : (
+          <div className="selector" style={{ cursor: 'default' }}>
+            <CompanyAvatar empresa={empresa} size={28} radius={8} />
+            <span className="selector-text">
+              <small>{empresa.nit} · Soporte auditado</small>
+              <strong>{empresa.nombreCorto}</strong>
+            </span>
+          </div>
+        )}
 
         <button className="selector" onClick={onPeriodo}>
           <span className="selector-icon">
@@ -242,6 +256,7 @@ export function MobileDrawer({
   onEmpresas,
   onPeriodo,
   onNuevaEmpresa,
+  supportLocked = false,
 }: {
   open: boolean;
   onClose: () => void;
@@ -266,6 +281,7 @@ export function MobileDrawer({
   onEmpresas: () => void;
   onPeriodo: () => void;
   onNuevaEmpresa: () => void;
+  supportLocked?: boolean;
 }) {
   useMatrizRoles(empresa.id ?? '');
   if (!open) return null;
@@ -291,21 +307,23 @@ export function MobileDrawer({
         </div>
 
         <div className="mobile-drawer-selectors">
-          <button
-            type="button"
-            className="selector"
-            onClick={() => {
-              onClose();
-              onEmpresas();
-            }}
-          >
-            <CompanyAvatar empresa={empresa} size={28} radius={8} />
-            <span className="selector-text">
-              <small>{empresa.nit}</small>
-              <strong>{empresa.nombreCorto}</strong>
-            </span>
-            <Icon name="chevronRight" size={14} />
-          </button>
+          {!supportLocked && (
+            <button
+              type="button"
+              className="selector"
+              onClick={() => {
+                onClose();
+                onEmpresas();
+              }}
+            >
+              <CompanyAvatar empresa={empresa} size={28} radius={8} />
+              <span className="selector-text">
+                <small>{empresa.nit}</small>
+                <strong>{empresa.nombreCorto}</strong>
+              </span>
+              <Icon name="chevronRight" size={14} />
+            </button>
+          )}
 
           <button
             type="button"

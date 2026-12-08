@@ -1,19 +1,27 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   adminCreateContadorApi,
   adminGenerateResetLinkApi,
+  adminStartSupportSessionApi,
+  adminUpdatePlanApi,
   adminUpdateUserApi,
   fetchAdminOverviewApi,
   fetchEmailStatusApi,
   sendTestEmailApi,
   type AdminContadorItem,
   type AdminOverviewResponse,
+  type AdminPlanItem,
   type AdminResetLinkResponse,
+  type AdminSupportSessionResponse,
+  type AdminTenantHealthItem,
   type EmailStatusResponse,
   type EmailTestResponse,
 } from '../api';
-import type { ToastData } from '../ui-types';
-import { Badge, Btn, Modal, Stat, ViewHeader } from '../components/ui';
+import { fmtMoney } from '../domain/format';
+import { etiquetaRol, type ToastData } from '../ui-types';
+import { Badge, Btn, Logo, Modal, Stat, ViewHeader } from '../components/ui';
+
+type ConsoleTab = 'resumen' | 'planes' | 'usuarios' | 'copropiedades' | 'operacion';
 
 function fmtFechaCorta(iso: string | null): string {
   if (!iso) return 'Sin vencimiento';
@@ -26,25 +34,182 @@ function fmtFechaCorta(iso: string | null): string {
   });
 }
 
+function fmtFechaHoraCorta(iso: string | null): string {
+  if (!iso) return 'Sin actividad';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString('es-CO', {
+    year: 'numeric',
+    month: 'short',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 function diasRestantes(iso: string | null): number | null {
   if (!iso) return null;
   const ms = new Date(iso).getTime() - Date.now();
   return Math.ceil(ms / (1000 * 60 * 60 * 24));
 }
 
-export function AdminPanel({ toast }: { toast: (t: ToastData) => void }) {
+function PlanEditorRow({
+  plan,
+  saving,
+  onSave,
+}: {
+  plan: AdminPlanItem;
+  saving: boolean;
+  onSave: (
+    codigo: string,
+    payload: {
+      nombre: string;
+      precioMensualCop: number;
+      maxCopropiedadesSugerido: number;
+      descripcion: string;
+    },
+  ) => Promise<void>;
+}) {
+  const [nombre, setNombre] = useState(plan.nombre);
+  const [precio, setPrecio] = useState(String(plan.precioMensualCop));
+  const [cupo, setCupo] = useState(String(plan.maxCopropiedadesSugerido));
+  const [descripcion, setDescripcion] = useState(plan.descripcion);
+
+  const precioNum = Number(precio);
+  const cupoNum = Number(cupo);
+  const dirty =
+    nombre !== plan.nombre ||
+    precioNum !== plan.precioMensualCop ||
+    cupoNum !== plan.maxCopropiedadesSugerido ||
+    descripcion !== plan.descripcion;
+
+  return (
+    <div
+      className="card"
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 10,
+        padding: 16,
+        borderColor: dirty ? '#0F766E' : undefined,
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <Badge tone={plan.codigo === 'PRUEBA' ? 'info' : 'accent'}>{plan.codigo}</Badge>
+          <strong style={{ fontSize: 14 }}>{plan.nombre}</strong>
+        </div>
+        <Badge tone="neutral">{plan.firmasEnPlan} firma(s)</Badge>
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8 }}>
+        <label className="campo">
+          <small>Nombre comercial</small>
+          <input value={nombre} onChange={(e) => setNombre(e.target.value)} style={{ width: '100%', marginTop: 3 }} />
+        </label>
+        <label className="campo">
+          <small>Precio mensual (COP)</small>
+          <input
+            type="number"
+            min={0}
+            step={1000}
+            value={precio}
+            onChange={(e) => setPrecio(e.target.value)}
+            style={{ width: '100%', marginTop: 3 }}
+          />
+        </label>
+        <label className="campo">
+          <small>Cupo sugerido</small>
+          <input
+            type="number"
+            min={1}
+            max={500}
+            value={cupo}
+            onChange={(e) => setCupo(e.target.value)}
+            style={{ width: '100%', marginTop: 3 }}
+          />
+        </label>
+      </div>
+
+      <label className="campo">
+        <small>Descripción visible del plan</small>
+        <input
+          value={descripcion}
+          onChange={(e) => setDescripcion(e.target.value)}
+          style={{ width: '100%', marginTop: 3 }}
+        />
+      </label>
+
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+        <span style={{ fontSize: 12, color: '#52525B' }}>
+          Tarifa vigente: <strong>{fmtMoney(Number.isFinite(precioNum) ? Math.max(0, precioNum) : 0)}/mes</strong>
+        </span>
+        <Btn
+          size="xs"
+          variant={dirty ? 'primary' : 'outline'}
+          disabled={saving || !dirty || !Number.isFinite(precioNum) || precioNum < 0}
+          onClick={() =>
+            void onSave(plan.codigo, {
+              nombre: nombre.trim() || plan.codigo,
+              precioMensualCop: Math.max(0, Math.round(precioNum)),
+              maxCopropiedadesSugerido: Math.max(1, Math.min(500, Math.round(cupoNum || 1))),
+              descripcion: descripcion.trim(),
+            })
+          }
+        >
+          {saving ? 'Guardando…' : dirty ? 'Guardar tarifa' : 'Sin cambios'}
+        </Btn>
+      </div>
+    </div>
+  );
+}
+
+export function AdminPanel({
+  toast,
+  standalone = false,
+  userEmail,
+  userNombre,
+  onSignOut,
+  onEnterSupportMode,
+}: {
+  toast: (t: ToastData) => void;
+  standalone?: boolean;
+  userEmail?: string;
+  userNombre?: string;
+  onSignOut?: () => void;
+  onEnterSupportMode?: (session: AdminSupportSessionResponse) => void;
+}) {
+  const [tab, setTab] = useState<ConsoleTab>('resumen');
   const [data, setData] = useState<AdminOverviewResponse | null>(null);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [modalCrear, setModalCrear] = useState(false);
   const [mutandoId, setMutandoId] = useState<string | null>(null);
-  const [resetTarget, setResetTarget] = useState<AdminContadorItem | null>(null);
+  const [savingPlan, setSavingPlan] = useState<string | null>(null);
+  const [resetTarget, setResetTarget] = useState<{ id: string; nombre: string; email: string } | null>(null);
   const [resetClave, setResetClave] = useState('');
   const [emailStatus, setEmailStatus] = useState<EmailStatusResponse | null>(null);
   const [testEmailTo, setTestEmailTo] = useState('');
   const [enviandoPrueba, setEnviandoPrueba] = useState(false);
   const [testEmailRes, setTestEmailRes] = useState<EmailTestResponse | null>(null);
   const [resetLinkModal, setResetLinkModal] = useState<AdminResetLinkResponse | null>(null);
+
+  // Filtros de usuarios y copropiedades
+  const [userSearch, setUserSearch] = useState('');
+  const [userScope, setUserScope] = useState<'FIRMAS' | 'TODOS'>('FIRMAS');
+  const [roleFilter, setRoleFilter] = useState<string>('ALL');
+  const [tenantSearch, setTenantSearch] = useState('');
+
+  // Modal editar firma / tarifa / cupo
+  const [editFirmaTarget, setEditFirmaTarget] = useState<AdminContadorItem | null>(null);
+  const [editPlan, setEditPlan] = useState('FIRMA');
+  const [editCupo, setEditCupo] = useState('5');
+  const [editCustomPrice, setEditCustomPrice] = useState('');
+
+  // Modal soporte auditado
+  const [supportTarget, setSupportTarget] = useState<AdminTenantHealthItem | null>(null);
+  const [supportReason, setSupportReason] = useState('');
+  const [startingSupport, setStartingSupport] = useState(false);
 
   // Form crear contador
   const [nombre, setNombre] = useState('');
@@ -66,7 +231,7 @@ export function AdminPanel({ toast }: { toast: (t: ToastData) => void }) {
       setData(res);
       if (st) setEmailStatus(st);
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'No se pudo cargar el panel de control.');
+      setError(e instanceof Error ? e.message : 'No se pudo cargar la consola de plataforma.');
     } finally {
       setCargando(false);
     }
@@ -74,10 +239,7 @@ export function AdminPanel({ toast }: { toast: (t: ToastData) => void }) {
 
   useEffect(() => {
     let active = true;
-    Promise.all([
-      fetchAdminOverviewApi(),
-      fetchEmailStatusApi().catch(() => null),
-    ])
+    Promise.all([fetchAdminOverviewApi(), fetchEmailStatusApi().catch(() => null)])
       .then(([res, st]) => {
         if (!active) return;
         setData(res);
@@ -85,7 +247,7 @@ export function AdminPanel({ toast }: { toast: (t: ToastData) => void }) {
       })
       .catch((e: unknown) => {
         if (active) {
-          setError(e instanceof Error ? e.message : 'No se pudo cargar el panel de control.');
+          setError(e instanceof Error ? e.message : 'No se pudo cargar la consola de plataforma.');
         }
       })
       .finally(() => {
@@ -121,15 +283,16 @@ export function AdminPanel({ toast }: { toast: (t: ToastData) => void }) {
     }
   };
 
-  const generarEnlaceReset = async (c: AdminContadorItem) => {
-    setMutandoId(c.id);
+  const generarEnlaceReset = async (u: { id: string; nombre: string; email: string }) => {
+    setMutandoId(u.id);
     try {
-      const res = await adminGenerateResetLinkApi(c.id, window.location.origin);
+      const res = await adminGenerateResetLinkApi(u.id, window.location.origin);
       setResetLinkModal(res);
       if (navigator.clipboard?.writeText) {
         void navigator.clipboard.writeText(res.resetUrl).catch(() => {});
       }
       toast({ tone: 'ok', title: 'Enlace de recuperación generado', msg: `Válido 30 minutos para ${res.email}` });
+      await cargar();
     } catch (err: unknown) {
       toast({ tone: 'error', title: 'No se pudo generar enlace', msg: err instanceof Error ? err.message : 'Error inesperado' });
     } finally {
@@ -176,7 +339,7 @@ export function AdminPanel({ toast }: { toast: (t: ToastData) => void }) {
   };
 
   const actualizarCuenta = async (
-    item: AdminContadorItem,
+    item: { id: string; nombre: string },
     patch: Parameters<typeof adminUpdateUserApi>[1],
     msgOk: string,
   ) => {
@@ -196,282 +359,733 @@ export function AdminPanel({ toast }: { toast: (t: ToastData) => void }) {
     }
   };
 
-  return (
-    <div className="page">
+  const guardarPlan = async (
+    codigo: string,
+    payload: {
+      nombre: string;
+      precioMensualCop: number;
+      maxCopropiedadesSugerido: number;
+      descripcion: string;
+    },
+  ) => {
+    setSavingPlan(codigo);
+    try {
+      const res = await adminUpdatePlanApi(codigo, payload);
+      toast({
+        tone: 'ok',
+        title: `Plan ${res.plan.codigo} actualizado`,
+        msg: `Tarifa vigente: ${fmtMoney(res.plan.precioMensualCop)}/mes`,
+      });
+      await cargar();
+    } catch (err: unknown) {
+      toast({
+        tone: 'error',
+        title: 'No se pudo guardar el plan',
+        msg: err instanceof Error ? err.message : 'Error inesperado',
+      });
+    } finally {
+      setSavingPlan(null);
+    }
+  };
+
+  const abrirModalEditarFirma = (c: AdminContadorItem) => {
+    setEditFirmaTarget(c);
+    setEditPlan(c.planNombre);
+    setEditCupo(String(c.maxCopropiedades));
+    setEditCustomPrice(
+      c.precioMensualOverride !== null && c.precioMensualOverride !== undefined
+        ? String(c.precioMensualOverride)
+        : '',
+    );
+  };
+
+  const guardarEdicionFirma = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editFirmaTarget) return;
+    const cupoNum = Number(editCupo);
+    const customTrim = editCustomPrice.trim();
+    const customNum = Number(customTrim);
+    if (customTrim && (!Number.isFinite(customNum) || customNum < 0)) {
+      toast({ tone: 'error', title: 'Tarifa inválida', msg: 'Ingresa un valor válido mayor o igual a $ 0.' });
+      return;
+    }
+    await actualizarCuenta(
+      editFirmaTarget,
+      {
+        planNombre: editPlan.trim().toUpperCase(),
+        maxCopropiedades: Number.isFinite(cupoNum) && cupoNum >= 1 ? Math.round(cupoNum) : editFirmaTarget.maxCopropiedades,
+        ...(customTrim
+          ? { precioMensualOverride: Math.round(customNum) }
+          : { clearPrecioOverride: true }),
+      },
+      `Plan ${editPlan.trim().toUpperCase()} actualizado`,
+    );
+    setEditFirmaTarget(null);
+  };
+
+  const iniciarSoporteAuditado = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!supportTarget) return;
+    const clean = supportReason.trim();
+    if (clean.length < 10) {
+      toast({
+        tone: 'error',
+        title: 'Motivo insuficiente',
+        msg: 'Escribe un motivo claro de al menos 10 caracteres (quedará en la bitácora del conjunto).',
+      });
+      return;
+    }
+    setStartingSupport(true);
+    try {
+      const session = await adminStartSupportSessionApi(supportTarget.id, clean);
+      setSupportTarget(null);
+      setSupportReason('');
+      toast({
+        tone: 'info',
+        title: `Soporte auditado · ${session.companyName}`,
+        msg: `Sesión temporal de ${session.durationMinutes} min registrada en auditoría.`,
+      });
+      if (onEnterSupportMode) {
+        onEnterSupportMode(session);
+      } else {
+        await cargar();
+      }
+    } catch (err: unknown) {
+      toast({
+        tone: 'error',
+        title: 'No se pudo abrir soporte',
+        msg: err instanceof Error ? err.message : 'Error inesperado',
+      });
+    } finally {
+      setStartingSupport(false);
+    }
+  };
+
+  const firmasFiltradas = useMemo(() => {
+    if (!data) return [];
+    const q = userSearch.trim().toLowerCase();
+    if (!q) return data.contadores;
+    return data.contadores.filter(
+      (c) =>
+        c.nombre.toLowerCase().includes(q) ||
+        c.email.toLowerCase().includes(q) ||
+        c.planNombre.toLowerCase().includes(q),
+    );
+  }, [data, userSearch]);
+
+  const usuariosFiltrados = useMemo(() => {
+    if (!data) return [];
+    const q = userSearch.trim().toLowerCase();
+    return data.usuarios.filter((u) => {
+      if (roleFilter !== 'ALL' && u.rol !== roleFilter) return false;
+      if (!q) return true;
+      return (
+        u.nombre.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
+        u.copropiedades.some((cid) => cid.toLowerCase().includes(q))
+      );
+    });
+  }, [data, userSearch, roleFilter]);
+
+  const copropiedadesFiltradas = useMemo(() => {
+    if (!data) return [];
+    const q = tenantSearch.trim().toLowerCase();
+    if (!q) return data.copropiedades;
+    return data.copropiedades.filter(
+      (c) =>
+        c.nombreCorto.toLowerCase().includes(q) ||
+        c.razonSocial.toLowerCase().includes(q) ||
+        c.nit.toLowerCase().includes(q) ||
+        c.ciudad.toLowerCase().includes(q) ||
+        c.ownerEmail.toLowerCase().includes(q),
+    );
+  }, [data, tenantSearch]);
+
+  const alertas = useMemo(() => {
+    if (!data) return [];
+    const out: Array<{ id: string; tone: 'warn' | 'info'; title: string; detail: string; goTab: ConsoleTab }> = [];
+    for (const c of data.contadores) {
+      const d = diasRestantes(c.expiresAt);
+      if (c.activo && !c.vencido && d !== null && d <= 5) {
+        out.push({
+          id: `exp-${c.id}`,
+          tone: 'warn',
+          title: `Prueba por vencer (${d}d): ${c.nombre}`,
+          detail: `${c.email} · Plan ${c.planNombre} · ${c.copropiedadesUsadas}/${c.maxCopropiedades} conjuntos`,
+          goTab: 'usuarios',
+        });
+      }
+      if (!c.activo || c.vencido) {
+        out.push({
+          id: `susp-${c.id}`,
+          tone: 'info',
+          title: `${c.activo ? 'Cuenta vencida' : 'Cuenta suspendida'}: ${c.nombre}`,
+          detail: `${c.email} · ${c.copropiedadesUsadas} conjunto(s)`,
+          goTab: 'usuarios',
+        });
+      }
+    }
+    for (const co of data.copropiedades) {
+      if (!co.pasarelaConfigurada && co.totalUnidades > 0) {
+        out.push({
+          id: `gw-${co.id}`,
+          tone: 'info',
+          title: `Sin pasarela configurada: ${co.nombreCorto}`,
+          detail: `Solo Bre-B/pruebas · ${co.totalUnidades} unidades · Firma: ${co.ownerNombre || co.ownerEmail || 'N/A'}`,
+          goTab: 'copropiedades',
+        });
+      }
+    }
+    return out.slice(0, 8);
+  }, [data]);
+
+  const maxSerie = useMemo(() => {
+    const pts = data?.actividad.serieMensual ?? [];
+    return Math.max(1, ...pts.map((p) => p.comprobantes));
+  }, [data]);
+
+  const body = (
+    <div className="page" style={standalone ? { maxWidth: 1280, margin: '0 auto', padding: '18px 18px 40px' } : undefined}>
       <ViewHeader
         icon="shield"
-        title="Control de plataforma"
-        subtitle="Gestión de firmas contables, cupos de copropiedades y vigencias de prueba"
+        title="Consola de Plataforma Vértika"
+        subtitle="Plano de control SaaS · Planes editables, MRR, usuarios globales, salud de conjuntos y auditoría (cero acceso por defecto a contabilidad de clientes)"
         actions={
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <Btn size="sm" variant="outline" onClick={() => void cargar()} disabled={cargando}>
-              Actualizar datos
+              {cargando ? 'Actualizando…' : 'Actualizar'}
             </Btn>
             <Btn size="sm" variant="primary" icon="plus" onClick={() => setModalCrear(true)}>
-              Crear contador
+              Crear firma / contador
             </Btn>
           </div>
         }
       />
 
+      {/* Navegación por pestañas del plano de control */}
+      <div
+        className="card"
+        style={{
+          padding: '8px 10px',
+          display: 'flex',
+          gap: 6,
+          flexWrap: 'wrap',
+          alignItems: 'center',
+        }}
+      >
+        {(
+          [
+            { id: 'resumen', label: 'Resumen & MRR' },
+            { id: 'planes', label: `Planes y precios (${data?.planes.length ?? 4})` },
+            { id: 'usuarios', label: `Usuarios y firmas (${data?.totalUsuarios ?? 0})` },
+            { id: 'copropiedades', label: `Copropiedades (${data?.totalCopropiedades ?? 0})` },
+            { id: 'operacion', label: 'Operaciones & Auditoría' },
+          ] as Array<{ id: ConsoleTab; label: string }>
+        ).map((t) => (
+          <Btn
+            key={t.id}
+            size="sm"
+            variant={tab === t.id ? 'primary' : 'ghost'}
+            onClick={() => setTab(t.id)}
+          >
+            {t.label}
+          </Btn>
+        ))}
+      </div>
+
       {error && (
         <div className="card" style={{ borderColor: '#dc2626', color: '#991b1b' }}>
-          <strong>Error al cargar panel:</strong> {error}
+          <strong>Error al cargar consola:</strong> {error}
         </div>
       )}
 
-      {data && (
+      {data && tab === 'resumen' && (
         <>
           <div className="stat-grid">
             <Stat
-              label="Contadores registrados"
-              value={String(data.totalContadores)}
-              hint={`${data.contadoresActivos} activos actualmente`}
+              label="MRR mensual estimado"
+              value={fmtMoney(data.mrrCop)}
+              hint={`ARR proyectado: ${fmtMoney(data.arrCop)}`}
+              tone="accent"
             />
             <Stat
-              label="Copropiedades en plataforma"
-              value={String(data.totalCopropiedades)}
-              hint="Edificios y conjuntos activos"
+              label="Firmas contables activas"
+              value={`${data.contadoresActivos} / ${data.totalContadores}`}
+              hint="Contadores / firmas principales"
+            />
+            <Stat
+              label="Red Vértika"
+              value={`${data.totalCopropiedades} conjuntos`}
+              hint={`${data.totalUnidades} unidades inmobiliarias`}
+            />
+            <Stat
+              label="Usuarios globales"
+              value={`${data.usuariosActivos} / ${data.totalUsuarios}`}
+              hint="Todos los roles registrados"
             />
             <Stat
               label="Pruebas vigentes"
               value={String(data.pruebasActivas)}
-              hint="Con fecha límite configurada"
-              tone={data.pruebasActivas > 0 ? 'accent' : 'neutral'}
+              hint={
+                data.pruebasPorVencer5d > 0
+                  ? `${data.pruebasPorVencer5d} vence(n) en ≤ 5 días`
+                  : 'Ninguna vence en los próximos 5 días'
+              }
+              tone={data.pruebasPorVencer5d > 0 ? 'warn' : 'neutral'}
             />
             <Stat
-              label="Suspendidos o vencidos"
+              label="Suspendidos / vencidos"
               value={String(data.cuentasSuspendidasOVencidas)}
               hint="Acceso bloqueado automáticamente"
               tone={data.cuentasSuspendidasOVencidas > 0 ? 'warn' : 'neutral'}
             />
           </div>
 
-          <section className="card">
-            <div className="card-head">
-              <div>
-                <h3>Correo saliente y prueba de envío</h3>
-                <p className="card-note">
-                  Recuperación de contraseñas y cobros automáticos vía Gmail (Apps Script), Brevo o Resend.
-                </p>
+          <div className="dos-col">
+            <section className="card">
+              <div className="card-head">
+                <div>
+                  <h2>Pulso operativo anónimo (últimos 30 días)</h2>
+                  <p>Métricas agregadas de uso de plataforma sin exponer información financiera ni personal</p>
+                </div>
               </div>
-              {emailStatus && (
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                  <Badge tone={emailStatus.configured ? 'ok' : 'warn'}>
-                    {emailStatus.configured ? `Activo · ${emailStatus.provider}` : 'No configurado (SIMULADO)'}
-                  </Badge>
-                  {emailStatus.usingDefaultFrom && (
-                    <Badge tone="warn">Usando remitente por defecto ({emailStatus.fromEmail})</Badge>
-                  )}
+              <div className="stat-grid" style={{ marginBottom: 12 }}>
+                <Stat
+                  label="Comprobantes asentados"
+                  value={String(data.actividad.comprobantes30d)}
+                  hint={`${data.actividad.facturasXml30d} facturas XML UBL 2.1 DIAN`}
+                />
+                <Stat
+                  label="Pagos portal (30d)"
+                  value={String(data.actividad.pagosAprobados30d)}
+                  hint={`Recaudo agregado: ${fmtMoney(data.actividad.recaudoPortal30d)}`}
+                  tone={data.actividad.pagosAprobados30d > 0 ? 'ok' : 'neutral'}
+                />
+                <Stat
+                  label="Correos cobro (30d)"
+                  value={String(data.actividad.correosEnviados30d)}
+                  hint={
+                    data.actividad.correosFallidos30d > 0
+                      ? `${data.actividad.correosFallidos30d} con error de entrega`
+                      : 'Sin fallos reportados'
+                  }
+                  tone={data.actividad.correosFallidos30d > 0 ? 'warn' : 'neutral'}
+                />
+              </div>
+
+              {data.actividad.serieMensual.length > 0 && (
+                <div style={{ marginTop: 8 }}>
+                  <div style={{ fontSize: 12, fontWeight: 600, color: '#52525B', marginBottom: 8 }}>
+                    Comprobantes por periodo contable (histórico agregado)
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'flex-end', gap: 10, height: 110, paddingTop: 10 }}>
+                    {data.actividad.serieMensual.map((pt) => {
+                      const pct = Math.max(8, Math.round((pt.comprobantes / maxSerie) * 100));
+                      return (
+                        <div
+                          key={pt.periodo}
+                          style={{
+                            flex: 1,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            gap: 4,
+                            height: '100%',
+                            justifyContent: 'flex-end',
+                          }}
+                        >
+                          <span style={{ fontSize: 11, fontWeight: 600, color: '#18181B' }}>{pt.comprobantes}</span>
+                          <div
+                            style={{
+                              width: '100%',
+                              maxWidth: 44,
+                              height: `${pct}%`,
+                              background: '#0F766E',
+                              borderRadius: '6px 6px 2px 2px',
+                            }}
+                            title={`${pt.periodo}: ${pt.comprobantes} comprobantes en ${pt.copropiedades} conjuntos`}
+                          />
+                          <span className="mono" style={{ fontSize: 11, color: '#71717A' }}>
+                            {pt.periodo}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
-            </div>
-            {emailStatus && !emailStatus.usingDefaultFrom && (
-              <p className="card-note" style={{ marginTop: 4 }}>
-                Remitente configurado: <span className="mono">{emailStatus.fromEmail}</span>
+            </section>
+
+            <section className="card">
+              <div className="card-head">
+                <div>
+                  <h2>Alertas comerciales y de adopción</h2>
+                  <p>Cuentas por vencer, suspendidas o conjuntos sin pasarela activa</p>
+                </div>
+              </div>
+              {alertas.length === 0 ? (
+                <p className="card-note">No hay alertas pendientes en este momento.</p>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {alertas.map((a) => (
+                    <div
+                      key={a.id}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 10,
+                        padding: '8px 10px',
+                        borderRadius: 8,
+                        border: '1px solid #E4E4E7',
+                        background: a.tone === 'warn' ? '#FFFBEB' : '#FAFAFA',
+                      }}
+                    >
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                        <strong style={{ fontSize: 13 }}>{a.title}</strong>
+                        <small style={{ color: '#52525B' }}>{a.detail}</small>
+                      </div>
+                      <Btn size="xs" variant="outline" onClick={() => setTab(a.goTab)}>
+                        Ver
+                      </Btn>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+        </>
+      )}
+
+      {data && tab === 'planes' && (
+        <section className="card">
+          <div className="card-head">
+            <div>
+              <h2>Planes SaaS y tarifas editables</h2>
+              <p>
+                Ajusta en cualquier momento el precio base mensual de cada plan; el MRR se recalcula al instante. Además puedes
+                asignar una tarifa negociada puntual a una firma desde la pestaña <strong>Usuarios y firmas</strong>.
               </p>
-            )}
-            <form
-              onSubmit={(e) => void enviarCorreoPrueba(e)}
-              style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end', marginTop: 10 }}
-            >
-              <label className="field" style={{ flex: 1, minWidth: 240 }}>
-                <span>Enviar correo de diagnóstico a</span>
-                <input
-                  type="email"
-                  required
-                  value={testEmailTo}
-                  onChange={(e) => setTestEmailTo(e.target.value)}
-                  placeholder="tucorreo@gmail.com"
-                />
-              </label>
-              <Btn type="submit" size="sm" variant="primary" disabled={enviandoPrueba}>
-                {enviandoPrueba ? 'Enviando…' : 'Enviar correo de prueba'}
-              </Btn>
-            </form>
-            {testEmailRes && (
-              <div
-                style={{
-                  marginTop: 10,
-                  padding: '8px 10px',
-                  borderRadius: 6,
-                  border: `1px solid ${testEmailRes.ok ? '#16a34a' : '#dc2626'}`,
-                  background: testEmailRes.ok ? '#f0fdf4' : '#fef2f2',
-                  color: testEmailRes.ok ? '#166534' : '#991b1b',
-                  fontSize: 12.5,
-                }}
+            </div>
+            <Badge tone="accent">MRR actual: {fmtMoney(data.mrrCop)}/mes</Badge>
+          </div>
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
+              gap: 12,
+            }}
+          >
+            {data.planes.map((plan) => (
+              <PlanEditorRow
+                key={`${plan.codigo}-${plan.precioMensualCop}-${plan.maxCopropiedadesSugerido}`}
+                plan={plan}
+                saving={savingPlan === plan.codigo}
+                onSave={guardarPlan}
+              />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {data && tab === 'usuarios' && (
+        <section className="card">
+          <div className="card-head">
+            <div>
+              <h2>Gestión global de usuarios y firmas</h2>
+              <p>Administra planes, tarifas personalizadas, suspensiones, cierres remotos de sesión y recuperación de acceso</p>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <input
+                type="search"
+                placeholder="Buscar nombre, correo o conjunto…"
+                value={userSearch}
+                onChange={(e) => setUserSearch(e.target.value)}
+                style={{ minWidth: 220 }}
+              />
+              <Btn
+                size="xs"
+                variant={userScope === 'FIRMAS' ? 'primary' : 'outline'}
+                onClick={() => setUserScope('FIRMAS')}
               >
-                {testEmailRes.ok
-                  ? testEmailRes.message || `Correo entregado vía ${testEmailRes.provider}.`
-                  : testEmailRes.error || `Error vía ${testEmailRes.provider}.`}
-              </div>
-            )}
-          </section>
-
-          <section className="card">
-            <div className="card-head">
-              <div>
-                <h3>Firmas y contadores</h3>
-                <p className="card-note">
-                  Cada contador crea sus propias copropiedades y usuarios de apoyo dentro de su cupo autorizado.
-                </p>
-              </div>
+                Firmas / Contadores ({data.contadores.length})
+              </Btn>
+              <Btn
+                size="xs"
+                variant={userScope === 'TODOS' ? 'primary' : 'outline'}
+                onClick={() => setUserScope('TODOS')}
+              >
+                Todos los roles ({data.totalUsuarios})
+              </Btn>
             </div>
+          </div>
 
-            {data.contadores.length === 0 ? (
-              <p className="card-note" style={{ margin: '12px 0 0' }}>
-                Aún no hay contadores registrados. Usa «Crear contador» para habilitar la primera cuenta de prueba.
-              </p>
-            ) : (
-              <div className="table-scroll">
-                <table className="data-table">
+          {userScope === 'FIRMAS' ? (
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Firma / Contador</th>
+                    <th>Estado</th>
+                    <th>Plan y tarifa mensual</th>
+                    <th>Copropiedades</th>
+                    <th>Equipo</th>
+                    <th>Vigencia</th>
+                    <th>Acciones</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {firmasFiltradas.map((c) => {
+                    const dias = diasRestantes(c.expiresAt);
+                    const ocupado = mutandoId === c.id;
+                    const bloqueado = !c.activo || c.vencido;
+                    return (
+                      <tr key={c.id}>
+                        <td>
+                          <strong>{c.nombre}</strong>
+                          <div className="muted" style={{ fontSize: 12 }}>
+                            {c.email}
+                          </div>
+                        </td>
+                        <td>
+                          {!c.activo ? (
+                            <Badge tone="error">Suspendido</Badge>
+                          ) : c.vencido ? (
+                            <Badge tone="warn">Vencido</Badge>
+                          ) : (
+                            <Badge tone="ok">Activo</Badge>
+                          )}
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <Badge tone={c.planNombre === 'PRUEBA' ? 'info' : 'neutral'}>{c.planNombre}</Badge>
+                            <strong>{fmtMoney(c.precioMensualEfectivo ?? 0)}/mes</strong>
+                          </div>
+                          {c.precioMensualOverride !== null && c.precioMensualOverride !== undefined && (
+                            <div className="muted" style={{ fontSize: 11 }}>
+                              Tarifa personalizada
+                            </div>
+                          )}
+                        </td>
+                        <td>
+                          <strong>
+                            {c.copropiedadesUsadas} / {c.maxCopropiedades}
+                          </strong>
+                          {c.copropiedades.length > 0 && (
+                            <div className="muted" style={{ fontSize: 11.5 }}>
+                              {c.copropiedades.map((co) => co.nombreCorto).join(', ')}
+                            </div>
+                          )}
+                        </td>
+                        <td>{c.usuariosCreados}</td>
+                        <td>
+                          <div>{fmtFechaCorta(c.expiresAt)}</div>
+                          {dias !== null && c.expiresAt && (
+                            <div className="muted" style={{ fontSize: 11.5 }}>
+                              {dias > 0 ? `${dias} días restantes` : 'Expirado'}
+                            </div>
+                          )}
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            <Btn
+                              size="xs"
+                              variant="outline"
+                              disabled={ocupado}
+                              onClick={() => abrirModalEditarFirma(c)}
+                            >
+                              Plan / Tarifa
+                            </Btn>
+                            <Btn
+                              size="xs"
+                              variant="outline"
+                              disabled={ocupado}
+                              onClick={() =>
+                                void actualizarCuenta(c, { extendDays: 15 }, 'Vigencia extendida +15 días')
+                              }
+                            >
+                              +15d
+                            </Btn>
+                            {bloqueado ? (
+                              <Btn
+                                size="xs"
+                                variant="primary"
+                                disabled={ocupado}
+                                onClick={() =>
+                                  void actualizarCuenta(c, { activo: true }, 'Cuenta reactivada')
+                                }
+                              >
+                                Reactivar
+                              </Btn>
+                            ) : (
+                              <Btn
+                                size="xs"
+                                variant="outline"
+                                disabled={ocupado}
+                                onClick={() =>
+                                  void actualizarCuenta(c, { activo: false }, 'Cuenta suspendida')
+                                }
+                              >
+                                Suspender
+                              </Btn>
+                            )}
+                            <Btn
+                              size="xs"
+                              variant="outline"
+                              disabled={ocupado}
+                              onClick={() =>
+                                void actualizarCuenta(
+                                  c,
+                                  { revokeSessions: true },
+                                  'Sesiones activas revocadas',
+                                )
+                              }
+                            >
+                              Cerrar sesiones
+                            </Btn>
+                            <Btn
+                              size="xs"
+                              variant="outline"
+                              disabled={ocupado}
+                              onClick={() => void generarEnlaceReset(c)}
+                            >
+                              Enlace reset
+                            </Btn>
+                            <Btn
+                              size="xs"
+                              variant="ghost"
+                              disabled={ocupado}
+                              onClick={() => {
+                                setResetTarget(c);
+                                setResetClave('');
+                              }}
+                            >
+                              Clave
+                            </Btn>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {firmasFiltradas.length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="muted" style={{ textAlign: 'center', padding: 24 }}>
+                        No hay firmas contables que coincidan con el filtro.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
+                {[
+                  { id: 'ALL', label: 'Todos' },
+                  { id: 'CONTADOR', label: 'Contador' },
+                  { id: 'ADMINISTRADOR', label: 'Administrador' },
+                  { id: 'CONSEJO', label: 'Consejo' },
+                  { id: 'REVISOR_FISCAL', label: 'Revisor Fiscal' },
+                ].map((r) => (
+                  <Btn
+                    key={r.id}
+                    size="xs"
+                    variant={roleFilter === r.id ? 'primary' : 'outline'}
+                    onClick={() => setRoleFilter(r.id)}
+                  >
+                    {r.label}
+                  </Btn>
+                ))}
+              </div>
+              <div className="table-wrap">
+                <table className="table">
                   <thead>
                     <tr>
-                      <th>Contador / Firma</th>
-                      <th>Plan y vigencia</th>
-                      <th className="num">Cupo conjuntos</th>
-                      <th className="num">Equipo</th>
+                      <th>Usuario</th>
+                      <th>Rol</th>
                       <th>Estado</th>
+                      <th>Copropiedades asignadas</th>
+                      <th>Alta</th>
                       <th>Acciones</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {data.contadores.map((c) => {
-                      const dias = diasRestantes(c.expiresAt);
-                      const busy = mutandoId === c.id;
-                      const pct = Math.min(
-                        100,
-                        Math.round((c.copropiedadesUsadas / Math.max(1, c.maxCopropiedades)) * 100),
-                      );
+                    {usuariosFiltrados.map((u) => {
+                      const ocupado = mutandoId === u.id;
+                      const bloqueado = !u.activo || u.vencido;
                       return (
-                        <tr key={c.id}>
+                        <tr key={u.id}>
                           <td>
-                            <div style={{ fontWeight: 600 }}>{c.nombre}</div>
-                            <div className="mono" style={{ fontSize: 12, color: 'var(--ink-3)' }}>
-                              {c.email}
+                            <strong>{u.nombre}</strong>
+                            <div className="muted" style={{ fontSize: 12 }}>
+                              {u.email}
                             </div>
-                            {c.copropiedades.length > 0 && (
-                              <div style={{ fontSize: 11.5, color: 'var(--ink-2)', marginTop: 4 }}>
-                                {c.copropiedades.map((co) => co.nombreCorto).join(' · ')}
-                              </div>
-                            )}
                           </td>
                           <td>
-                            <div style={{ fontWeight: 600, fontSize: 12.5 }}>{c.planNombre}</div>
-                            <div className="mono" style={{ fontSize: 12, color: 'var(--ink-3)' }}>
-                              {fmtFechaCorta(c.expiresAt)}
-                              {dias !== null && dias > 0 ? ` (${dias} d)` : ''}
-                            </div>
+                            <Badge tone="neutral">{etiquetaRol(u.rol)}</Badge>
                           </td>
-                          <td className="num">
-                            <div className="mono" style={{ fontWeight: 600 }}>
-                              {c.copropiedadesUsadas} / {c.maxCopropiedades}
-                            </div>
-                            <div
-                              style={{
-                                height: 4,
-                                background: 'var(--line)',
-                                borderRadius: 2,
-                                marginTop: 5,
-                                overflow: 'hidden',
-                                minWidth: 72,
-                              }}
-                            >
-                              <div
-                                style={{
-                                  height: '100%',
-                                  width: `${pct}%`,
-                                  background: pct >= 100 ? '#b45309' : 'var(--accent)',
-                                }}
-                              />
-                            </div>
-                          </td>
-                          <td className="num mono">{c.usuariosCreados}</td>
                           <td>
-                            {!c.activo ? (
+                            {!u.activo ? (
                               <Badge tone="error">Suspendido</Badge>
-                            ) : c.vencido ? (
+                            ) : u.vencido ? (
                               <Badge tone="warn">Vencido</Badge>
-                            ) : c.expiresAt ? (
-                              <Badge tone="info">Prueba</Badge>
                             ) : (
                               <Badge tone="ok">Activo</Badge>
                             )}
                           </td>
+                          <td className="mono" style={{ fontSize: 12 }}>
+                            {u.copropiedades.length > 0 ? u.copropiedades.join(', ') : 'Sin asignar'}
+                          </td>
+                          <td style={{ fontSize: 12 }}>{fmtFechaCorta(u.createdAt)}</td>
                           <td>
                             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                               <Btn
                                 size="xs"
                                 variant="outline"
-                                disabled={busy}
+                                disabled={ocupado}
                                 onClick={() =>
                                   void actualizarCuenta(
-                                    c,
-                                    { maxCopropiedades: c.maxCopropiedades + 1 },
-                                    `Cupo ampliado a ${c.maxCopropiedades + 1}`,
+                                    u,
+                                    { activo: bloqueado },
+                                    bloqueado ? 'Cuenta reactivada' : 'Cuenta suspendida',
                                   )
                                 }
                               >
-                                +1 cupo
+                                {bloqueado ? 'Reactivar' : 'Suspender'}
                               </Btn>
                               <Btn
                                 size="xs"
                                 variant="outline"
-                                disabled={busy}
+                                disabled={ocupado}
                                 onClick={() =>
-                                  void actualizarCuenta(c, { extendDays: 15 }, '+15 días de vigencia')
+                                  void actualizarCuenta(
+                                    u,
+                                    { revokeSessions: true },
+                                    'Sesiones revocadas',
+                                  )
                                 }
                               >
-                                +15 días
+                                Cerrar sesiones
                               </Btn>
-                              {c.expiresAt && (
-                                <Btn
-                                  size="xs"
-                                  variant="ghost"
-                                  disabled={busy}
-                                  onClick={() =>
-                                    void actualizarCuenta(
-                                      c,
-                                      { expiresAt: '', planNombre: 'ACTIVO' },
-                                      'Activado sin vencimiento',
-                                    )
-                                  }
-                                >
-                                  Activar plan
-                                </Btn>
-                              )}
                               <Btn
                                 size="xs"
                                 variant="outline"
-                                disabled={busy}
+                                disabled={ocupado}
+                                onClick={() => void generarEnlaceReset(u)}
+                              >
+                                Enlace reset
+                              </Btn>
+                              <Btn
+                                size="xs"
+                                variant="ghost"
+                                disabled={ocupado}
                                 onClick={() => {
-                                  setResetTarget(c);
+                                  setResetTarget(u);
                                   setResetClave('');
                                 }}
                               >
                                 Clave
-                              </Btn>
-                              <Btn
-                                size="xs"
-                                variant="outline"
-                                disabled={busy}
-                                onClick={() => void generarEnlaceReset(c)}
-                              >
-                                Enlace 30m
-                              </Btn>
-                              <Btn
-                                size="xs"
-                                variant={c.activo ? 'danger' : 'primary'}
-                                disabled={busy}
-                                onClick={() =>
-                                  void actualizarCuenta(
-                                    c,
-                                    { activo: !c.activo },
-                                    c.activo ? 'Cuenta suspendida' : 'Cuenta reactivada',
-                                  )
-                                }
-                              >
-                                {c.activo ? 'Suspender' : 'Reactivar'}
                               </Btn>
                             </div>
                           </td>
@@ -481,40 +1095,271 @@ export function AdminPanel({ toast }: { toast: (t: ToastData) => void }) {
                   </tbody>
                 </table>
               </div>
+            </>
+          )}
+        </section>
+      )}
+
+      {data && tab === 'copropiedades' && (
+        <section className="card">
+          <div className="card-head">
+            <div>
+              <h2>Directorio de copropiedades y salud operativa</h2>
+              <p>
+                Solo metadatos operativos (sin cédulas, correos de residentes ni asientos). Si un cliente solicita ayuda técnica,
+                usa <strong>Soporte auditado</strong> con motivo obligatorio.
+              </p>
+            </div>
+            <input
+              type="search"
+              placeholder="Buscar conjunto, NIT, ciudad o firma…"
+              value={tenantSearch}
+              onChange={(e) => setTenantSearch(e.target.value)}
+              style={{ minWidth: 230 }}
+            />
+          </div>
+
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Copropiedad</th>
+                  <th>Firma / Responsable</th>
+                  <th>Unidades</th>
+                  <th>Periodo</th>
+                  <th>Pasarela pagos</th>
+                  <th>Actividad (30d)</th>
+                  <th>Soporte</th>
+                </tr>
+              </thead>
+              <tbody>
+                {copropiedadesFiltradas.map((co) => (
+                  <tr key={co.id}>
+                    <td>
+                      <strong>{co.nombreCorto}</strong>
+                      <div className="muted" style={{ fontSize: 12 }}>
+                        NIT {co.nit} · {co.ciudad}
+                      </div>
+                    </td>
+                    <td>
+                      <div>{co.ownerNombre || 'Sin titular'}</div>
+                      <div className="muted" style={{ fontSize: 11.5 }}>
+                        {co.ownerEmail}
+                      </div>
+                    </td>
+                    <td>
+                      <strong>{co.totalUnidades}</strong>
+                    </td>
+                    <td className="mono">{co.periodoActual}</td>
+                    <td>
+                      <Badge tone={co.pasarelaConfigurada ? 'ok' : 'info'}>
+                        {co.pasarelaActiva} · {co.pasarelaConfigurada ? 'Activa' : 'Pruebas / Bre-B'}
+                      </Badge>
+                      {co.envioAutoActivo && (
+                        <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>
+                          Envío auto activo
+                        </div>
+                      )}
+                    </td>
+                    <td>
+                      <div>
+                        <strong>{co.comprobantes30d}</strong> movs (30d)
+                      </div>
+                      <div className="muted" style={{ fontSize: 11.5 }}>
+                        {fmtFechaHoraCorta(co.ultimaActividad)}
+                      </div>
+                    </td>
+                    <td>
+                      <Btn
+                        size="xs"
+                        variant="outline"
+                        disabled={!onEnterSupportMode}
+                        onClick={() => {
+                          setSupportTarget(co);
+                          setSupportReason('');
+                        }}
+                      >
+                        Soporte auditado (30m)
+                      </Btn>
+                    </td>
+                  </tr>
+                ))}
+                {copropiedadesFiltradas.length === 0 && (
+                  <tr>
+                    <td colSpan={7} className="muted" style={{ textAlign: 'center', padding: 24 }}>
+                      No hay copropiedades que coincidan con el filtro.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {data && tab === 'operacion' && (
+        <>
+          <section className="card">
+            <div className="card-head">
+              <div>
+                <h2>Motor de correo y pasarelas globales</h2>
+                <p>Diagnóstico en vivo de recuperación de contraseñas, envíos de cobro y recaudo en línea</p>
+              </div>
+              {emailStatus && (
+                <Badge tone={emailStatus.configured ? 'ok' : 'warn'}>
+                  Proveedor: {emailStatus.provider}
+                </Badge>
+              )}
+            </div>
+
+            <div className="stat-grid" style={{ marginBottom: 14 }}>
+              <Stat
+                label="Pagos aprobados (30d)"
+                value={String(data.actividad.pagosAprobados30d)}
+                hint={fmtMoney(data.actividad.recaudoPortal30d)}
+                tone={data.actividad.pagosAprobados30d > 0 ? 'ok' : 'neutral'}
+              />
+              <Stat
+                label="Pagos pendientes (30d)"
+                value={String(data.actividad.pagosPendientes30d)}
+              />
+              <Stat
+                label="Pagos rechazados (30d)"
+                value={String(data.actividad.pagosRechazados30d)}
+                tone={data.actividad.pagosRechazados30d > 0 ? 'warn' : 'neutral'}
+              />
+              <Stat
+                label="Correos enviados / fallidos (30d)"
+                value={`${data.actividad.correosEnviados30d} / ${data.actividad.correosFallidos30d}`}
+                tone={data.actividad.correosFallidos30d > 0 ? 'warn' : 'ok'}
+              />
+            </div>
+
+            <form
+              onSubmit={(e) => void enviarCorreoPrueba(e)}
+              style={{ display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}
+            >
+              <label className="campo" style={{ flex: 1, minWidth: 240 }}>
+                <small>Enviar correo de prueba en vivo</small>
+                <input
+                  type="email"
+                  required
+                  value={testEmailTo}
+                  onChange={(e) => setTestEmailTo(e.target.value)}
+                  placeholder="tucorreo@dominio.com"
+                  style={{ width: '100%', marginTop: 4 }}
+                />
+              </label>
+              <Btn size="sm" variant="primary" type="submit" disabled={enviandoPrueba}>
+                {enviandoPrueba ? 'Enviando…' : 'Probar envío'}
+              </Btn>
+            </form>
+
+            {emailStatus && (
+              <div style={{ fontSize: 12.5, color: '#52525B', marginTop: 8 }}>
+                Remitente activo: <span className="mono">{emailStatus.fromEmail}</span>
+                {!emailStatus.configured && (
+                  <span style={{ color: '#B45309', marginLeft: 8 }}>
+                    · Configura <span className="mono">EMAIL_WEBHOOK_URL</span>, <span className="mono">BREVO_API_KEY</span> o{' '}
+                    <span className="mono">RESEND_API_KEY</span> en Render.
+                  </span>
+                )}
+              </div>
+            )}
+
+            {testEmailRes && (
+              <div
+                style={{
+                  marginTop: 10,
+                  padding: '8px 12px',
+                  borderRadius: 8,
+                  border: `1px solid ${testEmailRes.ok ? '#86EFAC' : '#FCA5A5'}`,
+                  background: testEmailRes.ok ? '#F0FDF4' : '#FEF2F2',
+                  color: testEmailRes.ok ? '#166534' : '#991B1B',
+                  fontSize: 12.5,
+                }}
+              >
+                <strong>{testEmailRes.ok ? 'Éxito:' : 'Error:'}</strong>{' '}
+                {testEmailRes.message || testEmailRes.error}
+              </div>
+            )}
+          </section>
+
+          <section className="card">
+            <div className="card-head">
+              <div>
+                <h2>Auditoría global de plataforma</h2>
+                <p>Registro inmutable de altas, cambios de plan/tarifa, revocaciones de sesión y accesos de soporte</p>
+              </div>
+            </div>
+            {data.auditoriaPlataforma.length === 0 ? (
+              <p className="card-note">Aún no hay eventos registrados en la bitácora de plataforma.</p>
+            ) : (
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Fecha</th>
+                      <th>Actor</th>
+                      <th>Acción</th>
+                      <th>Conjunto</th>
+                      <th>Detalle</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.auditoriaPlataforma.map((ev) => (
+                      <tr key={ev.id}>
+                        <td style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{fmtFechaHoraCorta(ev.ts)}</td>
+                        <td style={{ fontSize: 12.5 }}>{ev.actor}</td>
+                        <td>
+                          <Badge tone={ev.accion.includes('SOPORTE') ? 'warn' : 'neutral'}>{ev.accion}</Badge>
+                        </td>
+                        <td className="mono" style={{ fontSize: 12 }}>
+                          {ev.empresaId || '—'}
+                        </td>
+                        <td style={{ fontSize: 12.5 }}>{ev.detalle}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
           </section>
         </>
       )}
 
+      {/* Modal crear firma / contador */}
       <Modal
         open={modalCrear}
         onClose={() => setModalCrear(false)}
-        title="Crear cuenta de contador"
-        subtitle="El contador podrá crear sus copropiedades y equipo dentro del cupo definido"
-        width={520}
+        title="Crear firma o contador"
+        subtitle="Cada firma administra únicamente sus propias copropiedades hasta el cupo asignado"
+        width={480}
       >
-        <form onSubmit={crearContador} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <label className="field">
-            <span>Nombre completo o firma</span>
+        <form onSubmit={(e) => void crearContador(e)} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <label className="campo">
+            <small>Nombre completo / Firma contable</small>
             <input
               required
               value={nombre}
               onChange={(e) => setNombre(e.target.value)}
-              placeholder="Ej. Laura Gómez · Contadora PH"
+              placeholder="Ej. Laura Gómez · Contabilidad PH"
+              style={{ width: '100%', marginTop: 4 }}
             />
           </label>
-          <label className="field">
-            <span>Correo de acceso</span>
+          <label className="campo">
+            <small>Correo de acceso</small>
             <input
               type="email"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="laura@firma.co"
+              placeholder="laura@firmaph.co"
+              style={{ width: '100%', marginTop: 4 }}
             />
           </label>
-          <label className="field">
-            <span>Contraseña temporal (mínimo 8 caracteres)</span>
+          <label className="campo">
+            <small>Contraseña inicial (mínimo 8 caracteres)</small>
             <input
               type="password"
               required
@@ -522,148 +1367,297 @@ export function AdminPanel({ toast }: { toast: (t: ToastData) => void }) {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
+              style={{ width: '100%', marginTop: 4 }}
             />
           </label>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10 }}>
-            <label className="field">
-              <span>Plan</span>
-              <input
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
+            <label className="campo">
+              <small>Plan</small>
+              <select
                 value={planNombre}
-                onChange={(e) => setPlanNombre(e.target.value)}
-                placeholder="PRUEBA / FIRMA_5"
-              />
+                onChange={(e) => {
+                  const nextCode = e.target.value;
+                  setPlanNombre(nextCode);
+                  const matched = data?.planes.find((p) => p.codigo === nextCode);
+                  if (matched) setMaxCopropiedades(String(matched.maxCopropiedadesSugerido));
+                }}
+                style={{ width: '100%', marginTop: 4 }}
+              >
+                {(data?.planes ?? [
+                  { codigo: 'PRUEBA', nombre: 'Prueba' },
+                  { codigo: 'BASICO', nombre: 'Básico' },
+                  { codigo: 'FIRMA', nombre: 'Firma' },
+                  { codigo: 'ENTERPRISE', nombre: 'Enterprise' },
+                ]).map((p) => (
+                  <option key={p.codigo} value={p.codigo}>
+                    {p.codigo}
+                  </option>
+                ))}
+              </select>
             </label>
-            <label className="field">
-              <span>Cupo copropiedades</span>
+            <label className="campo">
+              <small>Cupo conjuntos</small>
               <input
                 type="number"
                 min={1}
                 max={500}
                 value={maxCopropiedades}
                 onChange={(e) => setMaxCopropiedades(e.target.value)}
+                style={{ width: '100%', marginTop: 4 }}
               />
             </label>
-            <label className="field">
-              <span>Días de prueba (0 = ilimitado)</span>
+            <label className="campo">
+              <small>Días prueba (0 = fijo)</small>
               <input
                 type="number"
                 min={0}
                 max={365}
                 value={diasPrueba}
                 onChange={(e) => setDiasPrueba(e.target.value)}
+                style={{ width: '100%', marginTop: 4 }}
               />
             </label>
           </div>
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
-            <Btn type="button" variant="ghost" onClick={() => setModalCrear(false)}>
+            <Btn type="button" variant="outline" onClick={() => setModalCrear(false)}>
               Cancelar
             </Btn>
             <Btn type="submit" variant="primary" disabled={guardando}>
-              {guardando ? 'Creando cuenta…' : 'Crear contador'}
+              {guardando ? 'Creando…' : 'Crear firma'}
             </Btn>
           </div>
         </form>
       </Modal>
 
+      {/* Modal editar plan / tarifa personalizada / cupo de una firma */}
+      <Modal
+        open={Boolean(editFirmaTarget)}
+        onClose={() => setEditFirmaTarget(null)}
+        title={`Plan y tarifa · ${editFirmaTarget?.nombre ?? ''}`}
+        subtitle="Ajusta el plan asignado, cupo de conjuntos o una tarifa mensual negociada exclusiva para esta firma"
+        width={480}
+      >
+        <form onSubmit={(e) => void guardarEdicionFirma(e)} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <label className="campo">
+              <small>Plan SaaS</small>
+              <select
+                value={editPlan}
+                onChange={(e) => setEditPlan(e.target.value)}
+                style={{ width: '100%', marginTop: 4 }}
+              >
+                {(data?.planes ?? []).map((p) => (
+                  <option key={p.codigo} value={p.codigo}>
+                    {p.codigo} ({fmtMoney(p.precioMensualCop)}/mes)
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="campo">
+              <small>Cupo máximo de copropiedades</small>
+              <input
+                type="number"
+                min={1}
+                max={500}
+                value={editCupo}
+                onChange={(e) => setEditCupo(e.target.value)}
+                style={{ width: '100%', marginTop: 4 }}
+              />
+            </label>
+          </div>
+
+          <label className="campo">
+            <small>Tarifa mensual personalizada COP (dejar vacío para usar la tarifa del plan)</small>
+            <input
+              type="number"
+              min={0}
+              step={1000}
+              value={editCustomPrice}
+              onChange={(e) => setEditCustomPrice(e.target.value)}
+              placeholder="Hereda precio del plan seleccionado"
+              style={{ width: '100%', marginTop: 4 }}
+            />
+          </label>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <Btn type="button" variant="outline" onClick={() => setEditFirmaTarget(null)}>
+              Cancelar
+            </Btn>
+            <Btn type="submit" variant="primary" disabled={mutandoId === editFirmaTarget?.id}>
+              Guardar cambios
+            </Btn>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal soporte auditado */}
+      <Modal
+        open={Boolean(supportTarget)}
+        onClose={() => setSupportTarget(null)}
+        title={`Soporte auditado · ${supportTarget?.nombreCorto ?? ''}`}
+        subtitle="Acceso temporal de 30 minutos a la copropiedad seleccionada"
+        width={480}
+      >
+        <form onSubmit={(e) => void iniciarSoporteAuditado(e)} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div
+            style={{
+              background: '#FFFBEB',
+              border: '1px solid #FDE68A',
+              borderRadius: 8,
+              padding: '10px 12px',
+              fontSize: 12.5,
+              color: '#92400E',
+              lineHeight: 1.45,
+            }}
+          >
+            <strong>Aviso de trazabilidad (SOC 2 / Ley 1581):</strong> este ingreso quedará registrado con tu correo, hora exacta y
+            motivo en la <strong>bitácora de auditoría del conjunto</strong> y en la consola global de plataforma.
+          </div>
+          <label className="campo">
+            <small>Motivo del soporte (mínimo 10 caracteres)</small>
+            <textarea
+              required
+              minLength={10}
+              rows={3}
+              value={supportReason}
+              onChange={(e) => setSupportReason(e.target.value)}
+              placeholder="Ej. Solicitud por WhatsApp del contador para revisar configuración de PlacetoPay"
+              style={{ width: '100%', marginTop: 4 }}
+            />
+          </label>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <Btn type="button" variant="outline" onClick={() => setSupportTarget(null)}>
+              Cancelar
+            </Btn>
+            <Btn type="submit" variant="primary" disabled={startingSupport || supportReason.trim().length < 10}>
+              {startingSupport ? 'Registrando acceso…' : 'Entrar en modo soporte (30 min)'}
+            </Btn>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal restablecer clave */}
       <Modal
         open={Boolean(resetTarget)}
         onClose={() => setResetTarget(null)}
-        title="Asignar nueva contraseña temporal"
-        subtitle={resetTarget ? `${resetTarget.nombre} · ${resetTarget.email}` : ''}
-        width={440}
+        title={`Restablecer clave · ${resetTarget?.nombre ?? ''}`}
+        subtitle={resetTarget?.email}
+        width={420}
       >
-        {resetTarget && (
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              if (resetClave.trim().length < 8) {
-                toast({ tone: 'error', title: 'Clave muy corta', msg: 'Mínimo 8 caracteres.' });
-                return;
-              }
-              await actualizarCuenta(
-                resetTarget,
-                { password: resetClave.trim() },
-                'Contraseña temporal actualizada',
-              );
-              setResetTarget(null);
-              setResetClave('');
-            }}
-            style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
-          >
-            <label className="field">
-              <span>Nueva contraseña temporal (mín. 8 caracteres)</span>
-              <input
-                type="password"
-                required
-                minLength={8}
-                value={resetClave}
-                onChange={(e) => setResetClave(e.target.value)}
-                placeholder="••••••••"
-              />
-            </label>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <Btn type="button" variant="ghost" onClick={() => setResetTarget(null)}>
-                Cancelar
-              </Btn>
-              <Btn type="submit" variant="primary" disabled={mutandoId === resetTarget.id}>
-                {mutandoId === resetTarget.id ? 'Guardando…' : 'Guardar contraseña'}
-              </Btn>
-            </div>
-          </form>
-        )}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!resetTarget) return;
+            void actualizarCuenta(resetTarget, { password: resetClave }, 'Contraseña restablecida').then(() =>
+              setResetTarget(null),
+            );
+          }}
+          style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+        >
+          <label className="campo">
+            <small>Nueva contraseña (mínimo 8 caracteres)</small>
+            <input
+              type="password"
+              required
+              minLength={8}
+              value={resetClave}
+              onChange={(e) => setResetClave(e.target.value)}
+              placeholder="••••••••"
+              style={{ width: '100%', marginTop: 4 }}
+            />
+          </label>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <Btn type="button" variant="outline" onClick={() => setResetTarget(null)}>
+              Cancelar
+            </Btn>
+            <Btn type="submit" variant="primary" disabled={mutandoId === resetTarget?.id}>
+              Guardar nueva clave
+            </Btn>
+          </div>
+        </form>
       </Modal>
 
+      {/* Modal enlace firmado 30 min */}
       <Modal
         open={Boolean(resetLinkModal)}
         onClose={() => setResetLinkModal(null)}
-        title="Enlace de recuperación de contraseña (30 min)"
-        subtitle={resetLinkModal ? `${resetLinkModal.nombre} · ${resetLinkModal.email}` : ''}
-        width={560}
+        title="Enlace de recuperación generado"
+        subtitle={resetLinkModal ? `${resetLinkModal.nombre} (${resetLinkModal.email})` : ''}
+        width={520}
       >
         {resetLinkModal && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <p className="card-note" style={{ margin: 0 }}>
-              Comparte este enlace firmado con el usuario para que defina su nueva contraseña sin depender de correo:
+              Envía este enlace por WhatsApp o correo al usuario para que defina su nueva contraseña. Vence en{' '}
+              <strong>{resetLinkModal.expiresInMinutes} minutos</strong> y es de un solo uso.
             </p>
-            <textarea
+            <input
               readOnly
-              rows={3}
-              className="mono"
               value={resetLinkModal.resetUrl}
-              style={{
-                width: '100%',
-                padding: '8px 10px',
-                borderRadius: 6,
-                border: '1px solid var(--line)',
-                fontSize: 12,
-              }}
+              className="mono"
+              style={{ width: '100%', fontSize: 12 }}
+              onClick={(e) => (e.target as HTMLInputElement).select()}
             />
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
               <Btn
                 type="button"
                 variant="outline"
                 onClick={() => {
-                  void navigator.clipboard?.writeText(resetLinkModal.resetUrl).then(() => {
-                    toast({ tone: 'ok', title: 'Enlace copiado' });
-                  });
+                  void navigator.clipboard?.writeText(resetLinkModal.resetUrl);
+                  toast({ tone: 'ok', title: 'Enlace copiado' });
                 }}
               >
                 Copiar enlace
               </Btn>
-              <a
-                className="btn btn-primary"
-                href={`https://wa.me/?text=${encodeURIComponent(
-                  `Hola ${resetLinkModal.nombre}, usa este enlace válido por 30 minutos para restablecer tu contraseña en Vértika: ${resetLinkModal.resetUrl}`,
-                )}`}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                Enviar por WhatsApp
-              </a>
+              <Btn type="button" variant="primary" onClick={() => setResetLinkModal(null)}>
+                Listo
+              </Btn>
             </div>
           </div>
         )}
       </Modal>
+    </div>
+  );
+
+  if (!standalone) return body;
+
+  return (
+    <div style={{ minHeight: '100vh', background: '#F4F4F5', display: 'flex', flexDirection: 'column' }}>
+      <header
+        style={{
+          background: '#FFFFFF',
+          borderBottom: '1px solid #E4E4E7',
+          padding: '10px 18px',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 12,
+          flexWrap: 'wrap',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <Logo size={30} />
+          <div style={{ display: 'flex', flexDirection: 'column' }}>
+            <strong style={{ fontSize: 14, letterSpacing: '-0.01em' }}>VÉRTIKA · PLATAFORMA SAAS</strong>
+            <span style={{ fontSize: 11.5, color: '#71717A' }}>Plano de control administrativo</span>
+          </div>
+          <Badge tone="accent">SUPER ADMIN</Badge>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          {(userNombre || userEmail) && (
+            <span style={{ fontSize: 12.5, color: '#52525B' }}>
+              <strong>{userNombre}</strong> {userEmail ? `· ${userEmail}` : ''}
+            </span>
+          )}
+          {onSignOut && (
+            <Btn size="sm" variant="outline" onClick={onSignOut}>
+              Cerrar sesión
+            </Btn>
+          )}
+        </div>
+      </header>
+      <main style={{ flex: 1 }}>{body}</main>
     </div>
   );
 }

@@ -1,6 +1,8 @@
 use crate::auth::{
-    self, AdminCompanyBrief, AdminContadorItem, AdminOverviewResponse, AuthUser, CompanyRole,
-    CreateContadorRequest, CreateUserRequest, Role, UpdateAdminUserRequest, DEMO_PASSWORD,
+    self, AdminActivityMetrics, AdminCompanyBrief, AdminContadorItem, AdminMonthlyPoint,
+    AdminOverviewResponse, AdminPlanItem, AdminPlatformAuditItem, AdminSupportSessionResponse,
+    AdminTenantHealthItem, AdminUserDirectoryItem, AuthUser, CompanyRole, CreateContadorRequest,
+    CreateUserRequest, Role, UpdateAdminPlanRequest, UpdateAdminUserRequest, DEMO_PASSWORD,
     DEMO_SUPER_ADMIN, DEMO_USERS,
 };
 use crate::domain::{
@@ -38,9 +40,10 @@ use crate::repo::{
     compute_traslado_fondo, compute_unit_overdue_balances, compute_unit_portal_figures,
     default_rubros_for_company, derive_sigla, extract_digits, last_day_of_period, next_period_ym,
     normalize_batch_coefficients, normalize_frontend_lines, normalize_requested_companies,
-    normalize_unit_lookup, origin_from_agent, parse_seed_bundle, resolve_effective_gateway,
-    slugify_company_name, validate_and_hash_frontend_lines, validate_create_pre_entry_input,
-    validate_hex_color, validate_portal_image_url, verify_wompi_event_checksum,
+    normalize_unit_lookup, origin_from_agent, parse_seed_bundle, default_saas_plans,
+    resolve_effective_gateway, resolve_effective_plan_price, slugify_company_name,
+    validate_and_hash_frontend_lines, validate_create_pre_entry_input, validate_hex_color,
+    validate_portal_image_url, verify_wompi_event_checksum,
 };
 use chrono::{Duration, Utc};
 use rust_decimal::Decimal;
@@ -55,6 +58,7 @@ struct StoredUser {
     activo: bool,
     created_by: Option<String>,
     created_at: String,
+    precio_mensual_override: Option<Decimal>,
 }
 
 #[derive(Clone, Default)]
@@ -96,6 +100,8 @@ struct MemoryData {
     placetopay_secrets: HashMap<String, String>,
     payment_intents: Vec<StoredPaymentIntent>,
     email_dispatches: Vec<(String, PortalEmailDispatchItem)>,
+    saas_plans: Vec<AdminPlanItem>,
+    platform_audit: Vec<AdminPlatformAuditItem>,
     legacy_override: Option<Value>,
 }
 
@@ -229,6 +235,7 @@ impl MemoryRepo {
                     Some("usr-contador".into())
                 },
                 created_at: now_iso.clone(),
+                precio_mensual_override: None,
             })
             .collect();
 
@@ -255,6 +262,7 @@ impl MemoryRepo {
             activo: true,
             created_by: None,
             created_at: now_iso,
+            precio_mensual_override: None,
         });
 
         let company_owners = company_ids
@@ -274,6 +282,8 @@ impl MemoryRepo {
             placetopay_secrets: HashMap::new(),
             payment_intents: Vec::new(),
             email_dispatches: Vec::new(),
+            saas_plans: default_saas_plans(),
+            platform_audit: Vec::new(),
             legacy_override: None,
         })
     }
@@ -397,6 +407,7 @@ impl MemoryRepo {
             activo: true,
             created_by: created_by.map(str::to_string),
             created_at: Utc::now().to_rfc3339(),
+            precio_mensual_override: None,
         });
         Ok(user)
     }
@@ -477,6 +488,7 @@ impl MemoryRepo {
             activo: true,
             created_by: Some(created_by.to_string()),
             created_at: Utc::now().to_rfc3339(),
+            precio_mensual_override: None,
         });
         Ok(user)
     }
@@ -525,6 +537,11 @@ impl MemoryRepo {
             .filter(|other| other.created_by.as_deref() == Some(su.user.id.as_str()))
             .count();
         let vencido = auth::is_expired_iso(su.user.expires_at.as_deref());
+        let precio_mensual_efectivo = resolve_effective_plan_price(
+            &su.user.plan_nombre,
+            su.precio_mensual_override,
+            &g.saas_plans,
+        );
         AdminContadorItem {
             id: su.user.id.clone(),
             email: su.user.email.clone(),
@@ -537,12 +554,18 @@ impl MemoryRepo {
             expires_at: su.user.expires_at.clone(),
             vencido,
             created_at: su.created_at.clone(),
+            precio_mensual_override: su.precio_mensual_override,
+            precio_mensual_efectivo,
             copropiedades: owned,
         }
     }
 
     pub async fn admin_overview(&self) -> Result<AdminOverviewResponse, ApiError> {
         let g = self.inner.read().await;
+        let now = Utc::now();
+        let five_days = now + Duration::days(5);
+        let cutoff_30d = now - Duration::days(30);
+
         let contadores: Vec<AdminContadorItem> = g
             .users
             .iter()
@@ -556,10 +579,216 @@ impl MemoryRepo {
             .iter()
             .filter(|c| c.activo && !c.vencido && c.expires_at.is_some())
             .count();
+        let pruebas_por_vencer_5d = contadores
+            .iter()
+            .filter(|c| {
+                c.activo
+                    && !c.vencido
+                    && c.expires_at
+                        .as_deref()
+                        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                        .map(|dt| dt.with_timezone(&Utc))
+                        .is_some_and(|dt| dt <= five_days)
+            })
+            .count();
         let cuentas_suspendidas_o_vencidas = contadores
             .iter()
             .filter(|c| !c.activo || c.vencido)
             .count();
+
+        let mrr_cop = ledger::round_cop(
+            contadores
+                .iter()
+                .filter(|c| c.activo && !c.vencido)
+                .map(|c| c.precio_mensual_efectivo)
+                .sum(),
+        );
+        let arr_cop = ledger::round_cop(mrr_cop * Decimal::from(12));
+
+        let planes: Vec<AdminPlanItem> = g
+            .saas_plans
+            .iter()
+            .map(|p| {
+                let mut cloned = p.clone();
+                cloned.firmas_en_plan = contadores
+                    .iter()
+                    .filter(|c| c.plan_nombre.eq_ignore_ascii_case(&p.codigo))
+                    .count();
+                cloned
+            })
+            .collect();
+
+        let usuarios: Vec<AdminUserDirectoryItem> = g
+            .users
+            .iter()
+            .filter(|u| !u.user.is_super_admin)
+            .map(|u| {
+                let mut comps: Vec<String> = u
+                    .user
+                    .roles
+                    .iter()
+                    .map(|r| r.company_id.clone())
+                    .collect();
+                for (cid, owner_id) in &g.company_owners {
+                    if owner_id == &u.user.id && !comps.contains(cid) {
+                        comps.push(cid.clone());
+                    }
+                }
+                AdminUserDirectoryItem {
+                    id: u.user.id.clone(),
+                    email: u.user.email.clone(),
+                    nombre: u.user.nombre.clone(),
+                    rol: u.user.rol,
+                    activo: u.activo,
+                    plan_nombre: u.user.plan_nombre.clone(),
+                    expires_at: u.user.expires_at.clone(),
+                    vencido: auth::is_expired_iso(u.user.expires_at.as_deref()),
+                    created_at: u.created_at.clone(),
+                    copropiedades: comps,
+                }
+            })
+            .collect();
+
+        let total_usuarios = usuarios.len();
+        let usuarios_activos = usuarios.iter().filter(|u| u.activo && !u.vencido).count();
+        let total_unidades = g.datos.units.len();
+
+        let mut comp_counts_30d: HashMap<String, usize> = HashMap::new();
+        let mut last_activity_by_comp: HashMap<String, String> = HashMap::new();
+        let mut period_counts: HashMap<String, (usize, std::collections::HashSet<String>)> =
+            HashMap::new();
+        let mut comprobantes_30d = 0usize;
+        let mut facturas_xml_30d = 0usize;
+
+        for c in &g.estado.comprobantes {
+            if c.estado == "ANULADO" {
+                continue;
+            }
+            let entry_period = period_counts.entry(c.periodo.clone()).or_default();
+            entry_period.0 += 1;
+            entry_period.1.insert(c.empresa_id.clone());
+
+            let ts_str = if !c.created_at.is_empty() {
+                c.created_at.as_str()
+            } else {
+                c.fecha.as_str()
+            };
+            let is_recent = chrono::DateTime::parse_from_rfc3339(&c.created_at)
+                .map(|dt| dt.with_timezone(&Utc) >= cutoff_30d)
+                .unwrap_or(false);
+            if is_recent {
+                comprobantes_30d += 1;
+                if c.origen == "AGENTE_IA_DIAN" {
+                    facturas_xml_30d += 1;
+                }
+                *comp_counts_30d.entry(c.empresa_id.clone()).or_default() += 1;
+            }
+            last_activity_by_comp
+                .entry(c.empresa_id.clone())
+                .and_modify(|cur| {
+                    if ts_str > cur.as_str() {
+                        *cur = ts_str.to_string();
+                    }
+                })
+                .or_insert_with(|| ts_str.to_string());
+        }
+
+        let mut serie_keys: Vec<String> = period_counts.keys().cloned().collect();
+        serie_keys.sort();
+        if serie_keys.len() > 6 {
+            serie_keys = serie_keys[serie_keys.len() - 6..].to_vec();
+        }
+        let serie_mensual: Vec<AdminMonthlyPoint> = serie_keys
+            .into_iter()
+            .map(|p| {
+                let (cnt, set) = period_counts.get(&p).cloned().unwrap_or_default();
+                AdminMonthlyPoint {
+                    periodo: p,
+                    comprobantes: cnt,
+                    copropiedades: set.len(),
+                }
+            })
+            .collect();
+
+        let mut pagos_aprobados_30d = 0usize;
+        let mut pagos_pendientes_30d = 0usize;
+        let mut pagos_rechazados_30d = 0usize;
+        let mut recaudo_portal_30d = Decimal::ZERO;
+        for pi in &g.payment_intents {
+            let is_recent = chrono::DateTime::parse_from_rfc3339(&pi.created_at)
+                .map(|dt| dt.with_timezone(&Utc) >= cutoff_30d)
+                .unwrap_or(true);
+            if !is_recent {
+                continue;
+            }
+            match pi.estado.as_str() {
+                "APROBADA" => {
+                    pagos_aprobados_30d += 1;
+                    recaudo_portal_30d += pi.monto_total;
+                }
+                "PENDIENTE" => pagos_pendientes_30d += 1,
+                "RECHAZADA" | "EXPIRADA" => pagos_rechazados_30d += 1,
+                _ => {}
+            }
+        }
+
+        let mut correos_enviados_30d = 0usize;
+        let mut correos_fallidos_30d = 0usize;
+        for (_, disp) in &g.email_dispatches {
+            let is_recent = chrono::DateTime::parse_from_rfc3339(&disp.created_at)
+                .map(|dt| dt.with_timezone(&Utc) >= cutoff_30d)
+                .unwrap_or(true);
+            if !is_recent {
+                continue;
+            }
+            if disp.estado.eq_ignore_ascii_case("ENVIADO") {
+                correos_enviados_30d += 1;
+            } else if disp.estado.eq_ignore_ascii_case("FALLIDO")
+                || disp.estado.eq_ignore_ascii_case("ERROR")
+            {
+                correos_fallidos_30d += 1;
+            }
+        }
+
+        let copropiedades: Vec<AdminTenantHealthItem> = g
+            .datos
+            .companies
+            .iter()
+            .map(|co| {
+                let owner_user = g
+                    .company_owners
+                    .get(&co.id)
+                    .and_then(|oid| g.users.iter().find(|u| u.user.id == *oid));
+                let gw = resolve_effective_gateway(co).to_string();
+                let gw_ok = if gw == "WOMPI" {
+                    co.wompi_configurado
+                } else {
+                    co.placetopay_configurado
+                };
+                let units_count = g
+                    .datos
+                    .units
+                    .iter()
+                    .filter(|u| u.empresa_id == co.id)
+                    .count();
+                AdminTenantHealthItem {
+                    id: co.id.clone(),
+                    nit: co.nit.clone(),
+                    nombre_corto: co.nombre_corto.clone(),
+                    razon_social: co.razon_social.clone(),
+                    ciudad: co.ciudad.clone(),
+                    owner_email: owner_user.map(|u| u.user.email.clone()).unwrap_or_default(),
+                    owner_nombre: owner_user.map(|u| u.user.nombre.clone()).unwrap_or_default(),
+                    total_unidades: units_count,
+                    periodo_actual: co.periodo_actual.clone(),
+                    pasarela_activa: gw,
+                    pasarela_configurada: gw_ok,
+                    envio_auto_activo: co.envio_auto_activo,
+                    comprobantes_30d: *comp_counts_30d.get(&co.id).unwrap_or(&0),
+                    ultima_actividad: last_activity_by_comp.get(&co.id).cloned(),
+                }
+            })
+            .collect();
 
         Ok(AdminOverviewResponse {
             total_contadores,
@@ -568,6 +797,27 @@ impl MemoryRepo {
             pruebas_activas,
             cuentas_suspendidas_o_vencidas,
             contadores,
+            mrr_cop,
+            arr_cop,
+            total_usuarios,
+            usuarios_activos,
+            total_unidades,
+            pruebas_por_vencer_5d,
+            actividad: AdminActivityMetrics {
+                comprobantes_30d,
+                facturas_xml_30d,
+                pagos_aprobados_30d,
+                pagos_pendientes_30d,
+                pagos_rechazados_30d,
+                recaudo_portal_30d: ledger::round_cop(recaudo_portal_30d),
+                correos_enviados_30d,
+                correos_fallidos_30d,
+                serie_mensual,
+            },
+            planes,
+            usuarios,
+            copropiedades,
+            auditoria_plataforma: g.platform_audit.iter().take(100).cloned().collect(),
         })
     }
 
@@ -594,6 +844,9 @@ impl MemoryRepo {
                 g.users[idx].user.token_version += 1;
             }
         }
+        if req.revoke_sessions == Some(true) {
+            g.users[idx].user.token_version += 1;
+        }
         if let Some(max_c) = req.max_copropiedades {
             g.users[idx].user.max_copropiedades = max_c.clamp(1, 500);
         }
@@ -602,6 +855,16 @@ impl MemoryRepo {
             if !clean.is_empty() {
                 g.users[idx].user.plan_nombre = clean.to_uppercase();
             }
+        }
+        if req.clear_precio_override == Some(true) {
+            g.users[idx].precio_mensual_override = None;
+        } else if let Some(ov) = req.precio_mensual_override {
+            if ov < Decimal::ZERO {
+                return Err(ApiError::unprocessable(
+                    "El precio mensual personalizado no puede ser negativo.",
+                ));
+            }
+            g.users[idx].precio_mensual_override = Some(ledger::round_cop(ov));
         }
         if let Some(days) = req.extend_days {
             if days > 0 {
@@ -641,6 +904,162 @@ impl MemoryRepo {
 
         let item = Self::build_admin_item(&g, &g.users[idx]);
         Ok(item)
+    }
+
+    pub async fn admin_update_plan(
+        &self,
+        codigo: &str,
+        req: UpdateAdminPlanRequest,
+        actor: &str,
+    ) -> Result<AdminPlanItem, ApiError> {
+        let code_up = codigo.trim().to_uppercase();
+        if code_up.is_empty() || code_up.len() > 40 {
+            return Err(ApiError::unprocessable("Código de plan inválido."));
+        }
+        if let Some(p) = req.precio_mensual_cop {
+            if p < Decimal::ZERO {
+                return Err(ApiError::unprocessable(
+                    "El precio del plan no puede ser negativo.",
+                ));
+            }
+        }
+        let mut g = self.inner.write().await;
+        let idx_opt = g
+            .saas_plans
+            .iter()
+            .position(|p| p.codigo.eq_ignore_ascii_case(&code_up));
+        let updated = if let Some(idx) = idx_opt {
+            let p = &mut g.saas_plans[idx];
+            if let Some(n) = req.nombre.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+                p.nombre = n;
+            }
+            if let Some(price) = req.precio_mensual_cop {
+                p.precio_mensual_cop = ledger::round_cop(price);
+            }
+            if let Some(m) = req.max_copropiedades_sugerido {
+                p.max_copropiedades_sugerido = m.clamp(1, 500);
+            }
+            if let Some(d) = req.descripcion {
+                p.descripcion = d.trim().to_string();
+            }
+            p.clone()
+        } else {
+            let item = AdminPlanItem {
+                codigo: code_up.clone(),
+                nombre: req
+                    .nombre
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| code_up.clone()),
+                precio_mensual_cop: ledger::round_cop(req.precio_mensual_cop.unwrap_or(Decimal::ZERO)),
+                max_copropiedades_sugerido: req.max_copropiedades_sugerido.unwrap_or(1).clamp(1, 500),
+                descripcion: req.descripcion.map(|s| s.trim().to_string()).unwrap_or_default(),
+                firmas_en_plan: 0,
+            };
+            g.saas_plans.push(item.clone());
+            item
+        };
+
+        let firmas_en_plan = g
+            .users
+            .iter()
+            .filter(|u| {
+                !u.user.is_super_admin
+                    && u.user.rol == Role::Contador
+                    && u.user.plan_nombre.eq_ignore_ascii_case(&updated.codigo)
+            })
+            .count();
+        let mut res = updated;
+        res.firmas_en_plan = firmas_en_plan;
+
+        g.platform_audit.insert(
+            0,
+            AdminPlatformAuditItem {
+                id: format!("plat-{}", Uuid::new_v4().simple()),
+                ts: Utc::now().to_rfc3339(),
+                actor: actor.to_string(),
+                accion: "ACTUALIZO_PLAN_SAAS".into(),
+                detalle: format!(
+                    "{} ({}) · ${}/mes · cupo sugerido {}",
+                    res.codigo, res.nombre, res.precio_mensual_cop, res.max_copropiedades_sugerido
+                ),
+                empresa_id: None,
+            },
+        );
+        g.platform_audit.truncate(200);
+        Ok(res)
+    }
+
+    pub async fn admin_start_support_session(
+        &self,
+        company_id: &str,
+        reason: &str,
+        actor: &str,
+    ) -> Result<AdminSupportSessionResponse, ApiError> {
+        let clean_reason = reason.trim();
+        if clean_reason.len() < 10 {
+            return Err(ApiError::unprocessable(
+                "Ingresa un motivo de soporte detallado (mínimo 10 caracteres).",
+            ));
+        }
+        let mut g = self.inner.write().await;
+        let company = Self::find_company(&g.datos, company_id)?.clone();
+        let now = Utc::now();
+        let duration_minutes = 30_i64;
+        let expires = now + Duration::minutes(duration_minutes);
+
+        let ev = Self::make_audit(
+            &company.id,
+            actor,
+            "SOPORTE_PLATAFORMA",
+            format!("Acceso temporal de soporte ({duration_minutes} min) · Motivo: {clean_reason}"),
+        );
+        g.estado.auditoria.insert(0, ev);
+        g.estado.auditoria.truncate(200);
+
+        g.platform_audit.insert(
+            0,
+            AdminPlatformAuditItem {
+                id: format!("plat-{}", Uuid::new_v4().simple()),
+                ts: now.to_rfc3339(),
+                actor: actor.to_string(),
+                accion: "SOPORTE_AUDITADO".into(),
+                detalle: format!("{} · {}", company.nombre_corto, clean_reason),
+                empresa_id: Some(company.id.clone()),
+            },
+        );
+        g.platform_audit.truncate(200);
+
+        Ok(AdminSupportSessionResponse {
+            company_id: company.id,
+            company_name: company.nombre_corto,
+            reason: clean_reason.to_string(),
+            started_at: now.to_rfc3339(),
+            expires_at: expires.to_rfc3339(),
+            duration_minutes,
+        })
+    }
+
+    pub async fn admin_log_platform_audit(
+        &self,
+        actor: &str,
+        accion: &str,
+        detalle: &str,
+        empresa_id: Option<&str>,
+    ) {
+        let mut g = self.inner.write().await;
+        g.platform_audit.insert(
+            0,
+            AdminPlatformAuditItem {
+                id: format!("plat-{}", Uuid::new_v4().simple()),
+                ts: Utc::now().to_rfc3339(),
+                actor: actor.to_string(),
+                accion: accion.to_string(),
+                detalle: detalle.to_string(),
+                empresa_id: empresa_id.map(str::to_string),
+            },
+        );
+        g.platform_audit.truncate(200);
     }
 
     pub async fn find_user_for_password_reset(

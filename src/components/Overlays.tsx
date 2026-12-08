@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { apiEnabled, DEMO_MODE_ENABLED } from '../api';
 import type { EstadoApp } from '../domain/types';
 import { CUENTAS } from '../domain/puc';
 import { DATOS, acciones, useAuth } from '../store';
@@ -238,17 +239,6 @@ export function CommandPalette({
 
     salida.push(
       {
-        id: 'a-empresas',
-        grupo: 'Acciones',
-        titulo: 'Cambiar de conjunto',
-        icon: 'building',
-        keywords: 'cambiar conjunto empresa',
-        run: () => {
-          onAccion('empresas');
-          onClose();
-        },
-      },
-      {
         id: 'a-periodo',
         grupo: 'Acciones',
         titulo: 'Cambiar periodo contable',
@@ -260,7 +250,20 @@ export function CommandPalette({
         },
       },
     );
-    if (rol === 'CONTADOR' || rol === 'SUPER_ADMIN') {
+    if (rol !== 'SUPER_ADMIN') {
+      salida.push({
+        id: 'a-empresas',
+        grupo: 'Acciones',
+        titulo: 'Cambiar de conjunto',
+        icon: 'building',
+        keywords: 'cambiar conjunto empresa',
+        run: () => {
+          onAccion('empresas');
+          onClose();
+        },
+      });
+    }
+    if ((rol === 'CONTADOR' || rol === 'SUPER_ADMIN') && (!apiEnabled || DEMO_MODE_ENABLED)) {
       salida.push({
         id: 'a-reset',
         grupo: 'Acciones',
@@ -560,9 +563,11 @@ export function AyudaModal({ onClose }: { onClose: () => void }) {
         </section>
 
         <div className="ayuda-acciones">
-          <Btn icon="refresh" onClick={() => void acciones.restablecer()}>
-            Restablecer demo
-          </Btn>
+          {(!apiEnabled || DEMO_MODE_ENABLED) && (
+            <Btn icon="refresh" onClick={() => void acciones.restablecer()}>
+              Restablecer demo
+            </Btn>
+          )}
           <Btn variant="primary" onClick={onClose}>
             Entendido
           </Btn>

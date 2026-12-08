@@ -349,7 +349,84 @@ export interface AdminContadorItem {
   expiresAt: string | null;
   vencido: boolean;
   createdAt: string;
+  precioMensualOverride?: number | null;
+  precioMensualEfectivo?: number;
   copropiedades: AdminCompanyBrief[];
+}
+
+export interface AdminPlanItem {
+  codigo: string;
+  nombre: string;
+  precioMensualCop: number;
+  maxCopropiedadesSugerido: number;
+  descripcion: string;
+  firmasEnPlan: number;
+}
+
+export interface AdminUserDirectoryItem {
+  id: string;
+  email: string;
+  nombre: string;
+  rol: UserRole;
+  activo: boolean;
+  planNombre: string;
+  expiresAt: string | null;
+  vencido: boolean;
+  createdAt: string;
+  copropiedades: string[];
+}
+
+export interface AdminTenantHealthItem {
+  id: string;
+  nit: string;
+  nombreCorto: string;
+  razonSocial: string;
+  ciudad: string;
+  ownerEmail: string;
+  ownerNombre: string;
+  totalUnidades: number;
+  periodoActual: string;
+  pasarelaActiva: string;
+  pasarelaConfigurada: boolean;
+  envioAutoActivo: boolean;
+  comprobantes30d: number;
+  ultimaActividad: string | null;
+}
+
+export interface AdminMonthlyPoint {
+  periodo: string;
+  comprobantes: number;
+  copropiedades: number;
+}
+
+export interface AdminActivityMetrics {
+  comprobantes30d: number;
+  facturasXml30d: number;
+  pagosAprobados30d: number;
+  pagosPendientes30d: number;
+  pagosRechazados30d: number;
+  recaudoPortal30d: number;
+  correosEnviados30d: number;
+  correosFallidos30d: number;
+  serieMensual: AdminMonthlyPoint[];
+}
+
+export interface AdminPlatformAuditItem {
+  id: string;
+  ts: string;
+  actor: string;
+  accion: string;
+  detalle: string;
+  empresaId: string | null;
+}
+
+export interface AdminSupportSessionResponse {
+  companyId: string;
+  companyName: string;
+  reason: string;
+  startedAt: string;
+  expiresAt: string;
+  durationMinutes: number;
 }
 
 export interface AdminOverviewResponse {
@@ -359,6 +436,17 @@ export interface AdminOverviewResponse {
   pruebasActivas: number;
   cuentasSuspendidasOVencidas: number;
   contadores: AdminContadorItem[];
+  mrrCop: number;
+  arrCop: number;
+  totalUsuarios: number;
+  usuariosActivos: number;
+  totalUnidades: number;
+  pruebasPorVencer5d: number;
+  actividad: AdminActivityMetrics;
+  planes: AdminPlanItem[];
+  usuarios: AdminUserDirectoryItem[];
+  copropiedades: AdminTenantHealthItem[];
+  auditoriaPlataforma: AdminPlatformAuditItem[];
 }
 
 export interface CreateContadorPayload {
@@ -377,6 +465,9 @@ export interface UpdateAdminUserPayload {
   expiresAt?: string;
   extendDays?: number;
   password?: string;
+  precioMensualOverride?: number;
+  clearPrecioOverride?: boolean;
+  revokeSessions?: boolean;
 }
 
 export interface EmailStatusResponse {
@@ -475,6 +566,34 @@ export async function adminUpdateUserApi(
       body: JSON.stringify(payload),
     },
   );
+}
+
+export async function adminUpdatePlanApi(
+  codigo: string,
+  payload: {
+    nombre?: string;
+    precioMensualCop?: number;
+    maxCopropiedadesSugerido?: number;
+    descripcion?: string;
+  },
+): Promise<{ plan: AdminPlanItem }> {
+  return request<{ plan: AdminPlanItem }>(
+    `/api/v1/admin/plans/${encodeURIComponent(codigo)}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function adminStartSupportSessionApi(
+  companyId: string,
+  reason: string,
+): Promise<AdminSupportSessionResponse> {
+  return request<AdminSupportSessionResponse>('/api/v1/admin/support-session', {
+    method: 'POST',
+    body: JSON.stringify({ companyId, reason }),
+  });
 }
 
 export async function fetchBootstrap(): Promise<BootstrapPayload> {

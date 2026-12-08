@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   API_URL,
+  DEMO_MODE_ENABLED,
   apiEnabled,
   fetchEmailStatusApi,
   sendTestEmailApi,
@@ -934,9 +935,11 @@ export function Ajustes(props: VistaProps) {
             <Btn icon="download" onClick={descargarJSON}>
               Exportar estado (JSON)
             </Btn>
-            <Btn variant={confirmando ? 'danger' : 'outline'} icon="refresh" onClick={restablecer}>
-              {confirmando ? '¿Confirmar restablecimiento?' : 'Restablecer demo'}
-            </Btn>
+            {(!apiEnabled || DEMO_MODE_ENABLED) && (
+              <Btn variant={confirmando ? 'danger' : 'outline'} icon="refresh" onClick={restablecer}>
+                {confirmando ? '¿Confirmar restablecimiento?' : 'Restablecer demo'}
+              </Btn>
+            )}
           </div>
           {confirmando && (
             <p className="card-note text-warn">

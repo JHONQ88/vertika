@@ -6,7 +6,7 @@ import { acciones, empresaActiva, esPeriodoBloqueado, tieneCopropiedades, tieneP
 import { fmtPeriodo } from './domain/format';
 import { MobileBottomNav, MobileDrawer, Sidebar, Topbar } from './components/Shell';
 import { AyudaModal, CommandPalette, EmpresasModal, PeriodosModal } from './components/Overlays';
-import { apiEnabled, DEMO_MODE_ENABLED } from './api';
+import { apiEnabled, DEMO_MODE_ENABLED, type AdminSupportSessionResponse } from './api';
 import { AuthModal } from './components/AuthModal';
 import { AuthScreen } from './components/AuthScreen';
 import { NuevaCopropiedadModal } from './components/NuevaCopropiedadModal';
@@ -68,6 +68,19 @@ export default function App() {
   });
   const [preSeleccionado, setPreSeleccionado] = useState<string | null>(null);
   const [authLocked, setAuthLocked] = useState(false);
+  const [supportSession, setSupportSession] = useState<AdminSupportSessionResponse | null>(null);
+  const [supportNow, setSupportNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!supportSession) return;
+    const id = window.setInterval(() => setSupportNow(Date.now()), 5000);
+    return () => window.clearInterval(id);
+  }, [supportSession]);
+
+  const activeSupport =
+    supportSession && new Date(supportSession.expiresAt).getTime() > supportNow
+      ? supportSession
+      : null;
 
   const isSuperAdmin = auth.user.rol === 'SUPER_ADMIN' || !!auth.user.isSuperAdmin;
   const puedeCrearEmpresa = tienePermiso(auth.user.rol, 'contabilidad');
@@ -364,11 +377,43 @@ export default function App() {
       <AuthScreen
         onAuthenticated={() => {
           setAuthLocked(false);
+          setSupportSession(null);
           setOverlay(null);
         }}
       />
     );
   }
+
+  if (isSuperAdmin && !activeSupport) {
+    return (
+      <>
+        <Suspense fallback={<div className="vista"><div className="card">Cargando Consola de Plataforma…</div></div>}>
+          <AdminPanel
+            standalone
+            toast={toast}
+            userEmail={auth.user.email}
+            userNombre={auth.user.nombre}
+            onSignOut={() => {
+              acciones.cerrarSesion();
+              setSupportSession(null);
+              setAuthLocked(true);
+            }}
+            onEnterSupportMode={(session) => {
+              acciones.cambiarEmpresa(session.companyId);
+              setSupportNow(Date.now());
+              setSupportSession(session);
+              setView('inicio');
+            }}
+          />
+        </Suspense>
+        <ToastStack toasts={toasts} />
+      </>
+    );
+  }
+
+  const supportRemainingMin = activeSupport
+    ? Math.max(1, Math.ceil((new Date(activeSupport.expiresAt).getTime() - supportNow) / 60000))
+    : 0;
 
   const tenantAccent = normalizeBrandHex(empresa.portalColorPrimario || empresa.color);
   const appThemeStyle = {
@@ -378,6 +423,36 @@ export default function App() {
 
   return (
     <div className="app" style={appThemeStyle}>
+      {activeSupport && (
+        <div
+          style={{
+            background: '#92400E',
+            color: '#FEF3C7',
+            padding: '8px 16px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            flexWrap: 'wrap',
+            fontSize: 12.5,
+          }}
+        >
+          <span>
+            <strong>MODO SOPORTE AUDITADO</strong> · {activeSupport.companyName} · Motivo:{' '}
+            <em>{activeSupport.reason}</em> · Restan ~{supportRemainingMin} min
+          </span>
+          <Btn
+            size="xs"
+            variant="outline"
+            onClick={() => {
+              setSupportSession(null);
+              setOverlay(null);
+            }}
+          >
+            Salir a Consola Super Admin
+          </Btn>
+        </div>
+      )}
       <Topbar
         empresa={empresa}
         pendientes={pendientes}
@@ -385,6 +460,7 @@ export default function App() {
         bloqueado={bloqueado}
         syncStatus={syncStatus}
         usuario={auth.user}
+        supportLocked={Boolean(activeSupport)}
         onEmpresas={() => setOverlay('empresas')}
         onPeriodo={() => setOverlay('periodos')}
         onAyuda={() => setOverlay('ayuda')}
@@ -422,7 +498,8 @@ export default function App() {
         bloqueado={bloqueado}
         isSuperAdmin={isSuperAdmin}
         userRole={auth.user.rol}
-        puedeCrearEmpresa={puedeCrearEmpresa}
+        puedeCrearEmpresa={puedeCrearEmpresa && !activeSupport}
+        supportLocked={Boolean(activeSupport)}
         onEmpresas={() => setOverlay('empresas')}
         onPeriodo={() => setOverlay('periodos')}
         onNuevaEmpresa={() => setOverlay('nueva-empresa')}
@@ -446,9 +523,9 @@ export default function App() {
           }}
           onAccion={(a) => {
             if (a === 'cierre') setView('cierre');
-            else if (a === 'empresas') setOverlay('empresas');
+            else if (a === 'empresas' && !activeSupport) setOverlay('empresas');
             else if (a === 'periodo') setOverlay('periodos');
-            else if (a === 'reset') {
+            else if (a === 'reset' && (!apiEnabled || DEMO_MODE_ENABLED)) {
               void acciones.restablecer().then(() => toast({ tone: 'info', title: 'Demo restablecida' }));
             }
           }}

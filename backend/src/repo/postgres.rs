@@ -1,6 +1,8 @@
 use crate::auth::{
-    self, AdminCompanyBrief, AdminContadorItem, AdminOverviewResponse, AuthUser, CompanyRole,
-    CreateContadorRequest, CreateUserRequest, Role, UpdateAdminUserRequest, DEMO_PASSWORD,
+    self, AdminActivityMetrics, AdminCompanyBrief, AdminContadorItem, AdminMonthlyPoint,
+    AdminOverviewResponse, AdminPlanItem, AdminPlatformAuditItem, AdminSupportSessionResponse,
+    AdminTenantHealthItem, AdminUserDirectoryItem, AuthUser, CompanyRole, CreateContadorRequest,
+    CreateUserRequest, Role, UpdateAdminPlanRequest, UpdateAdminUserRequest, DEMO_PASSWORD,
     DEMO_USERS,
 };
 use crate::crypto;
@@ -40,9 +42,10 @@ use crate::repo::{
     compute_unit_overdue_balances, compute_unit_portal_figures, default_rubros_for_company,
     derive_sigla, extract_digits, last_day_of_period, next_period_ym,
     normalize_batch_coefficients, normalize_frontend_lines, normalize_requested_companies,
-    normalize_unit_lookup, origin_from_agent, parse_seed_bundle, resolve_effective_gateway,
-    slugify_company_name, validate_and_hash_frontend_lines, validate_create_pre_entry_input,
-    validate_hex_color, validate_portal_image_url, verify_wompi_event_checksum,
+    normalize_unit_lookup, origin_from_agent, parse_seed_bundle, default_saas_plans,
+    resolve_effective_gateway, resolve_effective_plan_price, slugify_company_name,
+    validate_and_hash_frontend_lines, validate_create_pre_entry_input, validate_hex_color,
+    validate_portal_image_url, verify_wompi_event_checksum,
 };
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use rust_decimal::Decimal;
@@ -2946,9 +2949,41 @@ impl PostgresRepo {
         })
     }
 
-    async fn fetch_admin_contador_item(&self, uid: Uuid) -> Result<AdminContadorItem, ApiError> {
+    async fn load_saas_plans(&self) -> Result<Vec<AdminPlanItem>, ApiError> {
+        let rows = sqlx::query(
+            "SELECT codigo, nombre, precio_mensual_cop, max_copropiedades_sugerido, descripcion
+               FROM planes_saas
+              ORDER BY precio_mensual_cop ASC, codigo ASC",
+        )
+        .fetch_all(&self.db.pool)
+        .await?;
+
+        if rows.is_empty() {
+            return Ok(default_saas_plans());
+        }
+
+        let mut plans = Vec::with_capacity(rows.len());
+        for r in rows {
+            plans.push(AdminPlanItem {
+                codigo: r.try_get("codigo")?,
+                nombre: r.try_get("nombre")?,
+                precio_mensual_cop: r.try_get("precio_mensual_cop")?,
+                max_copropiedades_sugerido: r.try_get("max_copropiedades_sugerido")?,
+                descripcion: r.try_get("descripcion")?,
+                firmas_en_plan: 0,
+            });
+        }
+        Ok(plans)
+    }
+
+    async fn fetch_admin_contador_item_with_plans(
+        &self,
+        uid: Uuid,
+        plans: &[AdminPlanItem],
+    ) -> Result<AdminContadorItem, ApiError> {
         let row = sqlx::query(
-            "SELECT id, email, nombre, activo, plan_nombre, max_copropiedades, expires_at, created_at
+            "SELECT id, email, nombre, activo, plan_nombre, max_copropiedades, expires_at, created_at,
+                    precio_mensual_override
                FROM usuarios
               WHERE id = $1",
         )
@@ -2987,6 +3022,10 @@ impl PostgresRepo {
                 .fetch_one(&self.db.pool)
                 .await?;
 
+        let plan_nombre: String = row.try_get("plan_nombre")?;
+        let precio_mensual_override: Option<Decimal> = row.try_get("precio_mensual_override")?;
+        let precio_mensual_efectivo =
+            resolve_effective_plan_price(&plan_nombre, precio_mensual_override, plans);
         let expires_at_dt: Option<DateTime<Utc>> = row.try_get("expires_at")?;
         let created_at_dt: DateTime<Utc> = row.try_get("created_at")?;
         let vencido = expires_at_dt.is_some_and(|dt| dt < Utc::now());
@@ -2996,18 +3035,29 @@ impl PostgresRepo {
             email: row.try_get("email")?,
             nombre: row.try_get("nombre")?,
             activo: row.try_get("activo")?,
-            plan_nombre: row.try_get("plan_nombre")?,
+            plan_nombre,
             max_copropiedades: row.try_get("max_copropiedades")?,
             copropiedades_usadas: copropiedades.len(),
             usuarios_creados: usuarios_creados.max(0) as usize,
             expires_at: expires_at_dt.map(|dt| dt.to_rfc3339()),
             vencido,
             created_at: created_at_dt.to_rfc3339(),
+            precio_mensual_override,
+            precio_mensual_efectivo,
             copropiedades,
         })
     }
 
+    async fn fetch_admin_contador_item(&self, uid: Uuid) -> Result<AdminContadorItem, ApiError> {
+        let plans = self.load_saas_plans().await?;
+        self.fetch_admin_contador_item_with_plans(uid, &plans).await
+    }
+
     pub async fn admin_overview(&self) -> Result<AdminOverviewResponse, ApiError> {
+        let now = Utc::now();
+        let five_days = now + Duration::days(5);
+        let mut planes = self.load_saas_plans().await?;
+
         let user_ids: Vec<Uuid> = sqlx::query_scalar(
             "SELECT DISTINCT u.id
                FROM usuarios u
@@ -3034,12 +3084,26 @@ impl PostgresRepo {
 
         let mut contadores = Vec::with_capacity(user_ids.len());
         for uid in user_ids {
-            contadores.push(self.fetch_admin_contador_item(uid).await?);
+            contadores.push(
+                self.fetch_admin_contador_item_with_plans(uid, &planes)
+                    .await?,
+            );
         }
         contadores.sort_by(|a, b| b.created_at.cmp(&a.created_at));
 
+        for p in &mut planes {
+            p.firmas_en_plan = contadores
+                .iter()
+                .filter(|c| c.plan_nombre.eq_ignore_ascii_case(&p.codigo))
+                .count();
+        }
+
         let total_copropiedades: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM copropiedades")
+                .fetch_one(&self.db.pool)
+                .await?;
+        let total_unidades: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM unidades_inmobiliarias")
                 .fetch_one(&self.db.pool)
                 .await?;
 
@@ -3049,10 +3113,228 @@ impl PostgresRepo {
             .iter()
             .filter(|c| c.activo && !c.vencido && c.expires_at.is_some())
             .count();
+        let pruebas_por_vencer_5d = contadores
+            .iter()
+            .filter(|c| {
+                c.activo
+                    && !c.vencido
+                    && c.expires_at
+                        .as_deref()
+                        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                        .map(|dt| dt.with_timezone(&Utc))
+                        .is_some_and(|dt| dt <= five_days)
+            })
+            .count();
         let cuentas_suspendidas_o_vencidas = contadores
             .iter()
             .filter(|c| !c.activo || c.vencido)
             .count();
+
+        let mrr_cop = ledger::round_cop(
+            contadores
+                .iter()
+                .filter(|c| c.activo && !c.vencido)
+                .map(|c| c.precio_mensual_efectivo)
+                .sum(),
+        );
+        let arr_cop = ledger::round_cop(mrr_cop * Decimal::from(12));
+
+        let user_rows = sqlx::query(
+            "SELECT u.id, u.email, u.nombre, u.activo, u.plan_nombre, u.expires_at, u.created_at,
+                    COALESCE((
+                        SELECT r.rol
+                          FROM usuario_copropiedad_roles r
+                         WHERE r.usuario_id = u.id
+                         ORDER BY CASE r.rol
+                             WHEN 'CONTADOR' THEN 1
+                             WHEN 'ADMINISTRADOR' THEN 2
+                             WHEN 'REVISOR_FISCAL' THEN 3
+                             ELSE 4
+                         END
+                         LIMIT 1
+                    ), 'CONTADOR') AS rol_principal,
+                    COALESCE(ARRAY(
+                        SELECT DISTINCT COALESCE(co.slug, co.id::text)
+                          FROM copropiedades co
+                          LEFT JOIN usuario_copropiedad_roles r2
+                            ON r2.copropiedad_id = co.id AND r2.usuario_id = u.id
+                         WHERE co.owner_user_id = u.id OR r2.usuario_id IS NOT NULL
+                         ORDER BY 1
+                    ), ARRAY[]::text[]) AS comp_slugs
+               FROM usuarios u
+              WHERE u.is_super_admin = FALSE
+              ORDER BY u.created_at DESC",
+        )
+        .fetch_all(&self.db.pool)
+        .await?;
+
+        let mut usuarios = Vec::with_capacity(user_rows.len());
+        for ur in user_rows {
+            let uid: Uuid = ur.try_get("id")?;
+            let rol_str: String = ur.try_get("rol_principal")?;
+            let rol = Role::from_str_code(&rol_str).unwrap_or(Role::Contador);
+            let exp_dt: Option<DateTime<Utc>> = ur.try_get("expires_at")?;
+            let cr_dt: DateTime<Utc> = ur.try_get("created_at")?;
+            let comp_slugs: Vec<String> = ur.try_get("comp_slugs")?;
+            usuarios.push(AdminUserDirectoryItem {
+                id: uid.to_string(),
+                email: ur.try_get("email")?,
+                nombre: ur.try_get("nombre")?,
+                rol,
+                activo: ur.try_get("activo")?,
+                plan_nombre: ur.try_get("plan_nombre")?,
+                expires_at: exp_dt.map(|dt| dt.to_rfc3339()),
+                vencido: exp_dt.is_some_and(|dt| dt < now),
+                created_at: cr_dt.to_rfc3339(),
+                copropiedades: comp_slugs,
+            });
+        }
+        let total_usuarios = usuarios.len();
+        let usuarios_activos = usuarios.iter().filter(|u| u.activo && !u.vencido).count();
+
+        let comp_act_row = sqlx::query(
+            "SELECT COUNT(*) FILTER (WHERE estado <> 'ANULADO' AND created_at >= NOW() - INTERVAL '30 days') AS total_30d,
+                    COUNT(*) FILTER (WHERE estado <> 'ANULADO' AND origen_creacion = 'AGENTE_IA_DIAN' AND created_at >= NOW() - INTERVAL '30 days') AS xml_30d
+               FROM comprobantes_contables",
+        )
+        .fetch_one(&self.db.pool)
+        .await?;
+        let comprobantes_30d: i64 = comp_act_row.try_get("total_30d")?;
+        let facturas_xml_30d: i64 = comp_act_row.try_get("xml_30d")?;
+
+        let pay_row = sqlx::query(
+            "SELECT COUNT(*) FILTER (WHERE estado = 'APROBADA') AS aprobados,
+                    COUNT(*) FILTER (WHERE estado = 'PENDIENTE') AS pendientes,
+                    COUNT(*) FILTER (WHERE estado IN ('RECHAZADA', 'EXPIRADA')) AS rechazados,
+                    COALESCE(SUM(monto_total) FILTER (WHERE estado = 'APROBADA'), 0) AS total_recaudo
+               FROM intenciones_pago
+              WHERE created_at >= NOW() - INTERVAL '30 days'",
+        )
+        .fetch_one(&self.db.pool)
+        .await?;
+        let pagos_aprobados_30d: i64 = pay_row.try_get("aprobados")?;
+        let pagos_pendientes_30d: i64 = pay_row.try_get("pendientes")?;
+        let pagos_rechazados_30d: i64 = pay_row.try_get("rechazados")?;
+        let recaudo_portal_30d: Decimal = pay_row.try_get("total_recaudo")?;
+
+        let mail_row = sqlx::query(
+            "SELECT COUNT(*) FILTER (WHERE UPPER(estado) = 'ENVIADO') AS enviados,
+                    COUNT(*) FILTER (WHERE UPPER(estado) IN ('FALLIDO', 'ERROR')) AS fallidos
+               FROM envios_cobro
+              WHERE created_at >= NOW() - INTERVAL '30 days'",
+        )
+        .fetch_one(&self.db.pool)
+        .await?;
+        let correos_enviados_30d: i64 = mail_row.try_get("enviados")?;
+        let correos_fallidos_30d: i64 = mail_row.try_get("fallidos")?;
+
+        let series_rows = sqlx::query(
+            "SELECT periodo,
+                    COUNT(*) AS comprobantes,
+                    COUNT(DISTINCT copropiedad_id) AS copropiedades
+               FROM comprobantes_contables
+              WHERE estado <> 'ANULADO'
+              GROUP BY periodo
+              ORDER BY periodo DESC
+              LIMIT 6",
+        )
+        .fetch_all(&self.db.pool)
+        .await?;
+        let mut serie_mensual = Vec::with_capacity(series_rows.len());
+        for sr in series_rows {
+            let comps: i64 = sr.try_get("comprobantes")?;
+            let copros: i64 = sr.try_get("copropiedades")?;
+            serie_mensual.push(AdminMonthlyPoint {
+                periodo: sr.try_get::<String, _>("periodo")?.trim().to_string(),
+                comprobantes: comps.max(0) as usize,
+                copropiedades: copros.max(0) as usize,
+            });
+        }
+        serie_mensual.reverse();
+
+        let tenant_rows = sqlx::query(
+            "SELECT COALESCE(co.slug, co.id::text) AS slug,
+                    co.nit,
+                    COALESCE(co.nombre_corto, co.razon_social) AS nombre_corto,
+                    co.razon_social,
+                    co.ciudad,
+                    co.periodo_actual,
+                    COALESCE(uo.email, '') AS owner_email,
+                    COALESCE(uo.nombre, '') AS owner_nombre,
+                    COALESCE(NULLIF(co.pasarela_activa, ''), 'PLACETOPAY') AS pasarela_activa,
+                    COALESCE(co.wompi_public_key, '') AS wompi_public_key,
+                    COALESCE(co.wompi_integrity_secret, '') AS wompi_integrity_secret,
+                    COALESCE(co.placetopay_login, '') AS placetopay_login,
+                    COALESCE(co.placetopay_secret_key, '') AS placetopay_secret_key,
+                    COALESCE(co.envio_auto_activo, FALSE) AS envio_auto_activo,
+                    (SELECT COUNT(*) FROM unidades_inmobiliarias u WHERE u.copropiedad_id = co.id) AS total_unidades,
+                    (SELECT COUNT(*) FROM comprobantes_contables cc WHERE cc.copropiedad_id = co.id AND cc.estado <> 'ANULADO' AND cc.created_at >= NOW() - INTERVAL '30 days') AS comp_30d,
+                    (SELECT MAX(cc2.created_at) FROM comprobantes_contables cc2 WHERE cc2.copropiedad_id = co.id AND cc2.estado <> 'ANULADO') AS ultima_act
+               FROM copropiedades co
+               LEFT JOIN usuarios uo ON uo.id = co.owner_user_id
+              ORDER BY co.created_at DESC, slug ASC",
+        )
+        .fetch_all(&self.db.pool)
+        .await?;
+
+        let mut copropiedades = Vec::with_capacity(tenant_rows.len());
+        for tr in tenant_rows {
+            let pas_raw: String = tr.try_get("pasarela_activa")?;
+            let w_pub: String = tr.try_get("wompi_public_key")?;
+            let w_sec: String = tr.try_get("wompi_integrity_secret")?;
+            let p_log: String = tr.try_get("placetopay_login")?;
+            let p_sec: String = tr.try_get("placetopay_secret_key")?;
+            let w_ok = !w_pub.trim().is_empty() && !w_sec.trim().is_empty();
+            let p_ok = !p_log.trim().is_empty() && !p_sec.trim().is_empty();
+            let (gw, gw_ok) = if pas_raw.eq_ignore_ascii_case("WOMPI") {
+                ("WOMPI".to_string(), w_ok)
+            } else if !p_ok && w_ok {
+                ("WOMPI".to_string(), true)
+            } else {
+                ("PLACETOPAY".to_string(), p_ok)
+            };
+            let u_cnt: i64 = tr.try_get("total_unidades")?;
+            let c_cnt: i64 = tr.try_get("comp_30d")?;
+            let last_dt: Option<DateTime<Utc>> = tr.try_get("ultima_act")?;
+            copropiedades.push(AdminTenantHealthItem {
+                id: tr.try_get("slug")?,
+                nit: tr.try_get("nit")?,
+                nombre_corto: tr.try_get("nombre_corto")?,
+                razon_social: tr.try_get("razon_social")?,
+                ciudad: tr.try_get("ciudad")?,
+                owner_email: tr.try_get("owner_email")?,
+                owner_nombre: tr.try_get("owner_nombre")?,
+                total_unidades: u_cnt.max(0) as usize,
+                periodo_actual: tr.try_get::<String, _>("periodo_actual")?.trim().to_string(),
+                pasarela_activa: gw,
+                pasarela_configurada: gw_ok,
+                envio_auto_activo: tr.try_get("envio_auto_activo")?,
+                comprobantes_30d: c_cnt.max(0) as usize,
+                ultima_actividad: last_dt.map(|dt| dt.to_rfc3339()),
+            });
+        }
+
+        let audit_rows = sqlx::query(
+            "SELECT id, created_at, actor, accion, detalle, copropiedad_slug
+               FROM auditoria_plataforma
+              ORDER BY created_at DESC
+              LIMIT 100",
+        )
+        .fetch_all(&self.db.pool)
+        .await?;
+        let mut auditoria_plataforma = Vec::with_capacity(audit_rows.len());
+        for ar in audit_rows {
+            let aid: Uuid = ar.try_get("id")?;
+            let ts: DateTime<Utc> = ar.try_get("created_at")?;
+            auditoria_plataforma.push(AdminPlatformAuditItem {
+                id: aid.to_string(),
+                ts: ts.to_rfc3339(),
+                actor: ar.try_get("actor")?,
+                accion: ar.try_get("accion")?,
+                detalle: ar.try_get("detalle")?,
+                empresa_id: ar.try_get("copropiedad_slug")?,
+            });
+        }
 
         Ok(AdminOverviewResponse {
             total_contadores,
@@ -3061,6 +3343,27 @@ impl PostgresRepo {
             pruebas_activas,
             cuentas_suspendidas_o_vencidas,
             contadores,
+            mrr_cop,
+            arr_cop,
+            total_usuarios,
+            usuarios_activos,
+            total_unidades: total_unidades.max(0) as usize,
+            pruebas_por_vencer_5d,
+            actividad: AdminActivityMetrics {
+                comprobantes_30d: comprobantes_30d.max(0) as usize,
+                facturas_xml_30d: facturas_xml_30d.max(0) as usize,
+                pagos_aprobados_30d: pagos_aprobados_30d.max(0) as usize,
+                pagos_pendientes_30d: pagos_pendientes_30d.max(0) as usize,
+                pagos_rechazados_30d: pagos_rechazados_30d.max(0) as usize,
+                recaudo_portal_30d: ledger::round_cop(recaudo_portal_30d),
+                correos_enviados_30d: correos_enviados_30d.max(0) as usize,
+                correos_fallidos_30d: correos_fallidos_30d.max(0) as usize,
+                serie_mensual,
+            },
+            planes,
+            usuarios,
+            copropiedades,
+            auditoria_plataforma,
         })
     }
 
@@ -3070,7 +3373,8 @@ impl PostgresRepo {
         req: UpdateAdminUserRequest,
     ) -> Result<AdminContadorItem, ApiError> {
         let row = sqlx::query(
-            "SELECT id, is_super_admin, activo, max_copropiedades, plan_nombre, expires_at
+            "SELECT id, is_super_admin, activo, max_copropiedades, plan_nombre, expires_at,
+                    precio_mensual_override
                FROM usuarios
               WHERE id::text = $1 OR LOWER(email) = LOWER($1)",
         )
@@ -3100,6 +3404,20 @@ impl PostgresRepo {
             .filter(|s| !s.is_empty())
             .map(str::to_uppercase)
             .unwrap_or(cur_plan);
+
+        let cur_override: Option<Decimal> = row.try_get("precio_mensual_override")?;
+        let next_override = if req.clear_precio_override == Some(true) {
+            None
+        } else if let Some(ov) = req.precio_mensual_override {
+            if ov < Decimal::ZERO {
+                return Err(ApiError::unprocessable(
+                    "El precio mensual personalizado no puede ser negativo.",
+                ));
+            }
+            Some(ledger::round_cop(ov))
+        } else {
+            cur_override
+        };
 
         let cur_exp: Option<DateTime<Utc>> = row.try_get("expires_at")?;
         let next_exp = if let Some(days) = req.extend_days {
@@ -3141,6 +3459,7 @@ impl PostgresRepo {
         } else {
             None
         };
+        let force_revoke = req.revoke_sessions.unwrap_or(false);
 
         sqlx::query(
             "UPDATE usuarios
@@ -3149,8 +3468,9 @@ impl PostgresRepo {
                     plan_nombre = $4,
                     expires_at = $5,
                     password_hash = COALESCE($6, password_hash),
+                    precio_mensual_override = $7,
                     token_version = CASE
-                        WHEN $6 IS NOT NULL OR NOT $2 THEN token_version + 1
+                        WHEN $6 IS NOT NULL OR NOT $2 OR $8 THEN token_version + 1
                         ELSE token_version
                     END
               WHERE id = $1",
@@ -3161,10 +3481,182 @@ impl PostgresRepo {
         .bind(&next_plan)
         .bind(next_exp)
         .bind(next_hash)
+        .bind(next_override)
+        .bind(force_revoke)
         .execute(&self.db.pool)
         .await?;
 
         self.fetch_admin_contador_item(uid).await
+    }
+
+    pub async fn admin_update_plan(
+        &self,
+        codigo: &str,
+        req: UpdateAdminPlanRequest,
+        actor: &str,
+    ) -> Result<AdminPlanItem, ApiError> {
+        let code_up = codigo.trim().to_uppercase();
+        if code_up.is_empty() || code_up.len() > 40 {
+            return Err(ApiError::unprocessable("Código de plan inválido."));
+        }
+        if let Some(p) = req.precio_mensual_cop {
+            if p < Decimal::ZERO {
+                return Err(ApiError::unprocessable(
+                    "El precio del plan no puede ser negativo.",
+                ));
+            }
+        }
+
+        let existing = sqlx::query(
+            "SELECT nombre, precio_mensual_cop, max_copropiedades_sugerido, descripcion
+               FROM planes_saas
+              WHERE codigo = $1",
+        )
+        .bind(&code_up)
+        .fetch_optional(&self.db.pool)
+        .await?;
+
+        let (cur_nombre, cur_precio, cur_max, cur_desc) = match existing {
+            Some(r) => (
+                r.try_get::<String, _>("nombre")?,
+                r.try_get::<Decimal, _>("precio_mensual_cop")?,
+                r.try_get::<i32, _>("max_copropiedades_sugerido")?,
+                r.try_get::<String, _>("descripcion")?,
+            ),
+            None => (code_up.clone(), Decimal::ZERO, 1, String::new()),
+        };
+
+        let next_nombre = req
+            .nombre
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(cur_nombre);
+        let next_precio = ledger::round_cop(req.precio_mensual_cop.unwrap_or(cur_precio));
+        let next_max = req
+            .max_copropiedades_sugerido
+            .unwrap_or(cur_max)
+            .clamp(1, 500);
+        let next_desc = req
+            .descripcion
+            .map(|s| s.trim().to_string())
+            .unwrap_or(cur_desc);
+
+        sqlx::query(
+            "INSERT INTO planes_saas (codigo, nombre, precio_mensual_cop, max_copropiedades_sugerido, descripcion, updated_at)
+             VALUES ($1, $2, $3, $4, $5, NOW())
+             ON CONFLICT (codigo) DO UPDATE
+               SET nombre = EXCLUDED.nombre,
+                   precio_mensual_cop = EXCLUDED.precio_mensual_cop,
+                   max_copropiedades_sugerido = EXCLUDED.max_copropiedades_sugerido,
+                   descripcion = EXCLUDED.descripcion,
+                   updated_at = NOW()",
+        )
+        .bind(&code_up)
+        .bind(&next_nombre)
+        .bind(next_precio)
+        .bind(next_max)
+        .bind(&next_desc)
+        .execute(&self.db.pool)
+        .await?;
+
+        let firmas_cnt: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*)
+               FROM usuarios u
+              WHERE u.is_super_admin = FALSE
+                AND UPPER(u.plan_nombre) = $1",
+        )
+        .bind(&code_up)
+        .fetch_one(&self.db.pool)
+        .await?;
+
+        self.admin_log_platform_audit(
+            actor,
+            "ACTUALIZO_PLAN_SAAS",
+            &format!("{code_up} ({next_nombre}) · ${next_precio}/mes · cupo sugerido {next_max}"),
+            None,
+        )
+        .await;
+
+        Ok(AdminPlanItem {
+            codigo: code_up,
+            nombre: next_nombre,
+            precio_mensual_cop: next_precio,
+            max_copropiedades_sugerido: next_max,
+            descripcion: next_desc,
+            firmas_en_plan: firmas_cnt.max(0) as usize,
+        })
+    }
+
+    pub async fn admin_start_support_session(
+        &self,
+        company_id: &str,
+        reason: &str,
+        actor: &str,
+    ) -> Result<AdminSupportSessionResponse, ApiError> {
+        let clean_reason = reason.trim();
+        if clean_reason.len() < 10 {
+            return Err(ApiError::unprocessable(
+                "Ingresa un motivo de soporte detallado (mínimo 10 caracteres).",
+            ));
+        }
+
+        let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let now = Utc::now();
+        let duration_minutes = 30_i64;
+        let expires = now + Duration::minutes(duration_minutes);
+
+        Self::insert_audit_tx(
+            &mut tx,
+            &company,
+            actor,
+            "SOPORTE_PLATAFORMA",
+            &format!("Acceso temporal de soporte ({duration_minutes} min) · Motivo: {clean_reason}"),
+        )
+        .await?;
+
+        sqlx::query(
+            "INSERT INTO auditoria_plataforma (id, actor, accion, detalle, copropiedad_slug, created_at)
+             VALUES ($1, $2, 'SOPORTE_AUDITADO', $3, $4, NOW())",
+        )
+        .bind(Uuid::new_v4())
+        .bind(actor)
+        .bind(format!("{} · {clean_reason}", company.nombre_corto))
+        .bind(&company.slug)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+
+        Ok(AdminSupportSessionResponse {
+            company_id: company.slug,
+            company_name: company.nombre_corto,
+            reason: clean_reason.to_string(),
+            started_at: now.to_rfc3339(),
+            expires_at: expires.to_rfc3339(),
+            duration_minutes,
+        })
+    }
+
+    pub async fn admin_log_platform_audit(
+        &self,
+        actor: &str,
+        accion: &str,
+        detalle: &str,
+        empresa_id: Option<&str>,
+    ) {
+        let _ = sqlx::query(
+            "INSERT INTO auditoria_plataforma (id, actor, accion, detalle, copropiedad_slug, created_at)
+             VALUES ($1, $2, $3, $4, $5, NOW())",
+        )
+        .bind(Uuid::new_v4())
+        .bind(actor)
+        .bind(accion)
+        .bind(detalle)
+        .bind(empresa_id)
+        .execute(&self.db.pool)
+        .await;
     }
 
     pub async fn find_user_for_password_reset(

@@ -2,8 +2,9 @@ pub mod memory;
 pub mod postgres;
 
 use crate::auth::{
-    self, AdminContadorItem, AdminOverviewResponse, AuthUser, CreateContadorRequest,
-    CreateUserRequest, PortalTokenPayload, UpdateAdminUserRequest,
+    self, AdminContadorItem, AdminOverviewResponse, AdminPlanItem, AdminSupportSessionResponse,
+    AuthUser, CreateContadorRequest, CreateUserRequest, PortalTokenPayload, UpdateAdminPlanRequest,
+    UpdateAdminUserRequest,
 };
 use crate::domain::{
     ledger::{self, CARTERA_ACCOUNTS},
@@ -154,6 +155,49 @@ impl Store {
         match self {
             Store::Memory(r) => r.admin_update_user(target_user_id, req).await,
             Store::Postgres(r) => r.admin_update_user(target_user_id, req).await,
+        }
+    }
+
+    pub async fn admin_update_plan(
+        &self,
+        codigo: &str,
+        req: UpdateAdminPlanRequest,
+        actor: &str,
+    ) -> Result<AdminPlanItem, ApiError> {
+        match self {
+            Store::Memory(r) => r.admin_update_plan(codigo, req, actor).await,
+            Store::Postgres(r) => r.admin_update_plan(codigo, req, actor).await,
+        }
+    }
+
+    pub async fn admin_start_support_session(
+        &self,
+        company_id: &str,
+        reason: &str,
+        actor: &str,
+    ) -> Result<AdminSupportSessionResponse, ApiError> {
+        match self {
+            Store::Memory(r) => r.admin_start_support_session(company_id, reason, actor).await,
+            Store::Postgres(r) => r.admin_start_support_session(company_id, reason, actor).await,
+        }
+    }
+
+    pub async fn admin_log_platform_audit(
+        &self,
+        actor: &str,
+        accion: &str,
+        detalle: &str,
+        empresa_id: Option<&str>,
+    ) {
+        match self {
+            Store::Memory(r) => {
+                r.admin_log_platform_audit(actor, accion, detalle, empresa_id)
+                    .await;
+            }
+            Store::Postgres(r) => {
+                r.admin_log_platform_audit(actor, accion, detalle, empresa_id)
+                    .await;
+            }
         }
     }
 
@@ -1698,6 +1742,59 @@ pub fn url_encode_component(raw: &str) -> String {
         }
     }
     out
+}
+
+pub fn default_saas_plans() -> Vec<AdminPlanItem> {
+    vec![
+        AdminPlanItem {
+            codigo: "PRUEBA".into(),
+            nombre: "Prueba gratuita".into(),
+            precio_mensual_cop: Decimal::ZERO,
+            max_copropiedades_sugerido: 1,
+            descripcion: "Evaluación inicial por tiempo limitado".into(),
+            firmas_en_plan: 0,
+        },
+        AdminPlanItem {
+            codigo: "BASICO".into(),
+            nombre: "Plan Básico".into(),
+            precio_mensual_cop: Decimal::from(149_000),
+            max_copropiedades_sugerido: 1,
+            descripcion: "1 copropiedad con portal de pagos y contabilidad ESAL".into(),
+            firmas_en_plan: 0,
+        },
+        AdminPlanItem {
+            codigo: "FIRMA".into(),
+            nombre: "Plan Firma Contable".into(),
+            precio_mensual_cop: Decimal::from(390_000),
+            max_copropiedades_sugerido: 5,
+            descripcion: "Hasta 5 copropiedades para firmas y contadores independientes".into(),
+            firmas_en_plan: 0,
+        },
+        AdminPlanItem {
+            codigo: "ENTERPRISE".into(),
+            nombre: "Plan Enterprise".into(),
+            precio_mensual_cop: Decimal::from(790_000),
+            max_copropiedades_sugerido: 20,
+            descripcion: "Operación multi-conjunto de alta escala y soporte prioritario".into(),
+            firmas_en_plan: 0,
+        },
+    ]
+}
+
+pub fn resolve_effective_plan_price(
+    plan_nombre: &str,
+    override_price: Option<Decimal>,
+    plans: &[AdminPlanItem],
+) -> Decimal {
+    if let Some(ov) = override_price {
+        return ledger::round_cop(ov.max(Decimal::ZERO));
+    }
+    let key = plan_nombre.trim().to_uppercase();
+    plans
+        .iter()
+        .find(|p| p.codigo.eq_ignore_ascii_case(&key))
+        .map(|p| ledger::round_cop(p.precio_mensual_cop))
+        .unwrap_or(Decimal::ZERO)
 }
 
 pub fn resolve_effective_gateway(company: &FrontendCopropiedad) -> &'static str {

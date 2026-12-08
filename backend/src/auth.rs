@@ -7,6 +7,7 @@ use axum::http::{header, HeaderMap};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use chrono::Utc;
 use hmac::{Hmac, Mac};
+use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt::Write;
@@ -164,6 +165,15 @@ pub struct UpdateAdminUserRequest {
     /// Optional password reset by SuperAdmin (min 8 chars).
     #[serde(default)]
     pub password: Option<String>,
+    /// Optional per-firm custom monthly rate override (COP).
+    #[serde(default, alias = "precio_mensual_override")]
+    pub precio_mensual_override: Option<Decimal>,
+    /// Clear per-firm custom monthly rate override (revert to plan price).
+    #[serde(default, alias = "clear_precio_override")]
+    pub clear_precio_override: Option<bool>,
+    /// Increment token_version to revoke active JWT sessions remotely.
+    #[serde(default, alias = "revoke_sessions")]
+    pub revoke_sessions: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -206,7 +216,121 @@ pub struct AdminContadorItem {
     pub expires_at: Option<String>,
     pub vencido: bool,
     pub created_at: String,
+    #[serde(default)]
+    pub precio_mensual_override: Option<Decimal>,
+    #[serde(default)]
+    pub precio_mensual_efectivo: Decimal,
     pub copropiedades: Vec<AdminCompanyBrief>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminPlanItem {
+    pub codigo: String,
+    pub nombre: String,
+    pub precio_mensual_cop: Decimal,
+    pub max_copropiedades_sugerido: i32,
+    pub descripcion: String,
+    pub firmas_en_plan: usize,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateAdminPlanRequest {
+    #[serde(default)]
+    pub nombre: Option<String>,
+    #[serde(default, alias = "precio_mensual_cop")]
+    pub precio_mensual_cop: Option<Decimal>,
+    #[serde(default, alias = "max_copropiedades_sugerido")]
+    pub max_copropiedades_sugerido: Option<i32>,
+    #[serde(default)]
+    pub descripcion: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminUserDirectoryItem {
+    pub id: String,
+    pub email: String,
+    pub nombre: String,
+    pub rol: Role,
+    pub activo: bool,
+    pub plan_nombre: String,
+    pub expires_at: Option<String>,
+    pub vencido: bool,
+    pub created_at: String,
+    pub copropiedades: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminTenantHealthItem {
+    pub id: String,
+    pub nit: String,
+    pub nombre_corto: String,
+    pub razon_social: String,
+    pub ciudad: String,
+    pub owner_email: String,
+    pub owner_nombre: String,
+    pub total_unidades: usize,
+    pub periodo_actual: String,
+    pub pasarela_activa: String,
+    pub pasarela_configurada: bool,
+    pub envio_auto_activo: bool,
+    pub comprobantes_30d: usize,
+    pub ultima_actividad: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminMonthlyPoint {
+    pub periodo: String,
+    pub comprobantes: usize,
+    pub copropiedades: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminActivityMetrics {
+    pub comprobantes_30d: usize,
+    pub facturas_xml_30d: usize,
+    pub pagos_aprobados_30d: usize,
+    pub pagos_pendientes_30d: usize,
+    pub pagos_rechazados_30d: usize,
+    pub recaudo_portal_30d: Decimal,
+    pub correos_enviados_30d: usize,
+    pub correos_fallidos_30d: usize,
+    pub serie_mensual: Vec<AdminMonthlyPoint>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminPlatformAuditItem {
+    pub id: String,
+    pub ts: String,
+    pub actor: String,
+    pub accion: String,
+    pub detalle: String,
+    pub empresa_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminSupportSessionRequest {
+    #[serde(alias = "company_id")]
+    pub company_id: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminSupportSessionResponse {
+    pub company_id: String,
+    pub company_name: String,
+    pub reason: String,
+    pub started_at: String,
+    pub expires_at: String,
+    pub duration_minutes: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -218,6 +342,17 @@ pub struct AdminOverviewResponse {
     pub pruebas_activas: usize,
     pub cuentas_suspendidas_o_vencidas: usize,
     pub contadores: Vec<AdminContadorItem>,
+    pub mrr_cop: Decimal,
+    pub arr_cop: Decimal,
+    pub total_usuarios: usize,
+    pub usuarios_activos: usize,
+    pub total_unidades: usize,
+    pub pruebas_por_vencer_5d: usize,
+    pub actividad: AdminActivityMetrics,
+    pub planes: Vec<AdminPlanItem>,
+    pub usuarios: Vec<AdminUserDirectoryItem>,
+    pub copropiedades: Vec<AdminTenantHealthItem>,
+    pub auditoria_plataforma: Vec<AdminPlatformAuditItem>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
