@@ -32,7 +32,8 @@ use crate::domain::{
     UpsertContratoPolizaRequest, UpsertMantenimientoRequest, UpsertMascotaRequest,
     UpsertPersonalOperativoRequest, UpsertPqrsRequest, UpsertReservaZonaRequest,
     UpsertRubroRequest, UpsertThirdPartyRequest, UpsertUnitRequest, UpsertVehiculoRequest,
-    VoidEntryResult,
+    VoidEntryResult, CompanyInboundInvoicesResponse, InboundEmailLogItem,
+    InboundEmailWebhookRequest, InboundEmailWebhookResponse,
 };
 use crate::error::ApiError;
 use crate::placetopay::{self, PlacetoPayConfig, PlacetoPaySessionInput};
@@ -45,7 +46,8 @@ use crate::repo::{
     normalize_unit_lookup, origin_from_agent, parse_seed_bundle, default_saas_plans,
     resolve_effective_gateway, resolve_effective_plan_price, slugify_company_name,
     validate_and_hash_frontend_lines, validate_create_pre_entry_input, validate_hex_color,
-    validate_portal_image_url, verify_wompi_event_checksum,
+    validate_portal_image_url, verify_wompi_event_checksum, build_ubl_pre_entry_lines,
+    extract_email_address, inbound_email_configured, inbound_email_domain, is_sender_authorized,
 };
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use rust_decimal::Decimal;
@@ -5640,7 +5642,8 @@ impl PostgresRepo {
                     placetopay_login = COALESCE($34, placetopay_login),
                     placetopay_secret_key = COALESCE($35, placetopay_secret_key),
                     placetopay_base_url = COALESCE($36, placetopay_base_url),
-                    placetopay_sandbox = COALESCE($37, placetopay_sandbox)
+                    placetopay_sandbox = COALESCE($37, placetopay_sandbox),
+                    inbound_remitentes_autorizados = COALESCE($38, inbound_remitentes_autorizados)
               WHERE id = $1
              RETURNING nit, razon_social, COALESCE(nombre_corto, razon_social) AS nombre_corto,
                        sigla, ciudad, direccion, grupo_niif,
@@ -5714,6 +5717,7 @@ impl PostgresRepo {
         .bind(p2p_sec_opt)
         .bind(p2p_base_url_opt)
         .bind(req.placetopay_sandbox)
+        .bind(req.inbound_remitentes_autorizados.map(|s| s.trim().to_string()))
         .fetch_one(&mut *tx)
         .await?;
 
@@ -10303,6 +10307,365 @@ impl PostgresRepo {
         .fetch_all(&self.db.pool)
         .await?;
         Ok(slugs)
+    }
+
+    pub async fn get_company_inbound_invoices(
+        &self,
+        company_id: &str,
+    ) -> Result<CompanyInboundInvoicesResponse, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        Self::set_rls_bypass_tx(&mut tx, false).await?;
+
+        let remitentes_autorizados: String = sqlx::query_scalar(
+            "SELECT COALESCE(inbound_remitentes_autorizados, '') FROM copropiedades WHERE id = $1",
+        )
+        .bind(company.uuid)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        let rows = sqlx::query(
+            "SELECT id::text AS id, message_id, remitente, destinatario, asunto, archivo_nombre,
+                    numero_factura, cufe, emisor_nombre, emisor_nit, total,
+                    pre_asiento_id::text AS pre_asiento_id, estado, detalle,
+                    to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at
+               FROM facturas_correo_recibidas
+              WHERE copropiedad_id = $1
+              ORDER BY created_at DESC
+              LIMIT 50",
+        )
+        .bind(company.uuid)
+        .fetch_all(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+
+        let mut items = Vec::with_capacity(rows.len());
+        for r in rows {
+            items.push(InboundEmailLogItem {
+                id: r.try_get("id")?,
+                message_id: r.try_get("message_id")?,
+                remitente: r.try_get("remitente")?,
+                destinatario: r.try_get("destinatario")?,
+                asunto: r.try_get("asunto")?,
+                archivo_nombre: r.try_get("archivo_nombre")?,
+                numero_factura: r.try_get("numero_factura")?,
+                cufe: r.try_get("cufe")?,
+                emisor_nombre: r.try_get("emisor_nombre")?,
+                emisor_nit: r.try_get("emisor_nit")?,
+                total: r.try_get("total")?,
+                pre_asiento_id: r.try_get("pre_asiento_id")?,
+                estado: r.try_get("estado")?,
+                detalle: r.try_get("detalle")?,
+                created_at: r.try_get("created_at")?,
+            });
+        }
+
+        let domain = inbound_email_domain();
+        Ok(CompanyInboundInvoicesResponse {
+            company_id: company.slug.clone(),
+            inbound_address: format!("{}@{}", company.slug, domain),
+            inbound_domain: domain,
+            inbound_configured: inbound_email_configured(),
+            remitentes_autorizados,
+            items,
+        })
+    }
+
+    pub async fn process_inbound_invoice_email(
+        &self,
+        req: InboundEmailWebhookRequest,
+    ) -> Result<InboundEmailWebhookResponse, ApiError> {
+        let to_addr = extract_email_address(&req.to);
+        let local_part = to_addr.split('@').next().unwrap_or("").trim().to_string();
+        let from_addr = extract_email_address(&req.from);
+        let msg_id = if req.message_id.trim().is_empty() {
+            format!("msg-{}", Uuid::new_v4())
+        } else {
+            req.message_id.trim().to_string()
+        };
+
+        let mut xml_files = Vec::new();
+        for att in &req.attachments {
+            if let Ok(mut found) = crate::ubl::extract_xml_from_attachment(
+                &att.filename,
+                att.content_base64.as_deref(),
+                att.content_text.as_deref(),
+            ) {
+                xml_files.append(&mut found);
+            }
+        }
+        if xml_files.is_empty() {
+            return Ok(InboundEmailWebhookResponse {
+                ok: true,
+                status: "IGNORADA".into(),
+                company_id: None,
+                numero_factura: None,
+                cufe: None,
+                pre_asiento_id: None,
+                detail: "El correo no contenía archivos XML o ZIP de factura electrónica DIAN.".into(),
+            });
+        }
+
+        let mut parsed_invoice = None;
+        let mut archivo_nombre = String::new();
+        for xf in &xml_files {
+            if let Ok(p) = crate::ubl::parse_ubl_invoice(&xf.xml) {
+                parsed_invoice = Some(p);
+                archivo_nombre = xf.filename.clone();
+                break;
+            }
+        }
+        let Some(parsed) = parsed_invoice else {
+            return Ok(InboundEmailWebhookResponse {
+                ok: true,
+                status: "ERROR".into(),
+                company_id: None,
+                numero_factura: None,
+                cufe: None,
+                pre_asiento_id: None,
+                detail: "No se pudo interpretar un XML UBL 2.1 válido dentro de los adjuntos.".into(),
+            });
+        };
+
+        let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
+
+        let adq_nit = crate::ubl::normalize_nit_base(&parsed.adquirente_nit);
+        let companies_rows = sqlx::query(
+            "SELECT id, COALESCE(slug, id::text) AS slug, nit, periodo_actual,
+                    COALESCE(inbound_remitentes_autorizados, '') AS allowed_senders
+               FROM copropiedades",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+
+        let mut matched_row = companies_rows.iter().find(|r| {
+            let slug: String = r.try_get("slug").unwrap_or_default();
+            let nit: String = r.try_get("nit").unwrap_or_default();
+            slug.eq_ignore_ascii_case(&local_part)
+                || format!("nit{}", crate::ubl::normalize_nit_base(&nit)).eq_ignore_ascii_case(&local_part)
+        });
+        if matched_row.is_none() && adq_nit.len() >= 5 {
+            matched_row = companies_rows.iter().find(|r| {
+                let nit: String = r.try_get("nit").unwrap_or_default();
+                crate::ubl::normalize_nit_base(&nit) == adq_nit
+            });
+        }
+        let Some(crow) = matched_row else {
+            return Err(ApiError::NotFound(format!(
+                "No existe copropiedad asociada al buzón '{local_part}'."
+            )));
+        };
+
+        let company_uuid: Uuid = crow.try_get("id")?;
+        let company_slug: String = crow.try_get("slug")?;
+        let company_periodo: String = crow.try_get("periodo_actual")?;
+        let allowed_csv: String = crow.try_get("allowed_senders")?;
+        let company = CompanyRow {
+            uuid: company_uuid,
+            slug: company_slug.clone(),
+            nombre_corto: company_slug.clone(),
+            periodo_actual: company_periodo.clone(),
+            escala: Decimal::ONE,
+            saldos_iniciales: json!({}),
+        };
+
+        if !is_sender_authorized(&allowed_csv, &from_addr) {
+            let detail = format!("Remitente no autorizado ({from_addr}).");
+            sqlx::query(
+                "INSERT INTO facturas_correo_recibidas (
+                    copropiedad_id, message_id, remitente, destinatario, asunto, archivo_nombre,
+                    numero_factura, cufe, emisor_nombre, emisor_nit, total, estado, detalle
+                 ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'IGNORADA',$12)
+                 ON CONFLICT (copropiedad_id, message_id) DO NOTHING",
+            )
+            .bind(company.uuid)
+            .bind(&msg_id)
+            .bind(&from_addr)
+            .bind(&to_addr)
+            .bind(&req.subject)
+            .bind(&archivo_nombre)
+            .bind(&parsed.numero)
+            .bind(&parsed.cufe)
+            .bind(&parsed.emisor)
+            .bind(&parsed.emisor_nit)
+            .bind(parsed.total)
+            .bind(&detail)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            return Ok(InboundEmailWebhookResponse {
+                ok: true,
+                status: "IGNORADA".into(),
+                company_id: Some(company_slug),
+                numero_factura: Some(parsed.numero),
+                cufe: parsed.cufe,
+                pre_asiento_id: None,
+                detail,
+            });
+        }
+
+        let dup_row = sqlx::query(
+            "SELECT numero_factura, cufe, pre_asiento_id::text AS pre_asiento_id
+               FROM facturas_correo_recibidas
+              WHERE copropiedad_id = $1
+                AND (
+                    message_id = $2
+                    OR ($3::text IS NOT NULL AND $3 <> '' AND cufe = $3)
+                )
+              LIMIT 1",
+        )
+        .bind(company.uuid)
+        .bind(&msg_id)
+        .bind(&parsed.cufe)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(dup) = dup_row {
+            let num: String = dup.try_get("numero_factura")?;
+            let cufe: Option<String> = dup.try_get("cufe")?;
+            let pre_id: Option<String> = dup.try_get("pre_asiento_id")?;
+            tx.commit().await?;
+            return Ok(InboundEmailWebhookResponse {
+                ok: true,
+                status: "DUPLICADA".into(),
+                company_id: Some(company_slug),
+                numero_factura: Some(num),
+                cufe,
+                pre_asiento_id: pre_id,
+                detail: "Factura ya radicada previamente (deduplicada por CUFE / Message-ID).".into(),
+            });
+        }
+
+        let emisor_base_nit = crate::ubl::normalize_nit_base(&parsed.emisor_nit);
+        let tp_rows = sqlx::query(
+            "SELECT id, documento, retefuente_pct, reteica_pct, reteiva_pct
+               FROM terceros
+              WHERE copropiedad_id = $1",
+        )
+        .bind(company.uuid)
+        .fetch_all(&mut *tx)
+        .await?;
+
+        let existing_tp = tp_rows.iter().find(|r| {
+            let doc: String = r.try_get("documento").unwrap_or_default();
+            !emisor_base_nit.is_empty() && crate::ubl::normalize_nit_base(&doc) == emisor_base_nit
+        });
+
+        let (tp_uuid, tp_id_str, tp_rates) = if let Some(tp) = existing_tp {
+            let id: Uuid = tp.try_get("id")?;
+            let rf: Decimal = tp.try_get("retefuente_pct")?;
+            let ri: Decimal = tp.try_get("reteica_pct")?;
+            let riva: Decimal = tp.try_get("reteiva_pct")?;
+            (id, id.to_string(), Some((rf, ri, riva)))
+        } else {
+            let new_tp_id = Uuid::new_v4();
+            let ext_tp = format!("t-inb-{}", new_tp_id);
+            sqlx::query(
+                "INSERT INTO terceros (
+                    id, clave_externa, copropiedad_id, tipo, nombre, documento, correo,
+                    retefuente_pct, reteica_pct, reteiva_pct, regimen_especial, no_obligado,
+                    tipo_documento, direccion, codigo_dane_mpio
+                 ) VALUES ($1,$2,$3,'PROVEEDOR',$4,$5,$6,0,0,0,FALSE,FALSE,'31','Dirección por actualizar','11001')",
+            )
+            .bind(new_tp_id)
+            .bind(&ext_tp)
+            .bind(company.uuid)
+            .bind(&parsed.emisor)
+            .bind(&parsed.emisor_nit)
+            .bind(&from_addr)
+            .execute(&mut *tx)
+            .await?;
+            (new_tp_id, new_tp_id.to_string(), None)
+        };
+
+        let lines = build_ubl_pre_entry_lines(&parsed, Some(&tp_id_str), tp_rates);
+        let lineas_json = serde_json::to_value(&lines).unwrap_or_else(|_| json!([]));
+        let pre_uuid = Uuid::new_v4();
+        let pre_ext = format!("pre-inb-{pre_uuid}");
+        let fecha = parse_date(&parsed.fecha).unwrap_or_else(|_| Utc::now().date_naive());
+        let pre_periodo = if parsed.fecha.len() >= 7 {
+            parsed.fecha[..7].to_string()
+        } else {
+            company_periodo
+        };
+        let doc_json = json!({
+            "numero": parsed.numero,
+            "cufe": parsed.cufe,
+            "emisor": parsed.emisor,
+            "nit": parsed.emisor_nit,
+            "subtotal": parsed.subtotal,
+            "iva": parsed.iva,
+            "otrosImpuestos": parsed.otros_impuestos,
+            "total": parsed.total,
+            "remitenteCorreo": from_addr,
+            "asuntoCorreo": req.subject,
+        });
+        let notas_json = json!([]);
+
+        sqlx::query(
+            "INSERT INTO pre_asientos (
+                id, clave_externa, copropiedad_id, periodo, tipo_documento, fecha,
+                agente, confianza, tercero_id, unidad_id, rubro_id, descripcion,
+                documento_json, lineas_json, estado, notas
+             ) VALUES ($1,$2,$3,$4,'CC',$5,$6,98,$7,NULL,NULL,$8,$9,$10,'PENDIENTE',$11)",
+        )
+        .bind(pre_uuid)
+        .bind(&pre_ext)
+        .bind(company.uuid)
+        .bind(&pre_periodo)
+        .bind(fecha)
+        .bind(format!("Correo DIAN ({archivo_nombre})"))
+        .bind(tp_uuid)
+        .bind(&parsed.descripcion)
+        .bind(&doc_json)
+        .bind(&lineas_json)
+        .bind(&notas_json)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            "INSERT INTO facturas_correo_recibidas (
+                copropiedad_id, message_id, remitente, destinatario, asunto, archivo_nombre,
+                numero_factura, cufe, emisor_nombre, emisor_nit, total, pre_asiento_id, estado, detalle
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'RADICADA',$13)",
+        )
+        .bind(company.uuid)
+        .bind(&msg_id)
+        .bind(&from_addr)
+        .bind(&to_addr)
+        .bind(&req.subject)
+        .bind(&archivo_nombre)
+        .bind(&parsed.numero)
+        .bind(&parsed.cufe)
+        .bind(&parsed.emisor)
+        .bind(&parsed.emisor_nit)
+        .bind(parsed.total)
+        .bind(pre_uuid)
+        .bind("Pre-asiento radicado automáticamente en Bandeja.")
+        .execute(&mut *tx)
+        .await?;
+
+        let _ = Self::insert_audit_tx(
+            &mut tx,
+            &company,
+            "Correo DIAN",
+            "Radicó factura electrónica por correo",
+            &format!("{} · {} ({})", parsed.numero, parsed.emisor, from_addr),
+        )
+        .await?;
+
+        tx.commit().await?;
+
+        Ok(InboundEmailWebhookResponse {
+            ok: true,
+            status: "RADICADA".into(),
+            company_id: Some(company_slug),
+            numero_factura: Some(parsed.numero),
+            cufe: parsed.cufe,
+            pre_asiento_id: Some(pre_uuid.to_string()),
+            detail: "Factura radicada como pre-asiento en Bandeja.".into(),
+        })
     }
 }
 

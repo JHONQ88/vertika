@@ -4,8 +4,10 @@ import {
   DEMO_MODE_ENABLED,
   apiEnabled,
   fetchEmailStatusApi,
+  getCompanyInboundInvoicesApi,
   sendTestEmailApi,
   testPlacetoPayCompanyApi,
+  type CompanyInboundInvoicesResponse,
   type EmailStatusResponse,
   type EmailTestResponse,
   type PlacetoPayTestResult,
@@ -39,6 +41,52 @@ export function Ajustes(props: VistaProps) {
   const [enviandoPruebaEmail, setEnviandoPruebaEmail] = useState(false);
   const [probandoP2p, setProbandoP2p] = useState(false);
   const [p2pTestResult, setP2pTestResult] = useState<PlacetoPayTestResult | null>(null);
+  const [inboundData, setInboundData] = useState<CompanyInboundInvoicesResponse | null>(null);
+  const [inboundSendersInput, setInboundSendersInput] = useState('');
+  const [savingInboundSenders, setSavingInboundSenders] = useState(false);
+
+  useEffect(() => {
+    if (!apiEnabled) return;
+    let active = true;
+    getCompanyInboundInvoicesApi(empresa.id)
+      .then((res) => {
+        if (!active) return;
+        setInboundData(res);
+        setInboundSendersInput(res.remitentesAutorizados || '');
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [empresa.id]);
+
+  const guardarRemitentesInbound = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingInboundSenders(true);
+    try {
+      await acciones.actualizarParametrosEmpresa({
+        inboundRemitentesAutorizados: inboundSendersInput.trim(),
+      });
+      const updated = await getCompanyInboundInvoicesApi(empresa.id).catch(() => null);
+      if (updated) {
+        setInboundData(updated);
+        setInboundSendersInput(updated.remitentesAutorizados || '');
+      }
+      toast({
+        tone: 'ok',
+        title: 'Buzón actualizado',
+        msg: 'Lista de remitentes autorizados guardada.',
+      });
+    } catch (err: unknown) {
+      toast({
+        tone: 'error',
+        title: 'Error guardando remitentes',
+        msg: err instanceof Error ? err.message : 'No se pudo actualizar.',
+      });
+    } finally {
+      setSavingInboundSenders(false);
+    }
+  };
   const [testEmailRes, setTestEmailRes] = useState<EmailTestResponse | null>(null);
 
   useEffect(() => {
@@ -1002,6 +1050,128 @@ export function Ajustes(props: VistaProps) {
                 : testEmailRes.error || `Fallo vía ${testEmailRes.provider}.`}
             </div>
           )}
+        </Card>
+      )}
+
+      {apiEnabled && (
+        <Card
+          title="Buzón de Facturas Electrónicas (DIAN)"
+          subtitle="Reenvía o direcciona aquí los correos con XML/ZIP DIAN para radicarlos automáticamente en la Bandeja"
+          actions={
+            <Badge tone={inboundData?.inboundConfigured ? 'ok' : 'warn'}>
+              {inboundData?.inboundConfigured ? 'Dominio activo' : 'Pendiente dominio en Cloudflare'}
+            </Badge>
+          }
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div>
+              <small style={{ color: 'var(--ink-2)', display: 'block', marginBottom: 4 }}>
+                Correo receptor exclusivo de esta copropiedad
+              </small>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <input
+                  readOnly
+                  className="mono"
+                  value={inboundData?.inboundAddress ?? `${empresa.id}@facturas.tudominio.com`}
+                  style={{ flex: '1 1 280px', maxWidth: 440 }}
+                />
+                <Btn
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    const addr = inboundData?.inboundAddress ?? `${empresa.id}@facturas.tudominio.com`;
+                    void navigator.clipboard?.writeText(addr);
+                    toast({ tone: 'ok', title: 'Correo del buzón copiado', msg: addr });
+                  }}
+                >
+                  Copiar correo
+                </Btn>
+              </div>
+              <small style={{ color: 'var(--ink-2)', display: 'block', marginTop: 4 }}>
+                El administrador solo reenvía (o crea una regla automática hacia) esta dirección y el contador recibe el pre-asiento listo en Bandeja.
+              </small>
+            </div>
+
+            {puedeEditar && (
+              <form
+                onSubmit={(e) => void guardarRemitentesInbound(e)}
+                style={{ display: 'flex', gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' }}
+              >
+                <label className="campo" style={{ flex: '1 1 320px', margin: 0 }}>
+                  <small>Remitentes autorizados (opcional, separados por coma)</small>
+                  <input
+                    value={inboundSendersInput}
+                    onChange={(e) => setInboundSendersInput(e.target.value)}
+                    placeholder="Ej. admin@conjunto.com, facturas@proveedora.com (vacío = acepta cualquier XML válido)"
+                    style={{ width: '100%', marginTop: 4 }}
+                  />
+                </label>
+                <Btn type="submit" size="sm" variant="primary" disabled={savingInboundSenders}>
+                  {savingInboundSenders ? 'Guardando…' : 'Guardar remitentes'}
+                </Btn>
+              </form>
+            )}
+
+            <div>
+              <small style={{ color: 'var(--ink-2)', display: 'block', marginBottom: 6 }}>
+                Últimas facturas recibidas por correo ({inboundData?.items.length ?? 0})
+              </small>
+              {!inboundData || inboundData.items.length === 0 ? (
+                <p className="card-note" style={{ margin: 0 }}>
+                  Aún no han llegado facturas electrónicas por correo a este conjunto.
+                </p>
+              ) : (
+                <div className="table-scroll">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Fecha</th>
+                        <th>Emisor / NIT</th>
+                        <th>Factura</th>
+                        <th>Remitente</th>
+                        <th style={{ textAlign: 'right' }}>Total</th>
+                        <th>Estado</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {inboundData.items.map((it) => (
+                        <tr key={it.id}>
+                          <td className="mono">{fmtFechaHora(it.createdAt)}</td>
+                          <td>
+                            <strong>{it.emisorNombre || '—'}</strong>
+                            <div className="mono" style={{ fontSize: 11.5, color: 'var(--ink-2)' }}>
+                              {it.emisorNit}
+                            </div>
+                          </td>
+                          <td className="mono">{it.numeroFactura || '—'}</td>
+                          <td style={{ fontSize: 12 }}>{it.remitente}</td>
+                          <td className="mono" style={{ textAlign: 'right' }}>
+                            {fmtMoney(it.total)}
+                          </td>
+                          <td>
+                            <Badge
+                              tone={
+                                it.estado === 'RADICADA'
+                                  ? 'ok'
+                                  : it.estado === 'DUPLICADA'
+                                    ? 'info'
+                                    : it.estado === 'IGNORADA'
+                                      ? 'warn'
+                                      : 'error'
+                              }
+                            >
+                              {it.estado}
+                            </Badge>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
         </Card>
       )}
 

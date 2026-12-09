@@ -26,6 +26,8 @@ use crate::domain::{
     FrontendPersonalOperativoPh, UpdateRubroBudgetRequest, UpsertRubroRequest,
     BulkImportRubrosRequest, BulkImportRubrosResult, UpsertContratoPolizaRequest,
     UpsertPersonalOperativoRequest, BulkImportBlindajeRequest, BulkImportBlindajeResult,
+    InboundEmailWebhookRequest, InboundEmailWebhookResponse,
+    CompanyInboundInvoicesResponse,
 };
 use crate::error::ApiError;
 use chrono::{Datelike, NaiveDate, Utc};
@@ -508,6 +510,26 @@ impl Store {
         match self {
             Store::Memory(r) => r.update_company_settings(company_id, req, actor).await,
             Store::Postgres(r) => r.update_company_settings(company_id, req, actor).await,
+        }
+    }
+
+    pub async fn get_company_inbound_invoices(
+        &self,
+        company_id: &str,
+    ) -> Result<CompanyInboundInvoicesResponse, ApiError> {
+        match self {
+            Store::Memory(r) => r.get_company_inbound_invoices(company_id).await,
+            Store::Postgres(r) => r.get_company_inbound_invoices(company_id).await,
+        }
+    }
+
+    pub async fn process_inbound_invoice_email(
+        &self,
+        req: InboundEmailWebhookRequest,
+    ) -> Result<InboundEmailWebhookResponse, ApiError> {
+        match self {
+            Store::Memory(r) => r.process_inbound_invoice_email(req).await,
+            Store::Postgres(r) => r.process_inbound_invoice_email(req).await,
         }
     }
 
@@ -2027,5 +2049,140 @@ pub fn build_portal_rc_lines(
         unidad_id: Some(unit.id.clone()),
         rubro_id: None,
     });
+    lines
+}
+
+pub fn inbound_email_domain() -> String {
+    std::env::var("INBOUND_EMAIL_DOMAIN")
+        .ok()
+        .map(|s| s.trim().trim_start_matches('@').to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "facturas.tudominio.com".to_string())
+}
+
+pub fn inbound_email_configured() -> bool {
+    std::env::var("INBOUND_EMAIL_DOMAIN").is_ok_and(|s| !s.trim().is_empty())
+        && std::env::var("INBOUND_EMAIL_SECRET").is_ok_and(|s| !s.trim().is_empty())
+}
+
+pub fn extract_email_address(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let (Some(lt), Some(gt)) = (trimmed.rfind('<'), trimmed.rfind('>')) {
+        if gt > lt {
+            return trimmed[lt + 1..gt].trim().to_ascii_lowercase();
+        }
+    }
+    trimmed.to_ascii_lowercase()
+}
+
+pub fn is_sender_authorized(allowed_csv: &str, sender_email: &str) -> bool {
+    let clean = allowed_csv.trim();
+    if clean.is_empty() {
+        return true;
+    }
+    let sender = extract_email_address(sender_email);
+    let sender_domain = sender.split('@').nth(1).unwrap_or("");
+    clean.split([',', ';', '\n'])
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .any(|rule| {
+            let rule_norm = rule.trim_start_matches('@');
+            sender == rule || (!sender_domain.is_empty() && sender_domain == rule_norm)
+        })
+}
+
+fn round_cop_100(val: Decimal) -> Decimal {
+    let hundred = Decimal::from(100);
+    (val / hundred).round() * hundred
+}
+
+pub fn build_ubl_pre_entry_lines(
+    parsed: &crate::ubl::ParsedUblInvoice,
+    tercero_id: Option<&str>,
+    tercero_rates: Option<(Decimal, Decimal, Decimal)>,
+) -> Vec<FrontendLinea> {
+    let subtotal = parsed.subtotal.max(Decimal::ZERO);
+    let iva = parsed.iva.max(Decimal::ZERO);
+    let otros = parsed.otros_impuestos.max(Decimal::ZERO);
+    let total = subtotal + iva + otros;
+    let cuenta_gasto = crate::ubl::suggest_expense_account(&parsed.descripcion);
+    let tid = tercero_id.map(|s| s.to_string());
+
+    let mut ret_lines: Vec<(&'static str, String, Decimal)> = Vec::new();
+    if let Some((rf_pct, ri_pct, riva_pct)) = tercero_rates {
+        let hundred = Decimal::from(100);
+        if rf_pct > Decimal::ZERO && subtotal > Decimal::ZERO {
+            let val = round_cop_100((subtotal * rf_pct) / hundred);
+            if val > Decimal::ZERO {
+                ret_lines.push(("236540", format!("ReteFuente {rf_pct}%"), val));
+            }
+        }
+        if ri_pct > Decimal::ZERO && subtotal > Decimal::ZERO {
+            let val = round_cop_100((subtotal * ri_pct) / hundred);
+            if val > Decimal::ZERO {
+                ret_lines.push(("236801", format!("ReteICA {ri_pct}%"), val));
+            }
+        }
+        if riva_pct > Decimal::ZERO && iva > Decimal::ZERO {
+            let val = round_cop_100((iva * riva_pct) / hundred);
+            if val > Decimal::ZERO {
+                ret_lines.push(("236705", format!("ReteIVA {riva_pct}%"), val));
+            }
+        }
+    }
+
+    let total_ret: Decimal = ret_lines.iter().map(|(_, _, v)| *v).sum();
+    let neto_pagar = (total - total_ret).max(Decimal::ZERO);
+
+    let mut lines = Vec::new();
+    let base_debit = subtotal + otros;
+    if base_debit > Decimal::ZERO {
+        lines.push(FrontendLinea {
+            id: format!("l-{}", lines.len() + 1),
+            cuenta: cuenta_gasto.to_string(),
+            descripcion: parsed.descripcion.clone(),
+            debito: base_debit,
+            credito: Decimal::ZERO,
+            tercero_id: tid.clone(),
+            unidad_id: None,
+            rubro_id: None,
+        });
+    }
+    if iva > Decimal::ZERO {
+        lines.push(FrontendLinea {
+            id: format!("l-{}", lines.len() + 1),
+            cuenta: "135515".to_string(),
+            descripcion: "IVA descontable en compras/servicios".to_string(),
+            debito: iva,
+            credito: Decimal::ZERO,
+            tercero_id: tid.clone(),
+            unidad_id: None,
+            rubro_id: None,
+        });
+    }
+    if neto_pagar > Decimal::ZERO {
+        lines.push(FrontendLinea {
+            id: format!("l-{}", lines.len() + 1),
+            cuenta: "220505".to_string(),
+            descripcion: "Proveedores nacionales".to_string(),
+            debito: Decimal::ZERO,
+            credito: neto_pagar,
+            tercero_id: tid.clone(),
+            unidad_id: None,
+            rubro_id: None,
+        });
+    }
+    for (cuenta, desc, val) in ret_lines {
+        lines.push(FrontendLinea {
+            id: format!("l-{}", lines.len() + 1),
+            cuenta: cuenta.to_string(),
+            descripcion: desc,
+            debito: Decimal::ZERO,
+            credito: val,
+            tercero_id: tid.clone(),
+            unidad_id: None,
+            rubro_id: None,
+        });
+    }
     lines
 }

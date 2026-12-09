@@ -968,6 +968,79 @@ pub struct UpdateCompanySettingsRequest {
     pub revisor_fiscal_tp: Option<String>,
     #[serde(rename = "codigoDaneMpio", alias = "codigo_dane_mpio", default)]
     pub codigo_dane_mpio: Option<String>,
+    #[serde(rename = "inboundRemitentesAutorizados", alias = "inbound_remitentes_autorizados", default)]
+    pub inbound_remitentes_autorizados: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InboundAttachmentInput {
+    #[serde(default)]
+    pub filename: String,
+    #[serde(default, alias = "content_type")]
+    pub content_type: String,
+    #[serde(default, alias = "content_base64")]
+    pub content_base64: Option<String>,
+    #[serde(default, alias = "content_text")]
+    pub content_text: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InboundEmailWebhookRequest {
+    #[serde(default)]
+    pub to: String,
+    #[serde(default)]
+    pub from: String,
+    #[serde(default)]
+    pub subject: String,
+    #[serde(default, alias = "message_id")]
+    pub message_id: String,
+    #[serde(default)]
+    pub attachments: Vec<InboundAttachmentInput>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InboundEmailLogItem {
+    pub id: String,
+    pub message_id: String,
+    pub remitente: String,
+    pub destinatario: String,
+    pub asunto: String,
+    pub archivo_nombre: String,
+    pub numero_factura: String,
+    pub cufe: Option<String>,
+    pub emisor_nombre: String,
+    pub emisor_nit: String,
+    pub total: Decimal,
+    pub pre_asiento_id: Option<String>,
+    pub estado: String,
+    pub detalle: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanyInboundInvoicesResponse {
+    pub company_id: String,
+    pub inbound_address: String,
+    pub inbound_domain: String,
+    pub inbound_configured: bool,
+    pub remitentes_autorizados: String,
+    pub items: Vec<InboundEmailLogItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InboundEmailWebhookResponse {
+    pub ok: bool,
+    pub status: String,
+    pub company_id: Option<String>,
+    pub numero_factura: Option<String>,
+    pub cufe: Option<String>,
+    pub pre_asiento_id: Option<String>,
+    pub detail: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

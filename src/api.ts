@@ -883,6 +883,7 @@ export interface UpdateCompanySettingsPayload
   wompiIntegritySecret?: string;
   wompiEventsSecret?: string;
   placetopaySecretKey?: string;
+  inboundRemitentesAutorizados?: string;
   matrizRoles?: Copropiedad['matrizRoles'];
   resetMatrizRoles?: boolean;
 }
@@ -1091,6 +1092,41 @@ export async function testPlacetoPayCompanyApi(
   return request<PlacetoPayTestResult>(
     `/api/v1/companies/${encodeURIComponent(companyId)}/placetopay/test`,
     { method: 'POST', body: JSON.stringify(override ?? {}) },
+  );
+}
+
+export interface InboundEmailLogItem {
+  id: string;
+  messageId: string;
+  remitente: string;
+  destinatario: string;
+  asunto: string;
+  archivoNombre: string;
+  numeroFactura: string;
+  cufe?: string | null;
+  emisorNombre: string;
+  emisorNit: string;
+  total: number;
+  preAsientoId?: string | null;
+  estado: 'RADICADA' | 'DUPLICADA' | 'IGNORADA' | 'ERROR' | string;
+  detalle: string;
+  createdAt: string;
+}
+
+export interface CompanyInboundInvoicesResponse {
+  companyId: string;
+  inboundAddress: string;
+  inboundDomain: string;
+  inboundConfigured: boolean;
+  remitentesAutorizados: string;
+  items: InboundEmailLogItem[];
+}
+
+export async function getCompanyInboundInvoicesApi(
+  companyId: string,
+): Promise<CompanyInboundInvoicesResponse> {
+  return request<CompanyInboundInvoicesResponse>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/inbound-invoices`,
   );
 }
 

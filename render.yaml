@@ -34,3 +34,7 @@ services:
         sync: false
       - key: EMAIL_FROM
         sync: false
+      - key: INBOUND_EMAIL_DOMAIN
+        sync: false
+      - key: INBOUND_EMAIL_SECRET
+        sync: false

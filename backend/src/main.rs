@@ -6,6 +6,7 @@ mod error;
 mod mailer;
 mod placetopay;
 mod repo;
+mod ubl;
 
 use auth::{
     AdminSupportSessionRequest, ChangePasswordRequest, CreateContadorRequest, CreateUserRequest,
@@ -28,7 +29,7 @@ use domain::{
     BulkImportOperacionRequest, BulkImportRecaudosRequest, BulkImportRubrosRequest,
     BulkImportUnitsRequest, ClosePeriodRequest, CopyThirdPartiesRequest, CreateCompanyRequest,
     CreateEntryRequest, CreatePreEntryRequest, CreatePucAccountRequest, FrontendCopropiedad,
-    Health, LedgerAccount, PortalCheckoutRequest, PortalEmailTarget, PortalLookupRequest,
+    Health, InboundEmailWebhookRequest, LedgerAccount, PortalCheckoutRequest, PortalEmailTarget, PortalLookupRequest,
     RecordPortalDispatchInput, RunScheduledDispatchesRequest, SendPortalEmailsRequest,
     SendPortalEmailsResult, UpdateCompanySettingsRequest, UpdatePreEntryLinesRequest,
     UpdateRubroBudgetRequest, UpdateUnitCobroRequest, UpsertContratoPolizaRequest,
@@ -388,6 +389,10 @@ fn build_router(state: Arc<AppState>) -> Router {
             "/api/v1/companies/:company_id/portal-links/dispatches",
             get(list_company_portal_dispatches),
         )
+        .route(
+            "/api/v1/companies/:company_id/inbound-invoices",
+            get(company_inbound_invoices),
+        )
         .route("/api/v1/cron/run-dispatches", post(run_scheduled_dispatches))
         // Portal público de propietarios/inquilinos y Webhook Wompi
         .route("/api/v1/portal/company/:slug", get(portal_company_info))
@@ -407,6 +412,7 @@ fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/api/v1/webhooks/wompi", post(wompi_webhook))
         .route("/api/v1/webhooks/placetopay", post(placetopay_webhook))
+        .route("/api/v1/webhooks/inbound-invoice", post(inbound_invoice_webhook))
         .with_state(state)
         .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
         .layer(middleware::from_fn(security_headers_middleware))
@@ -2929,6 +2935,61 @@ async fn test_company_placetopay(
         }
     }
     let res = placetopay::test_credentials(&cfg).await;
+    Ok(Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))))
+}
+
+async fn company_inbound_invoices(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_access(&company_id)?;
+    let res = state.store.get_company_inbound_invoices(&company_id).await?;
+    Ok(Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))))
+}
+
+fn constant_time_str_eq(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len() != bb.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in ab.iter().zip(bb.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+async fn inbound_invoice_webhook(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<InboundEmailWebhookRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let configured_secret = std::env::var("INBOUND_EMAIL_SECRET")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    if let Some(expected) = configured_secret {
+        let provided = headers
+            .get("x-vertika-inbound-secret")
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.trim())
+            .unwrap_or("");
+        if provided.is_empty() || !constant_time_str_eq(provided, &expected) {
+            return Err(ApiError::Unauthorized(
+                "Secreto X-Vertika-Inbound-Secret inválido o ausente.".into(),
+            ));
+        }
+    } else if state.auth_required && !state.seed_demo {
+        return Err(ApiError::BadRequest(
+            "INBOUND_EMAIL_SECRET no está configurado en el servidor.".into(),
+        ));
+    }
+
+    let res = state.store.process_inbound_invoice_email(req).await?;
     Ok(Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))))
 }
 
@@ -7415,5 +7476,101 @@ mod tests {
             .iter()
             .any(|e| e["accion"] == "SOPORTE_PLATAFORMA");
         assert!(has_audit, "La bitácora del conjunto debe registrar el soporte auditado");
+    }
+
+    #[tokio::test]
+    async fn inbound_invoice_webhook_parses_zip_creates_pre_entry_and_deduplicates_cufe() {
+        use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+        use std::io::{Cursor, Write};
+        use zip::write::SimpleFileOptions;
+
+        let state = Arc::new(AppState::demo_for_tests());
+        let router = build_router(state);
+
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<AttachedDocument xmlns="urn:oasis:names:specification:ubl:schema:xsd:AttachedDocument-2">
+  <cac:Attachment><cac:ExternalReference><cbc:Description><![CDATA[
+    <Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2">
+      <cbc:ID>FE-7788</cbc:ID>
+      <cbc:UUID>cufe-inbound-test-7788</cbc:UUID>
+      <cbc:IssueDate>2026-11-20</cbc:IssueDate>
+      <cac:AccountingSupplierParty><cac:Party><cac:PartyTaxScheme>
+        <cbc:RegistrationName>Vigilancia Segura Ltda</cbc:RegistrationName>
+        <cbc:CompanyID schemeID="1">900888777</cbc:CompanyID>
+      </cac:PartyTaxScheme></cac:Party></cac:AccountingSupplierParty>
+      <cac:TaxTotal><cbc:TaxAmount>95000.00</cbc:TaxAmount><cac:TaxScheme><cbc:ID>01</cbc:ID><cbc:Name>IVA</cbc:Name></cac:TaxScheme></cac:TaxTotal>
+      <cac:LegalMonetaryTotal><cbc:LineExtensionAmount>500000.00</cbc:LineExtensionAmount><cbc:PayableAmount>595000.00</cbc:PayableAmount></cac:LegalMonetaryTotal>
+      <cac:InvoiceLine><cbc:ID>1</cbc:ID><cbc:LineExtensionAmount>500000.00</cbc:LineExtensionAmount><cac:Item><cbc:Description>Servicio de vigilancia mensual</cbc:Description></cac:Item></cac:InvoiceLine>
+    </Invoice>
+  ]]></cbc:Description></cac:ExternalReference></cac:Attachment>
+</AttachedDocument>"#;
+
+        let mut zip_buf = Vec::new();
+        {
+            let mut w = zip::ZipWriter::new(Cursor::new(&mut zip_buf));
+            w.start_file("factura_dian.xml", SimpleFileOptions::default()).unwrap();
+            w.write_all(xml.as_bytes()).unwrap();
+            w.finish().unwrap();
+        }
+        let b64 = BASE64.encode(&zip_buf);
+
+        let payload = json!({
+            "to": "altavista@facturas.vertikaph.com",
+            "from": "Admin Altavista <admin@altavista.co>",
+            "subject": "Fwd: Factura Electrónica FE-7788",
+            "messageId": "msg-test-7788",
+            "attachments": [{
+                "filename": "FE-7788.zip",
+                "contentType": "application/zip",
+                "contentBase64": b64
+            }]
+        });
+
+        let res1 = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/webhooks/inbound-invoice")
+                    .header("content-type", "application/json")
+                    .body(Body::from(payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res1.status(), StatusCode::OK);
+        let j1 = json_body(res1).await;
+        assert_eq!(j1["status"], "RADICADA");
+        assert_eq!(j1["companyId"], "altavista");
+        assert_eq!(j1["numeroFactura"], "FE-7788");
+        assert!(j1["preAsientoId"].as_str().is_some());
+
+        // Segundo envío con el mismo CUFE debe ser idempotente (DUPLICADA)
+        let mut payload2 = payload;
+        payload2["messageId"] = json!("msg-test-7788-dup");
+        let res2 = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/webhooks/inbound-invoice")
+                    .header("content-type", "application/json")
+                    .body(Body::from(payload2.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res2.status(), StatusCode::OK);
+        let j2 = json_body(res2).await;
+        assert_eq!(j2["status"], "DUPLICADA");
+
+        let list_res = router
+            .oneshot(
+                Request::get("/api/v1/companies/altavista/inbound-invoices")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(list_res.status(), StatusCode::OK);
+        let list_json = json_body(list_res).await;
+        assert!(list_json["inboundAddress"].as_str().unwrap().starts_with("altavista@"));
+        assert_eq!(list_json["items"].as_array().unwrap().len(), 1);
     }
 }

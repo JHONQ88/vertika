@@ -25,7 +25,8 @@ use crate::domain::{
     BulkImportRecaudosResult, FrontendContratoPolizaPh, FrontendPersonalOperativoPh,
     UpdateRubroBudgetRequest, UpsertRubroRequest, BulkImportRubrosRequest,
     BulkImportRubrosResult, UpsertContratoPolizaRequest, UpsertPersonalOperativoRequest,
-    BulkImportBlindajeRequest, BulkImportBlindajeResult,
+    BulkImportBlindajeRequest, BulkImportBlindajeResult, CompanyInboundInvoicesResponse,
+    InboundEmailLogItem, InboundEmailWebhookRequest, InboundEmailWebhookResponse,
 };
 use crate::domain::models::{
     compute_dian_dv, derive_codigo_unidad, normalize_contrato_estado, normalize_contrato_tipo,
@@ -43,7 +44,8 @@ use crate::repo::{
     normalize_unit_lookup, origin_from_agent, parse_seed_bundle, default_saas_plans,
     resolve_effective_gateway, resolve_effective_plan_price, slugify_company_name,
     validate_and_hash_frontend_lines, validate_create_pre_entry_input, validate_hex_color,
-    validate_portal_image_url, verify_wompi_event_checksum,
+    validate_portal_image_url, verify_wompi_event_checksum, build_ubl_pre_entry_lines,
+    extract_email_address, inbound_email_configured, inbound_email_domain, is_sender_authorized,
 };
 use chrono::{Duration, Utc};
 use rust_decimal::Decimal;
@@ -100,6 +102,8 @@ struct MemoryData {
     placetopay_secrets: HashMap<String, String>,
     payment_intents: Vec<StoredPaymentIntent>,
     email_dispatches: Vec<(String, PortalEmailDispatchItem)>,
+    inbound_senders: HashMap<String, String>,
+    inbound_emails: HashMap<String, Vec<InboundEmailLogItem>>,
     saas_plans: Vec<AdminPlanItem>,
     platform_audit: Vec<AdminPlatformAuditItem>,
     legacy_override: Option<Value>,
@@ -282,6 +286,8 @@ impl MemoryRepo {
             placetopay_secrets: HashMap::new(),
             payment_intents: Vec::new(),
             email_dispatches: Vec::new(),
+            inbound_senders: HashMap::new(),
+            inbound_emails: HashMap::new(),
             saas_plans: default_saas_plans(),
             platform_audit: Vec::new(),
             legacy_override: None,
@@ -2896,6 +2902,7 @@ impl MemoryRepo {
         if let Some(v) = req.codigo_dane_mpio.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
             c.codigo_dane_mpio = v;
         }
+        let inbound_senders_patch = req.inbound_remitentes_autorizados.map(|s| s.trim().to_string());
         if let Some(v) = req.portal_mensaje_bienvenida {
             c.portal_mensaje_bienvenida = v.trim().chars().take(280).collect();
         }
@@ -2949,6 +2956,9 @@ impl MemoryRepo {
             .unwrap_or(false);
         g.datos.companies[idx].wompi_configurado = configured;
         g.datos.companies[idx].placetopay_configurado = !updated_p2p_login.is_empty() && p2p_has_sec;
+        if let Some(senders) = inbound_senders_patch {
+            g.inbound_senders.insert(cid_key.clone(), senders);
+        }
         let updated = g.datos.companies[idx].clone();
         let ev = Self::make_audit(
             company_id,
@@ -5799,5 +5809,282 @@ impl MemoryRepo {
     pub async fn all_company_ids(&self) -> Result<Vec<String>, ApiError> {
         let g = self.inner.read().await;
         Ok(g.datos.companies.iter().map(|c| c.id.clone()).collect())
+    }
+
+    pub async fn get_company_inbound_invoices(
+        &self,
+        company_id: &str,
+    ) -> Result<CompanyInboundInvoicesResponse, ApiError> {
+        let g = self.inner.read().await;
+        let company = Self::find_company(&g.datos, company_id)?;
+        let domain = inbound_email_domain();
+        let inbound_address = format!("{}@{}", company.id, domain);
+        let remitentes_autorizados = g
+            .inbound_senders
+            .get(&company.id)
+            .cloned()
+            .unwrap_or_default();
+        let items = g
+            .inbound_emails
+            .get(&company.id)
+            .cloned()
+            .unwrap_or_default();
+        Ok(CompanyInboundInvoicesResponse {
+            company_id: company.id.clone(),
+            inbound_address,
+            inbound_domain: domain,
+            inbound_configured: inbound_email_configured(),
+            remitentes_autorizados,
+            items,
+        })
+    }
+
+    pub async fn process_inbound_invoice_email(
+        &self,
+        req: InboundEmailWebhookRequest,
+    ) -> Result<InboundEmailWebhookResponse, ApiError> {
+        let to_addr = extract_email_address(&req.to);
+        let local_part = to_addr.split('@').next().unwrap_or("").trim().to_string();
+        let from_addr = extract_email_address(&req.from);
+        let msg_id = if req.message_id.trim().is_empty() {
+            format!("msg-{}", Uuid::new_v4())
+        } else {
+            req.message_id.trim().to_string()
+        };
+
+        let mut xml_files = Vec::new();
+        for att in &req.attachments {
+            if let Ok(mut found) = crate::ubl::extract_xml_from_attachment(
+                &att.filename,
+                att.content_base64.as_deref(),
+                att.content_text.as_deref(),
+            ) {
+                xml_files.append(&mut found);
+            }
+        }
+        if xml_files.is_empty() {
+            return Ok(InboundEmailWebhookResponse {
+                ok: true,
+                status: "IGNORADA".into(),
+                company_id: None,
+                numero_factura: None,
+                cufe: None,
+                pre_asiento_id: None,
+                detail: "El correo no contenía archivos XML o ZIP de factura electrónica DIAN.".into(),
+            });
+        }
+
+        let mut parsed_invoice = None;
+        let mut archivo_nombre = String::new();
+        for xf in &xml_files {
+            if let Ok(p) = crate::ubl::parse_ubl_invoice(&xf.xml) {
+                parsed_invoice = Some(p);
+                archivo_nombre = xf.filename.clone();
+                break;
+            }
+        }
+        let Some(parsed) = parsed_invoice else {
+            return Ok(InboundEmailWebhookResponse {
+                ok: true,
+                status: "ERROR".into(),
+                company_id: None,
+                numero_factura: None,
+                cufe: None,
+                pre_asiento_id: None,
+                detail: "No se pudo interpretar un XML UBL 2.1 válido dentro de los adjuntos.".into(),
+            });
+        };
+
+        let mut g = self.inner.write().await;
+        let adq_nit = crate::ubl::normalize_nit_base(&parsed.adquirente_nit);
+        let company_idx = g
+            .datos
+            .companies
+            .iter()
+            .position(|c| c.id.eq_ignore_ascii_case(&local_part) || format!("nit{}", crate::ubl::normalize_nit_base(&c.nit)).eq_ignore_ascii_case(&local_part))
+            .or_else(|| {
+                if adq_nit.len() >= 5 {
+                    g.datos
+                        .companies
+                        .iter()
+                        .position(|c| crate::ubl::normalize_nit_base(&c.nit) == adq_nit)
+                } else {
+                    None
+                }
+            });
+
+        let Some(c_idx) = company_idx else {
+            return Err(ApiError::NotFound(format!(
+                "No existe copropiedad asociada al buzón '{local_part}'."
+            )));
+        };
+        let company_id = g.datos.companies[c_idx].id.clone();
+        let company_periodo = g.datos.companies[c_idx].periodo_actual.clone();
+
+        let allowed_csv = g
+            .inbound_senders
+            .get(&company_id)
+            .cloned()
+            .unwrap_or_default();
+        if !is_sender_authorized(&allowed_csv, &from_addr) {
+            let log_item = InboundEmailLogItem {
+                id: format!("inb-{}", Uuid::new_v4()),
+                message_id: msg_id.clone(),
+                remitente: from_addr.clone(),
+                destinatario: to_addr,
+                asunto: req.subject.clone(),
+                archivo_nombre,
+                numero_factura: parsed.numero.clone(),
+                cufe: parsed.cufe.clone(),
+                emisor_nombre: parsed.emisor.clone(),
+                emisor_nit: parsed.emisor_nit.clone(),
+                total: parsed.total,
+                pre_asiento_id: None,
+                estado: "IGNORADA".into(),
+                detalle: format!("Remitente no autorizado ({from_addr})."),
+                created_at: Utc::now().to_rfc3339(),
+            };
+            g.inbound_emails.entry(company_id.clone()).or_default().insert(0, log_item);
+            return Ok(InboundEmailWebhookResponse {
+                ok: true,
+                status: "IGNORADA".into(),
+                company_id: Some(company_id),
+                numero_factura: Some(parsed.numero),
+                cufe: parsed.cufe,
+                pre_asiento_id: None,
+                detail: format!("Remitente no autorizado ({from_addr})."),
+            });
+        }
+
+        let existing_dup = g
+            .inbound_emails
+            .get(&company_id)
+            .and_then(|list| {
+                list.iter().find(|it| {
+                    it.message_id == msg_id
+                        || (parsed.cufe.as_ref().is_some_and(|c| !c.is_empty() && it.cufe.as_deref() == Some(c.as_str())))
+                })
+            })
+            .cloned();
+        if let Some(dup) = existing_dup {
+            return Ok(InboundEmailWebhookResponse {
+                ok: true,
+                status: "DUPLICADA".into(),
+                company_id: Some(company_id),
+                numero_factura: Some(dup.numero_factura),
+                cufe: dup.cufe,
+                pre_asiento_id: dup.pre_asiento_id,
+                detail: "Factura ya radicada previamente (deduplicada por CUFE / Message-ID).".into(),
+            });
+        }
+
+        let emisor_base_nit = crate::ubl::normalize_nit_base(&parsed.emisor_nit);
+        let tercero_match = g.datos.terceros.iter().find(|t| {
+            t.empresa_id.as_deref() == Some(company_id.as_str())
+                && !emisor_base_nit.is_empty()
+                && crate::ubl::normalize_nit_base(&t.documento) == emisor_base_nit
+        });
+        let (tercero_id, tercero_rates) = if let Some(t) = tercero_match {
+            (Some(t.id.clone()), Some((t.retefuente_pct, t.reteica_pct, t.reteiva_pct)))
+        } else {
+            let new_tid = format!("t-{}", Uuid::new_v4());
+            let new_t = FrontendTercero {
+                id: new_tid.clone(),
+                empresa_id: Some(company_id.clone()),
+                tipo: "PROVEEDOR".into(),
+                nombre: parsed.emisor.clone(),
+                documento: parsed.emisor_nit.clone(),
+                dv: None,
+                email: from_addr.clone(),
+                telefono: String::new(),
+                ciudad: String::new(),
+                retefuente_pct: Decimal::ZERO,
+                reteica_pct: Decimal::ZERO,
+                reteiva_pct: Decimal::ZERO,
+                regimen_especial: Some(false),
+                no_obligado: false,
+                tipo_documento: "31".into(),
+                direccion: "Dirección por actualizar".into(),
+                codigo_dane_mpio: "11001".into(),
+                codigo_pais: "CO".into(),
+            };
+            g.datos.terceros.push(new_t);
+            (Some(new_tid), None)
+        };
+
+        let lineas = build_ubl_pre_entry_lines(&parsed, tercero_id.as_deref(), tercero_rates);
+        let pre_id = format!("pre-{}", Uuid::new_v4());
+        let pre_periodo = if parsed.fecha.len() >= 7 {
+            parsed.fecha[..7].to_string()
+        } else {
+            company_periodo
+        };
+        let pre = FrontendPreAsiento {
+            id: pre_id.clone(),
+            empresa_id: company_id.clone(),
+            periodo: pre_periodo,
+            fecha: parsed.fecha.clone(),
+            tipo: "CC".into(),
+            descripcion: parsed.descripcion.clone(),
+            confianza: Decimal::from(98),
+            agente: format!("Correo DIAN ({archivo_nombre})"),
+            tercero_id: tercero_id.unwrap_or_default(),
+            unidad_id: None,
+            rubro_id: None,
+            estado: "PENDIENTE".into(),
+            documento: json!({
+                "numero": parsed.numero,
+                "cufe": parsed.cufe,
+                "emisor": parsed.emisor,
+                "nit": parsed.emisor_nit,
+                "subtotal": parsed.subtotal,
+                "iva": parsed.iva,
+                "otrosImpuestos": parsed.otros_impuestos,
+                "total": parsed.total,
+                "remitenteCorreo": from_addr,
+                "asuntoCorreo": req.subject,
+            }),
+            lineas,
+            notas: Vec::new(),
+        };
+        g.pre_status.insert(pre_id.clone(), "PENDIENTE".into());
+        g.estado.pre_asientos.insert(0, pre);
+
+        let log_item = InboundEmailLogItem {
+            id: format!("inb-{}", Uuid::new_v4()),
+            message_id: msg_id,
+            remitente: from_addr.clone(),
+            destinatario: to_addr,
+            asunto: req.subject.clone(),
+            archivo_nombre,
+            numero_factura: parsed.numero.clone(),
+            cufe: parsed.cufe.clone(),
+            emisor_nombre: parsed.emisor.clone(),
+            emisor_nit: parsed.emisor_nit.clone(),
+            total: parsed.total,
+            pre_asiento_id: Some(pre_id.clone()),
+            estado: "RADICADA".into(),
+            detalle: "Pre-asiento radicado automáticamente en Bandeja.".into(),
+            created_at: Utc::now().to_rfc3339(),
+        };
+        g.inbound_emails.entry(company_id.clone()).or_default().insert(0, log_item);
+        let ev = Self::make_audit(
+            &company_id,
+            "Correo DIAN",
+            "Radicó factura electrónica por correo",
+            format!("{} · {} ({})", parsed.numero, parsed.emisor, from_addr),
+        );
+        g.estado.auditoria.insert(0, ev);
+        g.estado.auditoria.truncate(200);
+
+        Ok(InboundEmailWebhookResponse {
+            ok: true,
+            status: "RADICADA".into(),
+            company_id: Some(company_id),
+            numero_factura: Some(parsed.numero),
+            cufe: parsed.cufe,
+            pre_asiento_id: Some(pre_id),
+            detail: "Factura radicada como pre-asiento en Bandeja.".into(),
+        })
     }
 }
