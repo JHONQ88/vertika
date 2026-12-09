@@ -10,10 +10,11 @@ jobs:
   backup:
     runs-on: ubuntu-latest
     steps:
-      - name: Instalar cliente PostgreSQL 16
+      - name: Instalar cliente PostgreSQL
         run: |
           sudo apt-get update
-          sudo apt-get install -y postgresql-client-16
+          sudo apt-get install -y postgresql-client
+          pg_dump --version
 
       - name: Validar secreto DATABASE_URL
         env:
