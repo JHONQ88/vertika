@@ -28,11 +28,13 @@ import type { VistaProps } from '../ui-types';
 import { Badge, Btn, Card, CompanyAvatar, Toggle, ViewHeader } from '../components/ui';
 
 export function Ajustes(props: VistaProps) {
-  const { empresa, estado, toast } = props;
+  const { empresa, estado, setView, toast } = props;
   const auth = useAuth();
   const matrizRoles = useMatrizRoles(empresa.id);
   const puedeConfigurarRoles = puedeFuncion(auth.user.rol, 'configurar_conjunto', empresa.id);
   const puedeEditar = puedeConfigurarRoles;
+  const esTecnico = auth.user.rol === 'SUPER_ADMIN' || Boolean(auth.user.isSuperAdmin);
+  const mostrarTarjetaTecnica = esTecnico || !apiEnabled || DEMO_MODE_ENABLED;
   const [confirmando, setConfirmando] = useState(false);
   const [editingCompanyId, setEditingCompanyId] = useState<string | null>(null);
   const [guardandoEmpresa, setGuardandoEmpresa] = useState(false);
@@ -90,7 +92,7 @@ export function Ajustes(props: VistaProps) {
   const [testEmailRes, setTestEmailRes] = useState<EmailTestResponse | null>(null);
 
   useEffect(() => {
-    if (!apiEnabled || !puedeEditar) return;
+    if (!apiEnabled || !esTecnico) return;
     let active = true;
     fetchEmailStatusApi()
       .then((st) => {
@@ -100,7 +102,7 @@ export function Ajustes(props: VistaProps) {
     return () => {
       active = false;
     };
-  }, [puedeEditar]);
+  }, [esTecnico]);
 
   const enviarPruebaCorreo = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -287,15 +289,19 @@ export function Ajustes(props: VistaProps) {
         diaCorteProntoPago,
         descuentoProntoPagoPct,
         llaveBreB: formEmpresa.llaveBreB.trim(),
-        pasarelaActiva: formEmpresa.pasarelaActiva,
-        placetopayLogin: formEmpresa.placetopayLogin.trim(),
-        placetopaySecretKey: formEmpresa.placetopaySecretKey.trim() || undefined,
-        placetopayBaseUrl: formEmpresa.placetopayBaseUrl.trim(),
-        placetopaySandbox: formEmpresa.placetopaySandbox,
-        wompiPublicKey: formEmpresa.wompiPublicKey.trim(),
-        wompiIntegritySecret: formEmpresa.wompiIntegritySecret.trim() || undefined,
-        wompiEventsSecret: formEmpresa.wompiEventsSecret.trim() || undefined,
-        wompiSandbox: formEmpresa.wompiSandbox,
+        ...(esTecnico
+          ? {
+              pasarelaActiva: formEmpresa.pasarelaActiva,
+              placetopayLogin: formEmpresa.placetopayLogin.trim(),
+              placetopaySecretKey: formEmpresa.placetopaySecretKey.trim() || undefined,
+              placetopayBaseUrl: formEmpresa.placetopayBaseUrl.trim(),
+              placetopaySandbox: formEmpresa.placetopaySandbox,
+              wompiPublicKey: formEmpresa.wompiPublicKey.trim(),
+              wompiIntegritySecret: formEmpresa.wompiIntegritySecret.trim() || undefined,
+              wompiEventsSecret: formEmpresa.wompiEventsSecret.trim() || undefined,
+              wompiSandbox: formEmpresa.wompiSandbox,
+            }
+          : {}),
         portalLogoUrl: formEmpresa.portalLogoUrl.trim(),
         portalCoverUrl: formEmpresa.portalCoverUrl.trim(),
         portalColorPrimario: formEmpresa.portalColorPrimario.trim() || '#0F766E',
@@ -353,18 +359,22 @@ export function Ajustes(props: VistaProps) {
     { label: 'Fondo de imprevistos', valor: fmtPct(empresa.fondoImprevistosPct) },
     { label: 'Llave Bre-B', valor: empresa.llaveBreB || 'Sin configurar' },
     {
-      label:
-        empresa.pasarelaActiva === 'WOMPI'
+      label: esTecnico
+        ? empresa.pasarelaActiva === 'WOMPI'
           ? 'Pasarela Wompi (PSE / Nequi)'
-          : 'Pasarela PlacetoPay (Recaudo directo)',
-      valor:
-        empresa.pasarelaActiva === 'WOMPI'
+          : 'Pasarela PlacetoPay (Recaudo directo)'
+        : 'Pagos en línea (PSE / Nequi / Tarjetas)',
+      valor: esTecnico
+        ? empresa.pasarelaActiva === 'WOMPI'
           ? empresa.wompiConfigurado
             ? `${empresa.wompiSandbox ? 'Sandbox' : 'Producción'} · ${empresa.wompiPublicKey}`
             : 'Modo pruebas / Bre-B'
           : empresa.placetopayConfigurado
             ? `${empresa.placetopaySandbox ? 'Sandbox' : 'Producción'} · ${empresa.placetopayLogin}`
-            : 'Pendiente credenciales PlacetoPay (Modo pruebas / Bre-B)',
+            : 'Pendiente credenciales PlacetoPay (Modo pruebas / Bre-B)'
+        : empresa.wompiConfigurado || empresa.placetopayConfigurado
+          ? 'Activa (gestionada por soporte Vértika)'
+          : 'Pendiente activación con soporte Vértika',
     },
     {
       label: 'Diseño del portal',
@@ -373,7 +383,17 @@ export function Ajustes(props: VistaProps) {
           ? `Personalizado · Color ${empresa.portalColorPrimario || '#0F766E'}`
           : `Estándar · Color ${empresa.portalColorPrimario || '#0F766E'}`,
     },
-    { label: 'Presupuesto anual', valor: fmtMoney(empresa.presupuestoAnual) },
+    {
+      label: 'Presupuesto anual (suma de rubros)',
+      valor: (
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <span>{fmtMoney(empresa.presupuestoAnual)}</span>
+          <Btn size="xs" variant="outline" onClick={() => setView('presupuesto')}>
+            Editar en Presupuesto
+          </Btn>
+        </span>
+      ),
+    },
   ];
 
   return (
@@ -384,7 +404,7 @@ export function Ajustes(props: VistaProps) {
         subtitle={`${empresa.nombreCorto} · configuración del conjunto y trazabilidad`}
       />
 
-      <div className="dos-col">
+      <div className={mostrarTarjetaTecnica ? 'dos-col' : undefined}>
         <Card title="Datos del conjunto" subtitle="Parametrización contable y financiera">
           {!editando ? (
             <>
@@ -482,194 +502,214 @@ export function Ajustes(props: VistaProps) {
                     style={{ width: '100%', marginTop: 4 }}
                   />
                 </label>
-                <label className="campo" style={{ gridColumn: '1 / -1' }}>
-                  <small>Pasarela de pagos en línea del conjunto</small>
-                  <select
-                    value={formEmpresa.pasarelaActiva}
-                    onChange={(e) =>
-                      setFormEmpresa((prev) => ({
-                        ...prev,
-                        pasarelaActiva: (e.target.value === 'WOMPI' ? 'WOMPI' : 'PLACETOPAY'),
-                      }))
-                    }
-                    style={{ width: '100%', marginTop: 4 }}
-                  >
-                    <option value="PLACETOPAY">PlacetoPay / Evertec (Recomendado: recaudo directo al banco del conjunto)</option>
-                    <option value="WOMPI">Wompi (PSE / Nequi / Tarjetas)</option>
-                  </select>
-                </label>
-
-                {formEmpresa.pasarelaActiva === 'PLACETOPAY' ? (
+                {esTecnico ? (
                   <>
-                    <div
-                      style={{
-                        gridColumn: '1 / -1',
-                        background: '#ECFDF5',
-                        border: '1px solid #A7F3D0',
-                        borderRadius: 8,
-                        padding: '10px 12px',
-                        fontSize: 12.5,
-                        color: '#065F46',
-                        lineHeight: 1.45,
-                      }}
-                    >
-                      <strong>Recaudo directo por copropiedad:</strong> con PlacetoPay cada conjunto usa su propio convenio bancario
-                      (Login + Secret Key / tranKey), por lo que los pagos por PSE, Nequi o tarjeta ingresan directamente a la cuenta
-                      de la copropiedad sin pasar por cuentas de terceros.
-                    </div>
-                    <label className="campo">
-                      <small>PlacetoPay Login</small>
-                      <input
-                        value={formEmpresa.placetopayLogin}
+                    <label className="campo" style={{ gridColumn: '1 / -1' }}>
+                      <small>Pasarela de pagos en línea del conjunto</small>
+                      <select
+                        value={formEmpresa.pasarelaActiva}
                         onChange={(e) =>
-                          setFormEmpresa((prev) => ({ ...prev, placetopayLogin: e.target.value }))
+                          setFormEmpresa((prev) => ({
+                            ...prev,
+                            pasarelaActiva: (e.target.value === 'WOMPI' ? 'WOMPI' : 'PLACETOPAY'),
+                          }))
                         }
-                        placeholder="Site login entregado por Evertec / Banco"
                         style={{ width: '100%', marginTop: 4 }}
-                      />
+                      >
+                        <option value="PLACETOPAY">PlacetoPay / Evertec (Recomendado: recaudo directo al banco del conjunto)</option>
+                        <option value="WOMPI">Wompi (PSE / Nequi / Tarjetas)</option>
+                      </select>
                     </label>
-                    <label className="campo">
-                      <small>PlacetoPay Secret Key (tranKey)</small>
-                      <input
-                        type="password"
-                        value={formEmpresa.placetopaySecretKey}
-                        onChange={(e) =>
-                          setFormEmpresa((prev) => ({ ...prev, placetopaySecretKey: e.target.value }))
-                        }
-                        placeholder="Dejar vacío para conservar"
-                        style={{ width: '100%', marginTop: 4 }}
-                      />
-                    </label>
-                    <label className="campo">
-                      <small>URL personalizada PlacetoPay / Banco (opcional)</small>
-                      <input
-                        value={formEmpresa.placetopayBaseUrl}
-                        onChange={(e) =>
-                          setFormEmpresa((prev) => ({ ...prev, placetopayBaseUrl: e.target.value }))
-                        }
-                        placeholder="Por defecto: checkout-test.placetopay.com / checkout.placetopay.com"
-                        style={{ width: '100%', marginTop: 4 }}
-                      />
-                    </label>
-                    <div className="campo">
-                      <small>Modo pasarela PlacetoPay</small>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
-                        <Toggle
-                          checked={formEmpresa.placetopaySandbox}
-                          onChange={(v) =>
-                            setFormEmpresa((prev) => ({ ...prev, placetopaySandbox: v }))
-                          }
-                        />
-                        <span style={{ fontSize: 12.5 }}>
-                          {formEmpresa.placetopaySandbox ? 'Pruebas (Sandbox)' : 'Producción en vivo'}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="campo" style={{ gridColumn: '1 / -1' }}>
-                      <small>URL de Webhook / Notificación PlacetoPay (configurar en el portal de Evertec / banco)</small>
-                      <div style={{ display: 'flex', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
-                        <input
-                          readOnly
-                          value={webhookPlacetoPayUrl}
-                          className="mono"
-                          style={{ flex: 1, minWidth: 220, fontSize: 12 }}
-                        />
-                        <Btn
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          onClick={() => {
-                            void navigator.clipboard?.writeText(webhookPlacetoPayUrl);
-                            toast({ tone: 'ok', title: 'Webhook URL PlacetoPay copiada' });
-                          }}
-                        >
-                          Copiar
-                        </Btn>
-                        <Btn
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          disabled={probandoP2p}
-                          onClick={() => void probarPlacetoPay()}
-                        >
-                          {probandoP2p ? 'Probando…' : 'Probar conexión PlacetoPay'}
-                        </Btn>
-                      </div>
-                      {p2pTestResult && (
-                        <small
+
+                    {formEmpresa.pasarelaActiva === 'PLACETOPAY' ? (
+                      <>
+                        <div
                           style={{
-                            display: 'block',
-                            marginTop: 6,
-                            color: p2pTestResult.ok ? '#065F46' : '#B91C1C',
+                            gridColumn: '1 / -1',
+                            background: '#ECFDF5',
+                            border: '1px solid #A7F3D0',
+                            borderRadius: 8,
+                            padding: '10px 12px',
+                            fontSize: 12.5,
+                            color: '#065F46',
+                            lineHeight: 1.45,
                           }}
                         >
-                          {p2pTestResult.ok ? 'OK · ' : 'Error · '}
-                          {p2pTestResult.environment} ({p2pTestResult.baseUrl}): {p2pTestResult.message}
-                        </small>
-                      )}
-                    </div>
+                          <strong>Recaudo directo por copropiedad:</strong> con PlacetoPay cada conjunto usa su propio convenio bancario
+                          (Login + Secret Key / tranKey), por lo que los pagos por PSE, Nequi o tarjeta ingresan directamente a la cuenta
+                          de la copropiedad sin pasar por cuentas de terceros.
+                        </div>
+                        <label className="campo">
+                          <small>PlacetoPay Login</small>
+                          <input
+                            value={formEmpresa.placetopayLogin}
+                            onChange={(e) =>
+                              setFormEmpresa((prev) => ({ ...prev, placetopayLogin: e.target.value }))
+                            }
+                            placeholder="Site login entregado por Evertec / Banco"
+                            style={{ width: '100%', marginTop: 4 }}
+                          />
+                        </label>
+                        <label className="campo">
+                          <small>PlacetoPay Secret Key (tranKey)</small>
+                          <input
+                            type="password"
+                            value={formEmpresa.placetopaySecretKey}
+                            onChange={(e) =>
+                              setFormEmpresa((prev) => ({ ...prev, placetopaySecretKey: e.target.value }))
+                            }
+                            placeholder="Dejar vacío para conservar"
+                            style={{ width: '100%', marginTop: 4 }}
+                          />
+                        </label>
+                        <label className="campo">
+                          <small>URL personalizada PlacetoPay / Banco (opcional)</small>
+                          <input
+                            value={formEmpresa.placetopayBaseUrl}
+                            onChange={(e) =>
+                              setFormEmpresa((prev) => ({ ...prev, placetopayBaseUrl: e.target.value }))
+                            }
+                            placeholder="Por defecto: checkout-test.placetopay.com / checkout.placetopay.com"
+                            style={{ width: '100%', marginTop: 4 }}
+                          />
+                        </label>
+                        <div className="campo">
+                          <small>Modo pasarela PlacetoPay</small>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
+                            <Toggle
+                              checked={formEmpresa.placetopaySandbox}
+                              onChange={(v) =>
+                                setFormEmpresa((prev) => ({ ...prev, placetopaySandbox: v }))
+                              }
+                            />
+                            <span style={{ fontSize: 12.5 }}>
+                              {formEmpresa.placetopaySandbox ? 'Pruebas (Sandbox)' : 'Producción en vivo'}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="campo" style={{ gridColumn: '1 / -1' }}>
+                          <small>URL de Webhook / Notificación PlacetoPay (configurar en el portal de Evertec / banco)</small>
+                          <div style={{ display: 'flex', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
+                            <input
+                              readOnly
+                              value={webhookPlacetoPayUrl}
+                              className="mono"
+                              style={{ flex: 1, minWidth: 220, fontSize: 12 }}
+                            />
+                            <Btn
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              onClick={() => {
+                                void navigator.clipboard?.writeText(webhookPlacetoPayUrl);
+                                toast({ tone: 'ok', title: 'Webhook URL PlacetoPay copiada' });
+                              }}
+                            >
+                              Copiar
+                            </Btn>
+                            <Btn
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              disabled={probandoP2p}
+                              onClick={() => void probarPlacetoPay()}
+                            >
+                              {probandoP2p ? 'Probando…' : 'Probar conexión PlacetoPay'}
+                            </Btn>
+                          </div>
+                          {p2pTestResult && (
+                            <small
+                              style={{
+                                display: 'block',
+                                marginTop: 6,
+                                color: p2pTestResult.ok ? '#065F46' : '#B91C1C',
+                              }}
+                            >
+                              {p2pTestResult.ok ? 'OK · ' : 'Error · '}
+                              {p2pTestResult.environment} ({p2pTestResult.baseUrl}): {p2pTestResult.message}
+                            </small>
+                          )}
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <label className="campo">
+                          <small>Wompi Public Key (pub_test_... / pub_prod_...)</small>
+                          <input
+                            value={formEmpresa.wompiPublicKey}
+                            onChange={(e) => setFormEmpresa((prev) => ({ ...prev, wompiPublicKey: e.target.value }))}
+                            placeholder="pub_test_..."
+                            style={{ width: '100%', marginTop: 4 }}
+                          />
+                        </label>
+                        <label className="campo">
+                          <small>Wompi Integrity Secret</small>
+                          <input
+                            type="password"
+                            value={formEmpresa.wompiIntegritySecret}
+                            onChange={(e) => setFormEmpresa((prev) => ({ ...prev, wompiIntegritySecret: e.target.value }))}
+                            placeholder="Dejar vacío para conservar"
+                            style={{ width: '100%', marginTop: 4 }}
+                          />
+                        </label>
+                        <label className="campo">
+                          <small>Wompi Events Secret (Webhook)</small>
+                          <input
+                            type="password"
+                            value={formEmpresa.wompiEventsSecret}
+                            onChange={(e) => setFormEmpresa((prev) => ({ ...prev, wompiEventsSecret: e.target.value }))}
+                            placeholder="Dejar vacío para conservar"
+                            style={{ width: '100%', marginTop: 4 }}
+                          />
+                        </label>
+                        <div className="campo">
+                          <small>Modo pasarela Wompi</small>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
+                            <Toggle
+                              checked={formEmpresa.wompiSandbox}
+                              onChange={(v) => setFormEmpresa((prev) => ({ ...prev, wompiSandbox: v }))}
+                            />
+                            <span style={{ fontSize: 12.5 }}>
+                              {formEmpresa.wompiSandbox ? 'Pruebas (Sandbox)' : 'Producción en vivo'}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="campo" style={{ gridColumn: '1 / -1' }}>
+                          <small>URL de Webhook Wompi (copiar en tu panel Wompi)</small>
+                          <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+                            <input readOnly value={webhookUrl} className="mono" style={{ flex: 1, fontSize: 12 }} />
+                            <Btn
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              onClick={() => {
+                                void navigator.clipboard?.writeText(webhookUrl);
+                                toast({ tone: 'ok', title: 'Webhook URL copiada' });
+                              }}
+                            >
+                              Copiar
+                            </Btn>
+                          </div>
+                        </div>
+                      </>
+                    )}
                   </>
                 ) : (
-                  <>
-                    <label className="campo">
-                      <small>Wompi Public Key (pub_test_... / pub_prod_...)</small>
-                      <input
-                        value={formEmpresa.wompiPublicKey}
-                        onChange={(e) => setFormEmpresa((prev) => ({ ...prev, wompiPublicKey: e.target.value }))}
-                        placeholder="pub_test_..."
-                        style={{ width: '100%', marginTop: 4 }}
-                      />
-                    </label>
-                    <label className="campo">
-                      <small>Wompi Integrity Secret</small>
-                      <input
-                        type="password"
-                        value={formEmpresa.wompiIntegritySecret}
-                        onChange={(e) => setFormEmpresa((prev) => ({ ...prev, wompiIntegritySecret: e.target.value }))}
-                        placeholder="Dejar vacío para conservar"
-                        style={{ width: '100%', marginTop: 4 }}
-                      />
-                    </label>
-                    <label className="campo">
-                      <small>Wompi Events Secret (Webhook)</small>
-                      <input
-                        type="password"
-                        value={formEmpresa.wompiEventsSecret}
-                        onChange={(e) => setFormEmpresa((prev) => ({ ...prev, wompiEventsSecret: e.target.value }))}
-                        placeholder="Dejar vacío para conservar"
-                        style={{ width: '100%', marginTop: 4 }}
-                      />
-                    </label>
-                    <div className="campo">
-                      <small>Modo pasarela Wompi</small>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
-                        <Toggle
-                          checked={formEmpresa.wompiSandbox}
-                          onChange={(v) => setFormEmpresa((prev) => ({ ...prev, wompiSandbox: v }))}
-                        />
-                        <span style={{ fontSize: 12.5 }}>
-                          {formEmpresa.wompiSandbox ? 'Pruebas (Sandbox)' : 'Producción en vivo'}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="campo" style={{ gridColumn: '1 / -1' }}>
-                      <small>URL de Webhook Wompi (copiar en tu panel Wompi)</small>
-                      <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
-                        <input readOnly value={webhookUrl} className="mono" style={{ flex: 1, fontSize: 12 }} />
-                        <Btn
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          onClick={() => {
-                            void navigator.clipboard?.writeText(webhookUrl);
-                            toast({ tone: 'ok', title: 'Webhook URL copiada' });
-                          }}
-                        >
-                          Copiar
-                        </Btn>
-                      </div>
-                    </div>
-                  </>
+                  <div
+                    style={{
+                      gridColumn: '1 / -1',
+                      background: '#F8FAFC',
+                      border: '1px solid #E2E8F0',
+                      borderRadius: 8,
+                      padding: '10px 12px',
+                      fontSize: 12.5,
+                      color: '#334155',
+                      lineHeight: 1.45,
+                    }}
+                  >
+                    <strong>Pagos en línea (PSE / Nequi / Tarjetas):</strong> la conexión bancaria y llaves de pasarela son configuradas
+                    por el equipo técnico de <strong>Vértika</strong>. Aquí solo necesitas mantener tu <strong>Llave Bre-B</strong> y los datos del conjunto.
+                  </div>
                 )}
 
                 <div
@@ -973,31 +1013,33 @@ export function Ajustes(props: VistaProps) {
           )}
         </Card>
 
-        <Card title="Datos y sincronización" subtitle="Persistencia local y/o backend">
-          <p className="card-note">
-            Los datos se guardan en <span className="mono">localStorage</span> y, si <span className="mono">VITE_API_URL</span> está
-            configurado, se sincronizan con el backend (Rust) y la base de datos PostgreSQL. En producción, el motor contable corre
-            en servidor con aislamiento transaccional y Row-Level Security por conjunto.
-          </p>
-          <div className="cierre-acciones">
-            <Btn icon="download" onClick={descargarJSON}>
-              Exportar estado (JSON)
-            </Btn>
-            {(!apiEnabled || DEMO_MODE_ENABLED) && (
-              <Btn variant={confirmando ? 'danger' : 'outline'} icon="refresh" onClick={restablecer}>
-                {confirmando ? '¿Confirmar restablecimiento?' : 'Restablecer demo'}
-              </Btn>
-            )}
-          </div>
-          {confirmando && (
-            <p className="card-note text-warn">
-              Se perderán los comprobantes asentados y los pre-asientos aprobados durante la prueba.
+        {mostrarTarjetaTecnica && (
+          <Card title="Datos y sincronización" subtitle="Persistencia local y/o backend">
+            <p className="card-note">
+              Los datos se guardan en <span className="mono">localStorage</span> y, si <span className="mono">VITE_API_URL</span> está
+              configurado, se sincronizan con el backend (Rust) y la base de datos PostgreSQL. En producción, el motor contable corre
+              en servidor con aislamiento transaccional y Row-Level Security por conjunto.
             </p>
-          )}
-        </Card>
+            <div className="cierre-acciones">
+              <Btn icon="download" onClick={descargarJSON}>
+                Exportar estado (JSON)
+              </Btn>
+              {(!apiEnabled || DEMO_MODE_ENABLED) && (
+                <Btn variant={confirmando ? 'danger' : 'outline'} icon="refresh" onClick={restablecer}>
+                  {confirmando ? '¿Confirmar restablecimiento?' : 'Restablecer demo'}
+                </Btn>
+              )}
+            </div>
+            {confirmando && (
+              <p className="card-note text-warn">
+                Se perderán los comprobantes asentados y los pre-asientos aprobados durante la prueba.
+              </p>
+            )}
+          </Card>
+        )}
       </div>
 
-      {puedeEditar && apiEnabled && (
+      {esTecnico && apiEnabled && (
         <Card
           title="Correo saliente y diagnóstico"
           subtitle="Verifica el envío real de recuperación de contraseñas y notificaciones del conjunto"
