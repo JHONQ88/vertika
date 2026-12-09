@@ -2,8 +2,9 @@ use crate::auth::{
     self, AdminActivityMetrics, AdminCompanyBrief, AdminContadorItem, AdminDeleteUserResponse,
     AdminMonthlyPoint, AdminOverviewResponse, AdminPlanItem, AdminPlatformAuditItem,
     AdminSupportSessionResponse, AdminTenantHealthItem, AdminUserDirectoryItem, AuthUser,
-    CompanyRole, CreateContadorRequest, CreateUserRequest, Role, UpdateAdminPlanRequest,
-    UpdateAdminUserRequest, DEMO_PASSWORD, DEMO_SUPER_ADMIN, DEMO_USERS,
+    CompanyRole, CreateContadorRequest, CreateUserRequest, InviteContadorOutcome,
+    InviteContadorRequest, Role, UpdateAdminPlanRequest, UpdateAdminUserRequest, DEMO_PASSWORD,
+    DEMO_SUPER_ADMIN, DEMO_USERS,
 };
 use crate::domain::{
     demo_puc, ledger, third_parties_from_seed, ApproveResult, BalanceRequest, BillPeriodRequest,
@@ -497,6 +498,125 @@ impl MemoryRepo {
             precio_mensual_override: None,
         });
         Ok(user)
+    }
+
+    pub async fn invite_contador(
+        &self,
+        req: InviteContadorRequest,
+        created_by: &str,
+        actor: &str,
+    ) -> Result<InviteContadorOutcome, ApiError> {
+        let email = req.email.trim().to_lowercase();
+        let nombre = req.nombre.trim().to_string();
+        let company_id = req.company_id.trim().to_string();
+        if !email.contains('@') || email.len() < 5 {
+            return Err(ApiError::unprocessable("Ingresa un correo electrónico válido."));
+        }
+        if company_id.is_empty() {
+            return Err(ApiError::unprocessable("Selecciona la copropiedad a vincular."));
+        }
+
+        let mut g = self.inner.write().await;
+        let company_name = g
+            .datos
+            .companies
+            .iter()
+            .find(|c| c.id == company_id)
+            .map(|c| c.nombre_corto.clone())
+            .ok_or_else(|| ApiError::NotFound(format!("Copropiedad '{company_id}' no encontrada.")))?;
+
+        if let Some(idx) = g
+            .users
+            .iter()
+            .position(|u| u.user.email.eq_ignore_ascii_case(&email))
+        {
+            if g.users[idx].user.is_super_admin || g.users[idx].user.rol == Role::SuperAdmin {
+                return Err(ApiError::Forbidden(
+                    "No se puede modificar una cuenta SUPER_ADMIN.".into(),
+                ));
+            }
+            if !g.users[idx].activo {
+                return Err(ApiError::Conflict(
+                    "La cuenta con ese correo está suspendida. Contacta a soporte de Vértika."
+                        .into(),
+                ));
+            }
+
+            {
+                let su = &mut g.users[idx];
+                if let Some(existing_role) = su
+                    .user
+                    .roles
+                    .iter_mut()
+                    .find(|r| r.company_id == company_id)
+                {
+                    existing_role.role = Role::Contador;
+                } else {
+                    su.user.roles.push(CompanyRole {
+                        company_id: company_id.clone(),
+                        role: Role::Contador,
+                    });
+                }
+                su.user.rol = Role::Contador;
+            }
+            let updated_user = g.users[idx].user.clone();
+            let ev = Self::make_audit(
+                &company_id,
+                actor,
+                "VINCULO_CONTADOR",
+                format!("{} ({}) vinculado como CONTADOR", updated_user.nombre, updated_user.email),
+            );
+            g.estado.auditoria.insert(0, ev);
+            return Ok(InviteContadorOutcome {
+                user: updated_user,
+                existing_account: true,
+                company_name,
+            });
+        }
+
+        if nombre.is_empty() {
+            return Err(ApiError::unprocessable(
+                "El nombre del contador es obligatorio.",
+            ));
+        }
+
+        let user = AuthUser {
+            id: format!("usr-{}", Uuid::new_v4().simple()),
+            email: email.clone(),
+            nombre: nombre.clone(),
+            rol: Role::Contador,
+            roles: vec![CompanyRole {
+                company_id: company_id.clone(),
+                role: Role::Contador,
+            }],
+            is_super_admin: false,
+            max_copropiedades: 0,
+            plan_nombre: "INVITADO".into(),
+            expires_at: None,
+            token_version: 1,
+        };
+        let random_secret = format!("inv-{}-{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+        let salt = format!("salt-{}", Uuid::new_v4().simple());
+        g.users.push(StoredUser {
+            user: user.clone(),
+            password_hash: auth::hash_password(&random_secret, &salt),
+            activo: true,
+            created_by: Some(created_by.to_string()),
+            created_at: Utc::now().to_rfc3339(),
+            precio_mensual_override: None,
+        });
+        let ev = Self::make_audit(
+            &company_id,
+            actor,
+            "INVITO_CONTADOR",
+            format!("{nombre} ({email}) invitado como CONTADOR"),
+        );
+        g.estado.auditoria.insert(0, ev);
+        Ok(InviteContadorOutcome {
+            user,
+            existing_account: false,
+            company_name,
+        })
     }
 
     fn build_admin_item(g: &MemoryData, su: &StoredUser) -> AdminContadorItem {
@@ -1275,7 +1395,13 @@ impl MemoryRepo {
             .ok_or_else(|| ApiError::NotFound("Usuario autenticado no encontrado.".into()))?;
 
         if !is_super_admin {
-            let max_allowed = g.users[user_idx].user.max_copropiedades.max(1) as usize;
+            let max_raw = g.users[user_idx].user.max_copropiedades;
+            if max_raw <= 0 {
+                return Err(ApiError::Forbidden(
+                    "Tu cuenta fue invitada a una copropiedad existente y no incluye cupo para crear copropiedades nuevas. Contacta a Vértika si necesitas un plan de firma contable.".into(),
+                ));
+            }
+            let max_allowed = max_raw as usize;
             let owned_count = g
                 .company_owners
                 .values()

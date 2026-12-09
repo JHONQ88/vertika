@@ -2,8 +2,9 @@ use crate::auth::{
     self, AdminActivityMetrics, AdminCompanyBrief, AdminContadorItem, AdminDeleteUserResponse,
     AdminMonthlyPoint, AdminOverviewResponse, AdminPlanItem, AdminPlatformAuditItem,
     AdminSupportSessionResponse, AdminTenantHealthItem, AdminUserDirectoryItem, AuthUser,
-    CompanyRole, CreateContadorRequest, CreateUserRequest, Role, UpdateAdminPlanRequest,
-    UpdateAdminUserRequest, DEMO_PASSWORD, DEMO_USERS,
+    CompanyRole, CreateContadorRequest, CreateUserRequest, InviteContadorOutcome,
+    InviteContadorRequest, Role, UpdateAdminPlanRequest, UpdateAdminUserRequest, DEMO_PASSWORD,
+    DEMO_USERS,
 };
 use crate::crypto;
 use crate::db::Db;
@@ -2962,6 +2963,192 @@ impl PostgresRepo {
         })
     }
 
+    pub async fn invite_contador(
+        &self,
+        req: InviteContadorRequest,
+        created_by: &str,
+        actor: &str,
+    ) -> Result<InviteContadorOutcome, ApiError> {
+        let email = req.email.trim().to_lowercase();
+        let nombre = req.nombre.trim().to_string();
+        let company_id = req.company_id.trim().to_string();
+        if !email.contains('@') || email.len() < 5 {
+            return Err(ApiError::unprocessable("Ingresa un correo electrónico válido."));
+        }
+        if company_id.is_empty() {
+            return Err(ApiError::unprocessable("Selecciona la copropiedad a vincular."));
+        }
+
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, &company_id).await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
+
+        let existing = sqlx::query(
+            "SELECT id, email, nombre, activo, is_super_admin, max_copropiedades, plan_nombre, expires_at,
+                    COALESCE(token_version, 1) AS token_version
+               FROM usuarios
+              WHERE LOWER(email) = LOWER($1)",
+        )
+        .bind(&email)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        if let Some(row) = existing {
+            let is_sa: bool = row.try_get("is_super_admin")?;
+            if is_sa {
+                return Err(ApiError::Forbidden(
+                    "No se puede modificar una cuenta SUPER_ADMIN.".into(),
+                ));
+            }
+            let activo: bool = row.try_get("activo")?;
+            if !activo {
+                return Err(ApiError::Conflict(
+                    "La cuenta con ese correo está suspendida. Contacta a soporte de Vértika."
+                        .into(),
+                ));
+            }
+
+            let uid: Uuid = row.try_get("id")?;
+            let existing_email: String = row.try_get("email")?;
+            let existing_nombre: String = row.try_get("nombre")?;
+            let max_copropiedades: i32 = row.try_get("max_copropiedades")?;
+            let plan_nombre: String = row.try_get("plan_nombre")?;
+            let expires_at_dt: Option<DateTime<Utc>> = row.try_get("expires_at")?;
+            let token_version: i32 = row.try_get("token_version")?;
+
+            sqlx::query(
+                "INSERT INTO usuario_copropiedad_roles (usuario_id, copropiedad_id, rol)
+                 VALUES ($1, $2, 'CONTADOR')
+                 ON CONFLICT (usuario_id, copropiedad_id) DO UPDATE SET rol = 'CONTADOR'",
+            )
+            .bind(uid)
+            .bind(company.uuid)
+            .execute(&mut *tx)
+            .await?;
+
+            let role_rows = sqlx::query(
+                "SELECT COALESCE(co.slug, co.id::text) AS slug, r.rol
+                   FROM usuario_copropiedad_roles r
+                   JOIN copropiedades co ON co.id = r.copropiedad_id
+                  WHERE r.usuario_id = $1
+                  ORDER BY slug",
+            )
+            .bind(uid)
+            .fetch_all(&mut *tx)
+            .await?;
+
+            let mut roles = Vec::with_capacity(role_rows.len());
+            for rr in role_rows {
+                let slug: String = rr.try_get("slug")?;
+                let rol_str: String = rr.try_get("rol")?;
+                if let Some(role) = Role::from_str_code(&rol_str) {
+                    roles.push(CompanyRole {
+                        company_id: slug,
+                        role,
+                    });
+                }
+            }
+
+            Self::insert_audit_tx(
+                &mut tx,
+                &company,
+                actor,
+                "VINCULO_CONTADOR",
+                &format!("{existing_nombre} ({existing_email}) vinculado como CONTADOR"),
+            )
+            .await?;
+            tx.commit().await?;
+
+            let primary_role = if roles.iter().any(|r| r.role == Role::Contador) {
+                Role::Contador
+            } else {
+                roles.first().map(|r| r.role).unwrap_or(Role::Contador)
+            };
+
+            return Ok(InviteContadorOutcome {
+                user: AuthUser {
+                    id: uid.to_string(),
+                    email: existing_email,
+                    nombre: existing_nombre,
+                    rol: primary_role,
+                    roles,
+                    is_super_admin: false,
+                    max_copropiedades,
+                    plan_nombre,
+                    expires_at: expires_at_dt.map(|dt| dt.to_rfc3339()),
+                    token_version,
+                },
+                existing_account: true,
+                company_name: company.nombre_corto,
+            });
+        }
+
+        if nombre.is_empty() {
+            return Err(ApiError::unprocessable(
+                "El nombre del contador es obligatorio.",
+            ));
+        }
+
+        let uid = Uuid::new_v4();
+        let random_secret = format!("inv-{}-{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+        let salt = format!("salt-{}", Uuid::new_v4().simple());
+        let pwd_hash = auth::hash_password(&random_secret, &salt);
+        let creator_uuid = Uuid::parse_str(created_by).ok();
+
+        sqlx::query(
+            "INSERT INTO usuarios (
+                id, email, nombre, password_hash, activo,
+                is_super_admin, max_copropiedades, plan_nombre, created_by
+            ) VALUES ($1, $2, $3, $4, TRUE, FALSE, 0, 'INVITADO', $5)",
+        )
+        .bind(uid)
+        .bind(&email)
+        .bind(&nombre)
+        .bind(pwd_hash)
+        .bind(creator_uuid)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            "INSERT INTO usuario_copropiedad_roles (usuario_id, copropiedad_id, rol)
+             VALUES ($1, $2, 'CONTADOR')",
+        )
+        .bind(uid)
+        .bind(company.uuid)
+        .execute(&mut *tx)
+        .await?;
+
+        Self::insert_audit_tx(
+            &mut tx,
+            &company,
+            actor,
+            "INVITO_CONTADOR",
+            &format!("{nombre} ({email}) invitado como CONTADOR"),
+        )
+        .await?;
+        tx.commit().await?;
+
+        Ok(InviteContadorOutcome {
+            user: AuthUser {
+                id: uid.to_string(),
+                email,
+                nombre,
+                rol: Role::Contador,
+                roles: vec![CompanyRole {
+                    company_id: company.slug,
+                    role: Role::Contador,
+                }],
+                is_super_admin: false,
+                max_copropiedades: 0,
+                plan_nombre: "INVITADO".into(),
+                expires_at: None,
+                token_version: 1,
+            },
+            existing_account: false,
+            company_name: company.nombre_corto,
+        })
+    }
+
     async fn load_saas_plans(&self) -> Result<Vec<AdminPlanItem>, ApiError> {
         let rows = sqlx::query(
             "SELECT codigo, nombre, precio_mensual_cop, max_copropiedades_sugerido, descripcion
@@ -4017,16 +4204,20 @@ impl PostgresRepo {
         let token_version: i32 = user_row.try_get("token_version")?;
 
         if !is_super_admin {
+            if max_copropiedades <= 0 {
+                return Err(ApiError::Forbidden(
+                    "Tu cuenta fue invitada a una copropiedad existente y no incluye cupo para crear copropiedades nuevas. Contacta a Vértika si necesitas un plan de firma contable.".into(),
+                ));
+            }
             let owned_count: i64 = sqlx::query_scalar(
                 "SELECT COUNT(*) FROM copropiedades WHERE owner_user_id = $1",
             )
             .bind(owner_uuid)
             .fetch_one(&mut *tx)
             .await?;
-            if owned_count >= i64::from(max_copropiedades.max(1)) {
+            if owned_count >= i64::from(max_copropiedades) {
                 return Err(ApiError::Forbidden(format!(
-                    "Alcanzaste el límite de tu plan ({owned_count}/{} copropiedades). Contacta a Vértika para ampliar tu cupo.",
-                    max_copropiedades.max(1)
+                    "Alcanzaste el límite de tu plan ({owned_count}/{max_copropiedades} copropiedades). Contacta a Vértika para ampliar tu cupo."
                 )));
             }
         }

@@ -81,6 +81,7 @@ import {
   fetchBootstrap,
   fetchPucApi,
   getAuthToken,
+  inviteContadorApi,
   loginApi,
   logoutApi,
   openNextPeriodApi,
@@ -108,6 +109,7 @@ import {
   type CreatePreEntryPayload,
   type CreatePucPayload,
   type CreateUserPayload,
+  type InviteContadorPayload,
   type UpdateRubroPayload,
   type UpdateUnitCobroPayload,
   type UpsertContratoPolizaPayload,
@@ -688,6 +690,41 @@ export const acciones = {
       return { ok: true, detalle: `${res.user.nombre} (${res.user.rol})` };
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'No se pudo crear el usuario.';
+      setSyncStatus({ syncing: false, lastError: msg });
+      return { ok: false, error: msg };
+    }
+  },
+
+  async invitarContador(
+    payload: Omit<InviteContadorPayload, 'resetBaseUrl'>,
+  ): Promise<Resultado & { inviteUrl?: string | null; emailSent?: boolean }> {
+    if (!apiEnabled) {
+      return {
+        ok: false,
+        error: 'Invitar un Contador requiere conectar la consola al backend Rust (VITE_API_URL).',
+      };
+    }
+    if (!tienePermiso(authSession.user.rol, 'maestros')) {
+      return {
+        ok: false,
+        error: `El rol ${authSession.user.rol} no puede invitar contadores.`,
+      };
+    }
+    setSyncStatus({ syncing: true, lastError: null });
+    try {
+      const res = await inviteContadorApi({
+        ...payload,
+        resetBaseUrl: typeof window !== 'undefined' ? window.location.origin : undefined,
+      });
+      setSyncStatus({ syncing: false, lastError: null });
+      return {
+        ok: true,
+        detalle: res.message,
+        inviteUrl: res.inviteUrl ?? null,
+        emailSent: res.emailSent,
+      };
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : 'No se pudo enviar la invitación.';
       setSyncStatus({ syncing: false, lastError: msg });
       return { ok: false, error: msg };
     }

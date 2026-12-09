@@ -80,7 +80,9 @@ export default function App() {
       : null;
 
   const isSuperAdmin = auth.user.rol === 'SUPER_ADMIN' || !!auth.user.isSuperAdmin;
-  const puedeCrearEmpresa = tienePermiso(auth.user.rol, 'contabilidad');
+  const puedeCrearEmpresa =
+    isSuperAdmin ||
+    (tienePermiso(auth.user.rol, 'contabilidad') && (auth.user.maxCopropiedades ?? 1) > 0);
 
   const empresa = empresaActiva(estado);
   const view: ViewKey = vistaPermitidaParaRol(viewState, auth.user.rol, empresa.id)

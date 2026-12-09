@@ -289,6 +289,33 @@ export async function createUserApi(payload: CreateUserPayload): Promise<{ user:
   });
 }
 
+export interface InviteContadorPayload {
+  email: string;
+  nombre: string;
+  companyId: string;
+  resetBaseUrl?: string;
+}
+
+export interface InviteContadorResponse {
+  ok: boolean;
+  user: AuthUser;
+  existingAccount: boolean;
+  emailSent: boolean;
+  emailConfigured: boolean;
+  provider: string;
+  inviteUrl?: string | null;
+  message: string;
+}
+
+export async function inviteContadorApi(
+  payload: InviteContadorPayload,
+): Promise<InviteContadorResponse> {
+  return request<InviteContadorResponse>('/api/v1/auth/invite-contador', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
 export interface CreateCompanyPayload {
   nit: string;
   razonSocial: string;

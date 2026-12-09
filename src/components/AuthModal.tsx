@@ -26,7 +26,7 @@ export function AuthModal({
   const [password, setPassword] = useState('');
   const [cargando, setCargando] = useState(false);
 
-  const [panelExtra, setPanelExtra] = useState<'none' | 'password' | 'usuario'>('none');
+  const [panelExtra, setPanelExtra] = useState<'none' | 'password' | 'usuario' | 'invitar-contador'>('none');
   const [claveActual, setClaveActual] = useState('');
   const [claveNueva, setClaveNueva] = useState('');
 
@@ -35,6 +35,11 @@ export function AuthModal({
   const [nuevoPassword, setNuevoPassword] = useState('');
   const [nuevoRol, setNuevoRol] = useState<UserRole>('ADMINISTRADOR');
   const [alcanceEmpresa, setAlcanceEmpresa] = useState<string>(() => DATOS.companies[0]?.id ?? 'ALL');
+
+  const [invitarNombre, setInvitarNombre] = useState('');
+  const [invitarEmail, setInvitarEmail] = useState('');
+  const [invitarCompanyId, setInvitarCompanyId] = useState<string>(() => DATOS.companies[0]?.id ?? '');
+  const [invitarFallbackUrl, setInvitarFallbackUrl] = useState<string | null>(null);
 
   const esSuperAdmin = user.rol === 'SUPER_ADMIN' || user.isSuperAdmin;
   const puedeCrearUsuarios =
@@ -123,6 +128,46 @@ export function AuthModal({
     }
   };
 
+  const enviarInvitacionContador = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const companyTarget = invitarCompanyId || DATOS.companies[0]?.id || '';
+    if (!companyTarget) {
+      toast({
+        tone: 'error',
+        title: 'Sin copropiedad',
+        msg: 'Selecciona una copropiedad para invitar al Contador.',
+      });
+      return;
+    }
+    setCargando(true);
+    setInvitarFallbackUrl(null);
+    try {
+      const res = await acciones.invitarContador({
+        email: invitarEmail,
+        nombre: invitarNombre,
+        companyId: companyTarget,
+      });
+      if (res.ok) {
+        toast({
+          tone: 'ok',
+          title: 'Contador vinculado / invitado',
+          msg: res.detalle,
+        });
+        setInvitarNombre('');
+        setInvitarEmail('');
+        if (res.inviteUrl) {
+          setInvitarFallbackUrl(res.inviteUrl);
+        } else {
+          setPanelExtra('none');
+        }
+      } else {
+        toast({ tone: 'error', title: 'No se pudo invitar al Contador', msg: res.error });
+      }
+    } finally {
+      setCargando(false);
+    }
+  };
+
   return (
     <Modal
       open={open}
@@ -160,14 +205,27 @@ export function AuthModal({
           </Btn>
         )}
         {apiEnabled && puedeCrearUsuarios && (
-          <Btn
-            type="button"
-            variant={panelExtra === 'usuario' ? 'primary' : 'outline'}
-            size="sm"
-            onClick={() => setPanelExtra(panelExtra === 'usuario' ? 'none' : 'usuario')}
-          >
-            Nuevo usuario
-          </Btn>
+          <>
+            <Btn
+              type="button"
+              variant={panelExtra === 'usuario' ? 'primary' : 'outline'}
+              size="sm"
+              onClick={() => setPanelExtra(panelExtra === 'usuario' ? 'none' : 'usuario')}
+            >
+              Nuevo usuario
+            </Btn>
+            <Btn
+              type="button"
+              variant={panelExtra === 'invitar-contador' ? 'primary' : 'outline'}
+              size="sm"
+              onClick={() => {
+                setInvitarFallbackUrl(null);
+                setPanelExtra(panelExtra === 'invitar-contador' ? 'none' : 'invitar-contador');
+              }}
+            >
+              Invitar contador
+            </Btn>
+          </>
         )}
         <Btn
           type="button"
@@ -368,6 +426,88 @@ export function AuthModal({
             </Btn>
             <Btn type="submit" variant="primary" size="sm" disabled={cargando}>
               Crear usuario
+            </Btn>
+          </div>
+        </form>
+      )}
+
+      {panelExtra === 'invitar-contador' && (
+        <form
+          onSubmit={(e) => void enviarInvitacionContador(e)}
+          style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--line)' }}
+        >
+          <h3 style={{ margin: '0 0 6px', fontSize: 13 }}>Invitar Contador por correo</h3>
+          <p style={{ margin: '0 0 12px', fontSize: 12, color: 'var(--ink-2)', lineHeight: 1.45 }}>
+            El Contador recibirá un correo para definir su propia contraseña (enlace válido por 72 horas) y solo tendrá
+            acceso a esta copropiedad. Si ya tiene cuenta en Vértika, se vinculará automáticamente.
+          </p>
+          <div className="campos" style={{ marginBottom: 10 }}>
+            <label className="campo">
+              <small>Nombre completo del Contador</small>
+              <input
+                type="text"
+                required
+                value={invitarNombre}
+                placeholder="Ej. Lina Castro"
+                onChange={(e) => setInvitarNombre(e.target.value)}
+                style={{ width: '100%', marginTop: 4 }}
+              />
+            </label>
+            <label className="campo">
+              <small>Correo electrónico</small>
+              <input
+                type="email"
+                required
+                value={invitarEmail}
+                placeholder="contador@firma.co"
+                onChange={(e) => setInvitarEmail(e.target.value)}
+                style={{ width: '100%', marginTop: 4 }}
+              />
+            </label>
+            <label className="campo">
+              <small>Copropiedad a vincular</small>
+              <select
+                value={invitarCompanyId || DATOS.companies[0]?.id || ''}
+                onChange={(e) => setInvitarCompanyId(e.target.value)}
+                style={{ width: '100%', marginTop: 4 }}
+              >
+                {DATOS.companies.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.nombreCorto} ({c.id})
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          {invitarFallbackUrl && (
+            <div
+              style={{
+                marginBottom: 10,
+                padding: '10px 12px',
+                borderRadius: 8,
+                background: 'var(--bg-2, #f8fafc)',
+                border: '1px solid var(--line)',
+                fontSize: 12,
+              }}
+            >
+              <div style={{ fontWeight: 600, marginBottom: 4 }}>Enlace de activación manual (72 horas):</div>
+              <input
+                type="text"
+                readOnly
+                value={invitarFallbackUrl}
+                onFocus={(e) => e.currentTarget.select()}
+                style={{ width: '100%', fontSize: 11.5 }}
+              />
+            </div>
+          )}
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <Btn type="button" variant="ghost" size="sm" onClick={() => setPanelExtra('none')}>
+              Cancelar
+            </Btn>
+            <Btn type="submit" variant="primary" size="sm" disabled={cargando || DATOS.companies.length === 0}>
+              {cargando ? 'Enviando invitación…' : 'Enviar invitación al Contador'}
             </Btn>
           </div>
         </form>

@@ -133,6 +133,25 @@ pub struct CreateUserRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct InviteContadorRequest {
+    pub email: String,
+    pub nombre: String,
+    #[serde(alias = "company_id")]
+    pub company_id: String,
+    #[serde(default, alias = "reset_base_url")]
+    pub reset_base_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InviteContadorOutcome {
+    pub user: AuthUser,
+    pub existing_account: bool,
+    pub company_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CreateContadorRequest {
     pub email: String,
     pub nombre: String,
@@ -850,11 +869,15 @@ pub struct PasswordResetClaims {
     pub exp: i64,
 }
 
-pub fn issue_password_reset_token(user_id: &str, email: &str) -> Result<String, ApiError> {
+pub fn issue_password_reset_token_with_ttl(
+    user_id: &str,
+    email: &str,
+    ttl_seconds: i64,
+) -> Result<String, ApiError> {
     let claims = PasswordResetClaims {
         sub: user_id.trim().to_string(),
         email: email.trim().to_lowercase(),
-        exp: Utc::now().timestamp() + 60 * 30,
+        exp: Utc::now().timestamp() + ttl_seconds,
     };
     let payload_json = serde_json::to_vec(&claims)
         .map_err(|e| ApiError::Internal(format!("No se pudo serializar token reset: {e}")))?;
@@ -867,6 +890,14 @@ pub fn issue_password_reset_token(user_id: &str, email: &str) -> Result<String, 
     let sig_b64 = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
 
     Ok(format!("{payload_b64}.{sig_b64}"))
+}
+
+pub fn issue_password_reset_token(user_id: &str, email: &str) -> Result<String, ApiError> {
+    issue_password_reset_token_with_ttl(user_id, email, 60 * 30)
+}
+
+pub fn issue_invitation_token(user_id: &str, email: &str) -> Result<String, ApiError> {
+    issue_password_reset_token_with_ttl(user_id, email, 60 * 60 * 72)
 }
 
 pub fn verify_password_reset_token(token: &str) -> Result<PasswordResetClaims, ApiError> {
@@ -895,7 +926,7 @@ pub fn verify_password_reset_token(token: &str) -> Result<PasswordResetClaims, A
         .map_err(|_| ApiError::Unauthorized("Token de recuperación inválido.".into()))?;
     if claims.exp < Utc::now().timestamp() {
         return Err(ApiError::Unauthorized(
-            "El enlace de recuperación expiró (vigencia de 30 minutos). Solicita uno nuevo.".into(),
+            "El enlace expiró. Solicita uno nuevo.".into(),
         ));
     }
     Ok(claims)

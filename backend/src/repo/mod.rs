@@ -4,7 +4,8 @@ pub mod postgres;
 use crate::auth::{
     self, AdminContadorItem, AdminDeleteUserResponse, AdminOverviewResponse, AdminPlanItem,
     AdminSupportSessionResponse, AuthUser, CreateContadorRequest, CreateUserRequest,
-    PortalTokenPayload, UpdateAdminPlanRequest, UpdateAdminUserRequest,
+    InviteContadorOutcome, InviteContadorRequest, PortalTokenPayload, UpdateAdminPlanRequest,
+    UpdateAdminUserRequest,
 };
 use crate::domain::{
     ledger::{self, CARTERA_ACCOUNTS},
@@ -146,6 +147,18 @@ impl Store {
         match self {
             Store::Memory(r) => r.create_contador(req, created_by).await,
             Store::Postgres(r) => r.create_contador(req, created_by).await,
+        }
+    }
+
+    pub async fn invite_contador(
+        &self,
+        req: InviteContadorRequest,
+        created_by: &str,
+        actor: &str,
+    ) -> Result<InviteContadorOutcome, ApiError> {
+        match self {
+            Store::Memory(r) => r.invite_contador(req, created_by, actor).await,
+            Store::Postgres(r) => r.invite_contador(req, created_by, actor).await,
         }
     }
 

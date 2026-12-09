@@ -10,8 +10,8 @@ mod ubl;
 
 use auth::{
     AdminSupportSessionRequest, ChangePasswordRequest, CreateContadorRequest, CreateUserRequest,
-    ForgotPasswordRequest, LoginRequest, LoginResponse, ResetPasswordRequest, Role,
-    UpdateAdminPlanRequest, UpdateAdminUserRequest,
+    ForgotPasswordRequest, InviteContadorRequest, LoginRequest, LoginResponse, ResetPasswordRequest,
+    Role, UpdateAdminPlanRequest, UpdateAdminUserRequest,
 };
 use axum::{
     extract::{DefaultBodyLimit, Path, Query, Request as AxumRequest, State},
@@ -216,6 +216,7 @@ fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/v1/auth/me", get(auth_me))
         .route("/api/v1/auth/change-password", post(auth_change_password))
         .route("/api/v1/auth/users", post(auth_create_user))
+        .route("/api/v1/auth/invite-contador", post(auth_invite_contador))
         .route("/api/v1/companies", post(create_company))
         .route("/api/v1/admin/overview", get(admin_overview))
         .route("/api/v1/admin/contadores", post(admin_create_contador))
@@ -821,6 +822,169 @@ async fn auth_create_user(
 
     let user = state.store.create_user(req, Some(&ctx.user.id)).await?;
     Ok((StatusCode::CREATED, Json(json!({ "user": user }))))
+}
+
+async fn auth_invite_contador(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<InviteContadorRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    let company_id = req.company_id.trim().to_string();
+    if company_id.is_empty() {
+        return Err(ApiError::unprocessable("Selecciona la copropiedad a vincular."));
+    }
+    ctx.require_company_roles(&company_id, &[Role::Administrador, Role::Contador])?;
+
+    let base_url = normalize_portal_base_url(req.reset_base_url.as_deref().unwrap_or(""));
+    let outcome = state
+        .store
+        .invite_contador(req, &ctx.user.id, &ctx.actor_label())
+        .await?;
+
+    let email_cfg = mailer::EmailConfig::from_env("Vértika <soporte@vertika.co>");
+    let mut email_sent = false;
+    let mut invite_url_out: Option<String> = None;
+
+    if outcome.existing_account {
+        let login_url = format!("{base_url}/");
+        if email_cfg.is_configured() {
+            if let Ok(client) = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(12))
+                .build()
+            {
+                let html = format!(
+                    "<div style=\"font-family:Inter,Arial,sans-serif;background:#F8F8F7;padding:24px;color:#0F172A;\">\
+                      <div style=\"max-width:520px;margin:0 auto;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:10px;padding:28px;\">\
+                        <div style=\"font-size:12px;color:#108A5E;font-weight:700;letter-spacing:0.04em;\">VÉRTIKA · NUEVA COPROPIEDAD VINCULADA</div>\
+                        <h2 style=\"margin:8px 0 12px;font-size:20px;\">Ahora eres Contador de {}</h2>\
+                        <p style=\"margin:0 0 14px;font-size:14px;color:#334155;\">Hola {}, {} te vinculó como <strong>CONTADOR</strong> de la copropiedad <strong>{}</strong>.</p>\
+                        <p style=\"margin:0 0 18px;font-size:14px;color:#334155;\">Ingresa con tu cuenta existente (<strong>{}</strong>) y cambia de conjunto desde el selector superior.</p>\
+                        <a href=\"{}\" style=\"display:inline-block;background:#108A5E;color:#FFFFFF;text-decoration:none;font-weight:600;padding:12px 18px;border-radius:8px;font-size:14px;\">Abrir Vértika</a>\
+                      </div>\
+                    </div>",
+                    esc_html(&outcome.company_name),
+                    esc_html(&outcome.user.nombre),
+                    esc_html(&ctx.user.nombre),
+                    esc_html(&outcome.company_name),
+                    esc_html(&outcome.user.email),
+                    esc_html(&login_url),
+                );
+                let subject = format!("Nueva copropiedad vinculada: {} · Vértika", outcome.company_name);
+                match mailer::send_email(&client, &email_cfg, &outcome.user.email, &subject, &html).await {
+                    Ok(msg_id) => {
+                        email_sent = true;
+                        tracing::info!(
+                            "Notificación de vinculación enviada vía {} a {} (id={:?})",
+                            email_cfg.mode_label(),
+                            outcome.user.email,
+                            msg_id
+                        );
+                    }
+                    Err(err) => {
+                        tracing::error!(
+                            "Error enviando notificación de vinculación a {}: {err}",
+                            outcome.user.email
+                        );
+                    }
+                }
+            }
+        }
+    } else {
+        let tok = auth::issue_invitation_token(&outcome.user.id, &outcome.user.email)?;
+        let invite_url = format!("{base_url}/?reset_token={}", repo::url_encode_component(&tok));
+        if email_cfg.is_configured() {
+            if let Ok(client) = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(12))
+                .build()
+            {
+                let html = format!(
+                    "<div style=\"font-family:Inter,Arial,sans-serif;background:#F8F8F7;padding:24px;color:#0F172A;\">\
+                      <div style=\"max-width:520px;margin:0 auto;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:10px;padding:28px;\">\
+                        <div style=\"font-size:12px;color:#108A5E;font-weight:700;letter-spacing:0.04em;\">VÉRTIKA · INVITACIÓN DE CONTADOR</div>\
+                        <h2 style=\"margin:8px 0 12px;font-size:20px;\">Activa tu acceso como Contador</h2>\
+                        <p style=\"margin:0 0 14px;font-size:14px;color:#334155;\">Hola {}, {} te invitó como <strong>CONTADOR</strong> de la copropiedad <strong>{}</strong>.</p>\
+                        <p style=\"margin:0 0 18px;font-size:14px;color:#334155;\">Por seguridad, tú mismo defines tu contraseña desde el siguiente botón:</p>\
+                        <a href=\"{}\" style=\"display:inline-block;background:#108A5E;color:#FFFFFF;text-decoration:none;font-weight:600;padding:12px 18px;border-radius:8px;font-size:14px;\">Crear mi contraseña y entrar</a>\
+                        <p style=\"margin:16px 0 0;font-size:12px;color:#64748B;\">Este enlace vence en 72 horas. Tu cuenta solo tendrá acceso a {}.</p>\
+                      </div>\
+                    </div>",
+                    esc_html(&outcome.user.nombre),
+                    esc_html(&ctx.user.nombre),
+                    esc_html(&outcome.company_name),
+                    esc_html(&invite_url),
+                    esc_html(&outcome.company_name),
+                );
+                let subject = format!(
+                    "Invitación como Contador de {} · Vértika",
+                    outcome.company_name
+                );
+                match mailer::send_email(&client, &email_cfg, &outcome.user.email, &subject, &html).await {
+                    Ok(msg_id) => {
+                        email_sent = true;
+                        tracing::info!(
+                            "Invitación de contador enviada vía {} a {} (id={:?})",
+                            email_cfg.mode_label(),
+                            outcome.user.email,
+                            msg_id
+                        );
+                    }
+                    Err(err) => {
+                        tracing::error!(
+                            "Error enviando invitación de contador a {}: {err}",
+                            outcome.user.email
+                        );
+                    }
+                }
+            }
+        }
+        if !email_sent {
+            invite_url_out = Some(invite_url);
+        }
+    }
+
+    let status = if outcome.existing_account {
+        StatusCode::OK
+    } else {
+        StatusCode::CREATED
+    };
+    let message = if outcome.existing_account {
+        if email_sent {
+            format!(
+                "{} ({}) ya tenía cuenta y quedó vinculado como CONTADOR de {}. Le enviamos notificación al correo.",
+                outcome.user.nombre, outcome.user.email, outcome.company_name
+            )
+        } else {
+            format!(
+                "{} ({}) ya tenía cuenta y quedó vinculado como CONTADOR de {}. Ya puede ingresar con su contraseña habitual.",
+                outcome.user.nombre, outcome.user.email, outcome.company_name
+            )
+        }
+    } else if email_sent {
+        format!(
+            "Invitación enviada por correo a {} ({}) para {} (enlace válido 72 horas).",
+            outcome.user.nombre, outcome.user.email, outcome.company_name
+        )
+    } else {
+        format!(
+            "Contador invitado para {}. Comparte el enlace de activación (el servidor de correo no envió el mensaje).",
+            outcome.company_name
+        )
+    };
+
+    Ok((
+        status,
+        Json(json!({
+            "ok": true,
+            "user": outcome.user,
+            "existingAccount": outcome.existing_account,
+            "emailSent": email_sent,
+            "emailConfigured": email_cfg.is_configured(),
+            "provider": email_cfg.mode_label(),
+            "inviteUrl": invite_url_out,
+            "message": message,
+        })),
+    ))
 }
 
 async fn create_company(
@@ -7612,5 +7776,146 @@ mod tests {
         let list_json = json_body(list_res).await;
         assert!(list_json["inboundAddress"].as_str().unwrap().starts_with("altavista@"));
         assert_eq!(list_json["items"].as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn admin_can_invite_contador_scoped_without_company_quota() {
+        let router = build_router(Arc::new(AppState::demo_for_tests_with_auth(true)));
+        let tok_admin = login_as(&router, "admin@vertika.co").await;
+        let tok_consejo = login_as(&router, "consejo@vertika.co").await;
+
+        // 1. CONSEJO cannot invite a CONTADOR -> 403
+        let consejo_res = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/invite-contador")
+                    .header("authorization", format!("Bearer {tok_consejo}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "email": "no.autorizado@vertika.co",
+                            "nombre": "No Autorizado",
+                            "companyId": "altavista"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(consejo_res.status(), StatusCode::FORBIDDEN);
+
+        // 2. ADMINISTRADOR invites a new CONTADOR scoped to altavista -> 201
+        let invite_res = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/invite-contador")
+                    .header("authorization", format!("Bearer {tok_admin}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "email": "contador.invitado@vertika.co",
+                            "nombre": "Contador Invitado",
+                            "companyId": "altavista"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(invite_res.status(), StatusCode::CREATED);
+        let invite_json = json_body(invite_res).await;
+        assert_eq!(invite_json["existingAccount"], false);
+        assert_eq!(invite_json["user"]["rol"], "CONTADOR");
+        assert_eq!(invite_json["user"]["maxCopropiedades"], 0);
+        let roles = invite_json["user"]["roles"].as_array().unwrap();
+        assert_eq!(roles.len(), 1);
+        assert_eq!(roles[0]["company_id"], "altavista");
+        assert_eq!(roles[0]["role"], "CONTADOR");
+
+        // 3. Invited CONTADOR sets their own password via the invitation token
+        let invite_url = invite_json["inviteUrl"].as_str().unwrap();
+        let (_, reset_tok) = invite_url.split_once("reset_token=").unwrap();
+        let reset_res = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/reset-password")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "token": reset_tok,
+                            "newPassword": "ClavePropia2026!"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(reset_res.status(), StatusCode::OK);
+
+        // 4. Invited CONTADOR logs in and tries to create a new company -> 403 (quota = 0)
+        let tok_invited = {
+            let login_res = router
+                .clone()
+                .oneshot(
+                    Request::post("/api/v1/auth/login")
+                        .header("content-type", "application/json")
+                        .body(Body::from(
+                            json!({
+                                "email": "contador.invitado@vertika.co",
+                                "password": "ClavePropia2026!"
+                            })
+                            .to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(login_res.status(), StatusCode::OK);
+            json_body(login_res).await["token"].as_str().unwrap().to_string()
+        };
+        let create_co_res = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies")
+                    .header("authorization", format!("Bearer {tok_invited}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "nit": "901999888-1",
+                            "razonSocial": "Edificio No Permitido",
+                            "nombreCorto": "No Permitido"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(create_co_res.status(), StatusCode::FORBIDDEN);
+
+        // 5. Re-inviting an existing CONTADOR links/preserves account -> 200 OK & existingAccount=true
+        let relink_res = router
+            .oneshot(
+                Request::post("/api/v1/auth/invite-contador")
+                    .header("authorization", format!("Bearer {tok_admin}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "email": "contador.invitado@vertika.co",
+                            "nombre": "Contador Invitado",
+                            "companyId": "altavista"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(relink_res.status(), StatusCode::OK);
+        let relink_json = json_body(relink_res).await;
+        assert_eq!(relink_json["existingAccount"], true);
     }
 }
