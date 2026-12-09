@@ -59,6 +59,17 @@ pub struct PostgresRepo {
     seed: Value,
 }
 
+impl PostgresRepo {
+    pub async fn ping(&self) -> Result<(), String> {
+        let query = sqlx::query_scalar::<_, i32>("SELECT 1").fetch_one(&self.db.pool);
+        match tokio::time::timeout(std::time::Duration::from_secs(3), query).await {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(err)) => Err(format!("PostgreSQL ping falló: {err}")),
+            Err(_) => Err("PostgreSQL ping excedió timeout de 3s".to_string()),
+        }
+    }
+}
+
 struct CompanyRow {
     uuid: Uuid,
     slug: String,

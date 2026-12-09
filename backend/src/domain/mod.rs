@@ -42,6 +42,7 @@ pub struct Health {
     pub version: String,
     pub mode: String,
     pub postgres_enabled: bool,
+    pub db_ok: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -50,6 +50,13 @@ impl Store {
         matches!(self, Store::Postgres(_))
     }
 
+    pub async fn ping_db(&self) -> Result<(), String> {
+        match self {
+            Store::Memory(_) => Ok(()),
+            Store::Postgres(r) => r.ping().await,
+        }
+    }
+
     pub async fn authenticate(&self, email: &str, password: &str) -> Result<AuthUser, ApiError> {
         match self {
             Store::Memory(r) => r.authenticate(email, password).await,

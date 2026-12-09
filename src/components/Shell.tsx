@@ -123,16 +123,18 @@ export function Topbar({
             </Badge>
           </span>
         )}
-        <button
-          type="button"
-          className="ia-status"
-          onClick={onCopiloto}
-          style={{ cursor: 'pointer' }}
-          title="Abrir Asistente Eve"
-        >
-          <span className="pulse" />
-          <span>Asistente Eve</span>
-        </button>
+        {onCopiloto && (
+          <button
+            type="button"
+            className="ia-status"
+            onClick={onCopiloto}
+            style={{ cursor: 'pointer' }}
+            title="Abrir Asistente Eve"
+          >
+            <span className="pulse" />
+            <span>Asistente Eve</span>
+          </button>
+        )}
         <button className="icon-btn" onClick={onAyuda} title="Ayuda (F1)">
           <Icon name="help" size={18} />
         </button>

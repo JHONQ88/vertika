@@ -13,7 +13,7 @@ use auth::{
     UpdateAdminPlanRequest, UpdateAdminUserRequest,
 };
 use axum::{
-    extract::{Path, Query, Request as AxumRequest, State},
+    extract::{DefaultBodyLimit, Path, Query, Request as AxumRequest, State},
     http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     middleware::{self, Next},
     response::Response,
@@ -408,8 +408,34 @@ fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/v1/webhooks/wompi", post(wompi_webhook))
         .route("/api/v1/webhooks/placetopay", post(placetopay_webhook))
         .with_state(state)
+        .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
         .layer(middleware::from_fn(security_headers_middleware))
         .layer(build_cors_layer())
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        tokio::signal::ctrl_c()
+            .await
+            .expect("No se pudo instalar el manejador Ctrl+C");
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("No se pudo instalar el manejador SIGTERM")
+            .recv()
+            .await;
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
+    }
+    tracing::info!("Señal de apagado recibida; cerrando servidor HTTP ordenadamente...");
 }
 
 #[tokio::main]
@@ -433,7 +459,10 @@ async fn main() {
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     tracing::info!("Vértika backend escuchando en http://{addr}");
     let listener = tokio::net::TcpListener::bind(addr).await.expect("bind");
-    axum::serve(listener, app).await.expect("server");
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await
+        .expect("server");
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -446,14 +475,28 @@ struct PeriodQuery {
     period: Option<String>,
 }
 
-async fn health(State(state): State<Arc<AppState>>) -> Json<Health> {
-    Json(Health {
-        status: "ok".into(),
-        service: "vertika-backend".into(),
-        version: env!("CARGO_PKG_VERSION").into(),
-        mode: state.store.mode().into(),
-        postgres_enabled: state.store.postgres_enabled(),
-    })
+async fn health(State(state): State<Arc<AppState>>) -> (StatusCode, Json<Health>) {
+    let db_check = state.store.ping_db().await;
+    let db_ok = db_check.is_ok();
+    if let Err(err) = db_check {
+        tracing::error!("Healthcheck DB falló: {err}");
+    }
+    let code = if db_ok {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    (
+        code,
+        Json(Health {
+            status: if db_ok { "ok".into() } else { "degraded".into() },
+            service: "vertika-backend".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
+            mode: state.store.mode().into(),
+            postgres_enabled: state.store.postgres_enabled(),
+            db_ok,
+        }),
+    )
 }
 
 fn filter_array_by_company(obj: &mut serde_json::Map<String, Value>, key: &str, field: &str, allowed: &[String], keep_global: bool) {

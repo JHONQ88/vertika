@@ -1,0 +1,43 @@
+name: Backup PostgreSQL
+
+on:
+  schedule:
+    # Todos los días a las 03:00 UTC (22:00 hora Colombia)
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Instalar cliente PostgreSQL 16
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-16
+
+      - name: Validar secreto DATABASE_URL
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "Falta el secreto DATABASE_URL en Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: Ejecutar pg_dump
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          mkdir -p backups
+          TS=$(date -u +%Y%m%d_%H%M%S)
+          FILE="backups/vertika_${TS}.dump"
+          pg_dump "$DATABASE_URL" --format=custom --no-owner --no-privileges --file "$FILE"
+          test -s "$FILE"
+          ls -lh "$FILE"
+
+      - name: Subir artefacto de respaldo (retención 30 días)
+        uses: actions/upload-artifact@v4
+        with:
+          name: vertika-pg-backup-${{ github.run_number }}
+          path: backups/*.dump
+          retention-days: 30

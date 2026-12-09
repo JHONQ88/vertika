@@ -14,9 +14,6 @@ import { Badge, Btn, ToastStack } from './components/ui';
 import { MODO_COUNT, vistaPermitidaParaRol, type FiltrosVista, type Toast, type ToastData, type ViewKey, type VistaProps } from './ui-types';
 import { Inicio } from './views/Inicio';
 
-const CopilotoEveModal = lazy(() =>
-  import('./components/CopilotoEveModal').then((m) => ({ default: m.CopilotoEveModal })),
-);
 const Bandeja = lazy(() => import('./views/Bandeja').then((m) => ({ default: m.Bandeja })));
 const Libro = lazy(() => import('./views/Libro').then((m) => ({ default: m.Libro })));
 const Balance = lazy(() => import('./views/Balance').then((m) => ({ default: m.Balance })));
@@ -32,7 +29,7 @@ const Ajustes = lazy(() => import('./views/Ajustes').then((m) => ({ default: m.A
 const AdminPanel = lazy(() => import('./views/AdminPanel').then((m) => ({ default: m.AdminPanel })));
 const OperacionPh = lazy(() => import('./views/OperacionPh').then((m) => ({ default: m.OperacionPh })));
 
-type Overlay = 'palette' | 'empresas' | 'periodos' | 'ayuda' | 'auth' | 'eve' | 'nueva-empresa' | null;
+type Overlay = 'palette' | 'empresas' | 'periodos' | 'ayuda' | 'auth' | 'nueva-empresa' | null;
 
 export default function App() {
   const estado = useEstado();
@@ -465,7 +462,6 @@ export default function App() {
         onPeriodo={() => setOverlay('periodos')}
         onAyuda={() => setOverlay('ayuda')}
         onAuth={() => setOverlay('auth')}
-        onCopiloto={() => setOverlay('eve')}
         onMenu={() => setMobileNavOpen(true)}
       />
 
@@ -556,16 +552,6 @@ export default function App() {
         onClose={() => setOverlay(null)}
         toast={toast}
       />
-      {overlay === 'eve' && (
-        <Suspense fallback={null}>
-          <CopilotoEveModal
-            empresa={empresa}
-            periodo={estado.periodo}
-            vistaActual={view}
-            onClose={() => setOverlay(null)}
-          />
-        </Suspense>
-      )}
 
       <ToastStack toasts={toasts} />
     </div>
