@@ -668,17 +668,7 @@ async fn auth_forgot_password(
     state.login_limiter.check(&ip_key, &email_key)?;
     state.login_limiter.record_failure(&ip_key, &email_key);
 
-    let base_raw = req
-        .reset_base_url
-        .as_deref()
-        .unwrap_or("https://vertika-lac.vercel.app")
-        .trim()
-        .trim_end_matches('/');
-    let base_url = if base_raw.starts_with("https://") || base_raw.starts_with("http://") {
-        base_raw
-    } else {
-        "https://vertika-lac.vercel.app"
-    };
+    let base_url = normalize_portal_base_url(req.reset_base_url.as_deref().unwrap_or(""));
 
     let email_cfg = mailer::EmailConfig::from_env("Vértika <soporte@vertika.co>");
     if !email_cfg.is_configured() {
@@ -950,17 +940,11 @@ async fn admin_generate_reset_link(
     else {
         return Err(ApiError::NotFound("Usuario activo no encontrado.".into()));
     };
-    let raw_base = body
-        .as_ref()
-        .and_then(|b| b.reset_base_url.as_deref())
-        .unwrap_or("https://vertika-lac.vercel.app")
-        .trim()
-        .trim_end_matches('/');
-    let base_url = if raw_base.starts_with("https://") || raw_base.starts_with("http://") {
-        raw_base
-    } else {
-        "https://vertika-lac.vercel.app"
-    };
+    let base_url = normalize_portal_base_url(
+        body.as_ref()
+            .and_then(|b| b.reset_base_url.as_deref())
+            .unwrap_or(""),
+    );
     let tok = auth::issue_password_reset_token(&uid, &user_email)?;
     let reset_url = format!("{base_url}/?reset_token={}", repo::url_encode_component(&tok));
     state
@@ -2199,12 +2183,22 @@ async fn send_company_portal_emails(
     Ok(Json(serde_json::to_value(result).unwrap_or_else(|_| json!({}))))
 }
 
+const DEFAULT_APP_PUBLIC_URL: &str = "https://www.vertikaph.com";
+
+fn default_app_public_url() -> String {
+    std::env::var("APP_PUBLIC_URL")
+        .ok()
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| s.starts_with("https://") || s.starts_with("http://"))
+        .unwrap_or_else(|| DEFAULT_APP_PUBLIC_URL.to_string())
+}
+
 fn normalize_portal_base_url(raw: &str) -> String {
     let base_url = raw.trim().trim_end_matches('/').to_string();
     if base_url.starts_with("https://") || base_url.starts_with("http://") {
         base_url
     } else {
-        "https://vertika-lac.vercel.app".to_string()
+        default_app_public_url()
     }
 }
 
@@ -2588,11 +2582,7 @@ async fn run_scheduled_dispatches(
 
     let periodo = format!("{:04}-{:02}", fecha_obj.year(), fecha_obj.month());
     let day = fecha_obj.day() as i16;
-    let effective_base = normalize_portal_base_url(
-        req.portal_base_url
-            .as_deref()
-            .unwrap_or("https://vertika-lac.vercel.app"),
-    );
+    let effective_base = normalize_portal_base_url(req.portal_base_url.as_deref().unwrap_or(""));
 
     let email_cfg = mailer::EmailConfig::from_env("Vértika Cobros <cobros@vertika.co>");
     let wa_token = std::env::var("WHATSAPP_TOKEN").unwrap_or_default().trim().to_string();

@@ -38,3 +38,5 @@ services:
         sync: false
       - key: INBOUND_EMAIL_SECRET
         sync: false
+      - key: APP_PUBLIC_URL
+        value: "https://www.vertikaph.com"
