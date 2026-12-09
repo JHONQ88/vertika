@@ -335,6 +335,19 @@ pub struct AdminSupportSessionResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AdminDeleteUserResponse {
+    pub ok: bool,
+    pub user_id: String,
+    pub email: String,
+    pub nombre: String,
+    pub user_deleted: bool,
+    pub companies_deleted: usize,
+    pub sub_users_deleted: usize,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AdminOverviewResponse {
     pub total_contadores: usize,
     pub contadores_activos: usize,

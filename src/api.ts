@@ -568,6 +568,32 @@ export async function adminUpdateUserApi(
   );
 }
 
+export interface AdminDeleteUserResponse {
+  ok: boolean;
+  userId: string;
+  email: string;
+  nombre: string;
+  userDeleted: boolean;
+  companiesDeleted: number;
+  subUsersDeleted: number;
+  message: string;
+}
+
+export async function adminDeleteUserApi(
+  userId: string,
+  opts: { deleteCompanies?: boolean; deleteCreatedUsers?: boolean; onlyData?: boolean } = {},
+): Promise<AdminDeleteUserResponse> {
+  const params = new URLSearchParams();
+  if (opts.deleteCompanies !== undefined) params.set('deleteCompanies', String(opts.deleteCompanies));
+  if (opts.deleteCreatedUsers !== undefined) params.set('deleteCreatedUsers', String(opts.deleteCreatedUsers));
+  if (opts.onlyData !== undefined) params.set('onlyData', String(opts.onlyData));
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  return request<AdminDeleteUserResponse>(
+    `/api/v1/admin/users/${encodeURIComponent(userId)}${qs}`,
+    { method: 'DELETE' },
+  );
+}
+
 export async function adminUpdatePlanApi(
   codigo: string,
   payload: {

@@ -219,7 +219,10 @@ fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/v1/companies", post(create_company))
         .route("/api/v1/admin/overview", get(admin_overview))
         .route("/api/v1/admin/contadores", post(admin_create_contador))
-        .route("/api/v1/admin/users/:id", patch(admin_update_user))
+        .route(
+            "/api/v1/admin/users/:id",
+            patch(admin_update_user).delete(admin_delete_user),
+        )
         .route(
             "/api/v1/admin/users/:id/reset-link",
             post(admin_generate_reset_link),
@@ -887,6 +890,53 @@ async fn admin_update_user(
         )
         .await;
     Ok(Json(json!({ "contador": updated })))
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AdminDeleteUserQuery {
+    #[serde(default, alias = "delete_companies")]
+    delete_companies: Option<bool>,
+    #[serde(default, alias = "delete_created_users")]
+    delete_created_users: Option<bool>,
+    #[serde(default, alias = "only_data")]
+    only_data: Option<bool>,
+}
+
+async fn admin_delete_user(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<AdminDeleteUserQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, true).await?;
+    ctx.require_super_admin()?;
+    if ctx.user.id == id.trim() {
+        return Err(ApiError::Forbidden(
+            "No puedes eliminar tu propia cuenta SUPER_ADMIN.".into(),
+        ));
+    }
+
+    let delete_companies = q.delete_companies.unwrap_or(true);
+    let delete_created_users = q.delete_created_users.unwrap_or(true);
+    let only_data = q.only_data.unwrap_or(false);
+
+    let res = state
+        .store
+        .admin_delete_user(&id, delete_companies, delete_created_users, only_data)
+        .await?;
+
+    let accion = if res.user_deleted {
+        "ELIMINO_USUARIO"
+    } else {
+        "PURGO_DATOS_USUARIO"
+    };
+    state
+        .store
+        .admin_log_platform_audit(&ctx.actor_label(), accion, &res.message, None)
+        .await;
+
+    Ok(Json(json!(res)))
 }
 
 async fn admin_update_plan(

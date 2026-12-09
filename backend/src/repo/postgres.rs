@@ -1,9 +1,9 @@
 use crate::auth::{
-    self, AdminActivityMetrics, AdminCompanyBrief, AdminContadorItem, AdminMonthlyPoint,
-    AdminOverviewResponse, AdminPlanItem, AdminPlatformAuditItem, AdminSupportSessionResponse,
-    AdminTenantHealthItem, AdminUserDirectoryItem, AuthUser, CompanyRole, CreateContadorRequest,
-    CreateUserRequest, Role, UpdateAdminPlanRequest, UpdateAdminUserRequest, DEMO_PASSWORD,
-    DEMO_USERS,
+    self, AdminActivityMetrics, AdminCompanyBrief, AdminContadorItem, AdminDeleteUserResponse,
+    AdminMonthlyPoint, AdminOverviewResponse, AdminPlanItem, AdminPlatformAuditItem,
+    AdminSupportSessionResponse, AdminTenantHealthItem, AdminUserDirectoryItem, AuthUser,
+    CompanyRole, CreateContadorRequest, CreateUserRequest, Role, UpdateAdminPlanRequest,
+    UpdateAdminUserRequest, DEMO_PASSWORD, DEMO_USERS,
 };
 use crate::crypto;
 use crate::db::Db;
@@ -3500,6 +3500,202 @@ impl PostgresRepo {
         .await?;
 
         self.fetch_admin_contador_item(uid).await
+    }
+
+    pub async fn admin_delete_user(
+        &self,
+        target_user_id: &str,
+        delete_companies: bool,
+        delete_created_users: bool,
+        only_data: bool,
+    ) -> Result<AdminDeleteUserResponse, ApiError> {
+        let trimmed = target_user_id.trim();
+        let uid = Uuid::parse_str(trimmed)
+            .map_err(|_| ApiError::BadRequest("ID de usuario inválido (UUID requerido).".into()))?;
+
+        let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
+        sqlx::query("SELECT set_config('vertika.allow_reset', 'on', true)")
+            .execute(&mut *tx)
+            .await?;
+
+        let row = sqlx::query(
+            "SELECT email, nombre, is_super_admin
+               FROM usuarios
+              WHERE id = $1",
+        )
+        .bind(uid)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("Usuario no encontrado.".into()))?;
+
+        let email: String = row.try_get("email")?;
+        let nombre: String = row.try_get("nombre")?;
+        let is_sa: bool = row.try_get("is_super_admin")?;
+        if is_sa {
+            return Err(ApiError::Forbidden(
+                "No se puede eliminar ni purgar una cuenta SUPER_ADMIN.".into(),
+            ));
+        }
+
+        let company_ids: Vec<Uuid> =
+            sqlx::query_scalar("SELECT id FROM copropiedades WHERE owner_user_id = $1")
+                .bind(uid)
+                .fetch_all(&mut *tx)
+                .await?;
+
+        let mut companies_deleted = 0usize;
+        if delete_companies && !company_ids.is_empty() {
+            sqlx::query("DELETE FROM movimientos_ledger WHERE copropiedad_id = ANY($1)")
+                .bind(&company_ids)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query(
+                "UPDATE comprobantes_contables SET anulado_por_id = NULL WHERE copropiedad_id = ANY($1)",
+            )
+            .bind(&company_ids)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query("DELETE FROM intenciones_pago WHERE copropiedad_id = ANY($1)")
+                .bind(&company_ids)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM facturas_correo_recibidas WHERE copropiedad_id = ANY($1)")
+                .bind(&company_ids)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM comprobantes_contables WHERE copropiedad_id = ANY($1)")
+                .bind(&company_ids)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM pre_asientos WHERE copropiedad_id = ANY($1)")
+                .bind(&company_ids)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM envios_cobro WHERE copropiedad_id = ANY($1)")
+                .bind(&company_ids)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM periodos_cerrados WHERE copropiedad_id = ANY($1)")
+                .bind(&company_ids)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM auditoria_eventos WHERE copropiedad_id = ANY($1)")
+                .bind(&company_ids)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM contratos_polizas_ph WHERE copropiedad_id = ANY($1)")
+                .bind(&company_ids)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM personal_operativo_ph WHERE copropiedad_id = ANY($1)")
+                .bind(&company_ids)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM mantenimientos_ph WHERE copropiedad_id = ANY($1)")
+                .bind(&company_ids)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM reservas_zona_ph WHERE copropiedad_id = ANY($1)")
+                .bind(&company_ids)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM pqrs_ph WHERE copropiedad_id = ANY($1)")
+                .bind(&company_ids)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM vehiculos_unidad WHERE copropiedad_id = ANY($1)")
+                .bind(&company_ids)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM mascotas_unidad WHERE copropiedad_id = ANY($1)")
+                .bind(&company_ids)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query(
+                "DELETE FROM tags_nfc WHERE unidad_id IN (SELECT id FROM unidades_inmobiliarias WHERE copropiedad_id = ANY($1))",
+            )
+            .bind(&company_ids)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "DELETE FROM vinculos_unidad_tercero WHERE unidad_id IN (SELECT id FROM unidades_inmobiliarias WHERE copropiedad_id = ANY($1))",
+            )
+            .bind(&company_ids)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query("DELETE FROM rubros_presupuestales WHERE copropiedad_id = ANY($1)")
+                .bind(&company_ids)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM puc_esal_cuentas WHERE copropiedad_id = ANY($1)")
+                .bind(&company_ids)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM unidades_inmobiliarias WHERE copropiedad_id = ANY($1)")
+                .bind(&company_ids)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM terceros WHERE copropiedad_id = ANY($1)")
+                .bind(&company_ids)
+                .execute(&mut *tx)
+                .await?;
+            let del_co = sqlx::query("DELETE FROM copropiedades WHERE id = ANY($1)")
+                .bind(&company_ids)
+                .execute(&mut *tx)
+                .await?;
+            companies_deleted = del_co.rows_affected() as usize;
+        }
+
+        let mut sub_users_deleted = 0usize;
+        if delete_created_users {
+            let del_sub = sqlx::query(
+                "DELETE FROM usuarios u
+                  WHERE u.created_by = $1
+                    AND u.id <> $1
+                    AND u.is_super_admin = FALSE
+                    AND NOT EXISTS (
+                        SELECT 1 FROM usuario_copropiedad_roles r WHERE r.usuario_id = u.id
+                    )",
+            )
+            .bind(uid)
+            .execute(&mut *tx)
+            .await?;
+            sub_users_deleted = del_sub.rows_affected() as usize;
+        }
+
+        let user_deleted = if !only_data {
+            sqlx::query("DELETE FROM usuarios WHERE id = $1 AND is_super_admin = FALSE")
+                .bind(uid)
+                .execute(&mut *tx)
+                .await?;
+            true
+        } else {
+            false
+        };
+
+        tx.commit().await?;
+
+        let message = if user_deleted {
+            format!(
+                "Usuario {nombre} ({email}) eliminado junto con {companies_deleted} copropiedad(es) y {sub_users_deleted} sub-usuario(s)."
+            )
+        } else {
+            format!(
+                "Datos de {nombre} ({email}) purgados: {companies_deleted} copropiedad(es) y {sub_users_deleted} sub-usuario(s) eliminados. La cuenta sigue activa en 0."
+            )
+        };
+
+        Ok(AdminDeleteUserResponse {
+            ok: true,
+            user_id: uid.to_string(),
+            email,
+            nombre,
+            user_deleted,
+            companies_deleted,
+            sub_users_deleted,
+            message,
+        })
     }
 
     pub async fn admin_update_plan(

@@ -1,9 +1,9 @@
 use crate::auth::{
-    self, AdminActivityMetrics, AdminCompanyBrief, AdminContadorItem, AdminMonthlyPoint,
-    AdminOverviewResponse, AdminPlanItem, AdminPlatformAuditItem, AdminSupportSessionResponse,
-    AdminTenantHealthItem, AdminUserDirectoryItem, AuthUser, CompanyRole, CreateContadorRequest,
-    CreateUserRequest, Role, UpdateAdminPlanRequest, UpdateAdminUserRequest, DEMO_PASSWORD,
-    DEMO_SUPER_ADMIN, DEMO_USERS,
+    self, AdminActivityMetrics, AdminCompanyBrief, AdminContadorItem, AdminDeleteUserResponse,
+    AdminMonthlyPoint, AdminOverviewResponse, AdminPlanItem, AdminPlatformAuditItem,
+    AdminSupportSessionResponse, AdminTenantHealthItem, AdminUserDirectoryItem, AuthUser,
+    CompanyRole, CreateContadorRequest, CreateUserRequest, Role, UpdateAdminPlanRequest,
+    UpdateAdminUserRequest, DEMO_PASSWORD, DEMO_SUPER_ADMIN, DEMO_USERS,
 };
 use crate::domain::{
     demo_puc, ledger, third_parties_from_seed, ApproveResult, BalanceRequest, BillPeriodRequest,
@@ -910,6 +910,118 @@ impl MemoryRepo {
 
         let item = Self::build_admin_item(&g, &g.users[idx]);
         Ok(item)
+    }
+
+    pub async fn admin_delete_user(
+        &self,
+        target_user_id: &str,
+        delete_companies: bool,
+        delete_created_users: bool,
+        only_data: bool,
+    ) -> Result<AdminDeleteUserResponse, ApiError> {
+        let mut g = self.inner.write().await;
+        let idx = g
+            .users
+            .iter()
+            .position(|u| u.user.id == target_user_id)
+            .ok_or_else(|| ApiError::NotFound("Usuario no encontrado.".into()))?;
+        if g.users[idx].user.is_super_admin {
+            return Err(ApiError::Forbidden(
+                "No se puede eliminar ni purgar una cuenta SUPER_ADMIN.".into(),
+            ));
+        }
+
+        let uid = g.users[idx].user.id.clone();
+        let email = g.users[idx].user.email.clone();
+        let nombre = g.users[idx].user.nombre.clone();
+
+        let owned_ids: Vec<String> = g
+            .company_owners
+            .iter()
+            .filter_map(|(cid, owner)| if owner == &uid { Some(cid.clone()) } else { None })
+            .collect();
+
+        let mut companies_deleted = 0usize;
+        if delete_companies && !owned_ids.is_empty() {
+            let before = g.datos.companies.len();
+            g.datos.companies.retain(|c| !owned_ids.contains(&c.id));
+            companies_deleted = before.saturating_sub(g.datos.companies.len());
+
+            for cid in &owned_ids {
+                g.company_owners.remove(cid);
+                g.wompi_secrets.remove(cid);
+                g.placetopay_secrets.remove(cid);
+                g.inbound_senders.remove(cid);
+                g.inbound_emails.remove(cid);
+                g.estado.periodos_cerrados.remove(cid);
+            }
+            g.datos.units.retain(|u| !owned_ids.contains(&u.empresa_id));
+            g.datos.vehiculos.retain(|v| !owned_ids.contains(&v.empresa_id));
+            g.datos.mascotas.retain(|m| !owned_ids.contains(&m.empresa_id));
+            g.datos.mantenimientos.retain(|m| !owned_ids.contains(&m.empresa_id));
+            g.datos.reservas.retain(|r| !owned_ids.contains(&r.empresa_id));
+            g.datos.pqrs.retain(|p| !owned_ids.contains(&p.empresa_id));
+            g.datos.contratos.retain(|c| !owned_ids.contains(&c.empresa_id));
+            g.datos.personal_operativo.retain(|p| !owned_ids.contains(&p.empresa_id));
+            g.datos.rubros.retain(|r| !owned_ids.contains(&r.empresa_id));
+            g.datos.terceros.retain(|t| {
+                t.empresa_id
+                    .as_deref()
+                    .map(|eid| !owned_ids.contains(&eid.to_string()))
+                    .unwrap_or(true)
+            });
+            g.estado.comprobantes.retain(|c| !owned_ids.contains(&c.empresa_id));
+            g.estado.pre_asientos.retain(|p| !owned_ids.contains(&p.empresa_id));
+            g.estado.auditoria.retain(|a| !owned_ids.contains(&a.empresa_id));
+            g.payment_intents.retain(|pi| !owned_ids.contains(&pi.company_id));
+            g.email_dispatches.retain(|(cid, _)| !owned_ids.contains(cid));
+
+            for u in &mut g.users {
+                u.user.roles.retain(|r| !owned_ids.contains(&r.company_id));
+            }
+        }
+
+        let mut sub_users_deleted = 0usize;
+        if delete_created_users {
+            let before_users = g.users.len();
+            g.users.retain(|u| {
+                let is_orphan_sub = u.created_by.as_deref() == Some(uid.as_str())
+                    && u.user.id != uid
+                    && !u.user.is_super_admin
+                    && u.user.roles.is_empty();
+                !is_orphan_sub
+            });
+            sub_users_deleted = before_users.saturating_sub(g.users.len());
+        }
+
+        let user_deleted = if !only_data {
+            let before_users = g.users.len();
+            g.users.retain(|u| u.user.id != uid || u.user.is_super_admin);
+            g.users.len() < before_users
+        } else {
+            false
+        };
+
+        let message = if user_deleted {
+            format!(
+                "Usuario {nombre} ({email}) eliminado junto con {companies_deleted} copropiedad(es) y {sub_users_deleted} sub-usuario(s)."
+            )
+        } else {
+            format!(
+                "Datos de {nombre} ({email}) purgados: {companies_deleted} copropiedad(es) y {sub_users_deleted} sub-usuario(s) eliminados. La cuenta sigue activa en 0."
+            )
+        };
+
+        Ok(AdminDeleteUserResponse {
+            ok: true,
+            user_id: uid,
+            email,
+            nombre,
+            user_deleted,
+            companies_deleted,
+            sub_users_deleted,
+            message,
+        })
     }
 
     pub async fn admin_update_plan(

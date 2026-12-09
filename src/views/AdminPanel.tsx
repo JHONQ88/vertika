@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   adminCreateContadorApi,
+  adminDeleteUserApi,
   adminGenerateResetLinkApi,
   adminStartSupportSessionApi,
   adminUpdatePlanApi,
@@ -210,6 +211,18 @@ export function AdminPanel({
   const [supportTarget, setSupportTarget] = useState<AdminTenantHealthItem | null>(null);
   const [supportReason, setSupportReason] = useState('');
   const [startingSupport, setStartingSupport] = useState(false);
+
+  // Modal eliminar usuario o purgar datos
+  const [deleteTarget, setDeleteTarget] = useState<{
+    id: string;
+    nombre: string;
+    email: string;
+    copropiedadesCount: number;
+    usuariosCreadosCount: number;
+  } | null>(null);
+  const [deleteOnlyData, setDeleteOnlyData] = useState(true);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deletingUser, setDeletingUser] = useState(false);
 
   // Form crear contador
   const [nombre, setNombre] = useState('');
@@ -458,6 +471,43 @@ export function AdminPanel({
       });
     } finally {
       setStartingSupport(false);
+    }
+  };
+
+  const ejecutarEliminarOPurgar = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!deleteTarget) return;
+    if (deleteConfirmText.trim().toUpperCase() !== 'ELIMINAR') {
+      toast({
+        tone: 'error',
+        title: 'Confirmación requerida',
+        msg: 'Escribe ELIMINAR en mayúsculas para confirmar la operación.',
+      });
+      return;
+    }
+    setDeletingUser(true);
+    try {
+      const res = await adminDeleteUserApi(deleteTarget.id, {
+        deleteCompanies: true,
+        deleteCreatedUsers: true,
+        onlyData: deleteOnlyData,
+      });
+      toast({
+        tone: 'ok',
+        title: res.userDeleted ? 'Usuario y datos eliminados' : 'Datos purgados',
+        msg: res.message,
+      });
+      setDeleteTarget(null);
+      setDeleteConfirmText('');
+      await cargar();
+    } catch (err: unknown) {
+      toast({
+        tone: 'error',
+        title: 'No se pudo completar la limpieza',
+        msg: err instanceof Error ? err.message : 'Error inesperado',
+      });
+    } finally {
+      setDeletingUser(false);
     }
   };
 
@@ -963,6 +1013,25 @@ export function AdminPanel({
                             >
                               Clave
                             </Btn>
+                            <Btn
+                              size="xs"
+                              variant="ghost"
+                              disabled={ocupado}
+                              style={{ color: '#B91C1C' }}
+                              onClick={() => {
+                                setDeleteTarget({
+                                  id: c.id,
+                                  nombre: c.nombre,
+                                  email: c.email,
+                                  copropiedadesCount: c.copropiedadesUsadas,
+                                  usuariosCreadosCount: c.usuariosCreados,
+                                });
+                                setDeleteOnlyData(true);
+                                setDeleteConfirmText('');
+                              }}
+                            >
+                              Purgar / Eliminar
+                            </Btn>
                           </div>
                         </td>
                       </tr>
@@ -1086,6 +1155,25 @@ export function AdminPanel({
                                 }}
                               >
                                 Clave
+                              </Btn>
+                              <Btn
+                                size="xs"
+                                variant="ghost"
+                                disabled={ocupado}
+                                style={{ color: '#B91C1C' }}
+                                onClick={() => {
+                                  setDeleteTarget({
+                                    id: u.id,
+                                    nombre: u.nombre,
+                                    email: u.email,
+                                    copropiedadesCount: u.copropiedades.length,
+                                    usuariosCreadosCount: 0,
+                                  });
+                                  setDeleteOnlyData(true);
+                                  setDeleteConfirmText('');
+                                }}
+                              >
+                                Purgar / Eliminar
                               </Btn>
                             </div>
                           </td>
@@ -1614,6 +1702,123 @@ export function AdminPanel({
               </Btn>
             </div>
           </div>
+        )}
+      </Modal>
+
+      {/* Modal purgar datos o eliminar usuario */}
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        title={`Limpiar datos / eliminar · ${deleteTarget?.nombre ?? ''}`}
+        subtitle={deleteTarget?.email}
+        width={520}
+      >
+        {deleteTarget && (
+          <form onSubmit={(e) => void ejecutarEliminarOPurgar(e)} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div
+              style={{
+                background: '#FEF2F2',
+                border: '1px solid #FCA5A5',
+                borderRadius: 8,
+                padding: '10px 12px',
+                fontSize: 12.5,
+                color: '#991B1B',
+                lineHeight: 1.5,
+              }}
+            >
+              <strong>Acción irreversible:</strong> se eliminarán definitivamente las copropiedades propiedad de esta cuenta (
+              <strong>{deleteTarget.copropiedadesCount}</strong>), junto con todos sus libros contables, comprobantes, unidades,
+              terceros, pagos e historial{deleteTarget.usuariosCreadosCount > 0 ? `, además de sus sub-usuarios creados (${deleteTarget.usuariosCreadosCount}) sin otros conjuntos` : ''}.
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 8,
+                  padding: '10px 12px',
+                  borderRadius: 8,
+                  border: `1px solid ${deleteOnlyData ? '#0F766E' : '#E4E4E7'}`,
+                  background: deleteOnlyData ? '#F0FDFA' : '#FFFFFF',
+                  cursor: 'pointer',
+                }}
+              >
+                <input
+                  type="radio"
+                  name="deleteMode"
+                  checked={deleteOnlyData}
+                  onChange={() => setDeleteOnlyData(true)}
+                  style={{ marginTop: 3 }}
+                />
+                <div style={{ fontSize: 13 }}>
+                  <strong>Purgar solo sus datos (conservar usuario)</strong>
+                  <div className="muted" style={{ fontSize: 12 }}>
+                    Borra sus copropiedades y movimientos para dejar la cuenta limpia en 0 y lista para pruebas nuevas.
+                  </div>
+                </div>
+              </label>
+
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 8,
+                  padding: '10px 12px',
+                  borderRadius: 8,
+                  border: `1px solid ${!deleteOnlyData ? '#B91C1C' : '#E4E4E7'}`,
+                  background: !deleteOnlyData ? '#FEF2F2' : '#FFFFFF',
+                  cursor: 'pointer',
+                }}
+              >
+                <input
+                  type="radio"
+                  name="deleteMode"
+                  checked={!deleteOnlyData}
+                  onChange={() => setDeleteOnlyData(false)}
+                  style={{ marginTop: 3 }}
+                />
+                <div style={{ fontSize: 13 }}>
+                  <strong style={{ color: '#991B1B' }}>Eliminar usuario y todos sus datos</strong>
+                  <div className="muted" style={{ fontSize: 12 }}>
+                    Purga todas sus copropiedades y borra permanentemente el acceso del usuario.
+                  </div>
+                </div>
+              </label>
+            </div>
+
+            <label className="campo">
+              <small>
+                Escribe <strong className="mono">ELIMINAR</strong> para confirmar
+              </small>
+              <input
+                required
+                value={deleteConfirmText}
+                onChange={(e) => setDeleteConfirmText(e.target.value)}
+                placeholder="ELIMINAR"
+                className="mono"
+                style={{ width: '100%', marginTop: 4 }}
+              />
+            </label>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <Btn type="button" variant="outline" onClick={() => setDeleteTarget(null)}>
+                Cancelar
+              </Btn>
+              <Btn
+                type="submit"
+                variant="primary"
+                disabled={deletingUser || deleteConfirmText.trim().toUpperCase() !== 'ELIMINAR'}
+                style={{ background: '#B91C1C', borderColor: '#B91C1C' }}
+              >
+                {deletingUser
+                  ? 'Procesando…'
+                  : deleteOnlyData
+                    ? 'Purgar datos del usuario'
+                    : 'Eliminar usuario y datos'}
+              </Btn>
+            </div>
+          </form>
         )}
       </Modal>
     </div>

@@ -2,9 +2,9 @@ pub mod memory;
 pub mod postgres;
 
 use crate::auth::{
-    self, AdminContadorItem, AdminOverviewResponse, AdminPlanItem, AdminSupportSessionResponse,
-    AuthUser, CreateContadorRequest, CreateUserRequest, PortalTokenPayload, UpdateAdminPlanRequest,
-    UpdateAdminUserRequest,
+    self, AdminContadorItem, AdminDeleteUserResponse, AdminOverviewResponse, AdminPlanItem,
+    AdminSupportSessionResponse, AuthUser, CreateContadorRequest, CreateUserRequest,
+    PortalTokenPayload, UpdateAdminPlanRequest, UpdateAdminUserRequest,
 };
 use crate::domain::{
     ledger::{self, CARTERA_ACCOUNTS},
@@ -164,6 +164,35 @@ impl Store {
         match self {
             Store::Memory(r) => r.admin_update_user(target_user_id, req).await,
             Store::Postgres(r) => r.admin_update_user(target_user_id, req).await,
+        }
+    }
+
+    pub async fn admin_delete_user(
+        &self,
+        target_user_id: &str,
+        delete_companies: bool,
+        delete_created_users: bool,
+        only_data: bool,
+    ) -> Result<AdminDeleteUserResponse, ApiError> {
+        match self {
+            Store::Memory(r) => {
+                r.admin_delete_user(
+                    target_user_id,
+                    delete_companies,
+                    delete_created_users,
+                    only_data,
+                )
+                .await
+            }
+            Store::Postgres(r) => {
+                r.admin_delete_user(
+                    target_user_id,
+                    delete_companies,
+                    delete_created_users,
+                    only_data,
+                )
+                .await
+            }
         }
     }
 
