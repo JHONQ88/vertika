@@ -6,6 +6,7 @@ import {
   adminStartSupportSessionApi,
   adminUpdatePlanApi,
   adminUpdateUserApi,
+  createUserApi,
   fetchAdminOverviewApi,
   fetchEmailStatusApi,
   sendTestEmailApi,
@@ -17,6 +18,7 @@ import {
   type AdminTenantHealthItem,
   type EmailStatusResponse,
   type EmailTestResponse,
+  type UserRole,
 } from '../api';
 import { fmtMoney } from '../domain/format';
 import { etiquetaRol, type ToastData } from '../ui-types';
@@ -232,6 +234,15 @@ export function AdminPanel({
   const [maxCopropiedades, setMaxCopropiedades] = useState('1');
   const [diasPrueba, setDiasPrueba] = useState('14');
   const [guardando, setGuardando] = useState(false);
+
+  // Modal crear usuario operativo (Administrador / Revisor Fiscal / Consejo)
+  const [modalCrearUsuario, setModalCrearUsuario] = useState(false);
+  const [uNombre, setUNombre] = useState('');
+  const [uEmail, setUEmail] = useState('');
+  const [uPassword, setUPassword] = useState('');
+  const [uRol, setURol] = useState<'ADMINISTRADOR' | 'REVISOR_FISCAL' | 'CONSEJO'>('ADMINISTRADOR');
+  const [uCompanyIds, setUCompanyIds] = useState<string[]>([]);
+  const [creandoUsuario, setCreandoUsuario] = useState(false);
 
   const cargar = useCallback(async () => {
     setCargando(true);
@@ -508,6 +519,69 @@ export function AdminPanel({
       });
     } finally {
       setDeletingUser(false);
+    }
+  };
+
+  const abrirModalCrearUsuario = () => {
+    setUNombre('');
+    setUEmail('');
+    setUPassword('');
+    setURol('ADMINISTRADOR');
+    const firstId = data?.copropiedades.length === 1 ? [data.copropiedades[0].id] : [];
+    setUCompanyIds(firstId);
+    setModalCrearUsuario(true);
+  };
+
+  const toggleCompanySelection = (cid: string) => {
+    setUCompanyIds((prev) =>
+      prev.includes(cid) ? prev.filter((x) => x !== cid) : [...prev, cid],
+    );
+  };
+
+  const crearUsuarioRol = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!uNombre.trim() || !uEmail.includes('@') || uPassword.trim().length < 8) {
+      toast({
+        tone: 'error',
+        title: 'Datos incompletos',
+        msg: 'Ingresa nombre, correo válido y contraseña de al menos 8 caracteres.',
+      });
+      return;
+    }
+    if ((data?.copropiedades.length ?? 0) > 0 && uCompanyIds.length === 0) {
+      toast({
+        tone: 'error',
+        title: 'Selecciona copropiedad',
+        msg: 'Marca al menos una copropiedad para asignar este usuario.',
+      });
+      return;
+    }
+    setCreandoUsuario(true);
+    try {
+      const res = await createUserApi({
+        nombre: uNombre.trim(),
+        email: uEmail.trim(),
+        password: uPassword,
+        rol: uRol as UserRole,
+        companyIds: uCompanyIds,
+      });
+      toast({
+        tone: 'ok',
+        title: `${etiquetaRol(res.user.rol)} creado`,
+        msg: `${res.user.nombre} (${res.user.email})`,
+      });
+      setModalCrearUsuario(false);
+      setUserScope('TODOS');
+      setRoleFilter('ALL');
+      await cargar();
+    } catch (err: unknown) {
+      toast({
+        tone: 'error',
+        title: 'No se pudo crear el usuario',
+        msg: err instanceof Error ? err.message : 'Error inesperado',
+      });
+    } finally {
+      setCreandoUsuario(false);
     }
   };
 
@@ -867,6 +941,14 @@ export function AdminPanel({
                 onClick={() => setUserScope('TODOS')}
               >
                 Todos los roles ({data.totalUsuarios})
+              </Btn>
+              <Btn
+                size="xs"
+                variant="primary"
+                icon="plus"
+                onClick={abrirModalCrearUsuario}
+              >
+                Crear Admin / Rol
               </Btn>
             </div>
           </div>
@@ -1820,6 +1902,124 @@ export function AdminPanel({
             </div>
           </form>
         )}
+      </Modal>
+
+      {/* Modal crear Administrador / Revisor Fiscal / Consejo */}
+      <Modal
+        open={modalCrearUsuario}
+        onClose={() => setModalCrearUsuario(false)}
+        title="Crear Administrador / Revisor / Consejo"
+        subtitle="Asigna un usuario operativo directamente a una o varias copropiedades existentes"
+        width={500}
+      >
+        <form onSubmit={(e) => void crearUsuarioRol(e)} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <label className="campo">
+            <small>Nombre completo</small>
+            <input
+              required
+              value={uNombre}
+              onChange={(e) => setUNombre(e.target.value)}
+              placeholder="Ej. Carlos Mendoza"
+              style={{ width: '100%', marginTop: 4 }}
+            />
+          </label>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <label className="campo">
+              <small>Correo de acceso</small>
+              <input
+                type="email"
+                required
+                value={uEmail}
+                onChange={(e) => setUEmail(e.target.value)}
+                placeholder="admin@conjunto.co"
+                style={{ width: '100%', marginTop: 4 }}
+              />
+            </label>
+            <label className="campo">
+              <small>Rol</small>
+              <select
+                value={uRol}
+                onChange={(e) => setURol(e.target.value as 'ADMINISTRADOR' | 'REVISOR_FISCAL' | 'CONSEJO')}
+                style={{ width: '100%', marginTop: 4 }}
+              >
+                <option value="ADMINISTRADOR">Administrador PH</option>
+                <option value="REVISOR_FISCAL">Revisor fiscal</option>
+                <option value="CONSEJO">Consejo de administración</option>
+              </select>
+            </label>
+          </div>
+          <label className="campo">
+            <small>Contraseña inicial (mínimo 8 caracteres)</small>
+            <input
+              type="password"
+              required
+              minLength={8}
+              value={uPassword}
+              onChange={(e) => setUPassword(e.target.value)}
+              placeholder="••••••••"
+              style={{ width: '100%', marginTop: 4 }}
+            />
+          </label>
+          <div className="campo">
+            <small>Copropiedades asignadas</small>
+            {(data?.copropiedades.length ?? 0) === 0 ? (
+              <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+                Aún no hay copropiedades creadas. Crea primero una firma/copropiedad para poder asignar este rol.
+              </div>
+            ) : (
+              <div
+                style={{
+                  maxHeight: 160,
+                  overflowY: 'auto',
+                  border: '1px solid #E4E4E7',
+                  borderRadius: 8,
+                  padding: 8,
+                  marginTop: 4,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                }}
+              >
+                {(data?.copropiedades ?? []).map((co) => (
+                  <label
+                    key={co.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      fontSize: 13,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={uCompanyIds.includes(co.id)}
+                      onChange={() => toggleCompanySelection(co.id)}
+                    />
+                    <span>
+                      <strong>{co.nombreCorto}</strong>{' '}
+                      <span className="muted mono" style={{ fontSize: 11.5 }}>
+                        ({co.id} · NIT {co.nit})
+                      </span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
+            <Btn type="button" variant="outline" onClick={() => setModalCrearUsuario(false)}>
+              Cancelar
+            </Btn>
+            <Btn
+              type="submit"
+              variant="primary"
+              disabled={creandoUsuario || (data?.copropiedades.length ?? 0) === 0}
+            >
+              {creandoUsuario ? 'Creando…' : 'Crear usuario'}
+            </Btn>
+          </div>
+        </form>
       </Modal>
     </div>
   );
