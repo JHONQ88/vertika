@@ -6,6 +6,7 @@ import {
   adminStartSupportSessionApi,
   adminUpdatePlanApi,
   adminUpdateUserApi,
+  createCompanyApi,
   createUserApi,
   fetchAdminOverviewApi,
   fetchEmailStatusApi,
@@ -242,6 +243,11 @@ export function AdminPanel({
   const [uPassword, setUPassword] = useState('');
   const [uRol, setURol] = useState<'ADMINISTRADOR' | 'REVISOR_FISCAL' | 'CONSEJO'>('ADMINISTRADOR');
   const [uCompanyIds, setUCompanyIds] = useState<string[]>([]);
+  const [uCrearConjunto, setUCrearConjunto] = useState(false);
+  const [uConjuntoNombre, setUConjuntoNombre] = useState('');
+  const [uConjuntoRazon, setUConjuntoRazon] = useState('');
+  const [uConjuntoNit, setUConjuntoNit] = useState('');
+  const [uConjuntoCiudad, setUConjuntoCiudad] = useState('Bogotá D.C.');
   const [creandoUsuario, setCreandoUsuario] = useState(false);
 
   const cargar = useCallback(async () => {
@@ -527,8 +533,14 @@ export function AdminPanel({
     setUEmail('');
     setUPassword('');
     setURol('ADMINISTRADOR');
+    const sinConjuntos = (data?.copropiedades.length ?? 0) === 0;
     const firstId = data?.copropiedades.length === 1 ? [data.copropiedades[0].id] : [];
     setUCompanyIds(firstId);
+    setUCrearConjunto(sinConjuntos);
+    setUConjuntoNombre('');
+    setUConjuntoRazon('');
+    setUConjuntoNit('');
+    setUConjuntoCiudad('Bogotá D.C.');
     setModalCrearUsuario(true);
   };
 
@@ -548,27 +560,49 @@ export function AdminPanel({
       });
       return;
     }
-    if ((data?.copropiedades.length ?? 0) > 0 && uCompanyIds.length === 0) {
+    if (uCrearConjunto && (!uConjuntoNombre.trim() || !uConjuntoNit.trim())) {
+      toast({
+        tone: 'error',
+        title: 'Datos del conjunto incompletos',
+        msg: 'Ingresa el nombre corto y el NIT de la copropiedad a crear.',
+      });
+      return;
+    }
+    if (!uCrearConjunto && uCompanyIds.length === 0) {
       toast({
         tone: 'error',
         title: 'Selecciona copropiedad',
-        msg: 'Marca al menos una copropiedad para asignar este usuario.',
+        msg: 'Marca al menos una copropiedad existente o activa "Crear conjunto nuevo".',
       });
       return;
     }
     setCreandoUsuario(true);
     try {
+      const finalCompanyIds = [...uCompanyIds];
+      let nuevoConjuntoNombre: string | null = null;
+      if (uCrearConjunto) {
+        const coRes = await createCompanyApi({
+          nombreCorto: uConjuntoNombre.trim(),
+          razonSocial: uConjuntoRazon.trim() || uConjuntoNombre.trim(),
+          nit: uConjuntoNit.trim(),
+          ciudad: uConjuntoCiudad.trim() || 'Bogotá D.C.',
+        });
+        finalCompanyIds.push(coRes.copropiedad.id);
+        nuevoConjuntoNombre = coRes.copropiedad.nombreCorto;
+      }
       const res = await createUserApi({
         nombre: uNombre.trim(),
         email: uEmail.trim(),
         password: uPassword,
         rol: uRol as UserRole,
-        companyIds: uCompanyIds,
+        companyIds: finalCompanyIds,
       });
       toast({
         tone: 'ok',
         title: `${etiquetaRol(res.user.rol)} creado`,
-        msg: `${res.user.nombre} (${res.user.email})`,
+        msg: nuevoConjuntoNombre
+          ? `${res.user.nombre} (${res.user.email}) · Conjunto ${nuevoConjuntoNombre} creado y asignado`
+          : `${res.user.nombre} (${res.user.email})`,
       });
       setModalCrearUsuario(false);
       setUserScope('TODOS');
@@ -577,7 +611,7 @@ export function AdminPanel({
     } catch (err: unknown) {
       toast({
         tone: 'error',
-        title: 'No se pudo crear el usuario',
+        title: 'No se pudo completar la operación',
         msg: err instanceof Error ? err.message : 'Error inesperado',
       });
     } finally {
@@ -1961,50 +1995,130 @@ export function AdminPanel({
             />
           </label>
           <div className="campo">
-            <small>Copropiedades asignadas</small>
-            {(data?.copropiedades.length ?? 0) === 0 ? (
-              <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-                Aún no hay copropiedades creadas. Crea primero una firma/copropiedad para poder asignar este rol.
-              </div>
-            ) : (
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: 13,
+                fontWeight: 600,
+                color: '#0F766E',
+                cursor: 'pointer',
+                marginBottom: 8,
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={uCrearConjunto}
+                onChange={(e) => setUCrearConjunto(e.target.checked)}
+              />
+              <span>+ Crear conjunto nuevo y asignarlo a este usuario</span>
+            </label>
+
+            {uCrearConjunto && (
               <div
                 style={{
-                  maxHeight: 160,
-                  overflowY: 'auto',
-                  border: '1px solid #E4E4E7',
+                  background: '#F0FDFA',
+                  border: '1px solid #99F6E4',
                   borderRadius: 8,
-                  padding: 8,
-                  marginTop: 4,
+                  padding: 12,
+                  marginBottom: 10,
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: 6,
+                  gap: 8,
                 }}
               >
-                {(data?.copropiedades ?? []).map((co) => (
-                  <label
-                    key={co.id}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 8,
-                      fontSize: 13,
-                      cursor: 'pointer',
-                    }}
-                  >
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                  <label className="campo">
+                    <small>Nombre corto del conjunto</small>
                     <input
-                      type="checkbox"
-                      checked={uCompanyIds.includes(co.id)}
-                      onChange={() => toggleCompanySelection(co.id)}
+                      required={uCrearConjunto}
+                      value={uConjuntoNombre}
+                      onChange={(e) => setUConjuntoNombre(e.target.value)}
+                      placeholder="Ej. Torres del Parque"
+                      style={{ width: '100%', marginTop: 3 }}
                     />
-                    <span>
-                      <strong>{co.nombreCorto}</strong>{' '}
-                      <span className="muted mono" style={{ fontSize: 11.5 }}>
-                        ({co.id} · NIT {co.nit})
-                      </span>
-                    </span>
                   </label>
-                ))}
+                  <label className="campo">
+                    <small>NIT (con o sin DV)</small>
+                    <input
+                      required={uCrearConjunto}
+                      value={uConjuntoNit}
+                      onChange={(e) => setUConjuntoNit(e.target.value)}
+                      placeholder="900.123.456-7"
+                      style={{ width: '100%', marginTop: 3 }}
+                    />
+                  </label>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr', gap: 8 }}>
+                  <label className="campo">
+                    <small>Razón social (opcional)</small>
+                    <input
+                      value={uConjuntoRazon}
+                      onChange={(e) => setUConjuntoRazon(e.target.value)}
+                      placeholder="Edificio / Conjunto Residencial…"
+                      style={{ width: '100%', marginTop: 3 }}
+                    />
+                  </label>
+                  <label className="campo">
+                    <small>Ciudad</small>
+                    <input
+                      value={uConjuntoCiudad}
+                      onChange={(e) => setUConjuntoCiudad(e.target.value)}
+                      placeholder="Bogotá D.C."
+                      style={{ width: '100%', marginTop: 3 }}
+                    />
+                  </label>
+                </div>
               </div>
+            )}
+
+            {(data?.copropiedades.length ?? 0) > 0 && (
+              <>
+                <small>
+                  {uCrearConjunto
+                    ? 'También puedes marcar conjuntos existentes adicionales:'
+                    : 'Copropiedades asignadas'}
+                </small>
+                <div
+                  style={{
+                    maxHeight: 140,
+                    overflowY: 'auto',
+                    border: '1px solid #E4E4E7',
+                    borderRadius: 8,
+                    padding: 8,
+                    marginTop: 4,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                  }}
+                >
+                  {(data?.copropiedades ?? []).map((co) => (
+                    <label
+                      key={co.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        fontSize: 13,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={uCompanyIds.includes(co.id)}
+                        onChange={() => toggleCompanySelection(co.id)}
+                      />
+                      <span>
+                        <strong>{co.nombreCorto}</strong>{' '}
+                        <span className="muted mono" style={{ fontSize: 11.5 }}>
+                          ({co.id} · NIT {co.nit})
+                        </span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </>
             )}
           </div>
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
@@ -2014,9 +2128,13 @@ export function AdminPanel({
             <Btn
               type="submit"
               variant="primary"
-              disabled={creandoUsuario || (data?.copropiedades.length ?? 0) === 0}
+              disabled={creandoUsuario || (!uCrearConjunto && uCompanyIds.length === 0)}
             >
-              {creandoUsuario ? 'Creando…' : 'Crear usuario'}
+              {creandoUsuario
+                ? 'Creando…'
+                : uCrearConjunto
+                  ? 'Crear conjunto y usuario'
+                  : 'Crear usuario'}
             </Btn>
           </div>
         </form>
