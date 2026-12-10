@@ -3,8 +3,8 @@ use crate::auth::{
     AdminMonthlyPoint, AdminOverviewResponse, AdminPlanItem, AdminPlatformAuditItem,
     AdminSupportSessionResponse, AdminTenantHealthItem, AdminUserDirectoryItem, AuthUser,
     CompanyRole, CreateContadorRequest, CreateUserRequest, InviteContadorOutcome,
-    InviteContadorRequest, Role, UpdateAdminPlanRequest, UpdateAdminUserRequest, DEMO_PASSWORD,
-    DEMO_SUPER_ADMIN, DEMO_USERS,
+    InviteContadorRequest, Role, UpdateAdminPlanRequest, UpdateAdminTenantSubscriptionRequest,
+    UpdateAdminUserRequest, DEMO_PASSWORD, DEMO_SUPER_ADMIN, DEMO_USERS,
 };
 use crate::domain::{
     demo_puc, ledger, third_parties_from_seed, ApproveResult, BalanceRequest, BillPeriodRequest,
@@ -41,14 +41,15 @@ use crate::repo::{
     build_reversal_lines, build_wompi_checkout_url, closing_audit_detail, compute_cartera_total,
     compute_traslado_fondo, compute_unit_overdue_balances, compute_unit_portal_figures,
     default_rubros_for_company, derive_sigla, extract_digits, last_day_of_period, next_period_ym,
-    normalize_batch_coefficients, normalize_frontend_lines, normalize_requested_companies,
+    normalize_batch_coefficients, normalize_frontend_lines, normalize_organizacion_tipo,
+    normalize_requested_companies, normalize_suscripcion_estado, normalize_tipo_propiedad,
     normalize_unit_lookup, origin_from_agent, parse_seed_bundle, default_saas_plans,
     resolve_effective_gateway, resolve_effective_plan_price, slugify_company_name,
     validate_and_hash_frontend_lines, validate_create_pre_entry_input, validate_hex_color,
     validate_portal_image_url, verify_wompi_event_checksum, build_ubl_pre_entry_lines,
     extract_email_address, inbound_email_configured, inbound_email_domain, is_sender_authorized,
 };
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -91,6 +92,35 @@ struct StoredPaymentIntent {
     paid_at: Option<String>,
 }
 
+#[derive(Clone)]
+struct MemoryTenantSubscription {
+    organizacion_id: String,
+    organizacion_nombre: String,
+    organizacion_tipo: String,
+    tipo_propiedad: String,
+    plan_codigo: String,
+    max_unidades_plan: i32,
+    precio_mensual_cop: Decimal,
+    suscripcion_estado: String,
+    suscripcion_vence_en: Option<String>,
+}
+
+impl MemoryTenantSubscription {
+    fn default_for(nombre_corto: &str) -> Self {
+        Self {
+            organizacion_id: format!("org-{}", Uuid::new_v4().simple()),
+            organizacion_nombre: nombre_corto.to_string(),
+            organizacion_tipo: "PROPIEDAD_DIRECTA".into(),
+            tipo_propiedad: "RESIDENCIAL".into(),
+            plan_codigo: "PRUEBA".into(),
+            max_unidades_plan: 50,
+            precio_mensual_cop: Decimal::ZERO,
+            suscripcion_estado: "ACTIVA".into(),
+            suscripcion_vence_en: None,
+        }
+    }
+}
+
 struct MemoryData {
     datos: BootstrapDatos,
     estado: FrontendEstadoApp,
@@ -106,6 +136,7 @@ struct MemoryData {
     inbound_senders: HashMap<String, String>,
     inbound_emails: HashMap<String, Vec<InboundEmailLogItem>>,
     saas_plans: Vec<AdminPlanItem>,
+    tenant_subscriptions: HashMap<String, MemoryTenantSubscription>,
     platform_audit: Vec<AdminPlatformAuditItem>,
     legacy_override: Option<Value>,
 }
@@ -290,6 +321,7 @@ impl MemoryRepo {
             inbound_senders: HashMap::new(),
             inbound_emails: HashMap::new(),
             saas_plans: default_saas_plans(),
+            tenant_subscriptions: HashMap::new(),
             platform_audit: Vec::new(),
             legacy_override: None,
         })
@@ -876,45 +908,79 @@ impl MemoryRepo {
             }
         }
 
-        let copropiedades: Vec<AdminTenantHealthItem> = g
-            .datos
-            .companies
-            .iter()
-            .map(|co| {
-                let owner_user = g
-                    .company_owners
-                    .get(&co.id)
-                    .and_then(|oid| g.users.iter().find(|u| u.user.id == *oid));
-                let gw = resolve_effective_gateway(co).to_string();
-                let gw_ok = if gw == "WOMPI" {
-                    co.wompi_configurado
-                } else {
-                    co.placetopay_configurado
-                };
-                let units_count = g
-                    .datos
-                    .units
-                    .iter()
-                    .filter(|u| u.empresa_id == co.id)
-                    .count();
-                AdminTenantHealthItem {
-                    id: co.id.clone(),
-                    nit: co.nit.clone(),
-                    nombre_corto: co.nombre_corto.clone(),
-                    razon_social: co.razon_social.clone(),
-                    ciudad: co.ciudad.clone(),
-                    owner_email: owner_user.map(|u| u.user.email.clone()).unwrap_or_default(),
-                    owner_nombre: owner_user.map(|u| u.user.nombre.clone()).unwrap_or_default(),
-                    total_unidades: units_count,
-                    periodo_actual: co.periodo_actual.clone(),
-                    pasarela_activa: gw,
-                    pasarela_configurada: gw_ok,
-                    envio_auto_activo: co.envio_auto_activo,
-                    comprobantes_30d: *comp_counts_30d.get(&co.id).unwrap_or(&0),
-                    ultima_actividad: last_activity_by_comp.get(&co.id).cloned(),
-                }
-            })
-            .collect();
+        let mut copropiedades = Vec::with_capacity(g.datos.companies.len());
+        let mut mrr_propiedades_cop = Decimal::ZERO;
+        let mut propiedades_sobre_cupo = 0usize;
+        for co in &g.datos.companies {
+            let owner_user = g
+                .company_owners
+                .get(&co.id)
+                .and_then(|oid| g.users.iter().find(|u| u.user.id == *oid));
+            let gw = resolve_effective_gateway(co).to_string();
+            let gw_ok = if gw == "WOMPI" {
+                co.wompi_configurado
+            } else {
+                co.placetopay_configurado
+            };
+            let units_count = g
+                .datos
+                .units
+                .iter()
+                .filter(|u| u.empresa_id == co.id)
+                .count();
+            let sub = g
+                .tenant_subscriptions
+                .get(&co.id)
+                .cloned()
+                .unwrap_or_else(|| MemoryTenantSubscription::default_for(&co.nombre_corto));
+
+            if units_count > (sub.max_unidades_plan.max(1) as usize) {
+                propiedades_sobre_cupo += 1;
+            }
+            let estado_vigente = matches!(sub.suscripcion_estado.as_str(), "ACTIVA" | "PRUEBA")
+                && sub
+                    .suscripcion_vence_en
+                    .as_deref()
+                    .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                    .is_none_or(|dt| dt.with_timezone(&Utc) >= now);
+            if estado_vigente {
+                mrr_propiedades_cop += sub.precio_mensual_cop;
+            }
+
+            copropiedades.push(AdminTenantHealthItem {
+                id: co.id.clone(),
+                nit: co.nit.clone(),
+                nombre_corto: co.nombre_corto.clone(),
+                razon_social: co.razon_social.clone(),
+                ciudad: co.ciudad.clone(),
+                owner_email: owner_user.map(|u| u.user.email.clone()).unwrap_or_default(),
+                owner_nombre: owner_user.map(|u| u.user.nombre.clone()).unwrap_or_default(),
+                total_unidades: units_count,
+                periodo_actual: co.periodo_actual.clone(),
+                pasarela_activa: gw,
+                pasarela_configurada: gw_ok,
+                envio_auto_activo: co.envio_auto_activo,
+                comprobantes_30d: *comp_counts_30d.get(&co.id).unwrap_or(&0),
+                ultima_actividad: last_activity_by_comp.get(&co.id).cloned(),
+                organizacion_id: Some(sub.organizacion_id),
+                organizacion_nombre: sub.organizacion_nombre,
+                organizacion_tipo: sub.organizacion_tipo,
+                tipo_propiedad: sub.tipo_propiedad,
+                plan_codigo: sub.plan_codigo,
+                max_unidades_plan: sub.max_unidades_plan,
+                precio_mensual_cop: ledger::round_cop(sub.precio_mensual_cop),
+                suscripcion_estado: sub.suscripcion_estado,
+                suscripcion_vence_en: sub.suscripcion_vence_en,
+            });
+        }
+        let mrr_propiedades_cop = ledger::round_cop(mrr_propiedades_cop);
+        let mut planes = planes;
+        for p in &mut planes {
+            p.propiedades_en_plan = copropiedades
+                .iter()
+                .filter(|co| co.plan_codigo.eq_ignore_ascii_case(&p.codigo))
+                .count();
+        }
 
         Ok(AdminOverviewResponse {
             total_contadores,
@@ -929,6 +995,8 @@ impl MemoryRepo {
             usuarios_activos,
             total_unidades,
             pruebas_por_vencer_5d,
+            mrr_propiedades_cop,
+            propiedades_sobre_cupo,
             actividad: AdminActivityMetrics {
                 comprobantes_30d,
                 facturas_xml_30d,
@@ -1177,6 +1245,9 @@ impl MemoryRepo {
             if let Some(m) = req.max_copropiedades_sugerido {
                 p.max_copropiedades_sugerido = m.clamp(1, 500);
             }
+            if let Some(u) = req.max_unidades_sugerido {
+                p.max_unidades_sugerido = u.clamp(1, 50_000);
+            }
             if let Some(d) = req.descripcion {
                 p.descripcion = d.trim().to_string();
             }
@@ -1191,8 +1262,10 @@ impl MemoryRepo {
                     .unwrap_or_else(|| code_up.clone()),
                 precio_mensual_cop: ledger::round_cop(req.precio_mensual_cop.unwrap_or(Decimal::ZERO)),
                 max_copropiedades_sugerido: req.max_copropiedades_sugerido.unwrap_or(1).clamp(1, 500),
+                max_unidades_sugerido: req.max_unidades_sugerido.unwrap_or(60).clamp(1, 50_000),
                 descripcion: req.descripcion.map(|s| s.trim().to_string()).unwrap_or_default(),
                 firmas_en_plan: 0,
+                propiedades_en_plan: 0,
             };
             g.saas_plans.push(item.clone());
             item
@@ -1207,8 +1280,22 @@ impl MemoryRepo {
                     && u.user.plan_nombre.eq_ignore_ascii_case(&updated.codigo)
             })
             .count();
+        let propiedades_en_plan = g
+            .datos
+            .companies
+            .iter()
+            .filter(|co| {
+                let code = g
+                    .tenant_subscriptions
+                    .get(&co.id)
+                    .map(|s| s.plan_codigo.as_str())
+                    .unwrap_or("PRUEBA");
+                code.eq_ignore_ascii_case(&updated.codigo)
+            })
+            .count();
         let mut res = updated;
         res.firmas_en_plan = firmas_en_plan;
+        res.propiedades_en_plan = propiedades_en_plan;
 
         g.platform_audit.insert(
             0,
@@ -1218,14 +1305,172 @@ impl MemoryRepo {
                 actor: actor.to_string(),
                 accion: "ACTUALIZO_PLAN_SAAS".into(),
                 detalle: format!(
-                    "{} ({}) · ${}/mes · cupo sugerido {}",
-                    res.codigo, res.nombre, res.precio_mensual_cop, res.max_copropiedades_sugerido
+                    "{} ({}) · ${}/mes · hasta {} uds",
+                    res.codigo, res.nombre, res.precio_mensual_cop, res.max_unidades_sugerido
                 ),
                 empresa_id: None,
             },
         );
         g.platform_audit.truncate(200);
         Ok(res)
+    }
+
+    pub async fn admin_update_tenant_subscription(
+        &self,
+        company_id: &str,
+        req: UpdateAdminTenantSubscriptionRequest,
+        actor: &str,
+    ) -> Result<AdminTenantHealthItem, ApiError> {
+        if let Some(p) = req.precio_mensual_cop {
+            if p < Decimal::ZERO {
+                return Err(ApiError::unprocessable(
+                    "La tarifa mensual de la propiedad no puede ser negativa.",
+                ));
+            }
+        }
+        let mut g = self.inner.write().await;
+        let co = Self::find_company(&g.datos, company_id)?.clone();
+        let mut sub = g
+            .tenant_subscriptions
+            .get(&co.id)
+            .cloned()
+            .unwrap_or_else(|| MemoryTenantSubscription::default_for(&co.nombre_corto));
+
+        if let Some(n) = req.organizacion_nombre.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+            sub.organizacion_nombre = n;
+        }
+        if let Some(t) = req.organizacion_tipo.as_deref().filter(|s| !s.trim().is_empty()) {
+            sub.organizacion_tipo = normalize_organizacion_tipo(t)?;
+        }
+        if let Some(tp) = req.tipo_propiedad.as_deref().filter(|s| !s.trim().is_empty()) {
+            sub.tipo_propiedad = normalize_tipo_propiedad(tp)?;
+        }
+        if let Some(pc) = req.plan_codigo.map(|s| s.trim().to_uppercase()).filter(|s| !s.is_empty()) {
+            sub.plan_codigo = pc;
+        }
+        if let Some(mu) = req.max_unidades_plan {
+            sub.max_unidades_plan = mu.clamp(1, 50_000);
+        }
+        if let Some(pr) = req.precio_mensual_cop {
+            sub.precio_mensual_cop = ledger::round_cop(pr);
+        }
+        if let Some(est) = req.suscripcion_estado.as_deref().filter(|s| !s.trim().is_empty()) {
+            sub.suscripcion_estado = normalize_suscripcion_estado(est)?;
+        }
+        if let Some(days) = req.extend_days {
+            if days > 0 {
+                let base = sub
+                    .suscripcion_vence_en
+                    .as_deref()
+                    .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                    .map(|dt| dt.with_timezone(&Utc))
+                    .filter(|dt| *dt > Utc::now())
+                    .unwrap_or_else(Utc::now);
+                sub.suscripcion_vence_en = Some((base + Duration::days(i64::from(days))).to_rfc3339());
+            }
+        } else if let Some(raw) = req.suscripcion_vence_en {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                sub.suscripcion_vence_en = None;
+            } else if let Ok(dt) = DateTime::parse_from_rfc3339(trimmed) {
+                sub.suscripcion_vence_en = Some(dt.with_timezone(&Utc).to_rfc3339());
+            } else if let Ok(d) = NaiveDate::parse_from_str(trimmed, "%Y-%m-%d") {
+                sub.suscripcion_vence_en = Some(
+                    d.and_hms_opt(23, 59, 59)
+                        .expect("valid time")
+                        .and_utc()
+                        .to_rfc3339(),
+                );
+            } else {
+                return Err(ApiError::unprocessable(
+                    "Formato de vencimiento inválido. Usa YYYY-MM-DD o fecha ISO-8601.",
+                ));
+            }
+        }
+
+        g.tenant_subscriptions.insert(co.id.clone(), sub.clone());
+        g.platform_audit.insert(
+            0,
+            AdminPlatformAuditItem {
+                id: format!("plat-{}", Uuid::new_v4().simple()),
+                ts: Utc::now().to_rfc3339(),
+                actor: actor.to_string(),
+                accion: "ACTUALIZO_SUSCRIPCION_PROPIEDAD".into(),
+                detalle: format!(
+                    "{} · org={} ({}) · tipo={} · plan={} · ${}/mes · hasta {} uds · estado={}",
+                    co.id,
+                    sub.organizacion_nombre,
+                    sub.organizacion_tipo,
+                    sub.tipo_propiedad,
+                    sub.plan_codigo,
+                    sub.precio_mensual_cop,
+                    sub.max_unidades_plan,
+                    sub.suscripcion_estado
+                ),
+                empresa_id: Some(co.id.clone()),
+            },
+        );
+        g.platform_audit.truncate(200);
+
+        let owner_user = g
+            .company_owners
+            .get(&co.id)
+            .and_then(|oid| g.users.iter().find(|u| u.user.id == *oid));
+        let gw = resolve_effective_gateway(&co).to_string();
+        let gw_ok = if gw == "WOMPI" {
+            co.wompi_configurado
+        } else {
+            co.placetopay_configurado
+        };
+        let units_count = g.datos.units.iter().filter(|u| u.empresa_id == co.id).count();
+        let cutoff_30d = Utc::now() - Duration::days(30);
+        let mut comp_30d = 0usize;
+        let mut ultima_act: Option<String> = None;
+        for c in &g.estado.comprobantes {
+            if c.empresa_id != co.id || c.estado == "ANULADO" {
+                continue;
+            }
+            if chrono::DateTime::parse_from_rfc3339(&c.created_at)
+                .map(|dt| dt.with_timezone(&Utc) >= cutoff_30d)
+                .unwrap_or(false)
+            {
+                comp_30d += 1;
+            }
+            let ts = if !c.created_at.is_empty() {
+                &c.created_at
+            } else {
+                &c.fecha
+            };
+            if ultima_act.as_deref().is_none_or(|cur| ts.as_str() > cur) {
+                ultima_act = Some(ts.clone());
+            }
+        }
+
+        Ok(AdminTenantHealthItem {
+            id: co.id,
+            nit: co.nit,
+            nombre_corto: co.nombre_corto,
+            razon_social: co.razon_social,
+            ciudad: co.ciudad,
+            owner_email: owner_user.map(|u| u.user.email.clone()).unwrap_or_default(),
+            owner_nombre: owner_user.map(|u| u.user.nombre.clone()).unwrap_or_default(),
+            total_unidades: units_count,
+            periodo_actual: co.periodo_actual,
+            pasarela_activa: gw,
+            pasarela_configurada: gw_ok,
+            envio_auto_activo: co.envio_auto_activo,
+            comprobantes_30d: comp_30d,
+            ultima_actividad: ultima_act,
+            organizacion_id: Some(sub.organizacion_id),
+            organizacion_nombre: sub.organizacion_nombre,
+            organizacion_tipo: sub.organizacion_tipo,
+            tipo_propiedad: sub.tipo_propiedad,
+            plan_codigo: sub.plan_codigo,
+            max_unidades_plan: sub.max_unidades_plan,
+            precio_mensual_cop: sub.precio_mensual_cop,
+            suscripcion_estado: sub.suscripcion_estado,
+            suscripcion_vence_en: sub.suscripcion_vence_en,
+        })
     }
 
     pub async fn admin_start_support_session(

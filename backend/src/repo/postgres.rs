@@ -3,8 +3,8 @@ use crate::auth::{
     AdminMonthlyPoint, AdminOverviewResponse, AdminPlanItem, AdminPlatformAuditItem,
     AdminSupportSessionResponse, AdminTenantHealthItem, AdminUserDirectoryItem, AuthUser,
     CompanyRole, CreateContadorRequest, CreateUserRequest, InviteContadorOutcome,
-    InviteContadorRequest, Role, UpdateAdminPlanRequest, UpdateAdminUserRequest, DEMO_PASSWORD,
-    DEMO_USERS,
+    InviteContadorRequest, Role, UpdateAdminPlanRequest, UpdateAdminTenantSubscriptionRequest,
+    UpdateAdminUserRequest, DEMO_PASSWORD, DEMO_USERS,
 };
 use crate::crypto;
 use crate::db::Db;
@@ -43,7 +43,8 @@ use crate::repo::{
     build_reversal_lines, build_wompi_checkout_url, closing_audit_detail,
     compute_unit_overdue_balances, compute_unit_portal_figures, default_rubros_for_company,
     derive_sigla, extract_digits, last_day_of_period, next_period_ym,
-    normalize_batch_coefficients, normalize_frontend_lines, normalize_requested_companies,
+    normalize_batch_coefficients, normalize_frontend_lines, normalize_organizacion_tipo,
+    normalize_requested_companies, normalize_suscripcion_estado, normalize_tipo_propiedad,
     normalize_unit_lookup, origin_from_agent, parse_seed_bundle, default_saas_plans,
     resolve_effective_gateway, resolve_effective_plan_price, slugify_company_name,
     validate_and_hash_frontend_lines, validate_create_pre_entry_input, validate_hex_color,
@@ -3313,7 +3314,8 @@ impl PostgresRepo {
 
     async fn load_saas_plans(&self) -> Result<Vec<AdminPlanItem>, ApiError> {
         let rows = sqlx::query(
-            "SELECT codigo, nombre, precio_mensual_cop, max_copropiedades_sugerido, descripcion
+            "SELECT codigo, nombre, precio_mensual_cop, max_copropiedades_sugerido,
+                    COALESCE(max_unidades_sugerido, 60) AS max_unidades_sugerido, descripcion
                FROM planes_saas
               ORDER BY precio_mensual_cop ASC, codigo ASC",
         )
@@ -3331,8 +3333,10 @@ impl PostgresRepo {
                 nombre: r.try_get("nombre")?,
                 precio_mensual_cop: r.try_get("precio_mensual_cop")?,
                 max_copropiedades_sugerido: r.try_get("max_copropiedades_sugerido")?,
+                max_unidades_sugerido: r.try_get("max_unidades_sugerido")?,
                 descripcion: r.try_get("descripcion")?,
                 firmas_en_plan: 0,
+                propiedades_en_plan: 0,
             });
         }
         Ok(plans)
@@ -3629,17 +3633,29 @@ impl PostgresRepo {
                     COALESCE(co.placetopay_login, '') AS placetopay_login,
                     COALESCE(co.placetopay_secret_key, '') AS placetopay_secret_key,
                     COALESCE(co.envio_auto_activo, FALSE) AS envio_auto_activo,
+                    co.organizacion_id,
+                    COALESCE(o.nombre, COALESCE(co.nombre_corto, co.razon_social)) AS org_nombre,
+                    COALESCE(o.tipo, 'PROPIEDAD_DIRECTA') AS org_tipo,
+                    COALESCE(NULLIF(co.tipo_propiedad, ''), 'RESIDENCIAL') AS tipo_propiedad,
+                    COALESCE(NULLIF(co.plan_codigo, ''), 'PRUEBA') AS plan_codigo,
+                    COALESCE(co.max_unidades_plan, 50) AS max_unidades_plan,
+                    COALESCE(co.precio_mensual_cop, 0) AS precio_mensual_cop,
+                    COALESCE(NULLIF(co.suscripcion_estado, ''), 'ACTIVA') AS suscripcion_estado,
+                    co.suscripcion_vence_en,
                     (SELECT COUNT(*) FROM unidades_inmobiliarias u WHERE u.copropiedad_id = co.id) AS total_unidades,
                     (SELECT COUNT(*) FROM comprobantes_contables cc WHERE cc.copropiedad_id = co.id AND cc.estado <> 'ANULADO' AND cc.created_at >= NOW() - INTERVAL '30 days') AS comp_30d,
                     (SELECT MAX(cc2.created_at) FROM comprobantes_contables cc2 WHERE cc2.copropiedad_id = co.id AND cc2.estado <> 'ANULADO') AS ultima_act
                FROM copropiedades co
                LEFT JOIN usuarios uo ON uo.id = co.owner_user_id
+               LEFT JOIN organizaciones o ON o.id = co.organizacion_id
               ORDER BY co.created_at DESC, slug ASC",
         )
         .fetch_all(&self.db.pool)
         .await?;
 
         let mut copropiedades = Vec::with_capacity(tenant_rows.len());
+        let mut mrr_propiedades_cop = Decimal::ZERO;
+        let mut propiedades_sobre_cupo = 0usize;
         for tr in tenant_rows {
             let pas_raw: String = tr.try_get("pasarela_activa")?;
             let w_pub: String = tr.try_get("wompi_public_key")?;
@@ -3658,6 +3674,22 @@ impl PostgresRepo {
             let u_cnt: i64 = tr.try_get("total_unidades")?;
             let c_cnt: i64 = tr.try_get("comp_30d")?;
             let last_dt: Option<DateTime<Utc>> = tr.try_get("ultima_act")?;
+            let org_uuid: Option<Uuid> = tr.try_get("organizacion_id")?;
+            let max_unidades_plan: i32 = tr.try_get("max_unidades_plan")?;
+            let precio_mensual_cop: Decimal = tr.try_get("precio_mensual_cop")?;
+            let suscripcion_estado: String = tr.try_get("suscripcion_estado")?;
+            let vence_dt: Option<DateTime<Utc>> = tr.try_get("suscripcion_vence_en")?;
+
+            let total_unidades = u_cnt.max(0) as usize;
+            if total_unidades > (max_unidades_plan.max(1) as usize) {
+                propiedades_sobre_cupo += 1;
+            }
+            let estado_vigente = matches!(suscripcion_estado.as_str(), "ACTIVA" | "PRUEBA")
+                && vence_dt.is_none_or(|dt| dt >= now);
+            if estado_vigente {
+                mrr_propiedades_cop += precio_mensual_cop;
+            }
+
             copropiedades.push(AdminTenantHealthItem {
                 id: tr.try_get("slug")?,
                 nit: tr.try_get("nit")?,
@@ -3666,15 +3698,32 @@ impl PostgresRepo {
                 ciudad: tr.try_get("ciudad")?,
                 owner_email: tr.try_get("owner_email")?,
                 owner_nombre: tr.try_get("owner_nombre")?,
-                total_unidades: u_cnt.max(0) as usize,
+                total_unidades,
                 periodo_actual: tr.try_get::<String, _>("periodo_actual")?.trim().to_string(),
                 pasarela_activa: gw,
                 pasarela_configurada: gw_ok,
                 envio_auto_activo: tr.try_get("envio_auto_activo")?,
                 comprobantes_30d: c_cnt.max(0) as usize,
                 ultima_actividad: last_dt.map(|dt| dt.to_rfc3339()),
+                organizacion_id: org_uuid.map(|u| u.to_string()),
+                organizacion_nombre: tr.try_get("org_nombre")?,
+                organizacion_tipo: tr.try_get("org_tipo")?,
+                tipo_propiedad: tr.try_get("tipo_propiedad")?,
+                plan_codigo: tr.try_get("plan_codigo")?,
+                max_unidades_plan,
+                precio_mensual_cop: ledger::round_cop(precio_mensual_cop),
+                suscripcion_estado,
+                suscripcion_vence_en: vence_dt.map(|dt| dt.to_rfc3339()),
             });
         }
+
+        for p in &mut planes {
+            p.propiedades_en_plan = copropiedades
+                .iter()
+                .filter(|co| co.plan_codigo.eq_ignore_ascii_case(&p.codigo))
+                .count();
+        }
+        let mrr_propiedades_cop = ledger::round_cop(mrr_propiedades_cop);
 
         let audit_rows = sqlx::query(
             "SELECT id, created_at, actor, accion, detalle, copropiedad_slug
@@ -3711,6 +3760,8 @@ impl PostgresRepo {
             usuarios_activos,
             total_unidades: total_unidades.max(0) as usize,
             pruebas_por_vencer_5d,
+            mrr_propiedades_cop,
+            propiedades_sobre_cupo,
             actividad: AdminActivityMetrics {
                 comprobantes_30d: comprobantes_30d.max(0) as usize,
                 facturas_xml_30d: facturas_xml_30d.max(0) as usize,
@@ -4066,7 +4117,8 @@ impl PostgresRepo {
         }
 
         let existing = sqlx::query(
-            "SELECT nombre, precio_mensual_cop, max_copropiedades_sugerido, descripcion
+            "SELECT nombre, precio_mensual_cop, max_copropiedades_sugerido,
+                    COALESCE(max_unidades_sugerido, 60) AS max_unidades_sugerido, descripcion
                FROM planes_saas
               WHERE codigo = $1",
         )
@@ -4074,14 +4126,15 @@ impl PostgresRepo {
         .fetch_optional(&self.db.pool)
         .await?;
 
-        let (cur_nombre, cur_precio, cur_max, cur_desc) = match existing {
+        let (cur_nombre, cur_precio, cur_max, cur_unidades, cur_desc) = match existing {
             Some(r) => (
                 r.try_get::<String, _>("nombre")?,
                 r.try_get::<Decimal, _>("precio_mensual_cop")?,
                 r.try_get::<i32, _>("max_copropiedades_sugerido")?,
+                r.try_get::<i32, _>("max_unidades_sugerido")?,
                 r.try_get::<String, _>("descripcion")?,
             ),
-            None => (code_up.clone(), Decimal::ZERO, 1, String::new()),
+            None => (code_up.clone(), Decimal::ZERO, 1, 60, String::new()),
         };
 
         let next_nombre = req
@@ -4094,18 +4147,26 @@ impl PostgresRepo {
             .max_copropiedades_sugerido
             .unwrap_or(cur_max)
             .clamp(1, 500);
+        let next_unidades = req
+            .max_unidades_sugerido
+            .unwrap_or(cur_unidades)
+            .clamp(1, 50_000);
         let next_desc = req
             .descripcion
             .map(|s| s.trim().to_string())
             .unwrap_or(cur_desc);
 
         sqlx::query(
-            "INSERT INTO planes_saas (codigo, nombre, precio_mensual_cop, max_copropiedades_sugerido, descripcion, updated_at)
-             VALUES ($1, $2, $3, $4, $5, NOW())
+            "INSERT INTO planes_saas (
+                codigo, nombre, precio_mensual_cop, max_copropiedades_sugerido,
+                max_unidades_sugerido, descripcion, updated_at
+             )
+             VALUES ($1, $2, $3, $4, $5, $6, NOW())
              ON CONFLICT (codigo) DO UPDATE
                SET nombre = EXCLUDED.nombre,
                    precio_mensual_cop = EXCLUDED.precio_mensual_cop,
                    max_copropiedades_sugerido = EXCLUDED.max_copropiedades_sugerido,
+                   max_unidades_sugerido = EXCLUDED.max_unidades_sugerido,
                    descripcion = EXCLUDED.descripcion,
                    updated_at = NOW()",
         )
@@ -4113,6 +4174,7 @@ impl PostgresRepo {
         .bind(&next_nombre)
         .bind(next_precio)
         .bind(next_max)
+        .bind(next_unidades)
         .bind(&next_desc)
         .execute(&self.db.pool)
         .await?;
@@ -4127,10 +4189,19 @@ impl PostgresRepo {
         .fetch_one(&self.db.pool)
         .await?;
 
+        let props_cnt: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*)
+               FROM copropiedades
+              WHERE UPPER(COALESCE(plan_codigo, 'PRUEBA')) = $1",
+        )
+        .bind(&code_up)
+        .fetch_one(&self.db.pool)
+        .await?;
+
         self.admin_log_platform_audit(
             actor,
             "ACTUALIZO_PLAN_SAAS",
-            &format!("{code_up} ({next_nombre}) · ${next_precio}/mes · cupo sugerido {next_max}"),
+            &format!("{code_up} ({next_nombre}) · ${next_precio}/mes · hasta {next_unidades} uds"),
             None,
         )
         .await;
@@ -4140,8 +4211,245 @@ impl PostgresRepo {
             nombre: next_nombre,
             precio_mensual_cop: next_precio,
             max_copropiedades_sugerido: next_max,
+            max_unidades_sugerido: next_unidades,
             descripcion: next_desc,
             firmas_en_plan: firmas_cnt.max(0) as usize,
+            propiedades_en_plan: props_cnt.max(0) as usize,
+        })
+    }
+
+    pub async fn admin_update_tenant_subscription(
+        &self,
+        company_id: &str,
+        req: UpdateAdminTenantSubscriptionRequest,
+        actor: &str,
+    ) -> Result<AdminTenantHealthItem, ApiError> {
+        if let Some(p) = req.precio_mensual_cop {
+            if p < Decimal::ZERO {
+                return Err(ApiError::unprocessable(
+                    "La tarifa mensual de la propiedad no puede ser negativa.",
+                ));
+            }
+        }
+
+        let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
+
+        let row = sqlx::query(
+            "SELECT co.nit, COALESCE(co.nombre_corto, co.razon_social) AS nombre_corto,
+                    co.razon_social, co.ciudad, co.periodo_actual,
+                    COALESCE(uo.email, '') AS owner_email, COALESCE(uo.nombre, '') AS owner_nombre,
+                    COALESCE(NULLIF(co.pasarela_activa, ''), 'PLACETOPAY') AS pasarela_activa,
+                    COALESCE(co.wompi_public_key, '') AS wompi_public_key,
+                    COALESCE(co.wompi_integrity_secret, '') AS wompi_integrity_secret,
+                    COALESCE(co.placetopay_login, '') AS placetopay_login,
+                    COALESCE(co.placetopay_secret_key, '') AS placetopay_secret_key,
+                    COALESCE(co.envio_auto_activo, FALSE) AS envio_auto_activo,
+                    co.organizacion_id,
+                    COALESCE(o.nombre, COALESCE(co.nombre_corto, co.razon_social)) AS org_nombre,
+                    COALESCE(o.tipo, 'PROPIEDAD_DIRECTA') AS org_tipo,
+                    COALESCE(NULLIF(co.tipo_propiedad, ''), 'RESIDENCIAL') AS tipo_propiedad,
+                    COALESCE(NULLIF(co.plan_codigo, ''), 'PRUEBA') AS plan_codigo,
+                    COALESCE(co.max_unidades_plan, 50) AS max_unidades_plan,
+                    COALESCE(co.precio_mensual_cop, 0) AS precio_mensual_cop,
+                    COALESCE(NULLIF(co.suscripcion_estado, ''), 'ACTIVA') AS suscripcion_estado,
+                    co.suscripcion_vence_en,
+                    (SELECT COUNT(*) FROM unidades_inmobiliarias u WHERE u.copropiedad_id = co.id) AS total_unidades,
+                    (SELECT COUNT(*) FROM comprobantes_contables cc WHERE cc.copropiedad_id = co.id AND cc.estado <> 'ANULADO' AND cc.created_at >= NOW() - INTERVAL '30 days') AS comp_30d,
+                    (SELECT MAX(cc2.created_at) FROM comprobantes_contables cc2 WHERE cc2.copropiedad_id = co.id AND cc2.estado <> 'ANULADO') AS ultima_act
+               FROM copropiedades co
+               LEFT JOIN usuarios uo ON uo.id = co.owner_user_id
+               LEFT JOIN organizaciones o ON o.id = co.organizacion_id
+              WHERE co.id = $1",
+        )
+        .bind(company.uuid)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        let cur_org_id: Option<Uuid> = row.try_get("organizacion_id")?;
+        let cur_org_nombre: String = row.try_get("org_nombre")?;
+        let cur_org_tipo: String = row.try_get("org_tipo")?;
+        let cur_tipo_propiedad: String = row.try_get("tipo_propiedad")?;
+        let cur_plan_codigo: String = row.try_get("plan_codigo")?;
+        let cur_max_unidades: i32 = row.try_get("max_unidades_plan")?;
+        let cur_precio: Decimal = row.try_get("precio_mensual_cop")?;
+        let cur_estado: String = row.try_get("suscripcion_estado")?;
+        let cur_vence: Option<DateTime<Utc>> = row.try_get("suscripcion_vence_en")?;
+
+        let next_org_nombre = req
+            .organizacion_nombre
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(cur_org_nombre);
+        let next_org_tipo = match req.organizacion_tipo.as_deref() {
+            Some(raw) if !raw.trim().is_empty() => normalize_organizacion_tipo(raw)?,
+            _ => cur_org_tipo,
+        };
+        let next_tipo_prop = match req.tipo_propiedad.as_deref() {
+            Some(raw) if !raw.trim().is_empty() => normalize_tipo_propiedad(raw)?,
+            _ => cur_tipo_propiedad,
+        };
+        let next_plan = req
+            .plan_codigo
+            .map(|s| s.trim().to_uppercase())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(cur_plan_codigo);
+        let next_max_unidades = req
+            .max_unidades_plan
+            .unwrap_or(cur_max_unidades)
+            .clamp(1, 50_000);
+        let next_precio = ledger::round_cop(req.precio_mensual_cop.unwrap_or(cur_precio));
+        let next_estado = match req.suscripcion_estado.as_deref() {
+            Some(raw) if !raw.trim().is_empty() => normalize_suscripcion_estado(raw)?,
+            _ => cur_estado,
+        };
+
+        let next_vence: Option<DateTime<Utc>> = if let Some(days) = req.extend_days {
+            if days > 0 {
+                let base = cur_vence
+                    .filter(|dt| *dt > Utc::now())
+                    .unwrap_or_else(Utc::now);
+                Some(base + Duration::days(i64::from(days)))
+            } else {
+                cur_vence
+            }
+        } else if let Some(raw) = req.suscripcion_vence_en {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                None
+            } else if let Ok(dt) = DateTime::parse_from_rfc3339(trimmed) {
+                Some(dt.with_timezone(&Utc))
+            } else if let Ok(d) = NaiveDate::parse_from_str(trimmed, "%Y-%m-%d") {
+                Some(
+                    d.and_hms_opt(23, 59, 59)
+                        .expect("valid time")
+                        .and_utc(),
+                )
+            } else {
+                return Err(ApiError::unprocessable(
+                    "Formato de vencimiento inválido. Usa YYYY-MM-DD o fecha ISO-8601.",
+                ));
+            }
+        } else {
+            cur_vence
+        };
+
+        let nit_co: String = row.try_get("nit")?;
+        let next_org_uuid = if let Some(oid) = cur_org_id {
+            sqlx::query(
+                "UPDATE organizaciones
+                    SET nombre = $2,
+                        tipo = $3,
+                        updated_at = NOW()
+                  WHERE id = $1",
+            )
+            .bind(oid)
+            .bind(&next_org_nombre)
+            .bind(&next_org_tipo)
+            .execute(&mut *tx)
+            .await?;
+            oid
+        } else {
+            let oid = Uuid::new_v4();
+            sqlx::query(
+                "INSERT INTO organizaciones (id, nombre, tipo, nit)
+                 VALUES ($1, $2, $3, $4)",
+            )
+            .bind(oid)
+            .bind(&next_org_nombre)
+            .bind(&next_org_tipo)
+            .bind(&nit_co)
+            .execute(&mut *tx)
+            .await?;
+            oid
+        };
+
+        sqlx::query(
+            "UPDATE copropiedades
+                SET organizacion_id = $2,
+                    tipo_propiedad = $3,
+                    plan_codigo = $4,
+                    max_unidades_plan = $5,
+                    precio_mensual_cop = $6,
+                    suscripcion_estado = $7,
+                    suscripcion_vence_en = $8
+              WHERE id = $1",
+        )
+        .bind(company.uuid)
+        .bind(next_org_uuid)
+        .bind(&next_tipo_prop)
+        .bind(&next_plan)
+        .bind(next_max_unidades)
+        .bind(next_precio)
+        .bind(&next_estado)
+        .bind(next_vence)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+
+        self.admin_log_platform_audit(
+            actor,
+            "ACTUALIZO_SUSCRIPCION_PROPIEDAD",
+            &format!(
+                "{} · org={} ({}) · tipo={} · plan={} · ${}/mes · hasta {} uds · estado={}",
+                company.slug,
+                next_org_nombre,
+                next_org_tipo,
+                next_tipo_prop,
+                next_plan,
+                next_precio,
+                next_max_unidades,
+                next_estado
+            ),
+            Some(&company.slug),
+        )
+        .await;
+
+        let pas_raw: String = row.try_get("pasarela_activa")?;
+        let w_pub: String = row.try_get("wompi_public_key")?;
+        let w_sec: String = row.try_get("wompi_integrity_secret")?;
+        let p_log: String = row.try_get("placetopay_login")?;
+        let p_sec: String = row.try_get("placetopay_secret_key")?;
+        let w_ok = !w_pub.trim().is_empty() && !w_sec.trim().is_empty();
+        let p_ok = !p_log.trim().is_empty() && !p_sec.trim().is_empty();
+        let (gw, gw_ok) = if pas_raw.eq_ignore_ascii_case("WOMPI") {
+            ("WOMPI".to_string(), w_ok)
+        } else if !p_ok && w_ok {
+            ("WOMPI".to_string(), true)
+        } else {
+            ("PLACETOPAY".to_string(), p_ok)
+        };
+        let u_cnt: i64 = row.try_get("total_unidades")?;
+        let c_cnt: i64 = row.try_get("comp_30d")?;
+        let last_dt: Option<DateTime<Utc>> = row.try_get("ultima_act")?;
+
+        Ok(AdminTenantHealthItem {
+            id: company.slug,
+            nit: nit_co,
+            nombre_corto: row.try_get("nombre_corto")?,
+            razon_social: row.try_get("razon_social")?,
+            ciudad: row.try_get("ciudad")?,
+            owner_email: row.try_get("owner_email")?,
+            owner_nombre: row.try_get("owner_nombre")?,
+            total_unidades: u_cnt.max(0) as usize,
+            periodo_actual: row.try_get::<String, _>("periodo_actual")?.trim().to_string(),
+            pasarela_activa: gw,
+            pasarela_configurada: gw_ok,
+            envio_auto_activo: row.try_get("envio_auto_activo")?,
+            comprobantes_30d: c_cnt.max(0) as usize,
+            ultima_actividad: last_dt.map(|dt| dt.to_rfc3339()),
+            organizacion_id: Some(next_org_uuid.to_string()),
+            organizacion_nombre: next_org_nombre,
+            organizacion_tipo: next_org_tipo,
+            tipo_propiedad: next_tipo_prop,
+            plan_codigo: next_plan,
+            max_unidades_plan: next_max_unidades,
+            precio_mensual_cop: next_precio,
+            suscripcion_estado: next_estado,
+            suscripcion_vence_en: next_vence.map(|dt| dt.to_rfc3339()),
         })
     }
 
@@ -4489,6 +4797,17 @@ impl PostgresRepo {
             .unwrap_or("11001")
             .to_string();
 
+        let org_id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO organizaciones (id, nombre, tipo, nit)
+             VALUES ($1, $2, 'PROPIEDAD_DIRECTA', $3)",
+        )
+        .bind(org_id)
+        .bind(&nombre_corto)
+        .bind(&nit)
+        .execute(&mut *tx)
+        .await?;
+
         let cid = Uuid::new_v4();
         sqlx::query(
             "INSERT INTO copropiedades (
@@ -4496,11 +4815,12 @@ impl PostgresRepo {
                 grupo_niif, porcentaje_fondo_imprevistos, tasa_mora_mensual,
                 dia_corte_pronto_pago, descuento_pronto_pago_pct, llave_bre_b,
                 presupuesto_anual, periodo_actual, saldos_iniciales, escala, color, owner_user_id,
+                organizacion_id,
                 portal_logo_url, portal_cover_url, portal_color_primario,
                 portal_mensaje_bienvenida, portal_whatsapp_soporte,
                 representante_legal, contador_nombre, contador_tp,
                 revisor_fiscal_nombre, revisor_fiscal_tp, codigo_dane_mpio
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,10,0,'',$12,$13,'{}'::jsonb,1,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)",
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,10,0,'',$12,$13,'{}'::jsonb,1,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)",
         )
         .bind(cid)
         .bind(&slug)
@@ -4517,6 +4837,7 @@ impl PostgresRepo {
         .bind(&periodo)
         .bind(&portal_color_primario)
         .bind(owner_uuid)
+        .bind(org_id)
         .bind(&portal_logo_url)
         .bind(&portal_cover_url)
         .bind(&portal_color_primario)

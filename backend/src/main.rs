@@ -11,7 +11,7 @@ mod ubl;
 use auth::{
     AdminSupportSessionRequest, ChangePasswordRequest, CreateContadorRequest, CreateUserRequest,
     ForgotPasswordRequest, InviteContadorRequest, LoginRequest, LoginResponse, ResetPasswordRequest,
-    Role, UpdateAdminPlanRequest, UpdateAdminUserRequest,
+    Role, UpdateAdminPlanRequest, UpdateAdminTenantSubscriptionRequest, UpdateAdminUserRequest,
 };
 use axum::{
     extract::{DefaultBodyLimit, Path, Query, Request as AxumRequest, State},
@@ -229,6 +229,10 @@ fn build_router(state: Arc<AppState>) -> Router {
             post(admin_generate_reset_link),
         )
         .route("/api/v1/admin/plans/:codigo", put(admin_update_plan))
+        .route(
+            "/api/v1/admin/tenants/:company_id/subscription",
+            patch(admin_update_tenant_subscription),
+        )
         .route("/api/v1/admin/support-session", post(admin_start_support_session))
         .route("/api/v1/email/status", get(email_status))
         .route("/api/v1/email/test", post(email_test_send))
@@ -1116,6 +1120,21 @@ async fn admin_update_plan(
         .admin_update_plan(&codigo, req, &ctx.actor_label())
         .await?;
     Ok(Json(json!({ "plan": plan })))
+}
+
+async fn admin_update_tenant_subscription(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<UpdateAdminTenantSubscriptionRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, true).await?;
+    ctx.require_super_admin()?;
+    let tenant = state
+        .store
+        .admin_update_tenant_subscription(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok(Json(json!({ "tenant": tenant })))
 }
 
 async fn admin_start_support_session(
@@ -8054,5 +8073,87 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(forbidden_res.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn super_admin_can_manage_property_subscription_and_unit_tier() {
+        let router = build_router(Arc::new(AppState::demo_for_tests_with_auth(true)));
+        let tok_sa = login_as(&router, "superadmin@vertika.co").await;
+        let tok_admin = login_as(&router, "admin@vertika.co").await;
+
+        // 1. Non-superadmin cannot update property subscription -> 403
+        let denied = router
+            .clone()
+            .oneshot(
+                Request::patch("/api/v1/admin/tenants/altavista/subscription")
+                    .header("authorization", format!("Bearer {tok_admin}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "planCodigo": "ESTANDAR",
+                            "maxUnidadesPlan": 150,
+                            "precioMensualCop": 249000
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+
+        // 2. SUPER_ADMIN updates Altavista org + unit-tier subscription
+        let updated_res = router
+            .clone()
+            .oneshot(
+                Request::patch("/api/v1/admin/tenants/altavista/subscription")
+                    .header("authorization", format!("Bearer {tok_sa}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "organizacionNombre": "Parcelación Altavista P.H.",
+                            "organizacionTipo": "PROPIEDAD_DIRECTA",
+                            "tipoPropiedad": "PARCELACION",
+                            "planCodigo": "ESTANDAR",
+                            "maxUnidadesPlan": 150,
+                            "precioMensualCop": 249000,
+                            "suscripcionEstado": "ACTIVA"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated_res.status(), StatusCode::OK);
+        let updated_json = json_body(updated_res).await;
+        assert_eq!(
+            updated_json["tenant"]["organizacionNombre"],
+            "Parcelación Altavista P.H."
+        );
+        assert_eq!(updated_json["tenant"]["tipoPropiedad"], "PARCELACION");
+        assert_eq!(updated_json["tenant"]["planCodigo"], "ESTANDAR");
+        assert_eq!(updated_json["tenant"]["maxUnidadesPlan"], 150);
+
+        // 3. Overview reflects property MRR & plan count
+        let ov_res = router
+            .oneshot(
+                Request::get("/api/v1/admin/overview")
+                    .header("authorization", format!("Bearer {tok_sa}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ov_res.status(), StatusCode::OK);
+        let ov = json_body(ov_res).await;
+        assert_eq!(ov["mrrPropiedadesCop"], 249000);
+        let estandar = ov["planes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["codigo"] == "ESTANDAR")
+            .unwrap();
+        assert_eq!(estandar["propiedadesEnPlan"], 1);
     }
 }

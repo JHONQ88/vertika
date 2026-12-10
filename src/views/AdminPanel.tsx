@@ -5,6 +5,7 @@ import {
   adminGenerateResetLinkApi,
   adminStartSupportSessionApi,
   adminUpdatePlanApi,
+  adminUpdateTenantSubscriptionApi,
   adminUpdateUserApi,
   createCompanyApi,
   createUserApi,
@@ -26,6 +27,19 @@ import { etiquetaRol, type ToastData } from '../ui-types';
 import { Badge, Btn, Logo, Modal, Stat, ViewHeader } from '../components/ui';
 
 type ConsoleTab = 'resumen' | 'planes' | 'usuarios' | 'copropiedades' | 'operacion';
+
+const TIPO_PROPIEDAD_LABELS: Record<string, string> = {
+  RESIDENCIAL: 'Residencial (PH)',
+  PARCELACION: 'Parcelación',
+  COMERCIAL: 'Centro Comercial',
+  MIXTO: 'Mixto',
+};
+
+const ORG_TIPO_LABELS: Record<string, string> = {
+  PROPIEDAD_DIRECTA: 'Cliente directo',
+  FIRMA_ADMINISTRADORA: 'Firma administradora',
+  FIRMA_CONTABLE: 'Firma contable',
+};
 
 function fmtFechaCorta(iso: string | null): string {
   if (!iso) return 'Sin vencimiento';
@@ -70,6 +84,7 @@ function PlanEditorRow({
       nombre: string;
       precioMensualCop: number;
       maxCopropiedadesSugerido: number;
+      maxUnidadesSugerido: number;
       descripcion: string;
     },
   ) => Promise<void>;
@@ -77,14 +92,17 @@ function PlanEditorRow({
   const [nombre, setNombre] = useState(plan.nombre);
   const [precio, setPrecio] = useState(String(plan.precioMensualCop));
   const [cupo, setCupo] = useState(String(plan.maxCopropiedadesSugerido));
+  const [cupoUnidades, setCupoUnidades] = useState(String(plan.maxUnidadesSugerido ?? 60));
   const [descripcion, setDescripcion] = useState(plan.descripcion);
 
   const precioNum = Number(precio);
   const cupoNum = Number(cupo);
+  const unidadesNum = Number(cupoUnidades);
   const dirty =
     nombre !== plan.nombre ||
     precioNum !== plan.precioMensualCop ||
     cupoNum !== plan.maxCopropiedadesSugerido ||
+    unidadesNum !== (plan.maxUnidadesSugerido ?? 60) ||
     descripcion !== plan.descripcion;
 
   return (
@@ -98,15 +116,18 @@ function PlanEditorRow({
         borderColor: dirty ? '#0F766E' : undefined,
       }}
     >
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <Badge tone={plan.codigo === 'PRUEBA' ? 'info' : 'accent'}>{plan.codigo}</Badge>
           <strong style={{ fontSize: 14 }}>{plan.nombre}</strong>
         </div>
-        <Badge tone="neutral">{plan.firmasEnPlan} firma(s)</Badge>
+        <div style={{ display: 'flex', gap: 6 }}>
+          <Badge tone="neutral">{plan.propiedadesEnPlan ?? 0} prop.</Badge>
+          <Badge tone="neutral">{plan.firmasEnPlan} firma(s)</Badge>
+        </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 8 }}>
         <label className="campo">
           <small>Nombre comercial</small>
           <input value={nombre} onChange={(e) => setNombre(e.target.value)} style={{ width: '100%', marginTop: 3 }} />
@@ -123,7 +144,18 @@ function PlanEditorRow({
           />
         </label>
         <label className="campo">
-          <small>Cupo sugerido</small>
+          <small>Hasta unidades</small>
+          <input
+            type="number"
+            min={1}
+            max={50000}
+            value={cupoUnidades}
+            onChange={(e) => setCupoUnidades(e.target.value)}
+            style={{ width: '100%', marginTop: 3 }}
+          />
+        </label>
+        <label className="campo">
+          <small>Propiedades sug.</small>
           <input
             type="number"
             min={1}
@@ -146,7 +178,8 @@ function PlanEditorRow({
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
         <span style={{ fontSize: 12, color: '#52525B' }}>
-          Tarifa vigente: <strong>{fmtMoney(Number.isFinite(precioNum) ? Math.max(0, precioNum) : 0)}/mes</strong>
+          Tarifa vigente: <strong>{fmtMoney(Number.isFinite(precioNum) ? Math.max(0, precioNum) : 0)}/mes</strong> · hasta{' '}
+          <strong>{Number.isFinite(unidadesNum) && unidadesNum > 0 ? Math.round(unidadesNum) : 60}</strong> uds
         </span>
         <Btn
           size="xs"
@@ -157,6 +190,7 @@ function PlanEditorRow({
               nombre: nombre.trim() || plan.codigo,
               precioMensualCop: Math.max(0, Math.round(precioNum)),
               maxCopropiedadesSugerido: Math.max(1, Math.min(500, Math.round(cupoNum || 1))),
+              maxUnidadesSugerido: Math.max(1, Math.min(50000, Math.round(unidadesNum || 60))),
               descripcion: descripcion.trim(),
             })
           }
@@ -214,6 +248,18 @@ export function AdminPanel({
   const [supportTarget, setSupportTarget] = useState<AdminTenantHealthItem | null>(null);
   const [supportReason, setSupportReason] = useState('');
   const [startingSupport, setStartingSupport] = useState(false);
+
+  // Modal editar suscripción / organización de propiedad
+  const [subTarget, setSubTarget] = useState<AdminTenantHealthItem | null>(null);
+  const [subOrgNombre, setSubOrgNombre] = useState('');
+  const [subOrgTipo, setSubOrgTipo] = useState('PROPIEDAD_DIRECTA');
+  const [subTipoPropiedad, setSubTipoPropiedad] = useState('RESIDENCIAL');
+  const [subPlanCodigo, setSubPlanCodigo] = useState('PRUEBA');
+  const [subMaxUnidades, setSubMaxUnidades] = useState('50');
+  const [subPrecioCop, setSubPrecioCop] = useState('0');
+  const [subEstado, setSubEstado] = useState('ACTIVA');
+  const [subVenceEn, setSubVenceEn] = useState('');
+  const [savingSub, setSavingSub] = useState(false);
 
   // Modal eliminar usuario o purgar datos
   const [deleteTarget, setDeleteTarget] = useState<{
@@ -395,6 +441,7 @@ export function AdminPanel({
       nombre: string;
       precioMensualCop: number;
       maxCopropiedadesSugerido: number;
+      maxUnidadesSugerido: number;
       descripcion: string;
     },
   ) => {
@@ -404,7 +451,7 @@ export function AdminPanel({
       toast({
         tone: 'ok',
         title: `Plan ${res.plan.codigo} actualizado`,
-        msg: `Tarifa vigente: ${fmtMoney(res.plan.precioMensualCop)}/mes`,
+        msg: `Tarifa: ${fmtMoney(res.plan.precioMensualCop)}/mes · Hasta ${res.plan.maxUnidadesSugerido} unidades`,
       });
       await cargar();
     } catch (err: unknown) {
@@ -415,6 +462,82 @@ export function AdminPanel({
       });
     } finally {
       setSavingPlan(null);
+    }
+  };
+
+  const abrirModalSuscripcion = (co: AdminTenantHealthItem) => {
+    setSubTarget(co);
+    setSubOrgNombre(co.organizacionNombre || co.nombreCorto);
+    setSubOrgTipo(co.organizacionTipo || 'PROPIEDAD_DIRECTA');
+    setSubTipoPropiedad(co.tipoPropiedad || 'RESIDENCIAL');
+    setSubPlanCodigo(co.planCodigo || 'PRUEBA');
+    setSubMaxUnidades(String(co.maxUnidadesPlan || 50));
+    setSubPrecioCop(String(co.precioMensualCop ?? 0));
+    setSubEstado(co.suscripcionEstado || 'ACTIVA');
+    setSubVenceEn(co.suscripcionVenceEn ? co.suscripcionVenceEn.slice(0, 10) : '');
+  };
+
+  const guardarSuscripcionPropiedad = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!subTarget) return;
+    const maxU = Number(subMaxUnidades);
+    const price = Number(subPrecioCop);
+    if (!Number.isFinite(price) || price < 0) {
+      toast({ tone: 'error', title: 'Tarifa inválida', msg: 'Ingresa una tarifa mensual válida mayor o igual a $ 0.' });
+      return;
+    }
+    setSavingSub(true);
+    try {
+      const res = await adminUpdateTenantSubscriptionApi(subTarget.id, {
+        organizacionNombre: subOrgNombre.trim() || subTarget.nombreCorto,
+        organizacionTipo: subOrgTipo,
+        tipoPropiedad: subTipoPropiedad,
+        planCodigo: subPlanCodigo.trim().toUpperCase(),
+        maxUnidadesPlan: Number.isFinite(maxU) && maxU >= 1 ? Math.round(maxU) : 50,
+        precioMensualCop: Math.round(price),
+        suscripcionEstado: subEstado,
+        suscripcionVenceEn: subVenceEn.trim(),
+      });
+      toast({
+        tone: 'ok',
+        title: `Suscripción actualizada · ${res.tenant.nombreCorto}`,
+        msg: `${res.tenant.planCodigo} · ${fmtMoney(res.tenant.precioMensualCop)}/mes · hasta ${res.tenant.maxUnidadesPlan} uds`,
+      });
+      setSubTarget(null);
+      await cargar();
+    } catch (err: unknown) {
+      toast({
+        tone: 'error',
+        title: 'No se pudo actualizar la suscripción',
+        msg: err instanceof Error ? err.message : 'Error inesperado',
+      });
+    } finally {
+      setSavingSub(false);
+    }
+  };
+
+  const extenderSuscripcionPropiedad = async (co: AdminTenantHealthItem, days: number) => {
+    setSavingSub(true);
+    try {
+      const res = await adminUpdateTenantSubscriptionApi(co.id, {
+        suscripcionEstado: 'PRUEBA',
+        extendDays: days,
+      });
+      toast({
+        tone: 'ok',
+        title: `+${days} días aplicados`,
+        msg: `Nuevo vencimiento: ${fmtFechaCorta(res.tenant.suscripcionVenceEn)}`,
+      });
+      setSubTarget(null);
+      await cargar();
+    } catch (err: unknown) {
+      toast({
+        tone: 'error',
+        title: 'No se pudo extender el plazo',
+        msg: err instanceof Error ? err.message : 'Error inesperado',
+      });
+    } finally {
+      setSavingSub(false);
     }
   };
 
@@ -655,13 +778,36 @@ export function AdminPanel({
         c.razonSocial.toLowerCase().includes(q) ||
         c.nit.toLowerCase().includes(q) ||
         c.ciudad.toLowerCase().includes(q) ||
-        c.ownerEmail.toLowerCase().includes(q),
+        c.ownerEmail.toLowerCase().includes(q) ||
+        c.organizacionNombre.toLowerCase().includes(q) ||
+        c.planCodigo.toLowerCase().includes(q) ||
+        c.tipoPropiedad.toLowerCase().includes(q),
     );
   }, [data, tenantSearch]);
 
   const alertas = useMemo(() => {
     if (!data) return [];
     const out: Array<{ id: string; tone: 'warn' | 'info'; title: string; detail: string; goTab: ConsoleTab }> = [];
+    for (const co of data.copropiedades) {
+      if (co.totalUnidades > (co.maxUnidadesPlan || 50)) {
+        out.push({
+          id: `cap-${co.id}`,
+          tone: 'warn',
+          title: `Upgrade de unidades sugerido: ${co.nombreCorto}`,
+          detail: `${co.totalUnidades} / ${co.maxUnidadesPlan} uds · Plan ${co.planCodigo} · Org: ${co.organizacionNombre}`,
+          goTab: 'copropiedades',
+        });
+      }
+      if (co.suscripcionEstado === 'SUSPENDIDA' || co.suscripcionEstado === 'VENCIDA') {
+        out.push({
+          id: `sub-st-${co.id}`,
+          tone: 'warn',
+          title: `Suscripción ${co.suscripcionEstado.toLowerCase()}: ${co.nombreCorto}`,
+          detail: `${co.organizacionNombre} · Plan ${co.planCodigo} (${fmtMoney(co.precioMensualCop)}/mes)`,
+          goTab: 'copropiedades',
+        });
+      }
+    }
     for (const c of data.contadores) {
       const d = diasRestantes(c.expiresAt);
       if (c.activo && !c.vencido && d !== null && d <= 5) {
@@ -689,7 +835,7 @@ export function AdminPanel({
           id: `gw-${co.id}`,
           tone: 'info',
           title: `Sin pasarela configurada: ${co.nombreCorto}`,
-          detail: `Solo Bre-B/pruebas · ${co.totalUnidades} unidades · Firma: ${co.ownerNombre || co.ownerEmail || 'N/A'}`,
+          detail: `Solo Bre-B/pruebas · ${co.totalUnidades} unidades · Org: ${co.organizacionNombre || co.ownerEmail || 'N/A'}`,
           goTab: 'copropiedades',
         });
       }
@@ -734,9 +880,9 @@ export function AdminPanel({
         {(
           [
             { id: 'resumen', label: 'Resumen & MRR' },
-            { id: 'planes', label: `Planes y precios (${data?.planes.length ?? 4})` },
+            { id: 'copropiedades', label: `Propiedades y suscripciones (${data?.totalCopropiedades ?? 0})` },
+            { id: 'planes', label: `Planes por unidades (${data?.planes.length ?? 5})` },
             { id: 'usuarios', label: `Usuarios y firmas (${data?.totalUsuarios ?? 0})` },
-            { id: 'copropiedades', label: `Copropiedades (${data?.totalCopropiedades ?? 0})` },
             { id: 'operacion', label: 'Operaciones & Auditoría' },
           ] as Array<{ id: ConsoleTab; label: string }>
         ).map((t) => (
@@ -761,25 +907,38 @@ export function AdminPanel({
         <>
           <div className="stat-grid">
             <Stat
-              label="MRR mensual estimado"
-              value={fmtMoney(data.mrrCop)}
-              hint={`ARR proyectado: ${fmtMoney(data.arrCop)}`}
+              label="MRR Propiedades"
+              value={fmtMoney(data.mrrPropiedadesCop ?? 0)}
+              hint={
+                data.mrrCop > 0
+                  ? `MRR legado firmas: ${fmtMoney(data.mrrCop)}/mes`
+                  : 'Suscripciones directas por rango de unidades'
+              }
               tone="accent"
             />
             <Stat
-              label="Firmas contables activas"
-              value={`${data.contadoresActivos} / ${data.totalContadores}`}
-              hint="Contadores / firmas principales"
+              label="Red de propiedades"
+              value={`${data.totalCopropiedades} propiedades`}
+              hint={`${data.totalUnidades} unidades inmobiliarias`}
             />
             <Stat
-              label="Red Vértika"
-              value={`${data.totalCopropiedades} conjuntos`}
-              hint={`${data.totalUnidades} unidades inmobiliarias`}
+              label="Capacidad / Upgrades"
+              value={
+                (data.propiedadesSobreCupo ?? 0) > 0
+                  ? `${data.propiedadesSobreCupo} sobre cupo`
+                  : 'Dentro de cupo'
+              }
+              hint={
+                (data.propiedadesSobreCupo ?? 0) > 0
+                  ? 'Propiedades listas para subir de plan'
+                  : 'Todas las propiedades dentro de su rango'
+              }
+              tone={(data.propiedadesSobreCupo ?? 0) > 0 ? 'warn' : 'ok'}
             />
             <Stat
               label="Usuarios globales"
               value={`${data.usuariosActivos} / ${data.totalUsuarios}`}
-              hint="Todos los roles registrados"
+              hint={`${data.contadoresActivos} contador(es) / firma(s) activas`}
             />
             <Stat
               label="Pruebas vigentes"
@@ -919,13 +1078,14 @@ export function AdminPanel({
         <section className="card">
           <div className="card-head">
             <div>
-              <h2>Planes SaaS y tarifas editables</h2>
+              <h2>Planes SaaS por rango de unidades (todo incluido)</h2>
               <p>
-                Ajusta en cualquier momento el precio base mensual de cada plan; el MRR se recalcula al instante. Además puedes
-                asignar una tarifa negociada puntual a una firma desde la pestaña <strong>Usuarios y firmas</strong>.
+                Todos los planes incluyen la plataforma completa (Censo, Cartera, Pasarela, Operación, XML y Contabilidad) y escalan por{' '}
+                <strong>capacidad de unidades</strong>. Edita el rango y tarifa de cada plan; puedes personalizar cada propiedad en{' '}
+                <strong>Propiedades y suscripciones</strong>.
               </p>
             </div>
-            <Badge tone="accent">MRR actual: {fmtMoney(data.mrrCop)}/mes</Badge>
+            <Badge tone="accent">MRR propiedades: {fmtMoney(data.mrrPropiedadesCop ?? 0)}/mes</Badge>
           </div>
 
           <div
@@ -937,7 +1097,7 @@ export function AdminPanel({
           >
             {data.planes.map((plan) => (
               <PlanEditorRow
-                key={`${plan.codigo}-${plan.precioMensualCop}-${plan.maxCopropiedadesSugerido}`}
+                key={`${plan.codigo}-${plan.precioMensualCop}-${plan.maxCopropiedadesSugerido}-${plan.maxUnidadesSugerido}`}
                 plan={plan}
                 saving={savingPlan === plan.codigo}
                 onSave={guardarPlan}
@@ -1308,18 +1468,18 @@ export function AdminPanel({
         <section className="card">
           <div className="card-head">
             <div>
-              <h2>Directorio de copropiedades y salud operativa</h2>
+              <h2>Propiedades, organizaciones y suscripciones</h2>
               <p>
-                Solo metadatos operativos (sin cédulas, correos de residentes ni asientos). Si un cliente solicita ayuda técnica,
-                usa <strong>Soporte auditado</strong> con motivo obligatorio.
+                Cada propiedad pertenece a una <strong>Organización</strong> cliente con plan todo incluido según su{' '}
+                <strong>capacidad de unidades</strong>. Cero acceso por defecto a contabilidad; usa <strong>Soporte auditado</strong> solo bajo solicitud.
               </p>
             </div>
             <input
               type="search"
-              placeholder="Buscar conjunto, NIT, ciudad o firma…"
+              placeholder="Buscar propiedad, organización, NIT o plan…"
               value={tenantSearch}
               onChange={(e) => setTenantSearch(e.target.value)}
-              style={{ minWidth: 230 }}
+              style={{ minWidth: 250 }}
             />
           </div>
 
@@ -1327,71 +1487,111 @@ export function AdminPanel({
             <table className="table">
               <thead>
                 <tr>
-                  <th>Copropiedad</th>
-                  <th>Firma / Responsable</th>
-                  <th>Unidades</th>
-                  <th>Periodo</th>
-                  <th>Pasarela pagos</th>
-                  <th>Actividad (30d)</th>
-                  <th>Soporte</th>
+                  <th>Propiedad</th>
+                  <th>Organización cliente</th>
+                  <th>Capacidad unidades</th>
+                  <th>Plan y tarifa</th>
+                  <th>Pasarela / Actividad</th>
+                  <th>Acciones</th>
                 </tr>
               </thead>
               <tbody>
-                {copropiedadesFiltradas.map((co) => (
-                  <tr key={co.id}>
-                    <td>
-                      <strong>{co.nombreCorto}</strong>
-                      <div className="muted" style={{ fontSize: 12 }}>
-                        NIT {co.nit} · {co.ciudad}
-                      </div>
-                    </td>
-                    <td>
-                      <div>{co.ownerNombre || 'Sin titular'}</div>
-                      <div className="muted" style={{ fontSize: 11.5 }}>
-                        {co.ownerEmail}
-                      </div>
-                    </td>
-                    <td>
-                      <strong>{co.totalUnidades}</strong>
-                    </td>
-                    <td className="mono">{co.periodoActual}</td>
-                    <td>
-                      <Badge tone={co.pasarelaConfigurada ? 'ok' : 'info'}>
-                        {co.pasarelaActiva} · {co.pasarelaConfigurada ? 'Activa' : 'Pruebas / Bre-B'}
-                      </Badge>
-                      {co.envioAutoActivo && (
-                        <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>
-                          Envío auto activo
+                {copropiedadesFiltradas.map((co) => {
+                  const maxU = Math.max(1, co.maxUnidadesPlan || 50);
+                  const pct = Math.min(100, Math.round((co.totalUnidades / maxU) * 100));
+                  const sobreCupo = co.totalUnidades > maxU;
+                  const barColor = sobreCupo ? '#DC2626' : pct >= 85 ? '#D97706' : '#0F766E';
+                  const estadoTone =
+                    co.suscripcionEstado === 'ACTIVA'
+                      ? 'ok'
+                      : co.suscripcionEstado === 'PRUEBA'
+                        ? 'info'
+                        : 'warn';
+
+                  return (
+                    <tr key={co.id}>
+                      <td>
+                        <strong>{co.nombreCorto}</strong>
+                        <div className="muted" style={{ fontSize: 12 }}>
+                          NIT {co.nit} · {co.ciudad}
                         </div>
-                      )}
-                    </td>
-                    <td>
-                      <div>
-                        <strong>{co.comprobantes30d}</strong> movs (30d)
-                      </div>
-                      <div className="muted" style={{ fontSize: 11.5 }}>
-                        {fmtFechaHoraCorta(co.ultimaActividad)}
-                      </div>
-                    </td>
-                    <td>
-                      <Btn
-                        size="xs"
-                        variant="outline"
-                        disabled={!onEnterSupportMode}
-                        onClick={() => {
-                          setSupportTarget(co);
-                          setSupportReason('');
-                        }}
-                      >
-                        Soporte auditado (30m)
-                      </Btn>
-                    </td>
-                  </tr>
-                ))}
+                        <div style={{ marginTop: 4, display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                          <Badge tone="neutral">{TIPO_PROPIEDAD_LABELS[co.tipoPropiedad] ?? co.tipoPropiedad}</Badge>
+                          <Badge tone="neutral">{co.periodoActual}</Badge>
+                        </div>
+                      </td>
+                      <td>
+                        <strong>{co.organizacionNombre || co.nombreCorto}</strong>
+                        <div className="muted" style={{ fontSize: 11.5 }}>
+                          {ORG_TIPO_LABELS[co.organizacionTipo] ?? co.organizacionTipo}
+                        </div>
+                        {co.ownerEmail && (
+                          <div className="muted" style={{ fontSize: 11 }}>
+                            Titular: {co.ownerNombre ? `${co.ownerNombre} · ` : ''}
+                            {co.ownerEmail}
+                          </div>
+                        )}
+                      </td>
+                      <td style={{ minWidth: 150 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 4 }}>
+                          <strong>
+                            {co.totalUnidades} / {maxU}
+                          </strong>
+                          <span style={{ color: barColor, fontWeight: 600 }}>
+                            {sobreCupo ? 'Sobre cupo' : `${pct}%`}
+                          </span>
+                        </div>
+                        <div style={{ height: 6, background: '#E4E4E7', borderRadius: 99, overflow: 'hidden' }}>
+                          <div style={{ width: `${pct}%`, height: '100%', background: barColor }} />
+                        </div>
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
+                          <Badge tone="accent">{co.planCodigo || 'PRUEBA'}</Badge>
+                          <Badge tone={estadoTone}>{co.suscripcionEstado || 'ACTIVA'}</Badge>
+                        </div>
+                        <div style={{ fontSize: 12.5, fontWeight: 600, marginTop: 4 }}>
+                          {fmtMoney(co.precioMensualCop ?? 0)}/mes
+                        </div>
+                        {co.suscripcionVenceEn && (
+                          <div className="muted" style={{ fontSize: 11 }}>
+                            Vence: {fmtFechaCorta(co.suscripcionVenceEn)}
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        <Badge tone={co.pasarelaConfigurada ? 'ok' : 'info'}>
+                          {co.pasarelaActiva} · {co.pasarelaConfigurada ? 'Activa' : 'Pruebas / Bre-B'}
+                        </Badge>
+                        <div className="muted" style={{ fontSize: 11.5, marginTop: 4 }}>
+                          {co.comprobantes30d} movs (30d) · {fmtFechaHoraCorta(co.ultimaActividad)}
+                        </div>
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                          <Btn size="xs" variant="primary" onClick={() => abrirModalSuscripcion(co)}>
+                            Plan y org.
+                          </Btn>
+                          <Btn
+                            size="xs"
+                            variant="outline"
+                            disabled={!onEnterSupportMode}
+                            onClick={() => {
+                              setSupportTarget(co);
+                              setSupportReason('');
+                            }}
+                          >
+                            Soporte (30m)
+                          </Btn>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
                 {copropiedadesFiltradas.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="muted" style={{ textAlign: 'center', padding: 24 }}>
-                      No hay copropiedades que coincidan con el filtro.
+                    <td colSpan={6} className="muted" style={{ textAlign: 'center', padding: 24 }}>
+                      No hay propiedades que coincidan con el filtro.
                     </td>
                   </tr>
                 )}
@@ -2138,6 +2338,152 @@ export function AdminPanel({
             </Btn>
           </div>
         </form>
+      </Modal>
+
+      {/* Modal plan, organización y rango de unidades de propiedad */}
+      <Modal
+        open={Boolean(subTarget)}
+        onClose={() => setSubTarget(null)}
+        title={`Suscripción de propiedad · ${subTarget?.nombreCorto ?? ''}`}
+        subtitle="Define la organización cliente, el tipo de propiedad y el rango de unidades contratado (todo incluido)"
+        width={540}
+      >
+        {subTarget && (
+          <form onSubmit={(e) => void guardarSuscripcionPropiedad(e)} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 10 }}>
+              <label className="campo">
+                <small>Organización / Cliente que paga</small>
+                <input
+                  required
+                  value={subOrgNombre}
+                  onChange={(e) => setSubOrgNombre(e.target.value)}
+                  placeholder="Ej. Conjunto Altavista P.H."
+                  style={{ width: '100%', marginTop: 4 }}
+                />
+              </label>
+              <label className="campo">
+                <small>Modelo cliente</small>
+                <select
+                  value={subOrgTipo}
+                  onChange={(e) => setSubOrgTipo(e.target.value)}
+                  style={{ width: '100%', marginTop: 4 }}
+                >
+                  <option value="PROPIEDAD_DIRECTA">Cliente directo</option>
+                  <option value="FIRMA_ADMINISTRADORA">Firma administradora</option>
+                  <option value="FIRMA_CONTABLE">Firma contable</option>
+                </select>
+              </label>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <label className="campo">
+                <small>Tipo de propiedad</small>
+                <select
+                  value={subTipoPropiedad}
+                  onChange={(e) => setSubTipoPropiedad(e.target.value)}
+                  style={{ width: '100%', marginTop: 4 }}
+                >
+                  <option value="RESIDENCIAL">Residencial (PH)</option>
+                  <option value="PARCELACION">Parcelación</option>
+                  <option value="COMERCIAL">Centro Comercial</option>
+                  <option value="MIXTO">Mixto</option>
+                </select>
+              </label>
+              <label className="campo">
+                <small>Estado suscripción</small>
+                <select
+                  value={subEstado}
+                  onChange={(e) => setSubEstado(e.target.value)}
+                  style={{ width: '100%', marginTop: 4 }}
+                >
+                  <option value="ACTIVA">ACTIVA</option>
+                  <option value="PRUEBA">PRUEBA</option>
+                  <option value="SUSPENDIDA">SUSPENDIDA</option>
+                  <option value="VENCIDA">VENCIDA</option>
+                </select>
+              </label>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
+              <label className="campo">
+                <small>Plan base</small>
+                <select
+                  value={subPlanCodigo}
+                  onChange={(e) => {
+                    const code = e.target.value;
+                    setSubPlanCodigo(code);
+                    const p = data?.planes.find((x) => x.codigo === code);
+                    if (p) {
+                      setSubMaxUnidades(String(p.maxUnidadesSugerido ?? 60));
+                      setSubPrecioCop(String(p.precioMensualCop));
+                    }
+                  }}
+                  style={{ width: '100%', marginTop: 4 }}
+                >
+                  {(data?.planes ?? []).map((p) => (
+                    <option key={p.codigo} value={p.codigo}>
+                      {p.codigo}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="campo">
+                <small>Cupo unidades ({subTarget.totalUnidades} actuales)</small>
+                <input
+                  type="number"
+                  min={1}
+                  max={50000}
+                  value={subMaxUnidades}
+                  onChange={(e) => setSubMaxUnidades(e.target.value)}
+                  style={{ width: '100%', marginTop: 4 }}
+                />
+              </label>
+              <label className="campo">
+                <small>Tarifa mensual (COP)</small>
+                <input
+                  type="number"
+                  min={0}
+                  step={1000}
+                  value={subPrecioCop}
+                  onChange={(e) => setSubPrecioCop(e.target.value)}
+                  style={{ width: '100%', marginTop: 4 }}
+                />
+              </label>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+              <label className="campo" style={{ flex: '1 1 180px' }}>
+                <small>Vigencia hasta (vacío = permanente)</small>
+                <input
+                  type="date"
+                  value={subVenceEn}
+                  onChange={(e) => setSubVenceEn(e.target.value)}
+                  style={{ width: '100%', marginTop: 4 }}
+                />
+              </label>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <Btn size="xs" variant="outline" type="button" disabled={savingSub} onClick={() => void extenderSuscripcionPropiedad(subTarget, 15)}>
+                  +15d prueba
+                </Btn>
+                <Btn size="xs" variant="outline" type="button" disabled={savingSub} onClick={() => void extenderSuscripcionPropiedad(subTarget, 30)}>
+                  +30d
+                </Btn>
+                <Btn size="xs" variant="ghost" type="button" disabled={savingSub} onClick={() => setSubVenceEn('')}>
+                  Sin vencimiento
+                </Btn>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
+              <Btn type="button" variant="outline" onClick={() => setSubTarget(null)}>
+                Cancelar
+              </Btn>
+              <Btn type="submit" variant="primary" disabled={savingSub}>
+                {savingSub ? 'Guardando…' : 'Guardar suscripción'}
+              </Btn>
+            </div>
+          </form>
+        )}
       </Modal>
     </div>
   );

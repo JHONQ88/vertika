@@ -242,6 +242,18 @@ pub struct AdminContadorItem {
     pub copropiedades: Vec<AdminCompanyBrief>,
 }
 
+fn default_max_unidades() -> i32 {
+    60
+}
+
+fn default_tipo_propiedad() -> String {
+    "RESIDENCIAL".into()
+}
+
+fn default_suscripcion_estado() -> String {
+    "ACTIVA".into()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AdminPlanItem {
@@ -249,8 +261,12 @@ pub struct AdminPlanItem {
     pub nombre: String,
     pub precio_mensual_cop: Decimal,
     pub max_copropiedades_sugerido: i32,
+    #[serde(default = "default_max_unidades")]
+    pub max_unidades_sugerido: i32,
     pub descripcion: String,
     pub firmas_en_plan: usize,
+    #[serde(default)]
+    pub propiedades_en_plan: usize,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -262,6 +278,8 @@ pub struct UpdateAdminPlanRequest {
     pub precio_mensual_cop: Option<Decimal>,
     #[serde(default, alias = "max_copropiedades_sugerido")]
     pub max_copropiedades_sugerido: Option<i32>,
+    #[serde(default, alias = "max_unidades_sugerido")]
+    pub max_unidades_sugerido: Option<i32>,
     #[serde(default)]
     pub descripcion: Option<String>,
 }
@@ -298,6 +316,47 @@ pub struct AdminTenantHealthItem {
     pub envio_auto_activo: bool,
     pub comprobantes_30d: usize,
     pub ultima_actividad: Option<String>,
+    #[serde(default)]
+    pub organizacion_id: Option<String>,
+    #[serde(default)]
+    pub organizacion_nombre: String,
+    #[serde(default)]
+    pub organizacion_tipo: String,
+    #[serde(default = "default_tipo_propiedad")]
+    pub tipo_propiedad: String,
+    #[serde(default)]
+    pub plan_codigo: String,
+    #[serde(default = "default_max_unidades")]
+    pub max_unidades_plan: i32,
+    #[serde(default)]
+    pub precio_mensual_cop: Decimal,
+    #[serde(default = "default_suscripcion_estado")]
+    pub suscripcion_estado: String,
+    #[serde(default)]
+    pub suscripcion_vence_en: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateAdminTenantSubscriptionRequest {
+    #[serde(default, alias = "organizacion_nombre")]
+    pub organizacion_nombre: Option<String>,
+    #[serde(default, alias = "organizacion_tipo")]
+    pub organizacion_tipo: Option<String>,
+    #[serde(default, alias = "tipo_propiedad")]
+    pub tipo_propiedad: Option<String>,
+    #[serde(default, alias = "plan_codigo")]
+    pub plan_codigo: Option<String>,
+    #[serde(default, alias = "max_unidades_plan")]
+    pub max_unidades_plan: Option<i32>,
+    #[serde(default, alias = "precio_mensual_cop")]
+    pub precio_mensual_cop: Option<Decimal>,
+    #[serde(default, alias = "suscripcion_estado")]
+    pub suscripcion_estado: Option<String>,
+    #[serde(default, alias = "suscripcion_vence_en")]
+    pub suscripcion_vence_en: Option<String>,
+    #[serde(default, alias = "extend_days")]
+    pub extend_days: Option<i32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -380,6 +439,10 @@ pub struct AdminOverviewResponse {
     pub usuarios_activos: usize,
     pub total_unidades: usize,
     pub pruebas_por_vencer_5d: usize,
+    #[serde(default)]
+    pub mrr_propiedades_cop: Decimal,
+    #[serde(default)]
+    pub propiedades_sobre_cupo: usize,
     pub actividad: AdminActivityMetrics,
     pub planes: Vec<AdminPlanItem>,
     pub usuarios: Vec<AdminUserDirectoryItem>,

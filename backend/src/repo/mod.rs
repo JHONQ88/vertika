@@ -3,9 +3,9 @@ pub mod postgres;
 
 use crate::auth::{
     self, AdminContadorItem, AdminDeleteUserResponse, AdminOverviewResponse, AdminPlanItem,
-    AdminSupportSessionResponse, AuthUser, CreateContadorRequest, CreateUserRequest,
-    InviteContadorOutcome, InviteContadorRequest, PortalTokenPayload, UpdateAdminPlanRequest,
-    UpdateAdminUserRequest,
+    AdminSupportSessionResponse, AdminTenantHealthItem, AuthUser, CreateContadorRequest,
+    CreateUserRequest, InviteContadorOutcome, InviteContadorRequest, PortalTokenPayload,
+    UpdateAdminPlanRequest, UpdateAdminTenantSubscriptionRequest, UpdateAdminUserRequest,
 };
 use crate::domain::{
     ledger::{self, CARTERA_ACCOUNTS},
@@ -218,6 +218,24 @@ impl Store {
         match self {
             Store::Memory(r) => r.admin_update_plan(codigo, req, actor).await,
             Store::Postgres(r) => r.admin_update_plan(codigo, req, actor).await,
+        }
+    }
+
+    pub async fn admin_update_tenant_subscription(
+        &self,
+        company_id: &str,
+        req: UpdateAdminTenantSubscriptionRequest,
+        actor: &str,
+    ) -> Result<AdminTenantHealthItem, ApiError> {
+        match self {
+            Store::Memory(r) => {
+                r.admin_update_tenant_subscription(company_id, req, actor)
+                    .await
+            }
+            Store::Postgres(r) => {
+                r.admin_update_tenant_subscription(company_id, req, actor)
+                    .await
+            }
         }
     }
 
@@ -1837,34 +1855,87 @@ pub fn default_saas_plans() -> Vec<AdminPlanItem> {
             nombre: "Prueba gratuita".into(),
             precio_mensual_cop: Decimal::ZERO,
             max_copropiedades_sugerido: 1,
-            descripcion: "Evaluación inicial por tiempo limitado".into(),
+            max_unidades_sugerido: 50,
+            descripcion: "Evaluación inicial por tiempo limitado (todo incluido)".into(),
             firmas_en_plan: 0,
+            propiedades_en_plan: 0,
         },
         AdminPlanItem {
             codigo: "BASICO".into(),
             nombre: "Plan Básico".into(),
             precio_mensual_cop: Decimal::from(149_000),
             max_copropiedades_sugerido: 1,
-            descripcion: "1 copropiedad con portal de pagos y contabilidad ESAL".into(),
+            max_unidades_sugerido: 60,
+            descripcion: "Todo incluido hasta 60 unidades (portal, pagos, operación y contabilidad)".into(),
             firmas_en_plan: 0,
+            propiedades_en_plan: 0,
+        },
+        AdminPlanItem {
+            codigo: "ESTANDAR".into(),
+            nombre: "Plan Estándar".into(),
+            precio_mensual_cop: Decimal::from(249_000),
+            max_copropiedades_sugerido: 1,
+            max_unidades_sugerido: 150,
+            descripcion: "Todo incluido hasta 150 unidades (PH, parcelaciones o centros comerciales)".into(),
+            firmas_en_plan: 0,
+            propiedades_en_plan: 0,
         },
         AdminPlanItem {
             codigo: "FIRMA".into(),
-            nombre: "Plan Firma Contable".into(),
+            nombre: "Plan Firma / Multi-propiedad".into(),
             precio_mensual_cop: Decimal::from(390_000),
             max_copropiedades_sugerido: 5,
-            descripcion: "Hasta 5 copropiedades para firmas y contadores independientes".into(),
+            max_unidades_sugerido: 300,
+            descripcion: "Hasta 5 propiedades / 300 unidades para firmas administradoras o contables".into(),
             firmas_en_plan: 0,
+            propiedades_en_plan: 0,
         },
         AdminPlanItem {
             codigo: "ENTERPRISE".into(),
             nombre: "Plan Enterprise".into(),
             precio_mensual_cop: Decimal::from(790_000),
             max_copropiedades_sugerido: 20,
-            descripcion: "Operación multi-conjunto de alta escala y soporte prioritario".into(),
+            max_unidades_sugerido: 1000,
+            descripcion: "Operación multi-propiedad de alta escala y soporte prioritario".into(),
             firmas_en_plan: 0,
+            propiedades_en_plan: 0,
         },
     ]
+}
+
+pub fn normalize_tipo_propiedad(raw: &str) -> Result<String, ApiError> {
+    match raw.trim().to_ascii_uppercase().as_str() {
+        "RESIDENCIAL" => Ok("RESIDENCIAL".into()),
+        "PARCELACION" => Ok("PARCELACION".into()),
+        "COMERCIAL" => Ok("COMERCIAL".into()),
+        "MIXTO" => Ok("MIXTO".into()),
+        _ => Err(ApiError::unprocessable(
+            "Tipo de propiedad inválido. Usa RESIDENCIAL, PARCELACION, COMERCIAL o MIXTO.",
+        )),
+    }
+}
+
+pub fn normalize_organizacion_tipo(raw: &str) -> Result<String, ApiError> {
+    match raw.trim().to_ascii_uppercase().as_str() {
+        "PROPIEDAD_DIRECTA" => Ok("PROPIEDAD_DIRECTA".into()),
+        "FIRMA_ADMINISTRADORA" => Ok("FIRMA_ADMINISTRADORA".into()),
+        "FIRMA_CONTABLE" => Ok("FIRMA_CONTABLE".into()),
+        _ => Err(ApiError::unprocessable(
+            "Tipo de organización inválido. Usa PROPIEDAD_DIRECTA, FIRMA_ADMINISTRADORA o FIRMA_CONTABLE.",
+        )),
+    }
+}
+
+pub fn normalize_suscripcion_estado(raw: &str) -> Result<String, ApiError> {
+    match raw.trim().to_ascii_uppercase().as_str() {
+        "ACTIVA" => Ok("ACTIVA".into()),
+        "PRUEBA" => Ok("PRUEBA".into()),
+        "SUSPENDIDA" => Ok("SUSPENDIDA".into()),
+        "VENCIDA" => Ok("VENCIDA".into()),
+        _ => Err(ApiError::unprocessable(
+            "Estado de suscripción inválido. Usa ACTIVA, PRUEBA, SUSPENDIDA o VENCIDA.",
+        )),
+    }
 }
 
 pub fn resolve_effective_plan_price(

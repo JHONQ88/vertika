@@ -386,8 +386,10 @@ export interface AdminPlanItem {
   nombre: string;
   precioMensualCop: number;
   maxCopropiedadesSugerido: number;
+  maxUnidadesSugerido: number;
   descripcion: string;
   firmasEnPlan: number;
+  propiedadesEnPlan: number;
 }
 
 export interface AdminUserDirectoryItem {
@@ -418,6 +420,27 @@ export interface AdminTenantHealthItem {
   envioAutoActivo: boolean;
   comprobantes30d: number;
   ultimaActividad: string | null;
+  organizacionId?: string | null;
+  organizacionNombre: string;
+  organizacionTipo: string;
+  tipoPropiedad: string;
+  planCodigo: string;
+  maxUnidadesPlan: number;
+  precioMensualCop: number;
+  suscripcionEstado: string;
+  suscripcionVenceEn: string | null;
+}
+
+export interface UpdateAdminTenantSubscriptionPayload {
+  organizacionNombre?: string;
+  organizacionTipo?: string;
+  tipoPropiedad?: string;
+  planCodigo?: string;
+  maxUnidadesPlan?: number;
+  precioMensualCop?: number;
+  suscripcionEstado?: string;
+  suscripcionVenceEn?: string;
+  extendDays?: number;
 }
 
 export interface AdminMonthlyPoint {
@@ -469,6 +492,8 @@ export interface AdminOverviewResponse {
   usuariosActivos: number;
   totalUnidades: number;
   pruebasPorVencer5d: number;
+  mrrPropiedadesCop: number;
+  propiedadesSobreCupo: number;
   actividad: AdminActivityMetrics;
   planes: AdminPlanItem[];
   usuarios: AdminUserDirectoryItem[];
@@ -627,6 +652,7 @@ export async function adminUpdatePlanApi(
     nombre?: string;
     precioMensualCop?: number;
     maxCopropiedadesSugerido?: number;
+    maxUnidadesSugerido?: number;
     descripcion?: string;
   },
 ): Promise<{ plan: AdminPlanItem }> {
@@ -634,6 +660,19 @@ export async function adminUpdatePlanApi(
     `/api/v1/admin/plans/${encodeURIComponent(codigo)}`,
     {
       method: 'PUT',
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function adminUpdateTenantSubscriptionApi(
+  companyId: string,
+  payload: UpdateAdminTenantSubscriptionPayload,
+): Promise<{ tenant: AdminTenantHealthItem }> {
+  return request<{ tenant: AdminTenantHealthItem }>(
+    `/api/v1/admin/tenants/${encodeURIComponent(companyId)}/subscription`,
+    {
+      method: 'PATCH',
       body: JSON.stringify(payload),
     },
   );
