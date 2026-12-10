@@ -627,11 +627,29 @@ impl PostgresRepo {
             ));
         }
 
-        let company_ids: Vec<Uuid> =
-            sqlx::query_scalar("SELECT id FROM copropiedades WHERE owner_user_id = $1")
-                .bind(uid)
-                .fetch_all(&mut *tx)
-                .await?;
+        let company_ids: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT c.id
+               FROM copropiedades c
+              WHERE c.owner_user_id = $1
+                 OR (
+                     EXISTS (
+                         SELECT 1
+                           FROM usuario_copropiedad_roles r
+                          WHERE r.copropiedad_id = c.id AND r.usuario_id = $1
+                     )
+                     AND NOT EXISTS (
+                         SELECT 1
+                           FROM usuario_copropiedad_roles r2
+                           JOIN usuarios u2 ON u2.id = r2.usuario_id
+                          WHERE r2.copropiedad_id = c.id
+                            AND r2.usuario_id <> $1
+                            AND u2.is_super_admin = FALSE
+                     )
+                 )",
+        )
+        .bind(uid)
+        .fetch_all(&mut *tx)
+        .await?;
 
         let mut companies_deleted = 0usize;
         if delete_companies && !company_ids.is_empty() {

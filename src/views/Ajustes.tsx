@@ -46,6 +46,14 @@ export function Ajustes(props: VistaProps) {
   const [inboundData, setInboundData] = useState<CompanyInboundInvoicesResponse | null>(null);
   const [inboundSendersInput, setInboundSendersInput] = useState('');
   const [savingInboundSenders, setSavingInboundSenders] = useState(false);
+  const [inviteNombre, setInviteNombre] = useState('');
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [invitandoContador, setInvitandoContador] = useState(false);
+  const [inviteFeedback, setInviteFeedback] = useState<{
+    ok: boolean;
+    message: string;
+    inviteUrl?: string | null;
+  } | null>(null);
 
   useEffect(() => {
     if (!apiEnabled) return;
@@ -89,6 +97,38 @@ export function Ajustes(props: VistaProps) {
       setSavingInboundSenders(false);
     }
   };
+  const invitarContador = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inviteNombre.trim() || !inviteEmail.trim()) {
+      toast({ tone: 'warn', title: 'Datos incompletos', msg: 'Ingresa nombre y correo del contador.' });
+      return;
+    }
+    setInvitandoContador(true);
+    setInviteFeedback(null);
+    try {
+      const res = await acciones.invitarContador({
+        companyId: empresa.id,
+        nombre: inviteNombre.trim(),
+        email: inviteEmail.trim(),
+      });
+      if (res.ok) {
+        setInviteFeedback({
+          ok: true,
+          message: res.detalle ?? 'Invitación enviada al contador.',
+          inviteUrl: res.inviteUrl,
+        });
+        setInviteNombre('');
+        setInviteEmail('');
+        toast({ tone: 'ok', title: 'Contador invitado', msg: res.detalle });
+      } else {
+        setInviteFeedback({ ok: false, message: res.error ?? 'No se pudo invitar.' });
+        toast({ tone: 'error', title: 'Error invitando contador', msg: res.error });
+      }
+    } finally {
+      setInvitandoContador(false);
+    }
+  };
+
   const [testEmailRes, setTestEmailRes] = useState<EmailTestResponse | null>(null);
 
   useEffect(() => {
@@ -1096,6 +1136,79 @@ export function Ajustes(props: VistaProps) {
       )}
 
       {apiEnabled && (
+        {puedeEditar && apiEnabled && (
+          <Card
+            title="Equipo contable · Invitar Contador"
+            subtitle={`Asigna un contador público exclusivamente a ${empresa.nombreCorto} (modelo Siigo/Alegra, sin consumir cupo del plan)`}
+            actions={<Badge tone="info">Acceso por invitación</Badge>}
+          >
+            <form
+              onSubmit={(e) => void invitarContador(e)}
+              style={{ display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}
+            >
+              <label className="campo" style={{ flex: '1 1 200px', margin: 0 }}>
+                <small>Nombre completo del contador</small>
+                <input
+                  required
+                  value={inviteNombre}
+                  onChange={(e) => setInviteNombre(e.target.value)}
+                  placeholder="Ej. Laura Gómez (Contadora)"
+                  style={{ width: '100%', marginTop: 4 }}
+                />
+              </label>
+              <label className="campo" style={{ flex: '1 1 220px', margin: 0 }}>
+                <small>Correo de acceso del contador</small>
+                <input
+                  required
+                  type="email"
+                  value={inviteEmail}
+                  onChange={(e) => setInviteEmail(e.target.value)}
+                  placeholder="contadora@firma.com"
+                  style={{ width: '100%', marginTop: 4 }}
+                />
+              </label>
+              <Btn type="submit" size="sm" variant="primary" disabled={invitandoContador}>
+                {invitandoContador ? 'Enviando invitación…' : 'Invitar contador'}
+              </Btn>
+            </form>
+            {inviteFeedback && (
+              <div
+                style={{
+                  marginTop: 10,
+                  padding: '8px 12px',
+                  borderRadius: 8,
+                  background: inviteFeedback.ok ? 'var(--ok-bg, #ecfdf5)' : 'var(--err-bg, #fef2f2)',
+                  border: `1px solid ${inviteFeedback.ok ? '#a7f3d0' : '#fecaca'}`,
+                  fontSize: 13,
+                }}
+              >
+                <div>{inviteFeedback.message}</div>
+                {inviteFeedback.inviteUrl && (
+                  <div style={{ marginTop: 6, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <input
+                      readOnly
+                      className="mono"
+                      value={inviteFeedback.inviteUrl}
+                      style={{ flex: '1 1 260px', fontSize: 12 }}
+                    />
+                    <Btn
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(inviteFeedback.inviteUrl || '');
+                        toast({ tone: 'ok', title: 'Enlace copiado', msg: 'Enlace de activación copiado.' });
+                      }}
+                    >
+                      Copiar enlace
+                    </Btn>
+                  </div>
+                )}
+              </div>
+            )}
+          </Card>
+        )}
+
         <Card
           title="Buzón de Facturas Electrónicas (DIAN)"
           subtitle="Reenvía o direcciona aquí los correos con XML/ZIP DIAN para radicarlos automáticamente en la Bandeja"

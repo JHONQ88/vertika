@@ -3407,7 +3407,7 @@ export function exportarEstado(): string {
 export const API_MODE = apiEnabled;
 
 async function bootstrapFromApi(requestedCompanyId?: string) {
-  if (!apiEnabled) return;
+  if (!apiEnabled || !authSession.authenticated) return;
   const seq = ++bootstrapSeq;
   setSyncStatus({ syncing: true, lastError: null });
   try {
