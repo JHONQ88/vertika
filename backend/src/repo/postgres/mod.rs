@@ -713,6 +713,28 @@ impl PostgresRepo {
         lineas: Vec<FrontendLinea>,
         puc: &[LedgerAccount],
     ) -> Result<FrontendComprobante, ApiError> {
+        Self::insert_voucher_with_channel_tx(
+            tx, company, tipo, periodo, fecha_str, origen, descripcion, referencia, None, actor,
+            lineas, puc,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn insert_voucher_with_channel_tx(
+        tx: &mut Transaction<'_, Postgres>,
+        company: &CompanyRow,
+        tipo: &str,
+        periodo: &str,
+        fecha_str: &str,
+        origen: &str,
+        descripcion: &str,
+        referencia: Option<&str>,
+        canal_pago: Option<&str>,
+        actor: &str,
+        lineas: Vec<FrontendLinea>,
+        puc: &[LedgerAccount],
+    ) -> Result<FrontendComprobante, ApiError> {
         // Lock por copropiedad + tipo de documento para evitar colisión de consecutivos concurrentes
         sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
             .bind(format!("{}:{tipo}", company.uuid))
@@ -745,12 +767,17 @@ impl PostgresRepo {
         let fecha = parse_date(fecha_str)?;
         let now = Utc::now();
 
+        let canal_clean = canal_pago
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+
         sqlx::query(
             "INSERT INTO comprobantes_contables (
                 id, clave_externa, copropiedad_id, tipo_documento, consecutivo, periodo,
-                fecha_contable, origen_creacion, estado, descripcion, referencia,
+                fecha_contable, origen_creacion, estado, descripcion, referencia, canal_pago,
                 total_debito, total_credito, hash_contenido, creado_por, created_at
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'ASENTADO',$9,$10,$11,$12,$13,$14,$15)",
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'ASENTADO',$9,$10,$11,$12,$13,$14,$15,$16)",
         )
         .bind(comp_uuid)
         .bind(&ext_id)
@@ -762,6 +789,7 @@ impl PostgresRepo {
         .bind(origen)
         .bind(descripcion)
         .bind(referencia)
+        .bind(canal_clean.as_deref().unwrap_or(""))
         .bind(total_debito)
         .bind(total_credito)
         .bind(&hash)
@@ -815,34 +843,11 @@ impl PostgresRepo {
             total_debito,
             total_credito,
             referencia: referencia.map(ToString::to_string),
-            canal_pago: None,
+            canal_pago: canal_clean,
             hash,
             creado_por: actor.to_string(),
             created_at: now.to_rfc3339(),
         })
-    }
-
-    pub(super) async fn set_voucher_canal_pago_tx(
-        tx: &mut Transaction<'_, Postgres>,
-        company_uuid: Uuid,
-        entry_ext_id: &str,
-        canal: &str,
-    ) -> Result<(), ApiError> {
-        let clean = canal.trim();
-        if clean.is_empty() {
-            return Ok(());
-        }
-        sqlx::query(
-            "UPDATE comprobantes_contables
-                SET canal_pago = $3
-              WHERE copropiedad_id = $1 AND clave_externa = $2",
-        )
-        .bind(company_uuid)
-        .bind(entry_ext_id)
-        .bind(clean)
-        .execute(&mut **tx)
-        .await?;
-        Ok(())
     }
 
     pub(super) async fn insert_audit_tx(

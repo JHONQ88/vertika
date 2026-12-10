@@ -3468,7 +3468,7 @@ impl PostgresRepo {
             } else {
                 Some(ref_clean.as_str())
             };
-            let mut comp = Self::insert_voucher_tx(
+            let comp = Self::insert_voucher_with_channel_tx(
                 &mut tx,
                 &company,
                 "RC",
@@ -3477,16 +3477,16 @@ impl PostgresRepo {
                 "IMPORTACION_CSV",
                 &desc,
                 ref_opt,
+                if canal_clean.is_empty() {
+                    None
+                } else {
+                    Some(canal_clean.as_str())
+                },
                 actor,
                 lines,
                 &puc,
             )
             .await?;
-            if !canal_clean.is_empty() {
-                Self::set_voucher_canal_pago_tx(&mut tx, company.uuid, &comp.id, &canal_clean)
-                    .await?;
-                comp.canal_pago = Some(canal_clean);
-            }
             if !ref_key.is_empty() {
                 seen_refs.insert(ref_key);
             }

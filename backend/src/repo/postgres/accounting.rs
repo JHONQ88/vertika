@@ -479,7 +479,7 @@ impl PostgresRepo {
             .as_deref()
             .unwrap_or("CONTADOR_MANUAL")
             .to_string();
-        let mut comp = Self::insert_voucher_tx(
+        let comp = Self::insert_voucher_with_channel_tx(
             &mut tx,
             &company,
             &req.entry_type,
@@ -488,15 +488,12 @@ impl PostgresRepo {
             &origen,
             &req.description,
             req.reference.as_deref(),
+            req.canal_pago.as_deref(),
             actor,
             req.lines,
             &puc,
         )
         .await?;
-        if let Some(canal) = req.canal_pago.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            Self::set_voucher_canal_pago_tx(&mut tx, company.uuid, &comp.id, canal).await?;
-            comp.canal_pago = Some(canal.to_string());
-        }
 
         let ev = Self::insert_audit_tx(
             &mut tx,
