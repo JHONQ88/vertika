@@ -8147,7 +8147,7 @@ mod tests {
             .unwrap();
         assert_eq!(ov_res.status(), StatusCode::OK);
         let ov = json_body(ov_res).await;
-        assert_eq!(ov["mrrPropiedadesCop"], 249000);
+        assert_eq!(ov["mrrPropiedadesCop"].as_f64().unwrap(), 249000.0);
         let estandar = ov["planes"]
             .as_array()
             .unwrap()

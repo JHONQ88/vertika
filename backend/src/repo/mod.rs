@@ -289,6 +289,7 @@ impl Store {
         }
     }
 
+    #[allow(dead_code)]
     pub async fn bootstrap(&self) -> Result<Value, ApiError> {
         self.bootstrap_scoped(None, None, false).await
     }

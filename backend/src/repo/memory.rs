@@ -1889,6 +1889,7 @@ impl MemoryRepo {
         }
     }
 
+    #[allow(dead_code)]
     pub async fn bootstrap(&self) -> Result<Value, ApiError> {
         self.bootstrap_scoped(None, None, false).await
     }
@@ -1972,11 +1973,12 @@ impl MemoryRepo {
             .unwrap_or(&companies[0])
             .clone();
 
+        let company_ids_allowed: Vec<String> = companies.iter().map(|c| c.id.clone()).collect();
         let matches_scope = |emp_id: &str| -> bool {
             if scoped {
                 emp_id == active_company.id
             } else {
-                companies.iter().any(|c| c.id == emp_id)
+                company_ids_allowed.iter().any(|id| id == emp_id)
             }
         };
 
