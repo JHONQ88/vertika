@@ -2278,7 +2278,7 @@ impl PostgresRepo {
     ) -> Result<(Option<Uuid>, Option<String>, String), ApiError> {
         if let Some(uid_ref) = unidad_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             let row = sqlx::query(
-                "SELECT id, COALESCE(clave_externa, id::text) AS ext_id, codigo_unidad, torre, numero
+                "SELECT id, COALESCE(clave_externa, id::text) AS ext_id, COALESCE(codigo_unidad, '') AS codigo_unidad, grupo_torre AS torre, numero_unidad AS numero
                    FROM unidades_inmobiliarias
                   WHERE copropiedad_id = $1 AND (clave_externa = $2 OR id::text = $2)",
             )
@@ -2305,7 +2305,7 @@ impl PostgresRepo {
             return Ok((None, None, String::new()));
         }
         let u_rows = sqlx::query(
-            "SELECT id, COALESCE(clave_externa, id::text) AS ext_id, codigo_unidad, torre, numero
+            "SELECT id, COALESCE(clave_externa, id::text) AS ext_id, COALESCE(codigo_unidad, '') AS codigo_unidad, grupo_torre AS torre, numero_unidad AS numero
                FROM unidades_inmobiliarias
               WHERE copropiedad_id = $1",
         )
