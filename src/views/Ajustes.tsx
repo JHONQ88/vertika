@@ -100,7 +100,7 @@ export function Ajustes(props: VistaProps) {
   const invitarContador = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!inviteNombre.trim() || !inviteEmail.trim()) {
-      toast({ tone: 'warn', title: 'Datos incompletos', msg: 'Ingresa nombre y correo del contador.' });
+      toast({ tone: 'info', title: 'Datos incompletos', msg: 'Ingresa nombre y correo del contador.' });
       return;
     }
     setInvitandoContador(true);
