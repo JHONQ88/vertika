@@ -1,0 +1,646 @@
+use crate::{
+    auth::Role,
+    domain::{
+        BulkImportBlindajeRequest, BulkImportCensoRequest, BulkImportOperacionRequest,
+        BulkImportRecaudosRequest, BulkImportRubrosRequest, BulkImportUnitsRequest,
+        CopyThirdPartiesRequest, CreatePucAccountRequest, UpdateCompanySettingsRequest,
+        UpdateRubroBudgetRequest, UpdateUnitCobroRequest, UpsertContratoPolizaRequest,
+        UpsertMantenimientoRequest, UpsertMascotaRequest, UpsertPersonalOperativoRequest,
+        UpsertPqrsRequest, UpsertReservaZonaRequest, UpsertRubroRequest, UpsertThirdPartyRequest,
+        UpsertUnitRequest, UpsertVehiculoRequest,
+    },
+    error::ApiError,
+    extract_verified_auth, AppState,
+};
+use axum::{
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode},
+    Json,
+};
+use serde_json::{json, Value};
+use std::sync::Arc;
+
+pub async fn create_unit(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<UpsertUnitRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let unit = state
+        .store
+        .create_unit(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(unit).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+pub async fn update_unit(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, unit_id)): Path<(String, String)>,
+    Json(req): Json<UpsertUnitRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let unit = state
+        .store
+        .update_unit(&company_id, &unit_id, req, &ctx.actor_label())
+        .await?;
+    Ok(Json(serde_json::to_value(unit).unwrap_or_else(|_| json!({}))))
+}
+
+pub async fn create_third_party(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<UpsertThirdPartyRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let tp = state
+        .store
+        .create_third_party(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(tp).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+pub async fn update_third_party(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, tp_id)): Path<(String, String)>,
+    Json(req): Json<UpsertThirdPartyRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let tp = state
+        .store
+        .update_third_party(&company_id, &tp_id, req, &ctx.actor_label())
+        .await?;
+    Ok(Json(serde_json::to_value(tp).unwrap_or_else(|_| json!({}))))
+}
+
+pub async fn copy_third_parties(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<CopyThirdPartiesRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    ctx.require_company_access(&req.source_company_id)?;
+    let res = state
+        .store
+        .copy_third_parties(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok(Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))))
+}
+
+pub async fn create_puc_account(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<CreatePucAccountRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador])?;
+    let acc = state
+        .store
+        .create_puc_account(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(acc).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+pub async fn update_rubro_budget(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, rubro_id)): Path<(String, String)>,
+    Json(req): Json<UpdateRubroBudgetRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let rubro = state
+        .store
+        .update_rubro_budget(&company_id, &rubro_id, req, &ctx.actor_label())
+        .await?;
+    Ok(Json(serde_json::to_value(rubro).unwrap_or_else(|_| json!({}))))
+}
+
+pub async fn create_rubro(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<UpsertRubroRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let rubro = state
+        .store
+        .create_rubro(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(rubro).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+pub async fn delete_rubro(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, rubro_id)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    state
+        .store
+        .delete_rubro(&company_id, &rubro_id, &ctx.actor_label())
+        .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn bulk_import_rubros(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<BulkImportRubrosRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .bulk_import_rubros(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+pub async fn update_company_settings(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<UpdateCompanySettingsRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let company = state
+        .store
+        .update_company_settings(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok(Json(serde_json::to_value(company).unwrap_or_else(|_| json!({}))))
+}
+
+pub async fn company_portal_links(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let links = state.store.list_portal_links(&company_id).await?;
+    Ok(Json(json!({ "links": links })))
+}
+
+pub async fn bulk_import_units(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<BulkImportUnitsRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .bulk_import_units(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+pub async fn bulk_import_censo(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<BulkImportCensoRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .bulk_import_censo(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+pub async fn create_vehicle(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<UpsertVehiculoRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .create_vehicle(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+pub async fn update_vehicle(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, veh_id)): Path<(String, String)>,
+    Json(req): Json<UpsertVehiculoRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .update_vehicle(&company_id, &veh_id, req, &ctx.actor_label())
+        .await?;
+    Ok(Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))))
+}
+
+pub async fn delete_vehicle(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, veh_id)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    state
+        .store
+        .delete_vehicle(&company_id, &veh_id, &ctx.actor_label())
+        .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn create_pet(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<UpsertMascotaRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .create_pet(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+pub async fn update_pet(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, pet_id)): Path<(String, String)>,
+    Json(req): Json<UpsertMascotaRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .update_pet(&company_id, &pet_id, req, &ctx.actor_label())
+        .await?;
+    Ok(Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))))
+}
+
+pub async fn delete_pet(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, pet_id)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    state
+        .store
+        .delete_pet(&company_id, &pet_id, &ctx.actor_label())
+        .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn bulk_import_operacion(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<BulkImportOperacionRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .bulk_import_operacion(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+pub async fn create_mantenimiento(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<UpsertMantenimientoRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .create_mantenimiento(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+pub async fn update_mantenimiento(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, item_id)): Path<(String, String)>,
+    Json(req): Json<UpsertMantenimientoRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .update_mantenimiento(&company_id, &item_id, req, &ctx.actor_label())
+        .await?;
+    Ok(Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))))
+}
+
+pub async fn delete_mantenimiento(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, item_id)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    state
+        .store
+        .delete_mantenimiento(&company_id, &item_id, &ctx.actor_label())
+        .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn create_reserva(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<UpsertReservaZonaRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .create_reserva(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+pub async fn update_reserva(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, item_id)): Path<(String, String)>,
+    Json(req): Json<UpsertReservaZonaRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .update_reserva(&company_id, &item_id, req, &ctx.actor_label())
+        .await?;
+    Ok(Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))))
+}
+
+pub async fn delete_reserva(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, item_id)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    state
+        .store
+        .delete_reserva(&company_id, &item_id, &ctx.actor_label())
+        .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn create_pqrs(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<UpsertPqrsRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .create_pqrs(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+pub async fn update_pqrs(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, item_id)): Path<(String, String)>,
+    Json(req): Json<UpsertPqrsRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .update_pqrs(&company_id, &item_id, req, &ctx.actor_label())
+        .await?;
+    Ok(Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))))
+}
+
+pub async fn delete_pqrs(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, item_id)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    state
+        .store
+        .delete_pqrs(&company_id, &item_id, &ctx.actor_label())
+        .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn update_unit_cobro(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, unit_id)): Path<(String, String)>,
+    Json(req): Json<UpdateUnitCobroRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let unit = state
+        .store
+        .update_unit_cobro(&company_id, &unit_id, req, &ctx.actor_label())
+        .await?;
+    Ok(Json(serde_json::to_value(unit).unwrap_or_else(|_| json!({}))))
+}
+
+pub async fn bulk_import_recaudos(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<BulkImportRecaudosRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .bulk_import_recaudos(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+pub async fn create_contrato_poliza(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<UpsertContratoPolizaRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .create_contrato_poliza(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+pub async fn update_contrato_poliza(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, item_id)): Path<(String, String)>,
+    Json(req): Json<UpsertContratoPolizaRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .update_contrato_poliza(&company_id, &item_id, req, &ctx.actor_label())
+        .await?;
+    Ok(Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))))
+}
+
+pub async fn delete_contrato_poliza(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, item_id)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    state
+        .store
+        .delete_contrato_poliza(&company_id, &item_id, &ctx.actor_label())
+        .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn create_personal_operativo(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<UpsertPersonalOperativoRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .create_personal_operativo(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+pub async fn update_personal_operativo(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, item_id)): Path<(String, String)>,
+    Json(req): Json<UpsertPersonalOperativoRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .update_personal_operativo(&company_id, &item_id, req, &ctx.actor_label())
+        .await?;
+    Ok(Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))))
+}
+
+pub async fn delete_personal_operativo(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, item_id)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    state
+        .store
+        .delete_personal_operativo(&company_id, &item_id, &ctx.actor_label())
+        .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn bulk_import_blindaje(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<BulkImportBlindajeRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let res = state
+        .store
+        .bulk_import_blindaje(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))),
+    ))
+}

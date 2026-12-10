@@ -1,0 +1,527 @@
+use crate::{
+    auth::{self, Role},
+    domain::{
+        ledger::{self, EntryDraft, PreEntryDraft},
+        BalanceRequest, BillPeriodRequest, ClosePeriodRequest, CreateCompanyRequest,
+        CreateEntryRequest, CreatePreEntryRequest, LedgerAccount, UpdatePreEntryLinesRequest,
+        ValidationResult, VoidEntryRequest,
+    },
+    error::ApiError,
+    extract_verified_auth,
+    routes::{CompanyQuery, PeriodQuery},
+    AppState,
+};
+use axum::{
+    extract::{Path, Query, State},
+    http::{HeaderMap, StatusCode},
+    Json,
+};
+use serde_json::{json, Value};
+use std::sync::Arc;
+
+fn filter_array_by_company(
+    obj: &mut serde_json::Map<String, Value>,
+    key: &str,
+    field: &str,
+    allowed: &[String],
+    keep_global: bool,
+) {
+    if let Some(Value::Array(items)) = obj.get_mut(key) {
+        items.retain(|item| match item.get(field).and_then(|v| v.as_str()) {
+            Some(cid) => allowed.iter().any(|a| a == cid),
+            None => keep_global,
+        });
+    }
+}
+
+fn filter_estado_by_companies(val: &mut Value, allowed: &[String]) {
+    let Some(obj) = val.as_object_mut() else {
+        return;
+    };
+    filter_array_by_company(obj, "preAsientos", "empresaId", allowed, false);
+    filter_array_by_company(obj, "comprobantes", "empresaId", allowed, false);
+    filter_array_by_company(obj, "auditoria", "empresaId", allowed, false);
+    if let Some(Value::Object(closed)) = obj.get_mut("periodosCerrados") {
+        closed.retain(|k, _| allowed.iter().any(|a| a == k));
+    }
+    if let Some(first) = allowed.first() {
+        let active_allowed = obj
+            .get("activeCompanyId")
+            .and_then(|v| v.as_str())
+            .is_some_and(|cid| allowed.iter().any(|a| a == cid));
+        if !active_allowed {
+            obj.insert("activeCompanyId".into(), Value::String(first.clone()));
+        }
+    } else {
+        obj.insert("activeCompanyId".into(), Value::String(String::new()));
+    }
+}
+
+fn filter_bootstrap_by_companies(val: &mut Value, allowed: &[String]) {
+    let has_demo_company = allowed
+        .iter()
+        .any(|c| matches!(c.as_str(), "altavista" | "colina" | "plaza-norte"));
+    if let Some(datos) = val.get_mut("datos").and_then(|v| v.as_object_mut()) {
+        filter_array_by_company(datos, "companies", "id", allowed, false);
+        filter_array_by_company(datos, "units", "empresaId", allowed, false);
+        filter_array_by_company(datos, "terceros", "empresaId", allowed, has_demo_company);
+        filter_array_by_company(datos, "rubros", "empresaId", allowed, false);
+        filter_array_by_company(datos, "comprobantes", "empresaId", allowed, false);
+        filter_array_by_company(datos, "preAsientos", "empresaId", allowed, false);
+        filter_array_by_company(datos, "vehiculos", "empresaId", allowed, false);
+        filter_array_by_company(datos, "mascotas", "empresaId", allowed, false);
+        filter_array_by_company(datos, "mantenimientos", "empresaId", allowed, false);
+        filter_array_by_company(datos, "reservas", "empresaId", allowed, false);
+        filter_array_by_company(datos, "pqrs", "empresaId", allowed, false);
+        filter_array_by_company(datos, "contratos", "empresaId", allowed, false);
+        filter_array_by_company(datos, "personalOperativo", "empresaId", allowed, false);
+    }
+    if let Some(estado) = val.get_mut("estado") {
+        filter_estado_by_companies(estado, allowed);
+    }
+}
+
+fn filter_bootstrap_by_role(val: &mut Value, ctx: &auth::AuthContext) {
+    if ctx.is_super_admin() {
+        return;
+    }
+    let has_operator = matches!(ctx.user.rol, Role::Contador | Role::Administrador)
+        || ctx
+            .user
+            .roles
+            .iter()
+            .any(|r| matches!(r.role, Role::Contador | Role::Administrador));
+    if has_operator {
+        return;
+    }
+    let is_revisor = ctx.user.rol == Role::RevisorFiscal
+        || ctx.user.roles.iter().any(|r| r.role == Role::RevisorFiscal);
+    let is_consejo = !is_revisor;
+
+    if let Some(datos) = val.get_mut("datos").and_then(|v| v.as_object_mut()) {
+        for k in ["vehiculos", "mascotas", "reservas"] {
+            datos.insert(k.into(), Value::Array(Vec::new()));
+        }
+        if is_consejo {
+            datos.insert("preAsientos".into(), Value::Array(Vec::new()));
+            if let Some(Value::Array(terceros)) = datos.get_mut("terceros") {
+                for t in terceros.iter_mut() {
+                    let tipo = t.get("tipo").and_then(|v| v.as_str()).unwrap_or("");
+                    if matches!(tipo, "PROPIETARIO" | "ARRENDATARIO") {
+                        if let Some(obj) = t.as_object_mut() {
+                            obj.insert("email".into(), Value::String(String::new()));
+                            obj.insert("telefono".into(), Value::String(String::new()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if is_consejo {
+        if let Some(estado) = val.get_mut("estado").and_then(|v| v.as_object_mut()) {
+            estado.insert("preAsientos".into(), Value::Array(Vec::new()));
+        }
+    }
+}
+
+pub async fn create_company(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<CreateCompanyRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_any_role(&[Role::Contador])?;
+    let res = state
+        .store
+        .create_company(&ctx.user.id, ctx.is_super_admin(), req, &ctx.actor_label())
+        .await?;
+    Ok((StatusCode::CREATED, Json(json!(res))))
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BootstrapQuery {
+    #[serde(default, alias = "company_id")]
+    company_id: Option<String>,
+    #[serde(default)]
+    scope: Option<String>,
+}
+
+pub async fn bootstrap(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<BootstrapQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    let allowed_opt: Option<Vec<String>> = if ctx.is_super_admin() {
+        None
+    } else {
+        Some(ctx.allowed_company_ids())
+    };
+    let requested = q
+        .company_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let single_only = requested.is_some()
+        || q.scope
+            .as_deref()
+            .is_some_and(|s| s.eq_ignore_ascii_case("active"));
+
+    let mut bundle = state
+        .store
+        .bootstrap_scoped(allowed_opt.as_deref(), requested, single_only)
+        .await?;
+    if !ctx.is_super_admin() {
+        if let Some(allowed) = &allowed_opt {
+            filter_bootstrap_by_companies(&mut bundle, allowed);
+        }
+        filter_bootstrap_by_role(&mut bundle, &ctx);
+    }
+    Ok(Json(bundle))
+}
+
+pub async fn get_state(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    let mut payload = state.store.get_state().await?;
+    if !ctx.is_super_admin() {
+        let allowed = ctx.allowed_company_ids();
+        filter_estado_by_companies(&mut payload, &allowed);
+    }
+    Ok(Json(payload))
+}
+
+pub async fn put_state(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, ApiError> {
+    if !state.seed_demo {
+        return Err(ApiError::Forbidden(
+            "PUT /api/v1/state está deshabilitado en producción (SEED_DEMO=false).".into(),
+        ));
+    }
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    for cid in state.store.all_company_ids().await? {
+        ctx.require_company_roles(&cid, &[Role::Contador])?;
+    }
+    Ok(Json(state.store.put_state(payload).await?))
+}
+
+pub async fn reset_state(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    if !state.seed_demo {
+        return Err(ApiError::Forbidden(
+            "El reinicio a datos demo está deshabilitado cuando SEED_DEMO=false.".into(),
+        ));
+    }
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    for cid in state.store.all_company_ids().await? {
+        ctx.require_company_roles(&cid, &[Role::Contador])?;
+    }
+    Ok(Json(state.store.reset().await?))
+}
+
+pub async fn puc_catalog(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<CompanyQuery>,
+) -> Result<Json<Vec<LedgerAccount>>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    if let Some(cid) = q.company_id.as_deref().filter(|s| !s.trim().is_empty()) {
+        ctx.require_company_access(cid)?;
+    }
+    Ok(Json(state.store.list_puc(q.company_id.as_deref()).await?))
+}
+
+pub async fn validate_entry(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(draft): Json<EntryDraft>,
+) -> Result<(StatusCode, Json<ValidationResult>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_access(&draft.company_id)?;
+    let puc = state.store.list_puc(Some(&draft.company_id)).await?;
+    let result = ledger::validate_entry(&draft, &puc);
+    let status = if result.ok {
+        StatusCode::OK
+    } else {
+        StatusCode::UNPROCESSABLE_ENTITY
+    };
+    Ok((status, Json(result)))
+}
+
+pub async fn preview_entry(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(draft): Json<EntryDraft>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_access(&draft.company_id)?;
+    let puc = state.store.list_puc(Some(&draft.company_id)).await?;
+    let result = ledger::validate_entry(&draft, &puc);
+    let status = if result.ok {
+        StatusCode::OK
+    } else {
+        StatusCode::UNPROCESSABLE_ENTITY
+    };
+    Ok((
+        status,
+        Json(json!({
+            "validation": result,
+            "hash": if result.ok { Some(ledger::entry_hash(&draft)) } else { None },
+            "can_post": result.ok
+        })),
+    ))
+}
+
+pub async fn carry_forward(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(pre): Json<PreEntryDraft>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_access(&pre.company_id)?;
+    let tps = state
+        .store
+        .list_third_parties(Some(&pre.company_id))
+        .await?;
+    match ledger::carry_forward(&pre, &tps) {
+        Some(out) => Ok((
+            StatusCode::OK,
+            Json(serde_json::to_value(out).unwrap_or(json!({"applied": true}))),
+        )),
+        None => Ok((
+            StatusCode::OK,
+            Json(json!({
+                "applied": false,
+                "detail": "Sin reglas de retención aplicables para este tercero/documento."
+            })),
+        )),
+    }
+}
+
+pub async fn balance_preview(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<BalanceRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_access(&req.company_id)?;
+    let puc = state.store.list_puc(Some(&req.company_id)).await?;
+    Ok(Json(ledger::trial_balance_preview(&req, &puc)))
+}
+
+pub async fn create_pre_entry(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<CreatePreEntryRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&req.company_id, &[Role::Contador, Role::Administrador])?;
+    let out = state
+        .store
+        .create_pre_entry(req, &ctx.actor_label())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(out).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+pub async fn update_pre_entry_lines(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(req): Json<UpdatePreEntryLinesRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    let company_id = state
+        .store
+        .pre_entry_company_id(&id)
+        .await?
+        .ok_or_else(|| ApiError::NotFound(format!("Pre-asiento '{id}' no encontrado.")))?;
+    ctx.require_company_roles(&company_id, &[Role::Contador])?;
+    let updated = state.store.update_pre_entry_lines(&id, req.lineas).await?;
+    Ok(Json(serde_json::to_value(updated).unwrap_or_else(|_| json!({}))))
+}
+
+pub async fn approve_pre_entry(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    let company_id = state
+        .store
+        .pre_entry_company_id(&id)
+        .await?
+        .ok_or_else(|| ApiError::NotFound(format!("Pre-asiento '{id}' no encontrado.")))?;
+    ctx.require_company_roles(&company_id, &[Role::Contador])?;
+    let out = state
+        .store
+        .approve_pre_entry(&id, &ctx.actor_label())
+        .await?;
+    Ok(Json(serde_json::to_value(out).unwrap_or_else(|_| json!({}))))
+}
+
+pub async fn reject_pre_entry(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    let company_id = state
+        .store
+        .pre_entry_company_id(&id)
+        .await?
+        .ok_or_else(|| ApiError::NotFound(format!("Pre-asiento '{id}' no encontrado.")))?;
+    ctx.require_company_roles(&company_id, &[Role::Contador])?;
+    let ev = state
+        .store
+        .reject_pre_entry(&id, &ctx.actor_label())
+        .await?;
+    Ok(Json(json!({ "ok": true, "auditoria": ev })))
+}
+
+pub async fn create_entry(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<CreateEntryRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    let entry_kind = req.entry_type.trim().to_ascii_uppercase();
+    if matches!(entry_kind.as_str(), "RC" | "CE") {
+        ctx.require_company_roles(&req.company_id, &[Role::Contador, Role::Administrador])?;
+    } else {
+        ctx.require_company_roles(&req.company_id, &[Role::Contador])?;
+    }
+    let out = state
+        .store
+        .create_entry(req, &ctx.actor_label())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(out).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+pub async fn void_entry(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Option<Json<VoidEntryRequest>>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    let company_id = state
+        .store
+        .entry_company_id(&id)
+        .await?
+        .ok_or_else(|| ApiError::NotFound(format!("Comprobante '{id}' no encontrado.")))?;
+    ctx.require_company_roles(&company_id, &[Role::Contador])?;
+    let reason = body.and_then(|b| b.0.reason);
+    let out = state
+        .store
+        .void_entry(&id, reason, &ctx.actor_label())
+        .await?;
+    Ok(Json(serde_json::to_value(out).unwrap_or_else(|_| json!({}))))
+}
+
+pub async fn list_company_entries(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Query(q): Query<PeriodQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(
+        &company_id,
+        &[Role::Contador, Role::Administrador, Role::RevisorFiscal, Role::Consejo],
+    )?;
+    let entries = state
+        .store
+        .list_entries(&company_id, q.period.as_deref())
+        .await?;
+    Ok(Json(serde_json::to_value(entries).unwrap_or_else(|_| json!([]))))
+}
+
+pub async fn close_company_period(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, period)): Path<(String, String)>,
+    body: Option<Json<ClosePeriodRequest>>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador])?;
+    let req = body.map(|b| b.0).unwrap_or_default();
+    let out = state
+        .store
+        .close_period(&company_id, &period, req, &ctx.actor_label())
+        .await?;
+    Ok(Json(serde_json::to_value(out).unwrap_or_else(|_| json!({}))))
+}
+
+pub async fn company_trial_balance(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Query(q): Query<PeriodQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(
+        &company_id,
+        &[Role::Contador, Role::Administrador, Role::RevisorFiscal, Role::Consejo],
+    )?;
+    let period = q.period.unwrap_or_else(|| "todos".into());
+    let report = state.store.trial_balance(&company_id, &period).await?;
+    Ok(Json(report))
+}
+
+pub async fn company_audit(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(
+        &company_id,
+        &[Role::Contador, Role::Administrador, Role::RevisorFiscal, Role::Consejo],
+    )?;
+    let events = state.store.list_audit(&company_id).await?;
+    Ok(Json(serde_json::to_value(events).unwrap_or_else(|_| json!([]))))
+}
+
+pub async fn bill_company_period(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, period)): Path<(String, String)>,
+    body: Option<Json<BillPeriodRequest>>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let req = body.map(|b| b.0).unwrap_or_default();
+    let out = state
+        .store
+        .bill_period(&company_id, &period, req, &ctx.actor_label())
+        .await?;
+    Ok(Json(serde_json::to_value(out).unwrap_or_else(|_| json!({}))))
+}
+
+pub async fn open_next_company_period(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador])?;
+    let out = state
+        .store
+        .open_next_period(&company_id, &ctx.actor_label())
+        .await?;
+    Ok(Json(serde_json::to_value(out).unwrap_or_else(|_| json!({}))))
+}
