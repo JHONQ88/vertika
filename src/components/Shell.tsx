@@ -119,7 +119,11 @@ export function Topbar({
         {syncStatus && (syncStatus.syncing || syncStatus.lastError) && (
           <span title={syncStatus.lastError ?? 'Sincronizando cambios'}>
             <Badge tone={syncStatus.lastError ? 'warn' : 'info'}>
-              {syncStatus.syncing ? 'Guardando…' : 'Revisar conexión'}
+              {syncStatus.lastError
+                ? 'Revisar conexión'
+                : syncStatus.switchingCompanyName
+                  ? `Cargando ${syncStatus.switchingCompanyName}…`
+                  : 'Guardando…'}
             </Badge>
           </span>
         )}

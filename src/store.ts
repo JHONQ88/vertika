@@ -350,14 +350,17 @@ function saveDatosLocal() {
 export interface SyncStatus {
   mode: 'local' | 'demo-memory' | 'postgres';
   syncing: boolean;
+  switchingCompanyName: string | null;
   lastError: string | null;
 }
 
 let syncStatus: SyncStatus = {
   mode: apiEnabled ? 'demo-memory' : 'local',
   syncing: false,
+  switchingCompanyName: null,
   lastError: null,
 };
+let bootstrapSeq = 0;
 const syncListeners = new Set<() => void>();
 
 function setSyncStatus(patch: Partial<SyncStatus>) {
@@ -612,6 +615,8 @@ export const acciones = {
   },
 
   cerrarSesion() {
+    bootstrapSeq += 1;
+    setSyncStatus({ syncing: false, switchingCompanyName: null, lastError: null });
     if (apiEnabled && authSession.token) {
       void logoutApi();
     }
@@ -747,14 +752,14 @@ export const acciones = {
     try {
       const res = await createCompanyApi(payload);
       setAuthSession(res.user, res.token);
-      await acciones.sincronizar();
+      await acciones.sincronizar(res.copropiedad.id);
       const creada = DATOS.companies.find((c) => c.id === res.copropiedad.id) ?? res.copropiedad;
       commitLocal({
         ...state,
         activeCompanyId: creada.id,
         periodo: creada.periodoActual,
       });
-      setSyncStatus({ syncing: false, lastError: null });
+      setSyncStatus({ syncing: false, switchingCompanyName: null, lastError: null });
       return { ok: true, detalle: `${creada.nombreCorto} (${creada.nit})` };
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'No se pudo crear la copropiedad.';
@@ -821,8 +826,20 @@ export const acciones = {
 
   cambiarEmpresa(id: string) {
     const empresa = DATOS.companies.find((c) => c.id === id);
-    if (!empresa) return;
-    commitLocal({ ...state, activeCompanyId: id, periodo: empresa.periodoActual });
+    if (!apiEnabled) {
+      if (!empresa) return;
+      commitLocal({ ...state, activeCompanyId: id, periodo: empresa.periodoActual });
+      return;
+    }
+    if (empresa && state.activeCompanyId === id && !syncStatus.switchingCompanyName) {
+      return;
+    }
+    setSyncStatus({
+      syncing: true,
+      switchingCompanyName: empresa?.nombreCorto ?? id,
+      lastError: null,
+    });
+    void bootstrapFromApi(id);
   },
 
   cambiarPeriodo(periodo: string) {
@@ -3372,11 +3389,12 @@ export const acciones = {
     commitLocal(estadoInicial());
   },
 
-  async sincronizar() {
+  async sincronizar(targetCompanyId?: string) {
     const prevCompany = state.activeCompanyId;
     const prevPeriodo = state.periodo;
-    await bootstrapFromApi();
-    if (DATOS.companies.some((c) => c.id === prevCompany)) {
+    const desired = targetCompanyId ?? prevCompany;
+    await bootstrapFromApi(desired || undefined);
+    if (!targetCompanyId && DATOS.companies.some((c) => c.id === prevCompany) && state.activeCompanyId === prevCompany) {
       commitLocal({ ...state, activeCompanyId: prevCompany, periodo: prevPeriodo });
     }
   },
@@ -3388,11 +3406,14 @@ export function exportarEstado(): string {
 
 export const API_MODE = apiEnabled;
 
-async function bootstrapFromApi() {
+async function bootstrapFromApi(requestedCompanyId?: string) {
   if (!apiEnabled) return;
+  const seq = ++bootstrapSeq;
   setSyncStatus({ syncing: true, lastError: null });
   try {
-    const boot = await fetchBootstrap();
+    const boot = await fetchBootstrap(requestedCompanyId);
+    if (seq !== bootstrapSeq) return;
+
     if (boot?.datos) {
       DATOS = {
         ...boot.datos,
@@ -3411,16 +3432,25 @@ async function bootstrapFromApi() {
         })),
       );
     }
-    const puc = await fetchPucApi().catch(() => []);
+
+    const activeId =
+      boot?.estado?.activeCompanyId && DATOS.companies.some((c) => c.id === boot.estado.activeCompanyId)
+        ? boot.estado.activeCompanyId
+        : (requestedCompanyId && DATOS.companies.some((c) => c.id === requestedCompanyId)
+            ? requestedCompanyId
+            : (DATOS.companies[0]?.id ?? ''));
+
+    resetCustomPucMemory();
+    const puc = await fetchPucApi(activeId || undefined).catch(() => []);
+    if (seq !== bootstrapSeq) return;
     puc.map(mapBackendAccount).forEach(registerCuentaPuc);
+
     if (boot?.estado) {
       const nextEstado: EstadoApp = {
         ...boot.estado,
-        activeCompanyId: DATOS.companies.some((c) => c.id === boot.estado.activeCompanyId)
-          ? boot.estado.activeCompanyId
-          : (DATOS.companies[0]?.id ?? ''),
+        activeCompanyId: activeId,
         periodo:
-          DATOS.companies.find((c) => c.id === boot.estado.activeCompanyId)?.periodoActual ??
+          DATOS.companies.find((c) => c.id === activeId)?.periodoActual ??
           DATOS.companies[0]?.periodoActual ??
           boot.estado.periodo ??
           EMPTY_COMPANY.periodoActual,
@@ -3428,10 +3458,11 @@ async function bootstrapFromApi() {
       commitLocal(nextEstado);
     }
     const mode = boot?.mode === 'postgres' ? 'postgres' : 'demo-memory';
-    setSyncStatus({ mode, syncing: false, lastError: null });
+    setSyncStatus({ mode, syncing: false, switchingCompanyName: null, lastError: null });
   } catch (e: unknown) {
+    if (seq !== bootstrapSeq) return;
     const msg = e instanceof Error ? e.message : 'Backend no disponible; operando en modo local.';
-    setSyncStatus({ mode: 'local', syncing: false, lastError: msg });
+    setSyncStatus({ syncing: false, switchingCompanyName: null, lastError: msg });
     console.error('No se pudo cargar bootstrap desde backend; se usa modo local.', e);
   }
 }

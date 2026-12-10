@@ -1277,15 +1277,44 @@ async fn email_test_send(
     }
 }
 
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BootstrapQuery {
+    #[serde(default, alias = "company_id")]
+    company_id: Option<String>,
+    #[serde(default)]
+    scope: Option<String>,
+}
+
 async fn bootstrap(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
+    Query(q): Query<BootstrapQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let ctx = extract_verified_auth(&state, &headers, false).await?;
-    let mut bundle = state.store.bootstrap().await?;
+    let allowed_opt: Option<Vec<String>> = if ctx.is_super_admin() {
+        None
+    } else {
+        Some(ctx.allowed_company_ids())
+    };
+    let requested = q
+        .company_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let single_only = requested.is_some()
+        || q.scope
+            .as_deref()
+            .is_some_and(|s| s.eq_ignore_ascii_case("active"));
+
+    let mut bundle = state
+        .store
+        .bootstrap_scoped(allowed_opt.as_deref(), requested, single_only)
+        .await?;
     if !ctx.is_super_admin() {
-        let allowed = ctx.allowed_company_ids();
-        filter_bootstrap_by_companies(&mut bundle, &allowed);
+        if let Some(allowed) = &allowed_opt {
+            filter_bootstrap_by_companies(&mut bundle, allowed);
+        }
         filter_bootstrap_by_role(&mut bundle, &ctx);
     }
     Ok(Json(bundle))
@@ -7917,5 +7946,113 @@ mod tests {
         assert_eq!(relink_res.status(), StatusCode::OK);
         let relink_json = json_body(relink_res).await;
         assert_eq!(relink_json["existingAccount"], true);
+    }
+
+    #[tokio::test]
+    async fn bootstrap_scoped_to_single_company_returns_only_active_tenant_data() {
+        let router = build_router(Arc::new(AppState::demo_for_tests_with_auth(true)));
+        let tok_global = login_as(&router, "contador@vertika.co").await;
+        let tok_sa = login_as(&router, "superadmin@vertika.co").await;
+
+        // 1. Scoped request for altavista returns all 3 allowed companies in switcher,
+        //    but ONLY altavista data in detail arrays.
+        let res_alt = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/bootstrap?companyId=altavista")
+                    .header("authorization", format!("Bearer {tok_global}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res_alt.status(), StatusCode::OK);
+        let j_alt = json_body(res_alt).await;
+        assert_eq!(j_alt["scoped"], true);
+        assert_eq!(j_alt["estado"]["activeCompanyId"], "altavista");
+        assert_eq!(j_alt["datos"]["companies"].as_array().unwrap().len(), 3);
+        let alt_units = j_alt["datos"]["units"].as_array().unwrap();
+        assert!(!alt_units.is_empty());
+        assert!(alt_units.iter().all(|u| u["empresaId"] == "altavista"));
+        let alt_entries = j_alt["estado"]["comprobantes"].as_array().unwrap();
+        assert!(!alt_entries.is_empty());
+        assert!(alt_entries.iter().all(|c| c["empresaId"] == "altavista"));
+        let alt_rubros = j_alt["datos"]["rubros"].as_array().unwrap();
+        assert!(alt_rubros.iter().all(|r| r["empresaId"] == "altavista"));
+
+        // 2. Switching to colina returns ONLY colina data
+        let res_col = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/bootstrap?companyId=colina")
+                    .header("authorization", format!("Bearer {tok_global}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res_col.status(), StatusCode::OK);
+        let j_col = json_body(res_col).await;
+        assert_eq!(j_col["estado"]["activeCompanyId"], "colina");
+        let col_units = j_col["datos"]["units"].as_array().unwrap();
+        assert!(!col_units.is_empty());
+        assert!(col_units.iter().all(|u| u["empresaId"] == "colina"));
+        let col_entries = j_col["estado"]["comprobantes"].as_array().unwrap();
+        assert!(!col_entries.is_empty());
+        assert!(col_entries.iter().all(|c| c["empresaId"] == "colina"));
+
+        // 3. A user restricted to altavista requesting colina gets 403 Forbidden
+        let create_res = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/users")
+                    .header("authorization", format!("Bearer {tok_sa}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "email": "solo.altavista.boot@vertika.co",
+                            "nombre": "Solo Altavista",
+                            "password": "claveSegura2026",
+                            "rol": "ADMINISTRADOR",
+                            "companyIds": ["altavista"]
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(create_res.status(), StatusCode::CREATED);
+
+        let tok_alt = {
+            let login_res = router
+                .clone()
+                .oneshot(
+                    Request::post("/api/v1/auth/login")
+                        .header("content-type", "application/json")
+                        .body(Body::from(
+                            json!({
+                                "email": "solo.altavista.boot@vertika.co",
+                                "password": "claveSegura2026"
+                            })
+                            .to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            json_body(login_res).await["token"].as_str().unwrap().to_string()
+        };
+
+        let forbidden_res = router
+            .oneshot(
+                Request::get("/api/v1/bootstrap?companyId=colina")
+                    .header("authorization", format!("Bearer {tok_alt}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(forbidden_res.status(), StatusCode::FORBIDDEN);
     }
 }

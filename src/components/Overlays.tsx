@@ -401,10 +401,51 @@ export function EmpresasModal({
   onNuevaCopropiedad?: () => void;
   puedeCrear?: boolean;
 }) {
+  const [filtro, setFiltro] = useState('');
+  const q = filtro.trim().toLowerCase();
+  const empresasFiltradas = q
+    ? DATOS.companies.filter(
+        (c) =>
+          c.razonSocial.toLowerCase().includes(q) ||
+          c.nombreCorto.toLowerCase().includes(q) ||
+          c.nit.toLowerCase().includes(q) ||
+          c.ciudad.toLowerCase().includes(q),
+      )
+    : DATOS.companies;
+
   return (
-    <Modal open onClose={onClose} title="Cambiar de conjunto" subtitle="Un contador puede operar varios conjuntos desde una sola consola" width={720}>
-      {puedeCrear && onNuevaCopropiedad && (
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 10 }}>
+    <Modal
+      open
+      onClose={onClose}
+      title="Cambiar de propiedad"
+      subtitle="Selecciona la propiedad que deseas gestionar · Carga aislada por propiedad"
+      width={720}
+    >
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 10,
+          marginBottom: 12,
+          flexWrap: 'wrap',
+        }}
+      >
+        {DATOS.companies.length > 3 ? (
+          <input
+            type="search"
+            value={filtro}
+            onChange={(e) => setFiltro(e.target.value)}
+            placeholder="Buscar por nombre, NIT o ciudad…"
+            style={{ flex: '1 1 240px', minWidth: 200 }}
+          />
+        ) : (
+          <span style={{ fontSize: 12.5, color: 'var(--ink-2)' }}>
+            {DATOS.companies.length}{' '}
+            {DATOS.companies.length === 1 ? 'propiedad disponible' : 'propiedades disponibles'}
+          </span>
+        )}
+        {puedeCrear && onNuevaCopropiedad && (
           <Btn
             size="sm"
             variant="primary"
@@ -417,39 +458,56 @@ export function EmpresasModal({
           >
             Crear copropiedad
           </Btn>
-        </div>
-      )}
+        )}
+      </div>
+
       <div className="empresas">
-        {DATOS.companies.map((c) => {
-          const activa = c.id === estado.activeCompanyId;
-          const nUnidades = DATOS.units.filter((u) => u.empresaId === c.id).length;
-          const pendientes = estado.preAsientos.filter((p) => p.empresaId === c.id).length;
-          return (
-            <button
-              key={c.id}
-              className={`empresa-card ${activa ? 'is-active' : ''}`}
-              onClick={() => {
-                acciones.cambiarEmpresa(c.id);
-                onClose();
-              }}
-            >
-              <CompanyAvatar empresa={c} size={42} radius={10} />
-              <span className="empresa-info">
-                <strong>{c.razonSocial}</strong>
-                <small>
-                  {c.nit} · {c.ciudad}
-                </small>
-                <small>{c.direccion}</small>
-              </span>
-              <span className="empresa-meta">
-                <Badge tone="accent">{nUnidades} unidades</Badge>
-                <Badge tone={pendientes > 0 ? 'warn' : 'ok'}>{pendientes} pre-asientos</Badge>
-                <Badge tone="neutral">NIIF G{c.grupoNiif}</Badge>
-                {activa && <Badge tone="info">Activo</Badge>}
-              </span>
-            </button>
-          );
-        })}
+        {empresasFiltradas.length === 0 ? (
+          <div style={{ padding: '18px 12px', textAlign: 'center', color: 'var(--ink-2)', fontSize: 13 }}>
+            No hay propiedades que coincidan con “{filtro}”.
+          </div>
+        ) : (
+          empresasFiltradas.map((c) => {
+            const activa = c.id === estado.activeCompanyId;
+            const nUnidades = activa ? DATOS.units.filter((u) => u.empresaId === c.id).length : 0;
+            const pendientes = activa ? estado.preAsientos.filter((p) => p.empresaId === c.id).length : 0;
+            return (
+              <button
+                key={c.id}
+                className={`empresa-card ${activa ? 'is-active' : ''}`}
+                onClick={() => {
+                  acciones.cambiarEmpresa(c.id);
+                  onClose();
+                }}
+              >
+                <CompanyAvatar empresa={c} size={42} radius={10} />
+                <span className="empresa-info">
+                  <strong>{c.razonSocial}</strong>
+                  <small>
+                    {c.nit} · {c.ciudad}
+                  </small>
+                  {c.direccion && <small>{c.direccion}</small>}
+                </span>
+                <span className="empresa-meta">
+                  {activa ? (
+                    <>
+                      <Badge tone="accent">{nUnidades} unidades</Badge>
+                      {pendientes > 0 && <Badge tone="warn">{pendientes} pendientes</Badge>}
+                      <Badge tone="neutral">NIIF G{c.grupoNiif}</Badge>
+                      <Badge tone="info">Activa</Badge>
+                    </>
+                  ) : (
+                    <>
+                      <Badge tone="neutral">{fmtPeriodo(c.periodoActual)}</Badge>
+                      <Badge tone="neutral">NIIF G{c.grupoNiif}</Badge>
+                      <Badge tone="accent">Abrir</Badge>
+                    </>
+                  )}
+                </span>
+              </button>
+            );
+          })
+        )}
       </div>
     </Modal>
   );

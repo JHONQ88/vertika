@@ -272,9 +272,24 @@ impl Store {
     }
 
     pub async fn bootstrap(&self) -> Result<Value, ApiError> {
+        self.bootstrap_scoped(None, None, false).await
+    }
+
+    pub async fn bootstrap_scoped(
+        &self,
+        allowed_companies: Option<&[String]>,
+        requested_company_id: Option<&str>,
+        single_company_only: bool,
+    ) -> Result<Value, ApiError> {
         match self {
-            Store::Memory(r) => r.bootstrap().await,
-            Store::Postgres(r) => r.bootstrap().await,
+            Store::Memory(r) => {
+                r.bootstrap_scoped(allowed_companies, requested_company_id, single_company_only)
+                    .await
+            }
+            Store::Postgres(r) => {
+                r.bootstrap_scoped(allowed_companies, requested_company_id, single_company_only)
+                    .await
+            }
         }
     }
 

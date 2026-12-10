@@ -479,9 +479,25 @@ export default function App() {
           userRole={auth.user.rol}
         />
         <main className="main">
-          <Suspense fallback={<div className="vista"><div className="card">Cargando módulo…</div></div>}>
-            {renderVista()}
-          </Suspense>
+          {syncStatus.switchingCompanyName ? (
+            <div className="vista">
+              <div
+                className="card"
+                style={{ maxWidth: 460, margin: '48px auto', textAlign: 'center', padding: '28px 24px' }}
+              >
+                <strong style={{ display: 'block', fontSize: 15, marginBottom: 6 }}>
+                  Cambiando a {syncStatus.switchingCompanyName}…
+                </strong>
+                <span style={{ fontSize: 13, color: 'var(--ink-2)' }}>
+                  Cargando información aislada de la propiedad
+                </span>
+              </div>
+            </div>
+          ) : (
+            <Suspense fallback={<div className="vista"><div className="card">Cargando módulo…</div></div>}>
+              {renderVista()}
+            </Suspense>
+          )}
         </main>
       </div>
 

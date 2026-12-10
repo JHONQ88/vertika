@@ -956,11 +956,53 @@ impl PostgresRepo {
     }
 
     async fn load_bundle(&self) -> Result<(BootstrapDatos, FrontendEstadoApp), ApiError> {
-        let mut tx = self.db.pool.begin().await?;
-        Self::set_rls_bypass_tx(&mut tx, true).await?;
+        self.load_bundle_inner(None, None, false).await
+    }
 
-        let comp_rows = sqlx::query(
-            "SELECT id, COALESCE(slug, id::text) AS slug, nit, razon_social,
+    async fn load_bundle_inner(
+        &self,
+        allowed_companies: Option<&[String]>,
+        requested_company_id: Option<&str>,
+        single_company_only: bool,
+    ) -> Result<(BootstrapDatos, FrontendEstadoApp), ApiError> {
+        if let Some(allowed) = allowed_companies {
+            if allowed.is_empty() {
+                if requested_company_id.is_some_and(|s| !s.trim().is_empty()) {
+                    return Err(ApiError::Forbidden(
+                        "No tienes acceso a la copropiedad solicitada.".into(),
+                    ));
+                }
+                return Ok((
+                    BootstrapDatos {
+                        companies: Vec::new(),
+                        units: Vec::new(),
+                        terceros: Vec::new(),
+                        rubros: Vec::new(),
+                        comprobantes: Vec::new(),
+                        pre_asientos: Vec::new(),
+                        vehiculos: Vec::new(),
+                        mascotas: Vec::new(),
+                        mantenimientos: Vec::new(),
+                        reservas: Vec::new(),
+                        pqrs: Vec::new(),
+                        contratos: Vec::new(),
+                        personal_operativo: Vec::new(),
+                    },
+                    FrontendEstadoApp {
+                        version: 4,
+                        active_company_id: String::new(),
+                        periodo: Utc::now().format("%Y-%m").to_string(),
+                        pre_asientos: Vec::new(),
+                        comprobantes: Vec::new(),
+                        periodos_cerrados: HashMap::new(),
+                        auditoria: Vec::new(),
+                    },
+                ));
+            }
+        }
+
+        let mut tx = self.db.pool.begin().await?;
+        let select_cols = "SELECT id, COALESCE(slug, id::text) AS slug, nit, razon_social,
                     COALESCE(nombre_corto, razon_social) AS nombre_corto, sigla, ciudad, direccion,
                     grupo_niif, COALESCE(porcentaje_fondo_imprevistos, 1.0) AS fondo_pct,
                     tasa_mora_mensual, COALESCE(dia_corte_pronto_pago, 10::smallint) AS dia_corte,
@@ -994,21 +1036,33 @@ impl PostgresRepo {
                     COALESCE(revisor_fiscal_nombre, '') AS revisor_fiscal_nombre,
                     COALESCE(revisor_fiscal_tp, '') AS revisor_fiscal_tp,
                     COALESCE(NULLIF(codigo_dane_mpio, ''), '11001') AS codigo_dane_mpio
-               FROM copropiedades
-              ORDER BY created_at, slug",
-        )
-        .fetch_all(&mut *tx)
-        .await?;
+               FROM copropiedades";
+
+        let comp_rows = if let Some(allowed) = allowed_companies {
+            let sql = format!(
+                "{select_cols} WHERE COALESCE(slug, id::text) = ANY($1) OR id::text = ANY($1) ORDER BY created_at, slug"
+            );
+            sqlx::query(&sql)
+                .bind(allowed)
+                .fetch_all(&mut *tx)
+                .await?
+        } else {
+            let sql = format!("{select_cols} ORDER BY created_at, slug");
+            sqlx::query(&sql).fetch_all(&mut *tx).await?
+        };
 
         let mut companies = Vec::with_capacity(comp_rows.len());
         let mut slug_by_uuid: HashMap<Uuid, String> = HashMap::new();
+        let mut company_meta: Vec<(Uuid, String, String)> = Vec::with_capacity(comp_rows.len());
         for r in comp_rows {
             let uuid: Uuid = r.try_get("id")?;
             let slug: String = r.try_get("slug")?;
+            let periodo_actual: String = r.try_get::<String, _>("periodo_actual")?.trim().to_string();
             let saldos_val: Value = r.try_get("saldos_iniciales")?;
             let saldos: HashMap<String, Decimal> =
                 serde_json::from_value(saldos_val).unwrap_or_default();
             slug_by_uuid.insert(uuid, slug.clone());
+            company_meta.push((uuid, slug.clone(), periodo_actual.clone()));
             companies.push(FrontendCopropiedad {
                 id: slug,
                 nit: r.try_get("nit")?,
@@ -1024,7 +1078,7 @@ impl PostgresRepo {
                 descuento_pronto_pago_pct: r.try_get("desc_pct")?,
                 llave_bre_b: r.try_get("llave_bre_b")?,
                 presupuesto_anual: r.try_get("presupuesto_anual")?,
-                periodo_actual: r.try_get::<String, _>("periodo_actual")?.trim().to_string(),
+                periodo_actual,
                 saldos_iniciales: saldos,
                 escala: r.try_get("escala")?,
                 color: r.try_get("color")?,
@@ -1058,12 +1112,87 @@ impl PostgresRepo {
             });
         }
 
+        if companies.is_empty() {
+            if requested_company_id.is_some_and(|s| !s.trim().is_empty()) {
+                return Err(if allowed_companies.is_some() {
+                    ApiError::Forbidden("No tienes acceso a la copropiedad solicitada.".into())
+                } else {
+                    ApiError::NotFound("No existen copropiedades registradas.".into())
+                });
+            }
+            tx.commit().await?;
+            return Ok((
+                BootstrapDatos {
+                    companies,
+                    units: Vec::new(),
+                    terceros: Vec::new(),
+                    rubros: Vec::new(),
+                    comprobantes: Vec::new(),
+                    pre_asientos: Vec::new(),
+                    vehiculos: Vec::new(),
+                    mascotas: Vec::new(),
+                    mantenimientos: Vec::new(),
+                    reservas: Vec::new(),
+                    pqrs: Vec::new(),
+                    contratos: Vec::new(),
+                    personal_operativo: Vec::new(),
+                },
+                FrontendEstadoApp {
+                    version: 4,
+                    active_company_id: String::new(),
+                    periodo: Utc::now().format("%Y-%m").to_string(),
+                    pre_asientos: Vec::new(),
+                    comprobantes: Vec::new(),
+                    periodos_cerrados: HashMap::new(),
+                    auditoria: Vec::new(),
+                },
+            ));
+        }
+
+        let requested_trimmed = requested_company_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        let selected_meta = if let Some(req_id) = requested_trimmed {
+            company_meta
+                .iter()
+                .find(|(uuid, slug, _)| slug == req_id || uuid.to_string() == req_id)
+                .cloned()
+                .ok_or_else(|| {
+                    if allowed_companies.is_some() {
+                        ApiError::Forbidden("No tienes acceso a la copropiedad solicitada.".into())
+                    } else {
+                        ApiError::NotFound(format!("Copropiedad '{req_id}' no encontrada."))
+                    }
+                })?
+        } else {
+            company_meta[0].clone()
+        };
+
+        let (active_uuid, active_company_id, periodo) = selected_meta;
+        let filter_uuid: Option<Uuid> = if single_company_only || requested_trimmed.is_some() {
+            sqlx::query(
+                "SELECT set_config('app.rls_bypass', 'off', true),
+                        set_config('app.current_copropiedad_id', $1, true)",
+            )
+            .bind(active_uuid.to_string())
+            .execute(&mut *tx)
+            .await?;
+            Some(active_uuid)
+        } else {
+            Self::set_rls_bypass_tx(&mut tx, true).await?;
+            None
+        };
+
         let link_rows = sqlx::query(
             "SELECT v.unidad_id, v.rol_en_unidad, COALESCE(t.clave_externa, t.id::text) AS t_ext
                FROM vinculos_unidad_tercero v
                JOIN terceros t ON t.id = v.tercero_id
-              WHERE v.activo = TRUE",
+               JOIN unidades_inmobiliarias u ON u.id = v.unidad_id
+              WHERE v.activo = TRUE
+                AND ($1::uuid IS NULL OR u.copropiedad_id = $1)",
         )
+        .bind(filter_uuid)
         .fetch_all(&mut *tx)
         .await?;
         let mut prop_map: HashMap<Uuid, String> = HashMap::new();
@@ -1096,8 +1225,10 @@ impl PostgresRepo {
                     COALESCE(u.suspender_zonas_comunes, FALSE) AS suspender_zonas_comunes
                FROM unidades_inmobiliarias u
                JOIN copropiedades co ON co.id = u.copropiedad_id
+              WHERE ($1::uuid IS NULL OR u.copropiedad_id = $1)
               ORDER BY COALESCE(co.slug, co.id::text), u.grupo_torre, u.numero_unidad",
         )
+        .bind(filter_uuid)
         .fetch_all(&mut *tx)
         .await?;
         let mut units = Vec::with_capacity(unit_rows.len());
@@ -1141,8 +1272,10 @@ impl PostgresRepo {
             "SELECT id, copropiedad_id, unidad_id, celda_parqueadero, placa_auto, placa_moto,
                     tag_rfid, estado_autorizacion, responsable_nombre, responsable_telefono
                FROM vehiculos_unidad
+              WHERE ($1::uuid IS NULL OR copropiedad_id = $1)
               ORDER BY created_at, id",
         )
+        .bind(filter_uuid)
         .fetch_all(&mut *tx)
         .await?;
         let mut vehiculos = Vec::with_capacity(veh_rows.len());
@@ -1171,8 +1304,10 @@ impl PostgresRepo {
             "SELECT id, copropiedad_id, unidad_id, tenedor_nombre, tenedor_telefono,
                     descripcion, especie, cantidad, carnet_vacunacion, cumple_convivencia
                FROM mascotas_unidad
+              WHERE ($1::uuid IS NULL OR copropiedad_id = $1)
               ORDER BY created_at, id",
         )
+        .bind(filter_uuid)
         .fetch_all(&mut *tx)
         .await?;
         let mut mascotas = Vec::with_capacity(pet_rows.len());
@@ -1204,8 +1339,10 @@ impl PostgresRepo {
                     m.costo_mensual, m.estado_operativo, m.observaciones
                FROM mantenimientos_ph m
                LEFT JOIN terceros t ON t.id = m.proveedor_id
+              WHERE ($1::uuid IS NULL OR m.copropiedad_id = $1)
               ORDER BY m.created_at, m.codigo_equipo",
         )
+        .bind(filter_uuid)
         .fetch_all(&mut *tx)
         .await?;
         let mut mantenimientos = Vec::with_capacity(mnt_rows.len());
@@ -1236,8 +1373,10 @@ impl PostgresRepo {
                     r.estado_reserva, r.deposito_devuelto, r.comprobante_id, r.observaciones
                FROM reservas_zona_ph r
                LEFT JOIN unidades_inmobiliarias u ON u.id = r.unidad_id
+              WHERE ($1::uuid IS NULL OR r.copropiedad_id = $1)
               ORDER BY r.fecha_evento DESC, r.codigo_reserva DESC",
         )
+        .bind(filter_uuid)
         .fetch_all(&mut *tx)
         .await?;
         let mut reservas = Vec::with_capacity(res_rows.len());
@@ -1270,8 +1409,10 @@ impl PostgresRepo {
                     p.estado, p.fecha_respuesta, p.respuesta
                FROM pqrs_ph p
                LEFT JOIN unidades_inmobiliarias u ON u.id = p.unidad_id
+              WHERE ($1::uuid IS NULL OR p.copropiedad_id = $1)
               ORDER BY p.fecha_radicacion DESC, p.radicado DESC",
         )
+        .bind(filter_uuid)
         .fetch_all(&mut *tx)
         .await?;
         let mut pqrs = Vec::with_capacity(pq_rows.len());
@@ -1305,8 +1446,10 @@ impl PostgresRepo {
                     COALESCE(NULLIF(codigo_dane_mpio, ''), '11001') AS codigo_dane_mpio,
                     COALESCE(NULLIF(codigo_pais, ''), '169') AS codigo_pais
                FROM terceros
+              WHERE ($1::uuid IS NULL OR copropiedad_id IS NULL OR copropiedad_id = $1)
               ORDER BY created_at, ext_id",
         )
+        .bind(filter_uuid)
         .fetch_all(&mut *tx)
         .await?;
         let mut terceros = Vec::with_capacity(tp_rows.len());
@@ -1343,8 +1486,10 @@ impl PostgresRepo {
                FROM rubros_presupuestales r
                JOIN copropiedades co ON co.id = r.copropiedad_id
                LEFT JOIN terceros t ON t.id = r.proveedor_id
+              WHERE ($1::uuid IS NULL OR r.copropiedad_id = $1)
               ORDER BY COALESCE(co.slug, co.id::text), r.clave",
         )
+        .bind(filter_uuid)
         .fetch_all(&mut *tx)
         .await?;
         let mut rubros = Vec::with_capacity(rub_rows.len());
@@ -1370,8 +1515,10 @@ impl PostgresRepo {
                     c.valor_anual, c.valor_mensual, c.estado, c.pila_verificada_periodo, c.observaciones
                FROM contratos_polizas_ph c
                LEFT JOIN terceros t ON t.id = c.proveedor_id
+              WHERE ($1::uuid IS NULL OR c.copropiedad_id = $1)
               ORDER BY c.fecha_vencimiento, c.codigo",
         )
+        .bind(filter_uuid)
         .fetch_all(&mut *tx)
         .await?;
         let mut contratos = Vec::with_capacity(ctr_rows.len());
@@ -1404,8 +1551,10 @@ impl PostgresRepo {
                     p.turno_habitual, p.telefono, p.estado_arl, p.fecha_verificacion_pila, p.observaciones
                FROM personal_operativo_ph p
                LEFT JOIN terceros t ON t.id = p.proveedor_id
+              WHERE ($1::uuid IS NULL OR p.copropiedad_id = $1)
               ORDER BY p.empresa_contratista, p.nombre",
         )
+        .bind(filter_uuid)
         .fetch_all(&mut *tx)
         .await?;
         let mut personal_operativo = Vec::with_capacity(per_rows.len());
@@ -1429,7 +1578,7 @@ impl PostgresRepo {
             });
         }
 
-        let comprobantes = Self::load_entries_query(&mut tx, None, None).await?;
+        let comprobantes = Self::load_entries_query(&mut tx, filter_uuid, None).await?;
 
         let pre_rows = sqlx::query(
             "SELECT COALESCE(p.clave_externa, p.id::text) AS ext_id, p.copropiedad_id,
@@ -1444,8 +1593,10 @@ impl PostgresRepo {
                LEFT JOIN unidades_inmobiliarias u ON u.id = p.unidad_id
                LEFT JOIN rubros_presupuestales r ON r.id = p.rubro_id
               WHERE p.estado = 'PENDIENTE'
+                AND ($1::uuid IS NULL OR p.copropiedad_id = $1)
               ORDER BY p.fecha, p.created_at",
         )
+        .bind(filter_uuid)
         .fetch_all(&mut *tx)
         .await?;
         let mut pre_asientos = Vec::with_capacity(pre_rows.len());
@@ -1474,8 +1625,12 @@ impl PostgresRepo {
         }
 
         let closed_rows = sqlx::query(
-            "SELECT copropiedad_id, periodo FROM periodos_cerrados ORDER BY periodo",
+            "SELECT copropiedad_id, periodo
+               FROM periodos_cerrados
+              WHERE ($1::uuid IS NULL OR copropiedad_id = $1)
+              ORDER BY periodo",
         )
+        .bind(filter_uuid)
         .fetch_all(&mut *tx)
         .await?;
         let mut periodos_cerrados: HashMap<String, Vec<String>> = HashMap::new();
@@ -1495,13 +1650,19 @@ impl PostgresRepo {
         let aud_rows = sqlx::query(
             "SELECT id, copropiedad_id, actor, accion, COALESCE(detalle, '') AS detalle, metadata, created_at
                FROM auditoria_eventos
+              WHERE ($1::uuid IS NULL OR copropiedad_id = $1)
               ORDER BY created_at DESC
               LIMIT 200",
         )
+        .bind(filter_uuid)
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
-        let default_emp = companies.first().map(|c| c.id.clone()).unwrap_or_default();
+        let default_emp = if active_company_id.is_empty() {
+            companies.first().map(|c| c.id.clone()).unwrap_or_default()
+        } else {
+            active_company_id.clone()
+        };
         let mut auditoria = Vec::with_capacity(aud_rows.len());
         for ar in aud_rows {
             let id: Uuid = ar.try_get("id")?;
@@ -1524,15 +1685,6 @@ impl PostgresRepo {
                     .unwrap_or_else(|| default_emp.clone()),
             });
         }
-
-        let active_company_id = companies
-            .first()
-            .map(|c| c.id.clone())
-            .unwrap_or_else(|| "altavista".into());
-        let periodo = companies
-            .first()
-            .map(|c| c.periodo_actual.clone())
-            .unwrap_or_else(|| "2026-11".into());
 
         let datos = BootstrapDatos {
             companies,
@@ -1561,12 +1713,22 @@ impl PostgresRepo {
         Ok((datos, estado))
     }
 
-    pub async fn bootstrap(&self) -> Result<Value, ApiError> {
-        let (datos, estado) = self.load_bundle().await?;
+    pub async fn bootstrap_scoped(
+        &self,
+        allowed_companies: Option<&[String]>,
+        requested_company_id: Option<&str>,
+        single_company_only: bool,
+    ) -> Result<Value, ApiError> {
+        let scoped = single_company_only
+            || requested_company_id.is_some_and(|s| !s.trim().is_empty());
+        let (datos, estado) = self
+            .load_bundle_inner(allowed_companies, requested_company_id, scoped)
+            .await?;
         Ok(json!({
             "datos": datos,
             "estado": estado,
             "mode": "postgres",
+            "scoped": scoped,
         }))
     }
 

@@ -1645,11 +1645,217 @@ impl MemoryRepo {
     }
 
     pub async fn bootstrap(&self) -> Result<Value, ApiError> {
+        self.bootstrap_scoped(None, None, false).await
+    }
+
+    pub async fn bootstrap_scoped(
+        &self,
+        allowed_companies: Option<&[String]>,
+        requested_company_id: Option<&str>,
+        single_company_only: bool,
+    ) -> Result<Value, ApiError> {
         let g = self.inner.read().await;
+        let requested_trimmed = requested_company_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        let companies: Vec<FrontendCopropiedad> = match allowed_companies {
+            Some(allowed) => g
+                .datos
+                .companies
+                .iter()
+                .filter(|c| allowed.iter().any(|a| a == &c.id))
+                .cloned()
+                .collect(),
+            None => g.datos.companies.clone(),
+        };
+
+        let scoped = single_company_only || requested_trimmed.is_some();
+
+        if let Some(req_id) = requested_trimmed {
+            if !companies.iter().any(|c| c.id == req_id) {
+                return Err(if allowed_companies.is_some() {
+                    ApiError::Forbidden("No tienes acceso a la copropiedad solicitada.".into())
+                } else {
+                    ApiError::NotFound(format!("Copropiedad '{req_id}' no encontrada."))
+                });
+            }
+        }
+
+        if !scoped && allowed_companies.is_none() {
+            return Ok(json!({
+                "datos": g.datos,
+                "estado": g.estado,
+                "mode": "demo-memory",
+                "scoped": false,
+            }));
+        }
+
+        if companies.is_empty() {
+            return Ok(json!({
+                "datos": BootstrapDatos {
+                    companies,
+                    units: Vec::new(),
+                    terceros: Vec::new(),
+                    rubros: Vec::new(),
+                    comprobantes: Vec::new(),
+                    pre_asientos: Vec::new(),
+                    vehiculos: Vec::new(),
+                    mascotas: Vec::new(),
+                    mantenimientos: Vec::new(),
+                    reservas: Vec::new(),
+                    pqrs: Vec::new(),
+                    contratos: Vec::new(),
+                    personal_operativo: Vec::new(),
+                },
+                "estado": FrontendEstadoApp {
+                    version: 4,
+                    active_company_id: String::new(),
+                    periodo: Utc::now().format("%Y-%m").to_string(),
+                    pre_asientos: Vec::new(),
+                    comprobantes: Vec::new(),
+                    periodos_cerrados: HashMap::new(),
+                    auditoria: Vec::new(),
+                },
+                "mode": "demo-memory",
+                "scoped": scoped,
+            }));
+        }
+
+        let active_company = requested_trimmed
+            .and_then(|req_id| companies.iter().find(|c| c.id == req_id))
+            .unwrap_or(&companies[0])
+            .clone();
+
+        let matches_scope = |emp_id: &str| -> bool {
+            if scoped {
+                emp_id == active_company.id
+            } else {
+                companies.iter().any(|c| c.id == emp_id)
+            }
+        };
+
+        let comprobantes: Vec<FrontendComprobante> = g
+            .estado
+            .comprobantes
+            .iter()
+            .filter(|c| matches_scope(&c.empresa_id))
+            .cloned()
+            .collect();
+        let pre_asientos: Vec<FrontendPreAsiento> = g
+            .estado
+            .pre_asientos
+            .iter()
+            .filter(|p| matches_scope(&p.empresa_id))
+            .cloned()
+            .collect();
+        let mut periodos_cerrados: HashMap<String, Vec<String>> = HashMap::new();
+        for c in &companies {
+            let periods = if matches_scope(&c.id) {
+                g.estado.periodos_cerrados.get(&c.id).cloned().unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            periodos_cerrados.insert(c.id.clone(), periods);
+        }
+        let auditoria: Vec<FrontendAuditoria> = g
+            .estado
+            .auditoria
+            .iter()
+            .filter(|a| matches_scope(&a.empresa_id))
+            .cloned()
+            .collect();
+
+        let datos = BootstrapDatos {
+            companies,
+            units: g
+                .datos
+                .units
+                .iter()
+                .filter(|u| matches_scope(&u.empresa_id))
+                .cloned()
+                .collect(),
+            terceros: g
+                .datos
+                .terceros
+                .iter()
+                .filter(|t| t.empresa_id.as_deref().is_none_or(matches_scope))
+                .cloned()
+                .collect(),
+            rubros: g
+                .datos
+                .rubros
+                .iter()
+                .filter(|r| matches_scope(&r.empresa_id))
+                .cloned()
+                .collect(),
+            comprobantes: comprobantes.clone(),
+            pre_asientos: pre_asientos.clone(),
+            vehiculos: g
+                .datos
+                .vehiculos
+                .iter()
+                .filter(|v| matches_scope(&v.empresa_id))
+                .cloned()
+                .collect(),
+            mascotas: g
+                .datos
+                .mascotas
+                .iter()
+                .filter(|m| matches_scope(&m.empresa_id))
+                .cloned()
+                .collect(),
+            mantenimientos: g
+                .datos
+                .mantenimientos
+                .iter()
+                .filter(|m| matches_scope(&m.empresa_id))
+                .cloned()
+                .collect(),
+            reservas: g
+                .datos
+                .reservas
+                .iter()
+                .filter(|r| matches_scope(&r.empresa_id))
+                .cloned()
+                .collect(),
+            pqrs: g
+                .datos
+                .pqrs
+                .iter()
+                .filter(|p| matches_scope(&p.empresa_id))
+                .cloned()
+                .collect(),
+            contratos: g
+                .datos
+                .contratos
+                .iter()
+                .filter(|c| matches_scope(&c.empresa_id))
+                .cloned()
+                .collect(),
+            personal_operativo: g
+                .datos
+                .personal_operativo
+                .iter()
+                .filter(|p| matches_scope(&p.empresa_id))
+                .cloned()
+                .collect(),
+        };
+        let estado = FrontendEstadoApp {
+            version: 4,
+            active_company_id: active_company.id,
+            periodo: active_company.periodo_actual,
+            pre_asientos,
+            comprobantes,
+            periodos_cerrados,
+            auditoria,
+        };
+
         Ok(json!({
-            "datos": g.datos,
-            "estado": g.estado,
+            "datos": datos,
+            "estado": estado,
             "mode": "demo-memory",
+            "scoped": scoped,
         }))
     }
 

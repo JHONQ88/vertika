@@ -649,8 +649,11 @@ export async function adminStartSupportSessionApi(
   });
 }
 
-export async function fetchBootstrap(): Promise<BootstrapPayload> {
-  return request<BootstrapPayload>('/api/v1/bootstrap');
+export async function fetchBootstrap(companyId?: string): Promise<BootstrapPayload> {
+  const qs = companyId
+    ? `?companyId=${encodeURIComponent(companyId)}`
+    : '?scope=active';
+  return request<BootstrapPayload>(`/api/v1/bootstrap${qs}`);
 }
 
 export async function fetchPucApi(companyId?: string): Promise<BackendLedgerAccount[]> {
