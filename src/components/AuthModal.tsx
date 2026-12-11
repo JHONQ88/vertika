@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { apiEnabled, DEMO_MODE_ENABLED, type UserRole } from '../api';
 import { acciones, DATOS, DEMO_PERFILES, useAuth } from '../store';
 import type { ToastData } from '../ui-types';
+import { PagoSuscripcionModal } from './PagoSuscripcionModal';
 import { Badge, Btn, Modal } from './ui';
 
 const ROLES_EQUIPO: Array<{ value: UserRole; label: string }> = [
@@ -27,6 +28,7 @@ export function AuthModal({
   const [cargando, setCargando] = useState(false);
 
   const [panelExtra, setPanelExtra] = useState<'none' | 'password' | 'usuario' | 'invitar-contador'>('none');
+  const [pagoAbierto, setPagoAbierto] = useState(false);
   const [claveActual, setClaveActual] = useState('');
   const [claveNueva, setClaveNueva] = useState('');
 
@@ -215,6 +217,12 @@ export function AuthModal({
             Cambiar contraseña
           </Btn>
         )}
+        {apiEnabled && user.rol === 'CONTADOR' && !esSuperAdmin && (
+          <Btn type="button" variant="outline" size="sm" icon="coins" onClick={() => setPagoAbierto(true)}>
+            Mi suscripción{user.planNombre ? ` · ${user.planNombre}` : ''}
+          </Btn>
+        )}
+        <PagoSuscripcionModal open={pagoAbierto} onClose={() => setPagoAbierto(false)} toast={toast} />
         {apiEnabled && puedeCrearUsuarios && (
           <>
             <Btn

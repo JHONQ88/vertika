@@ -555,7 +555,12 @@ pub async fn company_cartera_report(
     Query(q): Query<PeriodQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let ctx = extract_verified_auth(&state, &headers, false).await?;
-    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    // Gobernanza (E2E Senderos): Revisor y Consejo también leen la cartera del
+    // servidor; sin esto el Consejo (sin ver_libros) quedaba en ceros con 403.
+    ctx.require_company_roles(
+        &company_id,
+        &[Role::Contador, Role::Administrador, Role::RevisorFiscal, Role::Consejo],
+    )?;
     require_funcion(&state.store, &ctx, &company_id, "ver_cartera").await?;
     let rows = state
         .store
@@ -571,7 +576,10 @@ pub async fn company_proveedores_report(
     Query(q): Query<PeriodQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let ctx = extract_verified_auth(&state, &headers, false).await?;
-    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    ctx.require_company_roles(
+        &company_id,
+        &[Role::Contador, Role::Administrador, Role::RevisorFiscal, Role::Consejo],
+    )?;
     let report = state
         .store
         .proveedores_report(&company_id, q.period.as_deref().unwrap_or(""))
@@ -608,7 +616,10 @@ pub async fn company_resumen_operativo(
     Query(q): Query<PeriodQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let ctx = extract_verified_auth(&state, &headers, false).await?;
-    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    ctx.require_company_roles(
+        &company_id,
+        &[Role::Contador, Role::Administrador, Role::RevisorFiscal, Role::Consejo],
+    )?;
     let resumen = state
         .store
         .resumen_operativo(&company_id, q.period.as_deref().unwrap_or(""))

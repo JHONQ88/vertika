@@ -25,7 +25,10 @@ export function ProveedoresPagar(props: VistaProps) {
     (tienePermiso(auth.user.rol, 'maestros') && puedeFuncion(auth.user.rol, 'pagar_proveedores', empresa.id));
   const bloqueado = esPeriodoBloqueado(estado, estado.periodo);
   // M6: sin ver_libros no hay ledger local; CxP y CE vienen del servidor.
-  const sinLibros = apiEnabled && !puedeFuncion(auth.user.rol, 'ver_libros', empresa.id);
+  const sinLibros =
+    apiEnabled &&
+    auth.user.rol === 'ADMINISTRADOR' &&
+    !puedeFuncion(auth.user.rol, 'ver_libros', empresa.id);
   const [proveedoresApi, setProveedoresApi] = useState<{
     proveedores: ProveedorFilaApi[];
     ces: CesApi[];

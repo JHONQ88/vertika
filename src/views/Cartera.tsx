@@ -65,7 +65,13 @@ export function Cartera(props: VistaProps) {
     Object.values(empresa.saldosIniciales ?? {}).reduce((s, v) => s + Math.abs(v), 0) > 0;
   // M6: sin ver_libros el ledger no viaja en el bootstrap; la cartera se
   // consume calculada en el servidor (reports/cartera).
-  const sinLibros = apiEnabled && !puedeFuncion(auth.user.rol, 'ver_libros', empresa.id);
+  // Solo el Administrador opera sin ledger (su bootstrap viene filtrado). El
+  // Consejo conserva el ledger en su bootstrap aunque no tenga ver_libros:
+  // mandarlo a los reportes lo dejaba en ceros si la API lo rechazaba (E2E).
+  const sinLibros =
+    apiEnabled &&
+    auth.user.rol === 'ADMINISTRADOR' &&
+    !puedeFuncion(auth.user.rol, 'ver_libros', empresa.id);
   const [filasApi, setFilasApi] = useState<FilaCartera[] | null>(null);
 
   useEffect(() => {

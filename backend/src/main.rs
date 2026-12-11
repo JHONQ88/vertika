@@ -2803,6 +2803,7 @@ mod tests {
         let tok_admin = login_as(&router, "admin@vertika.co").await;
         let tok_contador = login_as(&router, "contador@vertika.co").await;
         let tok_revisor = login_as(&router, "revisor@vertika.co").await;
+        let tok_consejo = login_as(&router, "consejo@vertika.co").await;
 
         // Bootstrap del ADMINISTRADOR: sin pre-asientos (data del contador).
         let boot_admin = router
@@ -2976,18 +2977,28 @@ mod tests {
             assert_eq!(res.status(), StatusCode::OK, "admin debe poder usar {path}");
         }
 
-        // El Revisor no usa el reporte operativo del Administrador.
-        let rev_ops = router
-            .clone()
-            .oneshot(
-                Request::get("/api/v1/companies/altavista/reports/resumen-operativo?period=2026-11")
-                    .header("authorization", format!("Bearer {tok_revisor}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(rev_ops.status(), StatusCode::FORBIDDEN);
+        // Gobernanza (corrección E2E Senderos): Revisor y Consejo SÍ leen los
+        // reportes operativos del servidor (solo lectura); antes el Consejo
+        // quedaba en ceros porque el front lo mandaba a estos endpoints (403).
+        for tk in [&tok_revisor, &tok_consejo] {
+            for path in [
+                "/api/v1/companies/altavista/reports/resumen-operativo?period=2026-11",
+                "/api/v1/companies/altavista/reports/cartera?period=2026-11",
+                "/api/v1/companies/altavista/reports/proveedores?period=2026-11",
+            ] {
+                let res = router
+                    .clone()
+                    .oneshot(
+                        Request::get(path)
+                            .header("authorization", format!("Bearer {tk}"))
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(res.status(), StatusCode::OK, "gobernanza debe poder leer {path}");
+            }
+        }
     }
 
     #[tokio::test]

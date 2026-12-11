@@ -43,7 +43,8 @@ export function Inicio(props: VistaProps) {
   const bloqueado = esPeriodoBloqueado(estado, estado.periodo);
   // M6: sin ver_libros el ledger no viaja en el bootstrap; los KPIs vienen
   // del resumen operativo calculado en el servidor.
-  const sinLibros = apiEnabled && !puedeFuncion(rol, 'ver_libros', empresa.id);
+  const sinLibros =
+    apiEnabled && rol === 'ADMINISTRADOR' && !puedeFuncion(rol, 'ver_libros', empresa.id);
   const [resumenApi, setResumenApi] = useState<ResumenOperativoApi | null>(null);
 
   useEffect(() => {
@@ -436,7 +437,7 @@ export function Inicio(props: VistaProps) {
         }
       />
 
-      {diasParaVencer !== null && diasParaVencer <= 15 && (
+      {diasParaVencer !== null && (diasParaVencer <= 15 || auth.user.planNombre === 'PRUEBA') && (
         <div
           style={{
             display: 'flex',
@@ -454,8 +455,10 @@ export function Inicio(props: VistaProps) {
           }}
         >
           <span>
-            Tu {diasParaVencer <= 0 ? 'periodo de prueba venció' : `periodo vence en ${diasParaVencer} día(s)`}{' '}
-            ({auth.user.planNombre ?? 'PRUEBA'}). Paga tu suscripción para seguir sin interrupciones.
+            {auth.user.planNombre === 'PRUEBA' && diasParaVencer > 15
+              ? `Estás en el periodo de prueba (${diasParaVencer} días restantes). `
+              : `Tu periodo vence en ${diasParaVencer} día(s) (${auth.user.planNombre ?? 'PRUEBA'}). `}
+            Paga tu suscripción para seguir sin interrupciones.
           </span>
           <Btn size="sm" variant="primary" icon="coins" onClick={() => setPagoSuscripcionAbierto(true)}>
             Pagar suscripción
