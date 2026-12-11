@@ -320,4 +320,18 @@ Commit `ec31fe0` (ítem 17) + ajuste del matcher de extracto, CI 106 en verde y 
 
 **Siguen abiertos solo los ítems operativos ya listados** (credenciales productivas, RADIAN/OCR, segundo SUPER_ADMIN productivo y `APP_ENCRYPTION_KEY`). Producción en ceros: la siembra v4 fue solo local (memoria) y se descartó al detener el stack. Nota: quedan modificaciones sin commitear de rediseño de landing en el árbol (trabajo del propietario, intactas).
 
+---
+
+## 19. El primer registro pregunta el rol: Contador/Firma o Administrador autogestionado (11-12-2026)
+
+Pedido del propietario: el campo «Nombre del contador o la firma» asumía el rol en el primer registro. Ahora el registro público abre con el selector **«Soy: Contador / Firma contable | Administrador del conjunto»** y el nombre pasa a ser neutro («Nombre completo o razón social»).
+
+- **Contador/Firma**: camino actual intacto (elige plan por unidades, prueba de 30 días con sus cupos).
+- **Administrador autogestionado**: cuenta en prueba para **1 copropiedad** (plan PRUEBA forzado, 30 días) y —corrección necesaria— puede **crear su conjunto** desde la bienvenida: se alinearon las tres compuertas que lo bloqueaban (ruta `create_company` admite ADMINISTRADOR con cupo, la acción del store ya no exige permiso de contabilidad, y la pantalla de bienvenida muestra el botón de crear). Al crearla queda como **ADMINISTRADOR** de su empresa (antes el creador siempre recibía el rol Contador), verificado en memoria y Postgres.
+- **Persistencia del rol elegido** (migración 026, `usuarios.rol_registro`): un Administrador recién registrado sin conjunto conserva su rol al iniciar sesión (el fallback histórico lo volvía Contador). En memoria el rol ya viajaba en la cuenta.
+- **Prueba `p9`**: registro ADMINISTRADOR (plan forzado a PRUEBA pese a pedir ENTERPRISE), login conserva el rol, crea su conjunto como ADMINISTRADOR, y el segundo intento choca con el cupo (403). Rol inválido → 422.
+- **E2E en navegador**: registro como Administrador desde la landing → bienvenida con cupo 0/1 → crea «Autogestionado» → Inicio como Administrador con banner de prueba — sin errores en consola. La primera verificación cazó dos compuertas cosméticas (botón de bienvenida y guarda del store) que ya quedaron corregidas.
+
+En paralelo quedaron cerradas las dos acciones de la Fase 0 ejecutadas por el propietario: **`APP_ENCRYPTION_KEY` creada en Render** (log de arranque sin el warning; los secretos de pasarela futuros se cifran con la llave dedicada — al estar producción en ceros no hubo que re-pegar ninguna) y el ajuste que permite crear el **segundo SUPER_ADMIN sin asignarle copropiedad** (botón del Panel Admin alineado con la validación del backend, commit `81dabff`).
+
 - **Pruebas:** matriz por defecto (frontend `03` actualizada + backend `permisos`), bootstrap del Consejo sin ledger y reportes 200 (backend `p4` extendida), ciclo de dispersión generar→acuse (backend nueva), suites completas. Verificación E2E v3 local: Contador importa el censo por UI, Consejo sin ledger con KPIs correctos, orden de dispersión con acuse, y portal del moroso con intereses y aviso de acuerdo.

@@ -1052,10 +1052,13 @@ export const acciones = {
         error: 'Crear copropiedades requiere conectar la consola al backend Rust (VITE_API_URL).',
       };
     }
-    if (!tienePermiso(authSession.user.rol, 'contabilidad')) {
+    if (
+      !tienePermiso(authSession.user.rol, 'contabilidad') &&
+      authSession.user.rol !== 'ADMINISTRADOR'
+    ) {
       return {
         ok: false,
-        error: 'Solo un Contador o Super Admin puede crear nuevas copropiedades.',
+        error: 'Solo un Contador, un Administrador autogestionado o Super Admin puede crear nuevas copropiedades.',
       };
     }
     setSyncStatus({ syncing: true, lastError: null });
