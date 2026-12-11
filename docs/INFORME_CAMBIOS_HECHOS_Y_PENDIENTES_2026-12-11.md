@@ -130,3 +130,16 @@ Con la producción ya limpia (ver anexo de la auditoría), se ejecutó el bloque
 - **Endpoint único de preview:** `POST /companies/:id/periods/:period/close-preview` (solo Contador). El cálculo se extrajo a una ruta compartida (`closing_lines_for` en memoria y `compute_closing_lines_tx` en Postgres) usada por el preview **y** por el cierre real: lo previsualizado es exactamente lo asentado, también en Postgres. El modal de confirmación consume el preview del backend en modo API (en local usa el motor con los toggles).
 - **Pruebas:** paridad preview≡posteo por HTTP (`p4_close_preview_matches_posted_voucher`: mismas cuentas/débitos/créditos; admin 403), base personalizada en ledger (`closing_lines_depreciation_only_with_ppe_balance` extendida) y en preview frontend. Suite: **41/41 frontend · 69/69 backend** (la gated de Postgres corre en CI), build y lint limpios.
 - **Verificación en producción:** tras el despliegue se ejercitó el ciclo completo con una copropiedad temporal vía API (crear → preview 200 → borrar con el endpoint de la sección 5), dejando la plataforma otra vez en ceros.
+
+---
+
+## 8. Ítem 4 · Minimización de datos (M6) y postura RLS (B2) (11-12-2026)
+
+Alcance ejecutado (sin rediseño del cálculo de cartera, que hoy ocurre en el cliente):
+
+- **Bootstrap minimizado para el Administrador:** `filter_bootstrap_by_role` ya vaciaba PII para el Consejo y datos operativos para Revisor/Consejo; ahora también suprime `preAsientos` (bandeja del Contador) para cuentas operadoras **sin** rol Contador. El Contador conserva su bandeja intacta.
+- **Libros por API alineados con la UI:** `GET /reports/balance` y `GET /companies/:id/entries` ya no aceptan el rol `ADMINISTRADOR` (403). El frontend nunca consumió esos GET (calcula desde el bootstrap), así que no hay impacto en la UI; Revisor/Consejo conservan lectura y Contador, todo.
+- **Postura RLS precisada (documentada, sin cambio de comportamiento):** la mayoría de handlers ejecuta *después* de `resolve_company_tx`, que fija `app.rls_bypass=off` + `app.current_copropiedad_id` — es decir, **RLS activa post-resolve** con políticas por tenant. El bypass queda solo en la fase pre-resolve (localizar la empresa por slug/uuid), en lecturas cross-tenant del SUPER_ADMIN (overview) y en resoluciones públicas del portal, siempre acotadas por WHERE. El riesgo residual es de disciplina de código (todo handler nuevo debe pasar por `resolve_company_tx`), no una fuga observada: las sondas cross-tenant de la auditoría devolvieron 403.
+- **Pendiente consciente (siguiente paso arquitectónico):** un endpoint server-side de cartera permitiría dejar de enviar `comprobantes` completos en el bootstrap a roles operativos. Hoy el ledger viaja al Administrador porque su Cartera se calcula en el cliente; se documenta como deuda aceptada con plan, no como cierre de M6.
+
+**Pruebas:** `p4_admin_books_minimization_work` (bootstrap del admin sin pre-asientos y del contador con ellos; balance/entries 403 para admin, 200 para revisor/contador). **Suite: 41/41 frontend (sin cambios de UI en esta tanda) · 70/70 backend**, con la gated contra PostgreSQL real en CI.

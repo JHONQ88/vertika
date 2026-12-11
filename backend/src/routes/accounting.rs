@@ -92,6 +92,22 @@ fn filter_bootstrap_by_role(val: &mut Value, ctx: &auth::AuthContext) {
             .iter()
             .any(|r| matches!(r.role, Role::Contador | Role::Administrador));
     if has_operator {
+        // M6: el Administrador sin rol Contador no usa la bandeja de
+        // pre-asientos (es del contador): no se le envía esa data.
+        let has_contador = ctx.user.rol == Role::Contador
+            || ctx
+                .user
+                .roles
+                .iter()
+                .any(|r| r.role == Role::Contador);
+        if !has_contador {
+            if let Some(estado) = val.get_mut("estado").and_then(|v| v.as_object_mut()) {
+                estado.insert("preAsientos".into(), Value::Array(Vec::new()));
+            }
+            if let Some(datos) = val.get_mut("datos").and_then(|v| v.as_object_mut()) {
+                datos.insert("preAsientos".into(), Value::Array(Vec::new()));
+            }
+        }
         return;
     }
     let is_revisor = ctx.user.rol == Role::RevisorFiscal
@@ -439,9 +455,12 @@ pub async fn list_company_entries(
     Query(q): Query<PeriodQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let ctx = extract_verified_auth(&state, &headers, false).await?;
+    // M6: los libros no van para el Administrador (la UI ya se los oculta;
+    // la API deja de entregárselos también). La cartera operativa del admin
+    // se calcula desde el bootstrap, no desde este endpoint.
     ctx.require_company_roles(
         &company_id,
-        &[Role::Contador, Role::Administrador, Role::RevisorFiscal, Role::Consejo],
+        &[Role::Contador, Role::RevisorFiscal, Role::Consejo],
     )?;
     let entries = state
         .store
@@ -504,9 +523,10 @@ pub async fn company_trial_balance(
     Query(q): Query<PeriodQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let ctx = extract_verified_auth(&state, &headers, false).await?;
+    // M6: balance de prueba solo para roles con ver_libros (no Administrador).
     ctx.require_company_roles(
         &company_id,
-        &[Role::Contador, Role::Administrador, Role::RevisorFiscal, Role::Consejo],
+        &[Role::Contador, Role::RevisorFiscal, Role::Consejo],
     )?;
     let period = q.period.unwrap_or_else(|| "todos".into());
     let report = state.store.trial_balance(&company_id, &period).await?;

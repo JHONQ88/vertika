@@ -2431,6 +2431,103 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn p4_admin_books_minimization_work() {
+        let router = app();
+        let tok_admin = login_as(&router, "admin@vertika.co").await;
+        let tok_contador = login_as(&router, "contador@vertika.co").await;
+        let tok_revisor = login_as(&router, "revisor@vertika.co").await;
+
+        // Bootstrap del ADMINISTRADOR: sin pre-asientos (data del contador).
+        let boot_admin = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/bootstrap?scope=active")
+                    .header("authorization", format!("Bearer {tok_admin}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(boot_admin.status(), StatusCode::OK);
+        let boot_admin_json = json_body(boot_admin).await;
+        assert_eq!(
+            boot_admin_json["estado"]["preAsientos"].as_array().unwrap().len(),
+            0,
+            "el admin no debe recibir la bandeja de pre-asientos"
+        );
+
+        // El CONTADOR sí recibe pre-asientos en su bootstrap.
+        let boot_cont = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/bootstrap?scope=active")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(boot_cont.status(), StatusCode::OK);
+        let boot_cont_json = json_body(boot_cont).await;
+        assert!(
+            !boot_cont_json["estado"]["preAsientos"]
+                .as_array()
+                .unwrap()
+                .is_empty(),
+            "el contador sí conserva su bandeja"
+        );
+
+        // Libros por API: el Administrador ya no los recibe (UI y API alineadas).
+        let adm_balance = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/companies/altavista/reports/balance")
+                    .header("authorization", format!("Bearer {tok_admin}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(adm_balance.status(), StatusCode::FORBIDDEN);
+
+        let rev_balance = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/companies/altavista/reports/balance")
+                    .header("authorization", format!("Bearer {tok_revisor}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rev_balance.status(), StatusCode::OK);
+
+        let adm_entries = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/companies/altavista/entries")
+                    .header("authorization", format!("Bearer {tok_admin}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(adm_entries.status(), StatusCode::FORBIDDEN);
+
+        let cont_entries = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/companies/altavista/entries")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cont_entries.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
     async fn security_headers_secret_guard_rate_limit_and_tenant_isolation_work() {
         // 1. validate_production_secret rules
         assert!(auth::validate_production_secret(false, true, None).is_ok());
