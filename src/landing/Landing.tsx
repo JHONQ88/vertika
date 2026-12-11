@@ -55,6 +55,106 @@ function Fachada() {
   );
 }
 
+const PANTALLAS = [
+  { id: 'inicio', titulo: 'Resumen del mes', texto: 'Cartera, proveedores y disponible en bancos apenas entras.' },
+  { id: 'cartera', titulo: 'Cartera', texto: 'Saldo, antigüedad y estado de cada unidad, con su coeficiente.' },
+  { id: 'balance', titulo: 'Balance de prueba', texto: 'Cuenta por cuenta, con el aviso de si débitos y créditos cuadran.' },
+  { id: 'presupuesto', titulo: 'Presupuesto', texto: 'Lo presupuestado contra lo ejecutado, por centro de costo.' },
+  { id: 'bitacora', titulo: 'Auditoría', texto: 'Bitácora, hallazgos del revisor fiscal y solicitudes de aprobación.' },
+];
+
+function Producto() {
+  const [activa, setActiva] = useState(PANTALLAS[0]);
+  return (
+    <div className="vl-visor">
+      <div className="vl-pestanas">
+        {PANTALLAS.map((p) => (
+          <button key={p.id} type="button" aria-pressed={p === activa} onClick={() => setActiva(p)}>
+            {p.titulo}
+          </button>
+        ))}
+      </div>
+      <figure className="vl-captura">
+        <img src={`/landing/${activa.id}.jpg`} alt={`${activa.titulo} en Vértika, con datos de demostración`} width={1920} height={1200} />
+        <figcaption aria-live="polite">{activa.texto} Pantalla real con datos de demostración.</figcaption>
+      </figure>
+    </div>
+  );
+}
+
+const REVISION = [
+  'Los recaudos del banco están aplicados',
+  'La cartera coincide con el balance',
+  'Las facturas de proveedores están causadas',
+  'Los saldos de bancos están conciliados',
+  'La ejecución presupuestal está revisada',
+  'El balance de prueba cuadra',
+  'Los soportes y las actas están guardados',
+];
+
+function ListaDeCierre() {
+  const [hechos, setHechos] = useState<string[]>([]);
+  const faltan = REVISION.length - hechos.length;
+  const alternar = (x: string) => setHechos((h) => (h.includes(x) ? h.filter((y) => y !== x) : [...h, x]));
+  return (
+    <section className="vl-seccion vl-lista">
+      <div>
+        <h2>¿Tu mes está listo para cerrar?</h2>
+        <p>Marca lo que ya tienes en uno de tus conjuntos. Sirve aunque todavía no uses Vértika.</p>
+        <p className="vl-conteo" aria-live="polite">
+          {faltan === 0 ? 'Listo para cerrar' : `Te faltan ${faltan} de ${REVISION.length}`}
+        </p>
+        <a href={wa(`Hola, revisé mi cierre mensual y me faltan ${faltan} de ${REVISION.length} puntos. Quiero ver cómo ayuda Vértika.`)}>
+          Revisarlo con nosotros
+        </a>
+      </div>
+      <ul>
+        {REVISION.map((x) => (
+          <li key={x}>
+            <label>
+              <input type="checkbox" checked={hechos.includes(x)} onChange={() => alternar(x)} /> {x}
+            </label>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function Contacto() {
+  const enviar = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const d = new FormData(e.currentTarget);
+    const texto = `Hola, soy ${d.get('nombre')} (${d.get('rol')}). Administro ${d.get('unidades')} unidades y quiero una demostración de Vértika.`;
+    window.open(wa(texto), '_blank', 'noopener');
+  };
+  return (
+    <section className="vl-cierre" id="demo">
+      <div>
+        <h2>Trae un conjunto y lo revisamos juntos</h2>
+        <p>En la demostración ves cómo quedaría tu cartera en Vértika.</p>
+        <p>
+          También puedes <a href={DEMO}>escribirnos al 311 789 9147</a>.
+        </p>
+      </div>
+      <form onSubmit={enviar}>
+        <label>Tu nombre<input name="nombre" required autoComplete="name" /></label>
+        <label>
+          Eres
+          <select name="rol">
+            <option>Contador o firma contable</option>
+            <option>Administrador</option>
+            <option>Consejo o revisor fiscal</option>
+          </select>
+        </label>
+        <label>Unidades que manejas<input name="unidades" type="number" min={1} required inputMode="numeric" /></label>
+        <button type="submit" className="vl-boton">Continuar en WhatsApp</button>
+        <small>Esta página no guarda tus datos. Se abre WhatsApp con el mensaje para que tú decidas enviarlo a Faroa.</small>
+      </form>
+    </section>
+  );
+}
+
 function Planes() {
   const [uds, setUds] = useState(120);
   const sugerido = PLANES.find((p) => uds <= p.uds);
@@ -100,6 +200,7 @@ export default function Landing() {
           <a href="#precios">Precios</a>
         </nav>
         <a href="/ingresar" className="vl-ingresar">Ingresar</a>
+        <a href="#demo" className="vl-pedir">Pedir demostración</a>
       </header>
 
       <main>
@@ -112,8 +213,13 @@ export default function Landing() {
             </p>
             <div className="vl-acciones">
               <a className="vl-boton" href={DEMO}>Pedir demostración por WhatsApp</a>
-              <a href="#precios">Ver precios</a>
+              <a href="#producto">Ver el sistema por dentro</a>
             </div>
+            <ul className="vl-datos">
+              <li>Pensado para la Ley 675 de 2001</li>
+              <li>PUC para entidades sin ánimo de lucro</li>
+              <li>Prueba de 14 días</li>
+            </ul>
           </div>
           <Fachada />
         </section>
@@ -126,10 +232,7 @@ export default function Landing() {
             <li><h3>Paga y contabiliza</h3><p>Proveedores, retenciones, PUC para entidades sin ánimo de lucro y ejecución presupuestal.</p></li>
             <li><h3>Cierra e informa</h3><p>Balance de prueba, cierre del periodo, informe al consejo y formatos de exógena para revisar antes de presentar.</p></li>
           </ol>
-          <figure className="vl-captura">
-            <img src="/landing/cartera.jpg" alt="Pantalla de cartera de Vértika con datos de demostración" loading="lazy" width={1280} height={800} />
-            <figcaption>Pantalla real de Vértika con datos de demostración.</figcaption>
-          </figure>
+          <Producto />
           <div className="vl-portal">
             <h3>El residente consulta y paga sin llamarte</h3>
             <p>
@@ -137,6 +240,16 @@ export default function Landing() {
               Nequi o tarjeta se activa al configurar la pasarela de la copropiedad.
             </p>
           </div>
+        </section>
+
+        <section className="vl-seccion vl-roles">
+          <h2>Cada quien ve lo suyo</h2>
+          <dl>
+            <div><dt>Contador</dt><dd>Contabiliza, revisa libros, cierra el periodo y prepara la exógena.</dd></div>
+            <div><dt>Administrador</dt><dd>Cobra, recibe pagos y lleva mantenimiento, reservas y PQRS.</dd></div>
+            <div><dt>Revisor fiscal y consejo</dt><dd>Consultan, dejan hallazgos y deciden las solicitudes de aprobación.</dd></div>
+            <div><dt>Residente</dt><dd>Consulta su estado de cuenta y descarga sus facturas desde el portal.</dd></div>
+          </dl>
         </section>
 
         <section className="vl-seguridad" id="seguridad">
@@ -150,6 +263,7 @@ export default function Landing() {
         </section>
 
         <Planes />
+        <ListaDeCierre />
 
         <section className="vl-seccion vl-preguntas">
           <h2>Preguntas frecuentes</h2>
@@ -158,17 +272,15 @@ export default function Landing() {
           <details><summary>¿Vértika reemplaza al contador o al revisor fiscal?</summary><p>No. Les organiza la información; las decisiones y las firmas siguen siendo suyas.</p></details>
         </section>
 
-        <section className="vl-cierre">
-          <h2>Trae un conjunto y lo revisamos juntos</h2>
-          <p>En la demostración ves cómo quedaría tu cartera en Vértika.</p>
-          <a className="vl-boton" href={DEMO}>Escribir al 311 789 9147</a>
-        </section>
+        <Contacto />
       </main>
 
       <footer className="vl-pie">
         <span>Vértika, software para propiedad horizontal en Colombia</span>
+        <span>Designed by Faroa</span>
         <a href="/ingresar">Ingresar a mi cuenta</a>
       </footer>
+      <a className="vl-flotante" href={DEMO}>WhatsApp</a>
     </div>
   );
 }
