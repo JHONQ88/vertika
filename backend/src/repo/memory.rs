@@ -7435,8 +7435,20 @@ impl MemoryRepo {
                     .iter()
                     .filter(|u| u.empresa_id == company.id)
                     .find(|u| {
-                        crate::repo::referencia_recaudo(&company.nit, &u.codigo_unidad)
-                            == ref_norm
+                        // Formato convenio (sin DV) y variante con DV completo.
+                        let cod: String = u
+                            .codigo_unidad
+                            .chars()
+                            .filter(|c| c.is_ascii_alphanumeric())
+                            .collect::<String>()
+                            .to_uppercase();
+                        let nit_full: String = company
+                            .nit
+                            .chars()
+                            .filter(|c| c.is_ascii_digit())
+                            .collect();
+                        crate::repo::referencia_recaudo(&company.nit, &u.codigo_unidad) == ref_norm
+                            || format!("{nit_full}{cod}") == ref_norm
                     })
                     .map(|u| u.id.clone())
             };

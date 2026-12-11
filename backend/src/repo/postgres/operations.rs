@@ -3482,14 +3482,20 @@ impl PostgresRepo {
             } else {
                 cod_raw
             };
-            por_referencia.insert(
-                crate::repo::referencia_recaudo(&nit_co, &cod),
-                (
-                    ur.try_get::<Uuid, _>("id")?,
-                    ur.try_get::<String, _>("ext")?,
-                    cod,
-                ),
+            let entrada = (
+                ur.try_get::<Uuid, _>("id")?,
+                ur.try_get::<String, _>("ext")?,
+                cod.clone(),
             );
+            por_referencia.insert(crate::repo::referencia_recaudo(&nit_co, &cod), entrada.clone());
+            // Variante con NIT completo (incl. dígito de verificación).
+            let nit_full: String = nit_co.chars().filter(|c| c.is_ascii_digit()).collect();
+            let cod_norm: String = cod
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .collect::<String>()
+                .to_uppercase();
+            por_referencia.insert(format!("{nit_full}{cod_norm}"), entrada);
         }
 
         let mut creados = 0usize;

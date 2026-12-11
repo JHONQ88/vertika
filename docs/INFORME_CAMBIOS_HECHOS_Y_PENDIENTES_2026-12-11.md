@@ -307,4 +307,17 @@ La pasarela con llaves (Wompi/PlaceToPay por conjunto) **sigue existiendo como m
 
 - **Pruebas:** backend `p8` (reporte desde token del portal → pendiente → aprobación crea RC y baja el saldo; rechazo sin RC; token inválido 401), suites completas. **Verificación E2E v4:** residente reporta por el portal con la cuenta recaudadora visible, el Contador aprueba en Cartera y el portal pasa a Al día.
 
+### Cierre (§18 · recaudo sin pasarela verificado, 11-12-2026)
+
+Commit `ec31fe0` (ítem 17) + ajuste del matcher de extracto, CI 106 en verde y producción verificada (`/health` postgres, frontend 200). Suites: **74/74 backend · 51/51 frontend**. Decisiones cerradas con el propietario tras investigar referentes (Helisa PH: cuentas de cobro con código de barras + archivo plano del banco; Palomma Pay: recaudo centralizado con IA/WhatsApp — modelo que exige constitución y no se adopta ahora): Palomma como referente de **experiencia** (WhatsApp-first, conciliación como valor) sin centralizar dinero; referencia de recaudo **NIT sin DV + unidad** (ej. `9014823194T1101`); foto del comprobante **opcional** dentro del portal.
+
+**Re-prueba E2E v4 (local, modo sin pasarela):**
+- Conjunto creado con cuenta recaudadora (Bancolombia ahorros · titular · link externo de prueba) y **sin llaves de pasarela**: el portal ya no muestra botones PSE/tarjeta falsos; muestra la tarjeta de la cuenta con botones **Copiar cuenta/Copiar referencia**, la referencia `9014823194T1101`, el botón del link externo y el formulario «Ya pagué».
+- La residente T1-101 reportó $246.300 con adjunto (PNG) desde el portal → aviso «Reporte recibido, en verificación» sin errores de consola.
+- El Contador vio la bandeja **«Pagos por verificar»** en Cartera (con enlace al comprobante), aprobó en 1 clic → RC asentado, bandeja vacía y la unidad en **Paz y salvo $0**.
+- **Matcher de extracto por referencia**: un recaudo bancario sin código de unidad explícito, identificado solo por la referencia escrita por el residente, concilió y creó su RC. La primera versión aceptaba solo la referencia sin dígito de verificación; se amplió a ambas formas (con/sin DV) en memoria y Postgres, porque en la práctica el residente escribe el NIT completo.
+- La pasarela con llaves (Wompi/PlaceToPay por conjunto) queda intacta como modo avanzado; la comisión la paga la copropiedad dueña de las llaves y Vértika no cobra por transacción ni toca el dinero. La **pasarela propia de Vértika** (tipo Palomma, con subcuentas/agregador) queda como roadmap posterior a la constitución de la empresa: hoy el costo de implementación del modelo por conjunto es cero porque la integración ya existía.
+
+**Siguen abiertos solo los ítems operativos ya listados** (credenciales productivas, RADIAN/OCR, segundo SUPER_ADMIN productivo y `APP_ENCRYPTION_KEY`). Producción en ceros: la siembra v4 fue solo local (memoria) y se descartó al detener el stack. Nota: quedan modificaciones sin commitear de rediseño de landing en el árbol (trabajo del propietario, intactas).
+
 - **Pruebas:** matriz por defecto (frontend `03` actualizada + backend `permisos`), bootstrap del Consejo sin ledger y reportes 200 (backend `p4` extendida), ciclo de dispersión generar→acuse (backend nueva), suites completas. Verificación E2E v3 local: Contador importa el censo por UI, Consejo sin ledger con KPIs correctos, orden de dispersión con acuse, y portal del moroso con intereses y aviso de acuerdo.
