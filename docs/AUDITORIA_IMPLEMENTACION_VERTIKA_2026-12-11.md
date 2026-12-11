@@ -175,3 +175,21 @@ Lo que impide el “listo para vender a ciegas” no es arquitectura rota, sino 
 
 ---
 *Anexo de método:* navegador en producción rol por rol; sondas API autenticadas (aislamiento cruzado 403, compuertas de rol: admin≠hallazgos/aprobaciones, revisor≠radicar, contador≠overview/reabrir); verificación de `SEED_DEMO=false` (reset → 403) y login demo rechazado; suite del repo al momento de la auditoría: 39/39 frontend, 64/64 backend, build y lint limpios.
+
+---
+
+## Anexo · Remediación ejecutada en la misma sesión (SUPER_ADMIN en vivo)
+
+Con la sesión del propietario activa se verificó la consola SaaS en producción (8 propiedades, 537 unidades, 18 usuarios, MRR $390.000, sobrecupo visible) y se confirmó un **hallazgo crítico adicional**:
+
+> **Las cuentas semilla demo (`contador@`, `admin@`, `revisor@`, `consejo@vertika.co`) existían ACTIVAS en la base productiva con la clave pública `vertika2026`** (login verificado 200), sembradas en alguna inicialización con `seed_demo=true` y persistentes pese a que hoy `SEED_DEMO=false`. `contador@` era titular de Altavista, Colina Campestre, Plaza Norte y **Senderos II** (datos reales de censo). Solo la cuenta SUPER_ADMIN demo estaba correctamente ausente.
+
+**Acción ejecutada (autorizada por el propietario: «todo es ficticio, puedes borrar todo»):**
+
+1. Suspensión inmediata de las 8 copropiedades (enforcement M2 ya desplegado) → todo el acceso demo quedó en 403.
+2. Purga masiva vía `DELETE /admin/users/:id?deleteCompanies=true&deleteCreatedUsers=true`: **16 cuentas eliminadas** (4 demo semilla, `horizonte.contador@`, `jhon@`, 3 usuarios `*.limpia@`, 3 `*.cedros@`, 3 `*.senderos2@`, `admin.senderos@`, `lucasd@gmail.com`) y **7 copropiedades borradas** (Senderos II, Los Cedros, Auditoría Limpia, Altavista, Colina Campestre, Plaza Norte y Conjunto Residencial Senderos P.H.).
+3. **Bug encontrado y corregido en la propia purga:** fallaba con 422 (“violates foreign key `periodos_cerrados_comprobante_cierre_id_fkey`”) para cualquier empresa con periodos cerrados, porque `periodos_cerrados` se borraba **después** de los comprobantes. Corregido en commit `10efbbd` (borrar `periodos_cerrados` antes), desplegado y reverificado purgando con éxito.
+
+**Estado final verificado:** `totalUsuarios = 0` (solo queda la cuenta SUPER_ADMIN del propietario), logins demo y de prueba → **401**, y queda **una única copropiedad**: `senderos-ph` (la duplicada corrupta de 0 unidades, titular = propietario, **SUSPENDIDA** e inerte). No se puede autopurgar el propietario (protección del sistema); su eliminación definitiva requiere borrado manual en BD o un endpoint futuro de borrado de copropiedades — queda como pendiente explícito, sin acceso de ningún usuario no-superadmin.
+
+**Lección para el módulo tenant:** inicializar producción con `SEED_DEMO=false` **desde el primer despliegue** y, si alguna vez se siembra, purgar en el mismo acto; las credenciales semilla nunca deben sobrevivir al go-live. Se recomienda además: (a) bloquear en el deploy cualquier fila en `usuarios` con dominios/claves demo; (b) endpoint de borrado de copropiedades para el SUPER_ADMIN (hoy solo se puede vía purga de usuario titular); (c) extender la suite con Postgres real para la purga (clase B6).
