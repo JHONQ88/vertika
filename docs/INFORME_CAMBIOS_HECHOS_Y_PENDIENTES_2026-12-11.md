@@ -335,3 +335,16 @@ Pedido del propietario: el campo «Nombre del contador o la firma» asumía el r
 En paralelo quedaron cerradas las dos acciones de la Fase 0 ejecutadas por el propietario: **`APP_ENCRYPTION_KEY` creada en Render** (log de arranque sin el warning; los secretos de pasarela futuros se cifran con la llave dedicada — al estar producción en ceros no hubo que re-pegar ninguna) y el ajuste que permite crear el **segundo SUPER_ADMIN sin asignarle copropiedad** (botón del Panel Admin alineado con la validación del backend, commit `81dabff`).
 
 - **Pruebas:** matriz por defecto (frontend `03` actualizada + backend `permisos`), bootstrap del Consejo sin ledger y reportes 200 (backend `p4` extendida), ciclo de dispersión generar→acuse (backend nueva), suites completas. Verificación E2E v3 local: Contador importa el censo por UI, Consejo sin ledger con KPIs correctos, orden de dispersión con acuse, y portal del moroso con intereses y aviso de acuerdo.
+
+---
+
+## 20. Prueba real en producción (web) con valores ficticios — E2E v4 (11-12-2026)
+
+A pedido del propietario, la verificación del modo sin pasarela se hizo contra **producción real** (no local): registro como Administrador, conjunto ficticio con cuenta recaudadora y link externo, censo de 3 unidades inventadas importado por UI, facturación del mes, reporte «Ya pagué» de una residente con adjunto, aprobación del Administrador y portal en Al día — y **limpieza total posterior** (copropiedad y usuario ficticios eliminados con la sesión SUPER_ADMIN; overview final: 0 copropiedades).
+
+La prueba cazó tres defectos reales, corregidos y desplegados en el camino (CI 112–116):
+1. **El portal no mostraba la cuenta recaudadora**: las consultas `comp_meta` del portal no seleccionaban las columnas nuevas → «aún no registra cuenta recaudadora» pese a estar guardadas al crear el conjunto (fix `1eb2b81`).
+2. **Rol primario incorrecto tras crear el conjunto** (Postgres): el retorno de `create_company` fijaba Contador a mano; ahora deriva de los roles reales/`rol_registro` (fix `1eb2b81`). El login ya lo derivaba bien; el token inmediato tras crear era el incorrecto.
+3. **La bandeja «Pagos por verificar» no aparecía para el Administrador**: su compuerta en el front exigía causación (`maestros`), más estricta que la API; alineada a `cobrar_cuotas` (fix `92f67a1`), reverificada: la bandeja aprobó el segundo pago ficticio desde la UI.
+
+Extras verificados en producción: el matcher de extracto concilió un recaudo identificado **solo por la referencia** escrita por el residente (sin código de unidad explícito); tras facturar, la vista de Cartera del Administrador (modo sin libros) solo refleja el saldo al recargar (el reporte server-side no se refresca tras facturar en la misma vista — menor, anotado). Producción quedó otra vez en ceros.
