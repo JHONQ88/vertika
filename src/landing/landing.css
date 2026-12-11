@@ -13,21 +13,9 @@
 .vl-barra nav { display:flex; gap:24px; margin-left:auto; font-size:15px; }
 .vl-barra nav a { text-decoration:none; }
 .vl-ingresar { border:1px solid #64748b; border-radius:6px; padding:6px 16px; font-size:15px; text-decoration:none; }
-.vl-hero { display:grid; grid-template-columns:1.1fr .9fr; gap:56px; align-items:center; background:var(--noche); color:#fff; padding-block:56px 72px; }
-.vl-hero p { color:#cbd5e1; font-size:19px; }
 .vl-acciones { display:flex; flex-wrap:wrap; gap:16px 28px; align-items:center; margin-top:32px; }
 .vl .vl-boton { display:inline-block; background:var(--verde); color:#fff; font-weight:650; text-decoration:none; padding:14px 24px; border-radius:6px; }
 .vl .vl-boton:hover { background:var(--verde-hondo); }
-.vl-edificio { margin:0; }
-.vl-torre { display:grid; grid-template-columns:repeat(6,1fr); gap:8px; padding:20px 16px 0; background:#1b2942; border-top:6px solid #33486b; }
-.vl-ventana { aspect-ratio:3/4; border:0; border-radius:20px 20px 2px 2px; font:600 12px 'Archivo Variable',sans-serif; color:var(--noche); cursor:pointer; padding:0; }
-.vl-ventana[aria-pressed='true'] { outline:3px solid #fff; outline-offset:1px; }
-.vl-torre::after { content:''; grid-column:3/5; height:38px; background:var(--noche); margin-top:6px; }
-.vl .vl-dia { background:var(--luz); } .vl .vl-vence { background:var(--ambar); } .vl .vl-mora { background:var(--rojo); }
-.vl-edificio figcaption { border-top:2px solid #33486b; padding-top:12px; }
-.vl-edificio figcaption p { font-size:14px; margin:0 0 6px; }
-.vl-edificio .vl-detalle { display:flex; justify-content:space-between; font-size:17px; color:#fff; }
-.vl-chip { color:var(--noche); border-radius:20px; padding:0 12px; font-size:14px; font-weight:650; }
 .vl-seccion { padding-block:80px; }
 .vl-ciclo { display:grid; grid-template-columns:repeat(4,1fr); gap:24px; list-style:none; padding:0; margin:40px 0 56px; counter-reset:paso; }
 .vl-ciclo li { counter-increment:paso; border-top:3px solid var(--noche); padding-top:14px; }
@@ -61,14 +49,13 @@
 .vl .vl-cierre .vl-boton { background:#fff; color:var(--noche); }
 .vl-pie { display:flex; flex-wrap:wrap; justify-content:space-between; gap:12px; padding-block:28px; background:var(--noche); color:#cbd5e1; font-size:14px; }
 @media (max-width:900px) {
-  .vl-hero,.vl-portal { grid-template-columns:1fr; gap:36px; }
+  .vl-portal { grid-template-columns:1fr; gap:36px; }
   .vl-ciclo,.vl-planes { grid-template-columns:1fr 1fr; }
   .vl-barra nav { display:none; } .vl-ingresar { margin-left:auto; }
 }
 @media (max-width:560px) {
   .vl-ciclo,.vl-planes,.vl-seguridad dl { grid-template-columns:1fr; }
   .vl-planes li { border-right:0; border-bottom:1px solid #cbd5e1; }
-  .vl-torre { gap:6px; padding-inline:10px; }
 }
 
 html:has(.vl) { scroll-behavior:smooth; }
@@ -77,11 +64,6 @@ html:has(.vl) { scroll-behavior:smooth; }
 .vl .vl-pedir { background:var(--verde); border-radius:6px; padding:7px 16px; font-size:15px; font-weight:650; text-decoration:none; margin-left:-12px; }
 .vl-datos { display:flex; flex-wrap:wrap; gap:8px 28px; margin:40px 0 0; padding:20px 0 0; border-top:1px solid #26354f; list-style:none; font-size:14px; color:#cbd5e1; }
 .vl-datos li::before { content:'✓'; color:var(--luz); margin-right:8px; }
-.vl-ventana { animation:vl-encender .35s ease both; }
-.vl-ventana:nth-child(n+7) { animation-delay:.08s; } .vl-ventana:nth-child(n+13) { animation-delay:.16s; }
-.vl-ventana:nth-child(n+19) { animation-delay:.24s; } .vl-ventana:nth-child(n+25) { animation-delay:.32s; }
-.vl-ventana:nth-child(n+31) { animation-delay:.4s; }
-@keyframes vl-encender { from { filter:brightness(.25); } }
 .vl-pestanas { display:flex; gap:4px; overflow-x:auto; border-bottom:2px solid #cbd5e1; margin-bottom:24px; }
 .vl-pestanas button { font:600 16px 'Archivo Variable',sans-serif; color:var(--tinta2); background:none; border:0; border-bottom:3px solid transparent; margin-bottom:-2px; padding:10px 14px; white-space:nowrap; cursor:pointer; }
 .vl-pestanas button[aria-pressed='true'] { color:var(--noche); border-bottom-color:var(--verde); }
@@ -111,6 +93,40 @@ html:has(.vl) { scroll-behavior:smooth; }
   .vl-pie { padding-bottom:84px; }
 }
 @media (max-width:560px) { .vl-roles dl { grid-template-columns:1fr; } }
-@media (prefers-reduced-motion:reduce) { .vl-ventana { animation:none; } html:has(.vl) { scroll-behavior:auto; } }
+@media (prefers-reduced-motion:reduce) { html:has(.vl) { scroll-behavior:auto; } }
 /* En celular la captura se desliza de lado para que se pueda leer */
 @media (max-width:560px) { .vl-captura { overflow-x:auto; } .vl-captura img { width:720px; max-width:none; } .vl-captura figcaption { position:sticky; left:0; width:min(100%,350px); } }
+
+/* Portada */
+.vl .vl-barra { background:#0a1022; }
+.vl-marca span { border-left:1px solid #64748b; padding-left:12px; letter-spacing:-.01em; }
+.vl-hero { position:relative; overflow:hidden; text-align:center; color:#fff; padding-block:88px 0;
+  background:radial-gradient(90% 60% at 50% 22%,#123a4c 0%,#0d2136 40%,#0a1022 100%); }
+.vl-hero > * { position:relative; }
+.vl-hero h1 { max-width:15ch; margin:0 auto .35em; }
+.vl-hero p { margin-inline:auto; color:#cbd5e1; font-size:19px; }
+.vl-hero .vl-acciones { justify-content:center; }
+.vl .vl-hero .vl-boton { background:linear-gradient(135deg,#0e8f69,#0b7285); box-shadow:0 10px 34px -8px rgba(18,184,134,.65); }
+.vl .vl-secundario { border:1px solid #475569; border-radius:6px; padding:13px 22px; text-decoration:none; }
+.vl .vl-hero .vl-datos { justify-content:center; border:0; margin-top:28px; padding:0; }
+.vl-hero > .vl-cuadricula { position:absolute; inset:38% 0 0; perspective:220px; overflow:hidden; opacity:.45; -webkit-mask-image:linear-gradient(transparent,#000 55%); mask-image:linear-gradient(transparent,#000 55%); }
+.vl-cuadricula div { position:absolute; top:0; left:-100%; width:300%; height:200%; transform-origin:50% 0; transform:rotateX(62deg);
+  background-image:linear-gradient(90deg,#2f8f89 1px,transparent 0),linear-gradient(#2f8f89 1px,transparent 0); background-size:56px 56px; animation:vl-avanzar 4s linear infinite; }
+@keyframes vl-avanzar { to { background-position:0 56px; } }
+.vl-hero h1,.vl-hero > p,.vl-hero .vl-acciones,.vl-hero .vl-datos { animation:vl-aparecer .7s ease both; }
+.vl-hero > p { animation-delay:.1s; } .vl-hero .vl-acciones { animation-delay:.2s; } .vl-hero .vl-datos { animation-delay:.3s; }
+@keyframes vl-aparecer { from { opacity:0; filter:blur(8px); transform:translateY(10px); } }
+.vl-escena { perspective:1600px; max-width:1040px; margin:56px auto 0; padding-bottom:64px; }
+.vl-marco { position:relative; padding:8px; border-radius:16px; background:rgba(255,255,255,.08); box-shadow:0 40px 90px -30px rgba(0,0,0,.8),0 0 80px -30px #12b886; }
+.vl-marco img { display:block; width:100%; height:auto; border-radius:10px; }
+.vl-haz { position:absolute; inset:0; border-radius:inherit; border:2px solid transparent; pointer-events:none;
+  -webkit-mask:linear-gradient(transparent,transparent),linear-gradient(#000,#000); -webkit-mask-clip:padding-box,border-box; -webkit-mask-composite:source-in;
+  mask:linear-gradient(transparent,transparent),linear-gradient(#000,#000); mask-clip:padding-box,border-box; mask-composite:intersect; }
+.vl-haz::after { content:''; position:absolute; width:220px; aspect-ratio:1; background:linear-gradient(to left,#6ff0c4,#12b886,transparent); offset-path:rect(0 auto auto 0 round 220px); animation:vl-recorrer 9s linear infinite; }
+@keyframes vl-recorrer { to { offset-distance:100%; } }
+@supports (animation-timeline:view()) {
+  .vl-marco { transform-origin:50% 0; animation:vl-enderezar linear both; animation-timeline:view(); animation-range:entry 0% cover 45%; }
+  @keyframes vl-enderezar { from { transform:rotateX(18deg) scale(.95); } to { transform:none; } }
+}
+@media (max-width:560px) { .vl-hero { padding-block:48px 0; } .vl-escena { padding-bottom:36px; margin-top:36px; } .vl .vl-hero .vl-datos { flex-direction:column; align-items:center; } }
+@media (prefers-reduced-motion:reduce) { .vl-hero *,.vl-haz::after { animation:none !important; } .vl-haz { display:none; } }

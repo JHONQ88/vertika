@@ -6,12 +6,25 @@ const WHATSAPP = '573117899147';
 const wa = (texto: string) => `https://wa.me/${WHATSAPP}?text=${encodeURIComponent(texto)}`;
 const DEMO = wa('Hola, quiero una demostración de Vértika.');
 
-type Estado = 'dia' | 'vence' | 'mora';
-const ESTADOS: Record<Estado, string> = { dia: 'Al día', vence: 'Por vencer', mora: 'En mora' };
-const MORA = ['501', '302', '104'];
-const VENCE = ['603', '404', '401', '205', '106'];
-const PISOS = [6, 5, 4, 3, 2, 1];
-const estadoDe = (u: string): Estado => (MORA.includes(u) ? 'mora' : VENCE.includes(u) ? 'vence' : 'dia');
+// Logo horizontal de Vértika, redibujado en vector para que se vea nítido a cualquier tamaño.
+function Logo() {
+  return (
+    <a href="/" className="vl-marca" aria-label="Vértika, inicio">
+      <svg width="38" height="38" viewBox="0 0 36 36" aria-hidden="true">
+        <defs>
+          <linearGradient id="vl-g" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stopColor="#12B886" />
+            <stop offset="1" stopColor="#0B7285" />
+          </linearGradient>
+        </defs>
+        <rect x="1" y="1" width="34" height="34" rx="11" fill="url(#vl-g)" stroke="#fff" strokeWidth="2" />
+        <path d="M11 25 18 10.500 25 25" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+        <circle cx="18" cy="25" r="1.8" fill="#fff" />
+      </svg>
+      <span>Vértika</span>
+    </a>
+  );
+}
 
 const PLANES = [
   { nombre: 'Básico', precio: '149.000', uds: 60, copro: '1 copropiedad' },
@@ -19,41 +32,6 @@ const PLANES = [
   { nombre: 'Firma Contable', precio: '390.000', uds: 300, copro: 'Hasta 5 copropiedades' },
   { nombre: 'Enterprise', precio: '790.000', uds: 1000, copro: 'Hasta 20 copropiedades' },
 ];
-
-function Fachada() {
-  const [sel, setSel] = useState('302');
-  const estado = estadoDe(sel);
-  return (
-    <figure className="vl-edificio">
-      <div className="vl-torre">
-        {PISOS.map((p) =>
-          [1, 2, 3, 4, 5, 6].map((n) => {
-            const u = `${p}0${n}`;
-            return (
-              <button
-                key={u}
-                type="button"
-                className={`vl-ventana vl-${estadoDe(u)}`}
-                aria-pressed={sel === u}
-                aria-label={`Apartamento ${u}: ${ESTADOS[estadoDe(u)]}`}
-                onClick={() => setSel(u)}
-              >
-                {u}
-              </button>
-            );
-          }),
-        )}
-      </div>
-      <figcaption>
-        <p className="vl-detalle" aria-live="polite">
-          <strong>Apartamento {sel}</strong>
-          <span className={`vl-chip vl-${estado}`}>{ESTADOS[estado]}</span>
-        </p>
-        <p>Toca una ventana. Así ves la cartera de un edificio de un vistazo. Ejemplo con datos ficticios.</p>
-      </figcaption>
-    </figure>
-  );
-}
 
 const PANTALLAS = [
   { id: 'inicio', titulo: 'Resumen del mes', texto: 'Cartera, proveedores y disponible en bancos apenas entras.' },
@@ -191,9 +169,7 @@ export default function Landing() {
   return (
     <div className="vl">
       <header className="vl-barra">
-        <a href="/" className="vl-marca">
-          <img src="/favicon.svg" alt="" width={28} height={28} /> Vértika
-        </a>
+        <Logo />
         <nav>
           <a href="#producto">Producto</a>
           <a href="#seguridad">Seguridad</a>
@@ -204,24 +180,29 @@ export default function Landing() {
       </header>
 
       <main>
+        {/* Cuadrícula, haz de borde y entrada con desenfoque adaptados de Magic UI (MIT) a CSS sin dependencias. */}
         <section className="vl-hero">
-          <div>
-            <h1>Cada apartamento, con sus cuentas claras</h1>
-            <p>
-              Cartera, recaudo y contabilidad de propiedad horizontal en un solo lugar, para contadores y
-              administradores que responden por varios conjuntos.
-            </p>
-            <div className="vl-acciones">
-              <a className="vl-boton" href={DEMO}>Pedir demostración por WhatsApp</a>
-              <a href="#producto">Ver el sistema por dentro</a>
-            </div>
-            <ul className="vl-datos">
-              <li>Pensado para la Ley 675 de 2001</li>
-              <li>PUC para entidades sin ánimo de lucro</li>
-              <li>Prueba de 14 días</li>
-            </ul>
+          <div className="vl-cuadricula" aria-hidden="true"><div /></div>
+          <h1>La contabilidad de tus conjuntos, clara y al día</h1>
+          <p>
+            Cartera, recaudo y contabilidad de propiedad horizontal en un solo lugar, para contadores y
+            administradores que responden por varios conjuntos.
+          </p>
+          <div className="vl-acciones">
+            <a className="vl-boton" href={DEMO}>Pedir demostración por WhatsApp</a>
+            <a className="vl-secundario" href="#producto">Ver el sistema por dentro</a>
           </div>
-          <Fachada />
+          <ul className="vl-datos">
+            <li>Pensado para la Ley 675 de 2001</li>
+            <li>PUC para entidades sin ánimo de lucro</li>
+            <li>Prueba de 14 días</li>
+          </ul>
+          <div className="vl-escena">
+            <div className="vl-marco">
+              <img src="/landing/cartera.jpg" alt="Cartera de un conjunto en Vértika, con datos de demostración" width={1920} height={1200} />
+              <span className="vl-haz" aria-hidden="true" />
+            </div>
+          </div>
         </section>
 
         <section className="vl-seccion" id="producto">
@@ -276,7 +257,8 @@ export default function Landing() {
       </main>
 
       <footer className="vl-pie">
-        <span>Vértika, software para propiedad horizontal en Colombia</span>
+        <Logo />
+        <span>Software para propiedad horizontal en Colombia</span>
         <span>Designed by Faroa</span>
         <a href="/?ingresar">Ingresar a mi cuenta</a>
       </footer>
