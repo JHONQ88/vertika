@@ -7,44 +7,44 @@ on:
 
 jobs:
   frontend:
-    name: Frontend (tests + build + lint)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: node tests/run-tests.mjs
-      - run: npm run build
       - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - run: npm run smoke
+      - run: npm run render
 
   backend:
-    name: Backend (Rust + PostgreSQL real)
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:16
         env:
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: vertika_test
+          POSTGRES_USER: vertika
+          POSTGRES_PASSWORD: vertika
+          POSTGRES_DB: vertika
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U postgres -d vertika_test"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 10
-    env:
-      DATABASE_URL: postgres://postgres:postgres@localhost:5432/vertika_test
-    defaults:
-      run:
-        working-directory: backend
+          --health-cmd="pg_isready -U vertika -d vertika"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: backend
-      - run: cargo test
+      - name: Check Rust binary
+        working-directory: backend
+        run: cargo check
+      - name: Run Rust tests against PostgreSQL 16
+        working-directory: backend
+        env:
+          DATABASE_URL: postgres://vertika:vertika@localhost:5432/vertika
+        run: cargo test
