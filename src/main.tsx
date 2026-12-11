@@ -4,6 +4,7 @@ import './index.css';
 
 const routes = {
   app: lazy(() => import('./App.tsx')),
+  landing: lazy(() => import('./landing/Landing.tsx')),
   portal: lazy(() =>
     import('./views/PortalResidente.tsx').then((m) => ({ default: m.PortalResidente })),
   ),
@@ -17,6 +18,18 @@ const portalSinDestino =
   !payMatch &&
   !portalMatch &&
   (path === '/portal' || path.startsWith('/portal/') || path === '/pagar' || path.startsWith('/pagar/'));
+
+// La raíz muestra la página de ventas solo a visitantes. Con sesión iniciada o con
+// enlace de recuperación/activación (?reset_token=) se abre la consola, como antes.
+function esVisitante() {
+  const q = new URLSearchParams(window.location.search);
+  if (path !== '/' || q.has('reset_token') || q.has('ingresar')) return false;
+  try {
+    return !localStorage.getItem('vertika.staff.token.v1') && !localStorage.getItem('vertika.token.v1');
+  } catch {
+    return true;
+  }
+}
 
 const portalFallback = (
   <div
@@ -51,6 +64,8 @@ createRoot(document.getElementById('root')!).render(
         <routes.portal companySlug={decodeURIComponent(portalMatch[1])} />
       ) : portalSinDestino ? (
         portalFallback
+      ) : esVisitante() ? (
+        <routes.landing />
       ) : (
         <routes.app />
       )}
