@@ -199,7 +199,7 @@ export default function Landing() {
           <a href="#seguridad">Seguridad</a>
           <a href="#precios">Precios</a>
         </nav>
-        <a href="/ingresar" className="vl-ingresar">Ingresar</a>
+        <a href="/?ingresar" className="vl-ingresar">Ingresar</a>
         <a href="#demo" className="vl-pedir">Pedir demostración</a>
       </header>
 
@@ -278,7 +278,7 @@ export default function Landing() {
       <footer className="vl-pie">
         <span>Vértika, software para propiedad horizontal en Colombia</span>
         <span>Designed by Faroa</span>
-        <a href="/ingresar">Ingresar a mi cuenta</a>
+        <a href="/?ingresar">Ingresar a mi cuenta</a>
       </footer>
       <a className="vl-flotante" href={DEMO}>WhatsApp</a>
     </div>

@@ -22,7 +22,8 @@ const portalSinDestino =
 // La raíz muestra la página de ventas solo a visitantes. Con sesión iniciada o con
 // enlace de recuperación/activación (?reset_token=) se abre la consola, como antes.
 function esVisitante() {
-  if (path !== '/' || new URLSearchParams(window.location.search).has('reset_token')) return false;
+  const q = new URLSearchParams(window.location.search);
+  if (path !== '/' || q.has('reset_token') || q.has('ingresar')) return false;
   try {
     return !localStorage.getItem('vertika.staff.token.v1') && !localStorage.getItem('vertika.token.v1');
   } catch {
