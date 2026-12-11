@@ -371,6 +371,26 @@ export default function App() {
 
   const requierePantallaLogin = authLocked || (apiEnabled && !DEMO_MODE_ENABLED && !auth.token);
 
+  if (apiEnabled && auth.token && !syncStatus.hydrated) {
+    return (
+      <div className="app">
+        <div className="vista">
+          <div
+            className="card"
+            style={{ maxWidth: 460, margin: '48px auto', textAlign: 'center', padding: '28px 24px' }}
+          >
+            <strong style={{ display: 'block', fontSize: 15, marginBottom: 6 }}>
+              Cargando tu copropiedad…
+            </strong>
+            <span style={{ fontSize: 13, color: 'var(--ink-2)' }}>
+              Sincronizando el periodo y los datos aislados de la empresa activa
+            </span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (requierePantallaLogin) {
     return (
       <AuthScreen

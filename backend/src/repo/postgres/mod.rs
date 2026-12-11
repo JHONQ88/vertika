@@ -22,18 +22,18 @@ use crate::domain::models::{
     normalize_torre_abbrev, normalize_vacunacion, normalize_vehiculo_estado, validate_matriz_roles,
 };
 use crate::domain::{
-    demo_puc, ledger, ApproveResult, BillPeriodRequest, BillPeriodResult, BootstrapDatos,
+    demo_puc, ledger, nit_key, ApproveResult, ApprovalDecisionInput, ApprovalRequestInput, AuditNoteRequest, BillPeriodRequest, BillPeriodResult, BootstrapDatos,
     BulkImportBlindajeRequest, BulkImportBlindajeResult, BulkImportCensoRequest,
     BulkImportCensoResult, BulkImportOperacionRequest, BulkImportOperacionResult,
     BulkImportRecaudosRequest, BulkImportRecaudosResult, BulkImportRubrosRequest,
     BulkImportRubrosResult, BulkImportUnitsRequest, BulkImportUnitsResult, ClosePeriodRequest,
     ClosePeriodResult, CopyThirdPartiesRequest, CopyThirdPartiesResult, CreateCompanyRequest,
     CreateCompanyResult, CreateEntryRequest, CreatePreEntryRequest, CreatePreEntryResult,
-    CreatePucAccountRequest, FrontendAuditoria, FrontendComprobante, FrontendContratoPolizaPh,
+    CreatePucAccountRequest, FrontendAprobacion, FrontendAuditoria, FrontendComprobante, FrontendContratoPolizaPh,
     FrontendCopropiedad, FrontendEstadoApp, FrontendLinea, FrontendMantenimientoPh,
     FrontendMascota, FrontendPersonalOperativoPh, FrontendPqrsPh, FrontendPreAsiento,
     FrontendReservaZonaPh, FrontendRubro, FrontendTercero, FrontendUnidad, FrontendVehiculo,
-    ImportUnitRow, LedgerAccount, OpenNextPeriodResult, PortalCheckoutRequest,
+    ImportUnitRow, LedgerAccount, OpenNextPeriodResult, ReopenPeriodResult, PortalCheckoutRequest,
     PortalCheckoutResponse, PortalCompanyPublicInfo, PortalEmailDispatchItem, PortalEmailTarget,
     PortalIntencionPagoItem, PortalLookupRequest, PortalLookupResponse, PortalLookupUnitMatch,
     PortalUnitLinkItem, PortalUnitStatement, PostEntryResult, RecordPortalDispatchInput,
@@ -47,7 +47,7 @@ use crate::domain::{
 use crate::error::ApiError;
 use crate::placetopay::{self, PlacetoPayConfig, PlacetoPaySessionInput};
 use crate::repo::{
-    append_query_param, build_billing_lines, build_portal_rc_lines, build_pre_entry_document,
+    append_query_param, audit_note_detalle, normalize_approval_decision, validate_approval_input, build_billing_lines, build_portal_rc_lines, build_pre_entry_document,
     build_reversal_lines, build_wompi_checkout_url, closing_audit_detail,
     compute_unit_overdue_balances, compute_unit_portal_figures, default_rubros_for_company,
     derive_sigla, extract_digits, last_day_of_period, next_period_ym,

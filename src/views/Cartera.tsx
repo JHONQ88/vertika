@@ -22,6 +22,8 @@ import { acciones, DATOS, esPeriodoBloqueado, tienePermiso, useAuth } from '../s
 import type { EtapaCobro } from '../domain/types';
 import type { VistaProps } from '../ui-types';
 import { ImportarCsvModal } from '../components/ImportarCsvModal';
+import { BotonMostrarMas } from '../components/PaginacionTabla';
+import { FILAS_POR_PAGINA, paginarFilas, siguienteLimite } from '../domain/paginacion';
 import { Badge, Btn, Chip, Empty, Modal, Stat, Toggle, ViewHeader } from '../components/ui';
 
 const ETIQUETA_COBRO: Record<EtapaCobro, { label: string; tone: 'neutral' | 'info' | 'warn' | 'error' | 'ok' }> = {
@@ -40,6 +42,9 @@ export function Cartera(props: VistaProps) {
   const auth = useAuth();
   const [q, setQ] = useState('');
   const [rangoEdad, setRangoEdad] = useState<'ALL' | '0-30' | '31-60' | '61-90' | '90+'>('ALL');
+  // T17: paginación incremental de la tabla (160+ filas sin saturar el DOM).
+  // El límite se reinicia al cambiar la clave de filtros (derivado en render).
+  const [paginaFilasEstado, setPaginaFilasEstado] = useState({ clave: '', limite: FILAS_POR_PAGINA });
   const [modalCausar, setModalCausar] = useState(false);
   const [incluirMora, setIncluirMora] = useState(true);
   const [causando, setCausando] = useState(false);
@@ -49,6 +54,9 @@ export function Cartera(props: VistaProps) {
   const puedeCausar =
     tienePermiso(auth.user.rol, 'maestros') && puedeFuncion(auth.user.rol, 'cobrar_cuotas', empresa.id);
   const puedeContabilizar = tienePermiso(auth.user.rol, 'contabilidad');
+  const puedeEnviarCobros = puedeFuncion(auth.user.rol, 'enviar_cobros', empresa.id);
+  const puedeGestionarCobro = puedeFuncion(auth.user.rol, 'gestionar_cobro', empresa.id);
+  const puedeEmitirPazSalvo = puedeFuncion(auth.user.rol, 'emitir_paz_y_salvo', empresa.id);
 
   // Registro rápido de Recibo de Caja (RC)
   const [rcFila, setRcFila] = useState<(typeof filas)[number] | null>(null);
@@ -74,6 +82,8 @@ export function Cartera(props: VistaProps) {
   const [linksCache, setLinksCache] = useState<Record<string, PortalUnitLinkItem>>({});
   const [cobroModalFila, setCobroModalFila] = useState<(typeof filas)[number] | null>(null);
   const [cobroLinkUrl, setCobroLinkUrl] = useState('');
+  const [cobroLinkPersonal, setCobroLinkPersonal] = useState(false);
+  const [cobroLinkAviso, setCobroLinkAviso] = useState<string | null>(null);
   const [cargandoLink, setCargandoLink] = useState(false);
   const [exportandoLinks, setExportandoLinks] = useState(false);
   const [modalEnvioMasivo, setModalEnvioMasivo] = useState(false);
@@ -138,6 +148,16 @@ export function Cartera(props: VistaProps) {
     return filtradasBase.filter((f) => f.edades.d90Mas > 0);
   }, [filtradasBase, rangoEdad]);
 
+  const clavePagina = `${empresa.id}|${estado.periodo}|${modo}|${rangoEdad}|${q}|${filtros.unidadId ?? ''}`;
+  const limiteFilas =
+    paginaFilasEstado.clave === clavePagina ? paginaFilasEstado.limite : FILAS_POR_PAGINA;
+  const paginaFilas = paginarFilas(filtradas, limiteFilas);
+  const mostrarMasFilas = () =>
+    setPaginaFilasEstado({
+      clave: clavePagina,
+      limite: siguienteLimite(limiteFilas, paginaFilas.total),
+    });
+
   const totales = useMemo(() => {
     const saldo = filtradas.reduce((s, f) => s + f.saldo, 0);
     const vencida = filtradas.filter((f) => f.estado === 'EN_MORA').reduce((s, f) => s + f.saldo, 0);
@@ -197,6 +217,10 @@ export function Cartera(props: VistaProps) {
   };
 
   const descargarPazYSalvo = (f: (typeof filas)[number]) => {
+    if (!puedeEmitirPazSalvo) {
+      toast({ tone: 'error', title: 'Sin permiso', msg: 'Tu rol no puede emitir paz y salvo.' });
+      return;
+    }
     const html = generarPazYSalvoHTML(empresa, f, estado.periodo);
     descargarArchivo(
       `paz-y-salvo-${empresa.id}-${f.unidad.torre.replace(/\s+/g, '')}-${f.unidad.numero}.html`,
@@ -232,6 +256,10 @@ export function Cartera(props: VistaProps) {
   };
 
   const exportarLinksCsv = async () => {
+    if (!puedeEnviarCobros) {
+      toast({ tone: 'error', title: 'Sin permiso', msg: 'Tu rol no puede exportar links de pago.' });
+      return;
+    }
     if (!apiEnabled) {
       toast({ tone: 'error', title: 'Requiere conexión API', msg: 'Conecta el servidor para firmar los enlaces de pago.' });
       return;
@@ -291,6 +319,10 @@ export function Cartera(props: VistaProps) {
   };
 
   const abrirEnvioMasivo = async () => {
+    if (!puedeEnviarCobros) {
+      toast({ tone: 'error', title: 'Sin permiso', msg: 'Tu rol no puede enviar cobros por correo.' });
+      return;
+    }
     setModalEnvioMasivo(true);
     setResultadoMasivo(null);
     if (!apiEnabled) return;
@@ -418,6 +450,10 @@ export function Cartera(props: VistaProps) {
   };
 
   const abrirModalCobroJuridico = (f: (typeof filas)[number]) => {
+    if (!puedeGestionarCobro) {
+      toast({ tone: 'error', title: 'Sin permiso', msg: 'Tu rol no puede gestionar etapas de cobro.' });
+      return;
+    }
     setCobroJurFila(f);
     setCobroEtapa(f.unidad.gestionCobro ?? (f.diasVencido > 90 ? 'ABOGADO_EXTERNO' : f.diasVencido > 60 ? 'CARTA_PREJURIDICO' : f.diasVencido > 0 ? 'RECORDATORIO_PREVENTIVO' : 'SIN_NOVEDAD'));
     setCobroFecha(f.unidad.fechaGestionCobro || hoyISO());
@@ -454,6 +490,10 @@ export function Cartera(props: VistaProps) {
   };
 
   const descargarCartaPrejuridica = (f: (typeof filas)[number]) => {
+    if (!puedeGestionarCobro) {
+      toast({ tone: 'error', title: 'Sin permiso', msg: 'Tu rol no puede generar cartas de cobro prejurídico.' });
+      return;
+    }
     const token = linksCache[f.unidad.id]?.token;
     const html = generarCartaCobroPrejuridicoHTML({
       empresa,
@@ -469,11 +509,22 @@ export function Cartera(props: VistaProps) {
   };
 
   const abrirModalCobro = async (f: (typeof filas)[number]) => {
+    if (!puedeEnviarCobros) {
+      toast({ tone: 'error', title: 'Sin permiso', msg: 'Tu rol no puede compartir links de pago.' });
+      return;
+    }
     setCobroModalFila(f);
-    setCobroLinkUrl(`${window.location.origin}/portal/${encodeURIComponent(empresa.id)}`);
-    if (!apiEnabled) return;
+    const portalGenerico = `${window.location.origin}/portal/${encodeURIComponent(empresa.id)}`;
+    setCobroLinkUrl(portalGenerico);
+    setCobroLinkPersonal(false);
+    setCobroLinkAviso(null);
+    if (!apiEnabled) {
+      setCobroLinkAviso('Sin conexión al servidor no se pueden firmar enlaces individuales. Comparte el portal del conjunto.');
+      return;
+    }
     if (linksCache[f.unidad.id]) {
       setCobroLinkUrl(`${window.location.origin}/pagar/${encodeURIComponent(linksCache[f.unidad.id].token)}`);
+      setCobroLinkPersonal(true);
       return;
     }
     setCargandoLink(true);
@@ -485,9 +536,16 @@ export function Cartera(props: VistaProps) {
       const match = nextMap[f.unidad.id];
       if (match) {
         setCobroLinkUrl(`${window.location.origin}/pagar/${encodeURIComponent(match.token)}`);
+        setCobroLinkPersonal(true);
+      } else {
+        setCobroLinkAviso(
+          'No se generó un enlace individual para esta unidad (revisa que tenga propietario y saldo). Se comparte el portal del conjunto.',
+        );
       }
     } catch {
-      // Mantiene link general del portal si falla carga individual
+      setCobroLinkAviso(
+        'No se pudo generar el enlace individual. Se comparte el portal del conjunto; el residente deberá buscar su unidad.',
+      );
     } finally {
       setCargandoLink(false);
     }
@@ -580,11 +638,11 @@ export function Cartera(props: VistaProps) {
               variant="outline"
               icon="download"
               onClick={() => void exportarLinksCsv()}
-              disabled={filtradas.length === 0 || exportandoLinks}
+              disabled={filtradas.length === 0 || exportandoLinks || !puedeEnviarCobros}
             >
               {exportandoLinks ? 'Exportando…' : 'Exportar links (CSV)'}
             </Btn>
-            {puedeCausar && (
+            {puedeEnviarCobros && (
               <Btn size="sm" variant="outline" icon="arrowRight" onClick={() => void abrirEnvioMasivo()} disabled={filas.length === 0}>
                 Envío masivo (Email)
               </Btn>
@@ -672,7 +730,7 @@ export function Cartera(props: VistaProps) {
               </tr>
             </thead>
             <tbody>
-              {filtradas.map((f) => {
+              {paginaFilas.visibles.map((f) => {
                 const etapa: EtapaCobro = f.unidad.gestionCobro ?? 'SIN_NOVEDAD';
                 const etapaMeta = ETIQUETA_COBRO[etapa] ?? ETIQUETA_COBRO.SIN_NOVEDAD;
                 return (
@@ -719,25 +777,27 @@ export function Cartera(props: VistaProps) {
                   </td>
                   <td>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      <Btn size="xs" variant="outline" onClick={() => void abrirModalCobro(f)}>
-                        Cobro / Link
-                      </Btn>
+                      {puedeEnviarCobros && (
+                        <Btn size="xs" variant="outline" onClick={() => void abrirModalCobro(f)}>
+                          Cobro / Link
+                        </Btn>
+                      )}
                       {f.saldo > 0 && (puedeContabilizar || puedeCausar) && !bloqueado && (
                         <Btn size="xs" variant="primary" onClick={() => abrirModalRc(f)}>
                           Pagar (RC)
                         </Btn>
                       )}
-                      {puedeCausar && (
+                      {puedeGestionarCobro && (
                         <Btn size="xs" variant="outline" onClick={() => abrirModalCobroJuridico(f)}>
                           Etapa cobro
                         </Btn>
                       )}
-                      {f.saldo > 0 && (
+                      {f.saldo > 0 && puedeGestionarCobro && (
                         <Btn size="xs" icon="file" onClick={() => descargarCartaPrejuridica(f)}>
                           Carta prejur.
                         </Btn>
                       )}
-                      {f.estado === 'AL_DIA' && (
+                      {f.estado === 'AL_DIA' && puedeEmitirPazSalvo && (
                         <Btn size="xs" icon="download" onClick={() => descargarPazYSalvo(f)}>
                           Paz y salvo
                         </Btn>
@@ -749,6 +809,11 @@ export function Cartera(props: VistaProps) {
               })}
             </tbody>
           </table>
+          <BotonMostrarMas
+            visibles={paginaFilas.visibles.length}
+            total={paginaFilas.total}
+            onMostrarMas={mostrarMasFilas}
+          />
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -800,7 +865,7 @@ export function Cartera(props: VistaProps) {
                 </tr>
               </thead>
               <tbody>
-                {filtradas.map((f) => (
+                {paginaFilas.visibles.map((f) => (
                   <tr key={f.unidad.id}>
                     <td className="mono">
                       <strong>
@@ -840,6 +905,11 @@ export function Cartera(props: VistaProps) {
                 </tr>
               </tfoot>
             </table>
+            <BotonMostrarMas
+              visibles={paginaFilas.visibles.length}
+              total={paginaFilas.total}
+              onMostrarMas={mostrarMasFilas}
+            />
           </div>
         </div>
       )}
@@ -966,14 +1036,42 @@ export function Cartera(props: VistaProps) {
               <strong className="mono" style={{ fontSize: 18 }}>{fmtMoney(cobroModalFila.saldo)}</strong>
             </div>
 
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <Badge tone={cobroLinkPersonal ? 'ok' : 'warn'}>
+                {cobroLinkPersonal ? 'Enlace personal de la unidad' : 'Portal general del conjunto'}
+              </Badge>
+              {!cobroLinkPersonal && (
+                <span style={{ fontSize: 12, color: 'var(--ink-2)' }}>
+                  El residente deberá identificarse o buscar su unidad en el portal.
+                </span>
+              )}
+            </div>
+
+            {cobroLinkAviso && (
+              <div
+                role="status"
+                style={{
+                  padding: '8px 10px',
+                  borderRadius: 6,
+                  border: '1px solid var(--warn, #d97706)',
+                  background: 'var(--warn-soft, #fffbeb)',
+                  fontSize: 12,
+                  color: 'var(--ink-2)',
+                }}
+              >
+                {cobroLinkAviso}
+              </div>
+            )}
+
             <label className="field">
-              <span>Enlace personalizado del apartamento {cargandoLink ? '(generando…)' : ''}</span>
+              <span>{cobroLinkPersonal ? 'Enlace personalizado del apartamento' : 'Portal del conjunto'} {cargandoLink ? '(generando enlace personal…)' : ''}</span>
               <div style={{ display: 'flex', gap: 8 }}>
                 <input readOnly value={cobroLinkUrl} className="mono" style={{ flex: 1, fontSize: 12 }} />
                 <Btn
                   type="button"
                   size="sm"
                   variant="outline"
+                  disabled={!cobroLinkUrl}
                   onClick={() => {
                     void navigator.clipboard?.writeText(cobroLinkUrl);
                     toast({ tone: 'ok', title: 'Link copiado' });

@@ -689,11 +689,14 @@ impl PostgresRepo {
         .fetch_all(&mut *tx)
         .await?;
 
+        // T06: sumar los saldos crudos y redondear UNA sola vez. Redondear por
+        // unidad generaba una diferencia sistemática de $150 en cartera.
         let mut cartera_total = Decimal::ZERO;
         for r in cartera_rows {
             let neto: Decimal = r.try_get("neto")?;
-            cartera_total += ledger::round_cop(neto);
+            cartera_total += neto;
         }
+        let cartera_total = ledger::round_cop(cartera_total);
 
         let traslado_raw: Decimal = sqlx::query_scalar(
             "SELECT COALESCE(SUM(m.credito), 0)
@@ -702,8 +705,9 @@ impl PostgresRepo {
               WHERE c.copropiedad_id = $1
                 AND c.estado <> 'ANULADO'
                 AND c.periodo = $2
-                AND m.cuenta_codigo = '281510'
-                AND m.credito > 0",
+                AND m.cuenta_codigo IN ('281510', '281005')
+                AND m.credito > 0
+                AND UPPER(COALESCE(c.referencia, '')) NOT LIKE 'APERTURA%'",
         )
         .bind(company.uuid)
         .bind(period)
@@ -804,6 +808,362 @@ impl PostgresRepo {
             comprobante: comp,
             periodo_cerrado: period.to_string(),
             auditoria: ev,
+        })
+    }
+
+    /// Reabre el periodo actual. Elimina el bloqueo, anula el comprobante de
+    /// cierre con su reverso (dejando rastro) y registra auditoría. La ruta
+    /// exige SUPER_ADMIN.
+    pub async fn reopen_period(
+        &self,
+        company_id: &str,
+        period: &str,
+        actor: &str,
+    ) -> Result<ReopenPeriodResult, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let period = period.trim();
+        if company.periodo_actual.trim() != period {
+            return Err(ApiError::Conflict(format!(
+                "Solo puedes reabrir el periodo actual ({}). El periodo {period} ya es histórico.",
+                company.periodo_actual
+            )));
+        }
+
+        let close_row = sqlx::query(
+            "SELECT comprobante_cierre_id FROM periodos_cerrados
+              WHERE copropiedad_id = $1 AND periodo = $2
+              FOR UPDATE",
+        )
+        .bind(company.uuid)
+        .bind(period)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| ApiError::Conflict(format!("El periodo {period} no está cerrado.")))?;
+        let comp_uuid: Option<Uuid> = close_row.try_get("comprobante_cierre_id")?;
+        let comp_uuid = comp_uuid.ok_or_else(|| {
+            ApiError::Conflict(format!(
+                "El cierre de {period} no tiene comprobante asociado; no se puede reabrir."
+            ))
+        })?;
+
+        let comp_row = sqlx::query(
+            "SELECT COALESCE(clave_externa, id::text) AS ext_id, tipo_documento,
+                    consecutivo, periodo, fecha_contable, estado, origen_creacion,
+                    descripcion, referencia, total_debito, total_credito,
+                    COALESCE(hash_contenido, '') AS hash_contenido,
+                    COALESCE(creado_por, 'Sistema') AS creado_por, created_at
+               FROM comprobantes_contables
+              WHERE id = $1
+              FOR UPDATE",
+        )
+        .bind(comp_uuid)
+        .fetch_one(&mut *tx)
+        .await?;
+        let estado: String = comp_row.try_get("estado")?;
+        if estado == "ANULADO" {
+            return Err(ApiError::Conflict(
+                "El comprobante de cierre ya está anulado.".into(),
+            ));
+        }
+
+        let line_rows = sqlx::query(
+            "SELECT COALESCE(m.clave_externa, m.id::text) AS ext_id, m.cuenta_codigo,
+                    m.descripcion, m.debito, m.credito,
+                    COALESCE(t.clave_externa, t.id::text) AS tp_ext,
+                    COALESCE(u.clave_externa, u.id::text) AS u_ext,
+                    COALESCE(r.clave_externa, r.id::text) AS r_ext
+               FROM movimientos_ledger m
+               LEFT JOIN terceros t ON t.id = m.tercero_id
+               LEFT JOIN unidades_inmobiliarias u ON u.id = m.unidad_id
+               LEFT JOIN rubros_presupuestales r ON r.id = m.rubro_id
+              WHERE m.comprobante_id = $1
+              ORDER BY m.linea_orden, m.id",
+        )
+        .bind(comp_uuid)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut orig_lines = Vec::with_capacity(line_rows.len());
+        for lr in line_rows {
+            orig_lines.push(FrontendLinea {
+                id: lr.try_get("ext_id")?,
+                cuenta: lr.try_get("cuenta_codigo")?,
+                descripcion: lr.try_get("descripcion")?,
+                debito: lr.try_get("debito")?,
+                credito: lr.try_get("credito")?,
+                tercero_id: lr.try_get("tp_ext")?,
+                unidad_id: lr.try_get("u_ext")?,
+                rubro_id: lr.try_get("r_ext")?,
+            });
+        }
+
+        let tipo_orig: String = comp_row.try_get("tipo_documento")?;
+        let cons_orig: i64 = comp_row.try_get("consecutivo")?;
+        let fecha: NaiveDate = comp_row.try_get("fecha_contable")?;
+        let fecha_str = fecha.format("%Y-%m-%d").to_string();
+        let rev_desc = format!("Reapertura {period}: reverso del cierre {tipo_orig}-{cons_orig}");
+        let ref_str = format!("{tipo_orig}-{cons_orig}");
+        let rev_lines = build_reversal_lines(&orig_lines, "reapertura");
+        let puc = Self::fetch_company_puc_tx(&mut tx, company.uuid).await?;
+
+        // El periodo debe quedar libre antes de insertar el reverso: el trigger
+        // fn_bloquear_periodo_cerrado impide movimientos en periodos cerrados.
+        sqlx::query("DELETE FROM periodos_cerrados WHERE copropiedad_id = $1 AND periodo = $2")
+            .bind(company.uuid)
+            .bind(period)
+            .execute(&mut *tx)
+            .await?;
+
+        let reverso = Self::insert_voucher_tx(
+            &mut tx,
+            &company,
+            "NC",
+            period,
+            &fecha_str,
+            "REAPERTURA_SUPERADMIN",
+            &rev_desc,
+            Some(&ref_str),
+            actor,
+            rev_lines,
+            &puc,
+        )
+        .await?;
+
+        let rev_uuid: Uuid = sqlx::query_scalar(
+            "SELECT id FROM comprobantes_contables WHERE clave_externa = $1 LIMIT 1",
+        )
+        .bind(&reverso.id)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            "UPDATE comprobantes_contables SET estado = 'ANULADO', anulado_por_id = $2 WHERE id = $1",
+        )
+        .bind(comp_uuid)
+        .bind(rev_uuid)
+        .execute(&mut *tx)
+        .await?;
+
+        let ev = Self::insert_audit_tx(
+            &mut tx,
+            &company,
+            actor,
+            "Reabrió periodo",
+            &format!(
+                "{period} reabierto; cierre {tipo_orig}-{cons_orig} anulado con reverso NC-{}",
+                reverso.consecutivo
+            ),
+        )
+        .await?;
+
+        tx.commit().await?;
+        Ok(ReopenPeriodResult {
+            comprobante_reverso: reverso,
+            periodo_abierto: period.to_string(),
+            auditoria: ev,
+        })
+    }
+
+    /// T23: hallazgo/marca de revisión del revisor o el consejo en la bitácora.
+    pub async fn create_audit_note(
+        &self,
+        company_id: &str,
+        req: &AuditNoteRequest,
+        actor: &str,
+    ) -> Result<FrontendAuditoria, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let detalle = audit_note_detalle(req, &company.periodo_actual)?;
+        let ev = Self::insert_audit_tx(
+            &mut tx,
+            &company,
+            actor,
+            "Hallazgo de revisión",
+            &detalle,
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(ev)
+    }
+
+    /// T23: radica una solicitud de aprobación en estado PENDIENTE.
+    pub async fn create_approval(
+        &self,
+        company_id: &str,
+        req: &ApprovalRequestInput,
+        actor: &str,
+    ) -> Result<FrontendAprobacion, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let (tipo, titulo, detalle, referencia, periodo) =
+            validate_approval_input(req, &company.periodo_actual)?;
+        let ext_id = format!("apr-{}", Uuid::new_v4().simple());
+        sqlx::query(
+            "INSERT INTO solicitudes_aprobacion (
+                 copropiedad_id, clave_externa, tipo, titulo, detalle, referencia, periodo,
+                 estado, solicitado_por
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'PENDIENTE', $8)",
+        )
+        .bind(company.uuid)
+        .bind(&ext_id)
+        .bind(&tipo)
+        .bind(&titulo)
+        .bind(&detalle)
+        .bind(referencia.as_deref())
+        .bind(&periodo)
+        .bind(actor)
+        .execute(&mut *tx)
+        .await?;
+        Self::insert_audit_tx(
+            &mut tx,
+            &company,
+            actor,
+            "Solicitó aprobación",
+            &format!("{tipo} · {titulo}"),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(FrontendAprobacion {
+            id: ext_id,
+            empresa_id: company.slug,
+            tipo,
+            titulo,
+            detalle,
+            referencia,
+            estado: "PENDIENTE".into(),
+            solicitado_por: actor.into(),
+            decidido_por: None,
+            comentario_decision: None,
+            periodo,
+            created_at: Utc::now().to_rfc3339(),
+            decidido_at: None,
+        })
+    }
+
+    pub async fn list_approvals(
+        &self,
+        company_id: &str,
+    ) -> Result<Vec<FrontendAprobacion>, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let rows = sqlx::query(
+            "SELECT COALESCE(clave_externa, id::text) AS ext_id, tipo, titulo, detalle, referencia,
+                    estado, solicitado_por, decidido_por, comentario_decision, periodo,
+                    created_at, decidido_at
+               FROM solicitudes_aprobacion
+              WHERE copropiedad_id = $1
+              ORDER BY created_at DESC, id DESC",
+        )
+        .bind(company.uuid)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for r in rows {
+            let decidido_at: Option<DateTime<Utc>> = r.try_get("decidido_at")?;
+            out.push(FrontendAprobacion {
+                id: r.try_get("ext_id")?,
+                empresa_id: company.slug.clone(),
+                tipo: r.try_get("tipo")?,
+                titulo: r.try_get("titulo")?,
+                detalle: r.try_get("detalle")?,
+                referencia: r.try_get("referencia")?,
+                estado: r.try_get("estado")?,
+                solicitado_por: r.try_get("solicitado_por")?,
+                decidido_por: r.try_get("decidido_por")?,
+                comentario_decision: r.try_get("comentario_decision")?,
+                periodo: r.try_get::<String, _>("periodo")?.trim().to_string(),
+                created_at: r.try_get::<DateTime<Utc>, _>("created_at")?.to_rfc3339(),
+                decidido_at: decidido_at.map(|d| d.to_rfc3339()),
+            });
+        }
+        tx.commit().await?;
+        Ok(out)
+    }
+
+    /// T23: el revisor o el consejo aprueban/rechazan una solicitud pendiente.
+    pub async fn decide_approval(
+        &self,
+        company_id: &str,
+        solicitud_id: &str,
+        req: &ApprovalDecisionInput,
+        actor: &str,
+    ) -> Result<FrontendAprobacion, ApiError> {
+        let decision = normalize_approval_decision(&req.decision)?;
+        let comentario = req
+            .comentario
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let row = sqlx::query(
+            "SELECT id, COALESCE(clave_externa, id::text) AS ext_id, tipo, titulo, detalle,
+                    referencia, estado, solicitado_por, periodo, created_at
+               FROM solicitudes_aprobacion
+              WHERE copropiedad_id = $1 AND (clave_externa = $2 OR id::text = $2)
+              FOR UPDATE",
+        )
+        .bind(company.uuid)
+        .bind(solicitud_id.trim())
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| {
+            ApiError::NotFound(format!("Solicitud '{solicitud_id}' no encontrada."))
+        })?;
+        let estado_actual: String = row.try_get("estado")?;
+        if estado_actual != "PENDIENTE" {
+            return Err(ApiError::Conflict(format!(
+                "La solicitud ya fue {} y no puede cambiar de estado.",
+                estado_actual.to_lowercase()
+            )));
+        }
+        let sol_uuid: Uuid = row.try_get("id")?;
+        let tipo: String = row.try_get("tipo")?;
+        let titulo: String = row.try_get("titulo")?;
+        sqlx::query(
+            "UPDATE solicitudes_aprobacion
+                SET estado = $2, decidido_por = $3, comentario_decision = $4, decidido_at = NOW()
+              WHERE id = $1",
+        )
+        .bind(sol_uuid)
+        .bind(&decision)
+        .bind(actor)
+        .bind(comentario.as_deref())
+        .execute(&mut *tx)
+        .await?;
+        let accion = if decision == "APROBADA" {
+            "Aprobó solicitud"
+        } else {
+            "Rechazó solicitud"
+        };
+        let detalle_ev = format!(
+            "{tipo} · {titulo}{}",
+            comentario
+                .as_deref()
+                .map(|c| format!(" — {c}"))
+                .unwrap_or_default()
+        );
+        Self::insert_audit_tx(&mut tx, &company, actor, accion, &detalle_ev).await?;
+        tx.commit().await?;
+        Ok(FrontendAprobacion {
+            id: row.try_get("ext_id")?,
+            empresa_id: company.slug,
+            tipo,
+            titulo,
+            detalle: row.try_get("detalle")?,
+            referencia: row.try_get("referencia")?,
+            estado: decision,
+            solicitado_por: row.try_get("solicitado_por")?,
+            decidido_por: Some(actor.into()),
+            comentario_decision: comentario,
+            periodo: row.try_get::<String, _>("periodo")?.trim().to_string(),
+            created_at: row.try_get::<DateTime<Utc>, _>("created_at")?.to_rfc3339(),
+            decidido_at: Some(Utc::now().to_rfc3339()),
         })
     }
 
@@ -1047,11 +1407,18 @@ impl PostgresRepo {
             }
         }
 
-        let nit_exists: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM copropiedades WHERE nit = $1)")
-                .bind(&nit)
-                .fetch_one(&mut *tx)
-                .await?;
+        let clave_nit = nit_key(&nit);
+        if clave_nit.len() < 6 {
+            return Err(ApiError::unprocessable(
+                "El NIT debe tener al menos 6 dígitos.",
+            ));
+        }
+        let nit_exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM copropiedades WHERE regexp_replace(nit, '\\D', '', 'g') = $1)",
+        )
+        .bind(&clave_nit)
+        .fetch_one(&mut *tx)
+        .await?;
         if nit_exists {
             return Err(ApiError::Conflict(
                 "Ya existe una copropiedad registrada con ese NIT.".into(),

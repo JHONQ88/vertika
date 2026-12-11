@@ -554,6 +554,60 @@ pub struct VoidEntryRequest {
     pub reason: Option<String>,
 }
 
+/// T23: hallazgo o marca de revisión que deja el revisor/consejo en la
+/// bitácora de la copropiedad (constancia trazable por actor y fecha).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditNoteRequest {
+    pub titulo: String,
+    pub detalle: String,
+    #[serde(default)]
+    pub severidad: Option<String>,
+    #[serde(default)]
+    pub periodo: Option<String>,
+}
+
+/// T23: solicitud de aprobación (presupuesto, cierre, salidas u otro) que el
+/// contador radica y el revisor fiscal o el consejo aprueban/rechazan.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovalRequestInput {
+    pub tipo: String,
+    pub titulo: String,
+    #[serde(default)]
+    pub detalle: Option<String>,
+    #[serde(default)]
+    pub referencia: Option<String>,
+    #[serde(default)]
+    pub periodo: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovalDecisionInput {
+    pub decision: String,
+    #[serde(default)]
+    pub comentario: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FrontendAprobacion {
+    pub id: String,
+    pub empresa_id: String,
+    pub tipo: String,
+    pub titulo: String,
+    pub detalle: String,
+    pub referencia: Option<String>,
+    pub estado: String,
+    pub solicitado_por: String,
+    pub decidido_por: Option<String>,
+    pub comentario_decision: Option<String>,
+    pub periodo: String,
+    pub created_at: String,
+    pub decidido_at: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClosePeriodRequest {
     #[serde(default = "default_true")]
@@ -600,6 +654,15 @@ pub struct ClosePeriodResult {
     pub comprobante: FrontendComprobante,
     #[serde(rename = "periodoCerrado")]
     pub periodo_cerrado: String,
+    pub auditoria: FrontendAuditoria,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReopenPeriodResult {
+    #[serde(rename = "comprobanteReverso")]
+    pub comprobante_reverso: FrontendComprobante,
+    #[serde(rename = "periodoAbierto")]
+    pub periodo_abierto: String,
     pub auditoria: FrontendAuditoria,
 }
 
@@ -1919,10 +1982,12 @@ pub struct RecordPortalDispatchInput {
 }
 
 const VALID_ROLES_MATRIZ: [&str; 4] = ["CONTADOR", "ADMINISTRADOR", "REVISOR_FISCAL", "CONSEJO"];
-const VALID_PERMISOS_MATRIZ: [&str; 13] = [
+const VALID_PERMISOS_MATRIZ: [&str; 15] = [
     "ver_cartera",
     "cobrar_cuotas",
     "enviar_cobros",
+    "gestionar_cobro",
+    "emitir_paz_y_salvo",
     "gestionar_unidades",
     "ver_operacion",
     "gestionar_operacion",

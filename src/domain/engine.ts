@@ -382,10 +382,10 @@ export function calcularEdadesFIFO(
   }
 
   return {
-    d0_30: round100(d0_30),
-    d31_60: round100(d31_60),
-    d61_90: round100(d61_90),
-    d90Mas: round100(d90Mas),
+    d0_30,
+    d31_60,
+    d61_90,
+    d90Mas,
     diasMax,
   };
 }
@@ -407,6 +407,92 @@ export interface FilaCartera {
 }
 
 export const CUENTAS_CARTERA = ['130505', '130510', '130515', '130520'];
+
+/**
+ * T09 · Fondo de imprevistos (Art. 35 Ley 675).
+ *
+ * El fondo se representa en tres cuentas relacionadas:
+ *  - efectivo restringido: 111010 (canónico) o 112005 (código de algunos paquetes);
+ *  - pasivo del fondo por ejecutar: 281510 (canónico) o 281005 (alias);
+ *  - reserva patrimonial: 330505.
+ * Todos los módulos deben leerlo con estos helpers, nunca con una sola cuenta.
+ */
+export const CUENTAS_FONDO_EFECTIVO: readonly string[] = ['111010', '112005'];
+export const CUENTAS_FONDO_PASIVO: readonly string[] = ['281510', '281005'];
+export const CUENTA_RESERVA_FONDO = '330505';
+
+/** Un comprobante de apertura trae saldos iniciales; no es actividad del periodo. */
+export function esComprobanteApertura(c: Comprobante): boolean {
+  return (c.referencia ?? '').trim().toUpperCase().startsWith('APERTURA');
+}
+
+function saldoCuentas(
+  comprobantes: Comprobante[],
+  empresa: Copropiedad,
+  cuentas: readonly string[],
+  periodo: string | undefined,
+  naturaleza: 'D' | 'C',
+): number {
+  let total = cuentas.reduce((s, cuenta) => s + (empresa.saldosIniciales[cuenta] ?? 0), 0);
+  for (const c of comprobantes) {
+    if (!estaActivo(c) || c.empresaId !== empresa.id) continue;
+    if (periodo && c.periodo > periodo) continue;
+    for (const l of c.lineas) {
+      if (!cuentas.includes(l.cuenta)) continue;
+      total += naturaleza === 'D' ? l.debito - l.credito : l.credito - l.debito;
+    }
+  }
+  return total;
+}
+
+/** Saldo del fondo acumulado por ejecutar (pasivo 281510 + 281005). */
+export function saldoFondoImprevistos(
+  comprobantes: Comprobante[],
+  empresa: Copropiedad,
+  periodo?: string,
+): number {
+  return saldoCuentas(comprobantes, empresa, CUENTAS_FONDO_PASIVO, periodo, 'C');
+}
+
+/** Saldo del efectivo restringido que respalda el fondo (111010 + 112005). */
+export function saldoEfectivoRestringido(
+  comprobantes: Comprobante[],
+  empresa: Copropiedad,
+  periodo?: string,
+): number {
+  return saldoCuentas(comprobantes, empresa, CUENTAS_FONDO_EFECTIVO, periodo, 'D');
+}
+
+/** Saldo de la reserva patrimonial del fondo (330505). */
+export function saldoReservaFondo(
+  comprobantes: Comprobante[],
+  empresa: Copropiedad,
+  periodo?: string,
+): number {
+  return saldoCuentas(comprobantes, empresa, [CUENTA_RESERVA_FONDO], periodo, 'C');
+}
+
+/**
+ * Traslado al fondo que corresponde al periodo: apropiaciones acreditadas en
+ * 281510/281005 durante el mes, excluyendo el asiento de apertura (que solo
+ * trae saldos iniciales y no debe re-trasladarse).
+ */
+export function trasladoFondoObjetivo(
+  comprobantes: Comprobante[],
+  empresa: Copropiedad,
+  periodo: string,
+): number {
+  let total = 0;
+  for (const c of comprobantes) {
+    if (!estaActivo(c) || c.empresaId !== empresa.id || c.periodo !== periodo) continue;
+    if (esComprobanteApertura(c)) continue;
+    for (const l of c.lineas) {
+      if (CUENTAS_FONDO_PASIVO.includes(l.cuenta) && l.credito > 0) total += l.credito;
+    }
+  }
+  return round100(total);
+}
+
 
 export function cartera(
   comprobantes: Comprobante[],
@@ -457,7 +543,10 @@ export function cartera(
       }
     }
 
-    const saldo = round100(cargado - pagado);
+    // Sin redondeo por unidad: el total del módulo debe conciliar al peso con el
+    // mayor contable (130505 + 130510 + 130515 + 130520). Los abonos del portal
+    // pueden no ser múltiplos de $100.
+    const saldo = cargado - pagado;
     if (saldo <= 0.01) {
       periodoMasAntiguo = null;
       mesesMora = 0;
@@ -480,8 +569,8 @@ export function cartera(
       arrendatario: unidad.arrendatarioId ? terceros.find((t) => t.id === unidad.arrendatarioId) : undefined,
       coeficiente: unidad.coeficiente,
       cuota: 0,
-      cargado: round100(cargado),
-      pagado: round100(pagado),
+      cargado,
+      pagado,
       saldo,
       mesesMora,
       diasVencido: saldo > 0.01 ? edades.diasMax : 0,
@@ -580,24 +669,23 @@ export function previewCierre(
 ): CierrePreview {
   const rows = cartera(comprobantes, empresa, unidades, terceros, periodo);
   const carteraTotal = rows.reduce((s, r) => s + r.saldo, 0);
-  let trasladoFondo = 0;
   let ppeSaldo = 0;
   for (const c of comprobantes) {
     if (!estaActivo(c) || c.empresaId !== empresa.id || c.periodo > periodo) continue;
+    // El asiento de apertura no es actividad del periodo: si se contara, el
+    // fondo inicial se "trasladaría" otra vez en el primer cierre (T09).
+    if (esComprobanteApertura(c)) continue;
     for (const l of c.lineas) {
       if (l.cuenta === '152405' || l.cuenta === '152805') {
         ppeSaldo += l.debito - l.credito;
-      }
-      if (c.periodo === periodo && l.cuenta === '281510' && l.credito > 0) {
-        trasladoFondo += l.credito;
       }
     }
   }
   return {
     depreciacion: ppeSaldo > 0 ? round100(2_500_000 * empresa.escala) : 0,
     provision: round100(carteraTotal * 0.05),
-    trasladoFondo: round100(trasladoFondo),
-    carteraTotal: round100(carteraTotal),
+    trasladoFondo: trasladoFondoObjetivo(comprobantes, empresa, periodo),
+    carteraTotal,
   };
 }
 
@@ -733,6 +821,8 @@ export function resumenPeriodo(
   let gastos = 0;
   for (const c of comprobantes) {
     if (!estaActivo(c) || c.empresaId !== empresa.id || c.periodo !== periodo) continue;
+    // Los saldos iniciales no son facturación, recaudo ni gasto del periodo.
+    if (esComprobanteApertura(c)) continue;
     for (const l of c.lineas) {
       if ((l.cuenta === '417005' || l.cuenta === '281510') && l.credito > 0) facturado += l.credito;
       if (c.tipo === 'RC' && l.cuenta === '111005' && l.debito > 0) recaudado += l.debito;

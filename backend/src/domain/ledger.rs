@@ -9,6 +9,10 @@ use std::fmt::Write;
 
 pub const CARTERA_ACCOUNTS: [&str; 4] = ["130505", "130510", "130515", "130520"];
 
+// T09 · Fondo de imprevistos: efectivo restringido y pasivo por ejecutar.
+pub const FONDO_EFECTIVO_ACCOUNTS: [&str; 2] = ["111010", "112005"];
+pub const FONDO_PASIVO_ACCOUNTS: [&str; 2] = ["281510", "281005"];
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Line {
     pub account: String,

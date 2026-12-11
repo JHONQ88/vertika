@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   descargarPlantillaCsv,
   matchUnidadCodigo,
@@ -31,8 +31,10 @@ import {
   type RubrosParseResult,
 } from '../domain/csvImport';
 import { CUENTAS } from '../domain/puc';
+import { compararImportacionRubros } from '../domain/presupuestoImport';
 import { fmtMoney } from '../domain/format';
-import { acciones, tercerosDe, unidadesDe } from '../store';
+import { acciones, rubrosDe, tercerosDe, unidadesDe } from '../store';
+import { ApiError } from '../api';
 import type { Copropiedad, EstadoApp } from '../domain/types';
 import type { ToastData } from '../ui-types';
 import { Badge, Btn, Modal } from './ui';
@@ -118,8 +120,26 @@ export function ImportarCsvModal({
   const [fechaApertura, setFechaApertura] = useState(`${estado.periodo}-01`);
   const [cuentaBanco, setCuentaBanco] = useState<'111005' | '110505'>('111005');
   const [reemplazarRubros, setReemplazarRubros] = useState(false);
+  const [confirmarSumaRubros, setConfirmarSumaRubros] = useState(false);
   const [importando, setImportando] = useState(false);
   const [progreso, setProgreso] = useState('');
+  const [errorImportacion, setErrorImportacion] = useState<{
+    titulo: string;
+    mensaje: string;
+    detalles: string[];
+  } | null>(null);
+  // T19: progreso por lote (null = indeterminado) y resumen persistente.
+  const [progresoPct, setProgresoPct] = useState<number | null>(null);
+  const [resumen, setResumen] = useState<{
+    titulo: string;
+    lineas: Array<{ label: string; valor: string }>;
+    errores: string[];
+  } | null>(null);
+
+  useEffect(() => {
+    setErrorImportacion(null);
+    setResumen(null);
+  }, [rawText, xlsxSheets, kind]);
 
   const cfg = CONFIG[kind];
 
@@ -188,6 +208,26 @@ export function ImportarCsvModal({
     if (!rawText.trim()) return null;
     return parseBlindajePhTexto(rawText);
   }, [kind, xlsxSheets, rawText]);
+
+  // Presupuesto actual del conjunto y riesgo de duplicar al importar sin reemplazar.
+  const rubrosActuales = useMemo(() => rubrosDe(estado), [estado]);
+  const comparacionRubros = useMemo(
+    () => compararImportacionRubros(rubrosActuales, rubrosParsed?.rows ?? [], reemplazarRubros),
+    [rubrosActuales, rubrosParsed, reemplazarRubros],
+  );
+  const presupuestoActual = comparacionRubros.actual;
+  const presupuestoEntranteNuevo = comparacionRubros.entranteNuevo;
+  const presupuestoConservado = comparacionRubros.conservado;
+  const presupuestoResultante = comparacionRubros.resultante;
+  const sumaRiesgosa = kind === 'rubros' && comparacionRubros.sumaRiesgosa;
+
+  useEffect(() => {
+    if (!open || kind !== 'rubros') return;
+    setReemplazarRubros(rubrosDe(estado).length > 0);
+    setConfirmarSumaRubros(false);
+    // Solo al abrir el modal para este conjunto; no reaccionar a cada cambio de rubros.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, kind, empresa.id]);
 
   const parsed = useMemo(() => {
     if (
@@ -276,9 +316,29 @@ export function ImportarCsvModal({
   const resetModal = () => {
     setRawText('');
     setXlsxSheets(null);
+    setErrorImportacion(null);
+    setResumen(null);
+    setProgresoPct(null);
+    setProgreso(''); setProgresoPct(null);
   };
 
-  const ejecutarImportacion = async () => {
+  const mostrarResumen = (
+    titulo: string,
+    lineas: Array<{ label: string; valor: string }>,
+    errores: string[] = [],
+  ) => {
+    setResumen({ titulo, lineas, errores });
+  };
+
+  const registrarErrorImportacion = (titulo: string, res: { error?: string; errores?: string[] }) => {
+    setErrorImportacion({
+      titulo,
+      mensaje: res.error ?? 'La operación falló sin detalle.',
+      detalles: res.errores ?? [],
+    });
+  };
+
+  const ejecutarImportacionInterno = async () => {
     if (kind === 'unidades') {
       if (
         !censoParsed ||
@@ -288,7 +348,7 @@ export function ImportarCsvModal({
       ) {
         return;
       }
-      setImportando(true);
+      setImportando(true); setProgresoPct(null);
       setProgreso('Cargando censo integral (unidades, residentes, parqueaderos y mascotas)…');
       try {
         const res = await acciones.importarCensoIntegral({
@@ -326,14 +386,20 @@ export function ImportarCsvModal({
             title: 'Censo integral importado',
             msg: `${d.unidadesCreadas} unidades · ${d.arrendatariosCreados} arrendatarios · ${d.vehiculosCreados} vehículos · ${d.mascotasCreadas} mascotas${d.unidadesOmitidas > 0 ? ` (${d.unidadesOmitidas} ya existían)` : ''}`,
           });
-          resetModal();
-          onClose();
+          mostrarResumen('Censo integral importado', [
+            { label: 'Unidades creadas', valor: String(d.unidadesCreadas) },
+            { label: 'Arrendatarios creados', valor: String(d.arrendatariosCreados) },
+            { label: 'Vehículos/RFID creados', valor: String(d.vehiculosCreados) },
+            { label: 'Mascotas creadas', valor: String(d.mascotasCreadas) },
+            { label: 'Omitidas (ya existían)', valor: String(d.unidadesOmitidas) },
+          ], d.errores);
         } else {
+          registrarErrorImportacion('Error al importar censo', res);
           toast({ tone: 'error', title: 'Error al importar censo', msg: res.error });
         }
       } finally {
         setImportando(false);
-        setProgreso('');
+        setProgreso(''); setProgresoPct(null);
       }
       return;
     }
@@ -347,7 +413,7 @@ export function ImportarCsvModal({
       ) {
         return;
       }
-      setImportando(true);
+      setImportando(true); setProgresoPct(null);
       setProgreso('Cargando mantenimiento preventivo, reservas y bitácora PQRS…');
       try {
         const res = await acciones.importarOperacionPh({
@@ -362,21 +428,25 @@ export function ImportarCsvModal({
             title: 'Operación del conjunto importada',
             msg: `${d.mantenimientosCreated + d.mantenimientosUpdated} mant. · ${d.reservasCreated + d.reservasUpdated} reservas · ${d.pqrsCreated + d.pqrsUpdated} PQRS`,
           });
-          resetModal();
-          onClose();
+          mostrarResumen('Operación del conjunto importada', [
+            { label: 'Mantenimientos', valor: `${d.mantenimientosCreated} creados · ${d.mantenimientosUpdated} actualizados` },
+            { label: 'Reservas', valor: `${d.reservasCreated} creadas · ${d.reservasUpdated} actualizadas` },
+            { label: 'PQRS', valor: `${d.pqrsCreated} creados · ${d.pqrsUpdated} actualizados` },
+          ]);
         } else {
+          registrarErrorImportacion('Error al importar operación', res);
           toast({ tone: 'error', title: 'Error al importar operación', msg: res.error });
         }
       } finally {
         setImportando(false);
-        setProgreso('');
+        setProgreso(''); setProgresoPct(null);
       }
       return;
     }
 
     if (kind === 'recaudos') {
       if (!recaudosParsed || recaudosParsed.rows.length === 0) return;
-      setImportando(true);
+      setImportando(true); setProgresoPct(null);
       setProgreso(`Conciliando ${recaudosParsed.rows.length} recaudos bancarios…`);
       try {
         const res = await acciones.importarRecaudosBancarios({
@@ -401,21 +471,31 @@ export function ImportarCsvModal({
             title: 'Conciliación bancaria completada',
             msg: `${d.creados} RC creados (${fmtMoney(d.totalRecaudado)}) · ${d.duplicadosOmitidos} duplicados omitidos${d.errores.length > 0 ? ` · ${d.errores.length} aviso(s)` : ''}`,
           });
-          resetModal();
-          onClose();
+          mostrarResumen('Conciliación bancaria completada', [
+            { label: 'RC creados', valor: String(d.creados) },
+            { label: 'Duplicados omitidos', valor: String(d.duplicadosOmitidos) },
+            { label: 'Total recaudado', valor: fmtMoney(d.totalRecaudado) },
+          ], d.errores);
         } else {
+          registrarErrorImportacion('Error al conciliar recaudos', res);
           toast({ tone: 'error', title: 'Error al conciliar recaudos', msg: res.error });
         }
       } finally {
         setImportando(false);
-        setProgreso('');
+        setProgreso(''); setProgresoPct(null);
       }
       return;
     }
 
     if (kind === 'rubros') {
       if (!rubrosParsed || rubrosParsed.rows.length === 0) return;
-      setImportando(true);
+      if (sumaRiesgosa && !confirmarSumaRubros) {
+        registrarErrorImportacion('Confirma el efecto en el presupuesto', {
+          error: `El conjunto ya tiene ${fmtMoney(presupuestoActual)} de presupuesto. Este archivo sumaría ${fmtMoney(presupuestoEntranteNuevo)} más (total ${fmtMoney(presupuestoResultante)}). Marca "Reemplazar" o confirma la suma.`,
+        });
+        return;
+      }
+      setImportando(true); setProgresoPct(null);
       setProgreso(`Cargando ${rubrosParsed.rows.length} rubro(s) presupuestales…`);
       try {
         const res = await acciones.importarRubrosPresupuesto({
@@ -436,14 +516,18 @@ export function ImportarCsvModal({
             title: 'Presupuesto flexible importado',
             msg: `${d.created} creado(s) · ${d.updated} actualizado(s) · Total anual ${fmtMoney(rubrosParsed.totalAnual)}`,
           });
-          resetModal();
-          onClose();
+          mostrarResumen('Presupuesto flexible importado', [
+            { label: 'Creados', valor: String(d.created) },
+            { label: 'Actualizados', valor: String(d.updated) },
+            { label: 'Total anual', valor: fmtMoney(rubrosParsed.totalAnual) },
+          ]);
         } else {
+          registrarErrorImportacion('Error al importar presupuesto', res);
           toast({ tone: 'error', title: 'Error al importar presupuesto', msg: res.error });
         }
       } finally {
         setImportando(false);
-        setProgreso('');
+        setProgreso(''); setProgresoPct(null);
       }
       return;
     }
@@ -455,7 +539,7 @@ export function ImportarCsvModal({
       ) {
         return;
       }
-      setImportando(true);
+      setImportando(true); setProgresoPct(null);
       setProgreso('Cargando contratos/pólizas y directorio de personal/ARL…');
       try {
         const res = await acciones.importarBlindajePh({
@@ -469,20 +553,23 @@ export function ImportarCsvModal({
             title: 'Contratos y personal/ARL importados',
             msg: `${d.contratosCreated + d.contratosUpdated} contratos/pólizas · ${d.personalCreated + d.personalUpdated} operarios`,
           });
-          resetModal();
-          onClose();
+          mostrarResumen('Contratos y personal/ARL importados', [
+            { label: 'Contratos/pólizas', valor: `${d.contratosCreated} creados · ${d.contratosUpdated} actualizados` },
+            { label: 'Personal operativo', valor: `${d.personalCreated} creados · ${d.personalUpdated} actualizados` },
+          ]);
         } else {
+          registrarErrorImportacion('Error al importar contratos/ARL', res);
           toast({ tone: 'error', title: 'Error al importar contratos/ARL', msg: res.error });
         }
       } finally {
         setImportando(false);
-        setProgreso('');
+        setProgreso(''); setProgresoPct(null);
       }
       return;
     }
 
     if (!parsed || parsed.rows.length === 0) return;
-    setImportando(true);
+    setImportando(true); setProgresoPct(null);
     setProgreso('Iniciando importación…');
     try {
       if (parsed.kind === 'terceros') {
@@ -492,9 +579,11 @@ export function ImportarCsvModal({
         let creados = 0;
         let omitidos = 0;
         let fallidos = 0;
+        const erroresTerceros: string[] = [];
         for (let i = 0; i < parsed.rows.length; i++) {
           const row = parsed.rows[i];
           setProgreso(`Procesando tercero ${i + 1} de ${parsed.rows.length}…`);
+          setProgresoPct(Math.round(((i + 1) / parsed.rows.length) * 100));
           const key = row.documento.trim().toLowerCase();
           if (existentes.has(key)) {
             omitidos += 1;
@@ -518,6 +607,7 @@ export function ImportarCsvModal({
             creados += 1;
           } else {
             fallidos += 1;
+            erroresTerceros.push(`${row.documento}: ${res.error ?? 'error desconocido'}`);
           }
         }
         toast({
@@ -525,8 +615,11 @@ export function ImportarCsvModal({
           title: 'Importación de terceros completada',
           msg: `${creados} creado(s) · ${omitidos} omitido(s)${fallidos > 0 ? ` · ${fallidos} error(es)` : ''}`,
         });
-        resetModal();
-        onClose();
+        mostrarResumen('Importación de terceros completada', [
+          { label: 'Creados', valor: String(creados) },
+          { label: 'Omitidos (ya existían)', valor: String(omitidos) },
+          { label: 'Con error', valor: String(fallidos) },
+        ], erroresTerceros);
         return;
       }
 
@@ -534,10 +627,11 @@ export function ImportarCsvModal({
         const existentes = new Set(CUENTAS.map((c) => c.codigo.trim()));
         let creadas = 0;
         let omitidas = 0;
-        let fallidas = 0;
+        const errores: string[] = [];
         for (let i = 0; i < parsed.rows.length; i++) {
           const row = parsed.rows[i];
           setProgreso(`Importando cuenta ${i + 1} de ${parsed.rows.length} (${row.codigo})…`);
+          setProgresoPct(Math.round(((i + 1) / parsed.rows.length) * 100));
           if (existentes.has(row.codigo)) {
             omitidas += 1;
             continue;
@@ -555,16 +649,20 @@ export function ImportarCsvModal({
             existentes.add(row.codigo);
             creadas += 1;
           } else {
-            fallidas += 1;
+            errores.push(`${row.codigo}: ${res.error ?? 'error desconocido'}`);
           }
         }
+        const fallidas = errores.length;
         toast({
           tone: fallidas > 0 && creadas === 0 ? 'error' : 'ok',
           title: 'Importación de PUC completada',
           msg: `${creadas} cuenta(s) creada(s) · ${omitidas} ya existía(n)${fallidas > 0 ? ` · ${fallidas} error(es)` : ''}`,
         });
-        resetModal();
-        onClose();
+        mostrarResumen('Importación de PUC completada', [
+          { label: 'Cuentas creadas', valor: String(creadas) },
+          { label: 'Omitidas (ya existían)', valor: String(omitidas) },
+          { label: 'Con error', valor: String(fallidas) },
+        ], errores);
         return;
       }
 
@@ -612,15 +710,36 @@ export function ImportarCsvModal({
             title: 'Saldos iniciales asentados',
             msg: `${res.detalle} · ${lines.length} líneas cuadradas`,
           });
-          resetModal();
-          onClose();
+          mostrarResumen('Saldos iniciales asentados', [
+            { label: 'Comprobante', valor: res.detalle ?? 'CC creado' },
+            { label: 'Líneas', valor: `${lines.length} cuadradas al peso` },
+          ]);
         } else {
+          setErrorImportacion({
+            titulo: 'No se pudo asentar el comprobante de apertura',
+            mensaje: res.error ?? 'La API rechazó el comprobante.',
+            detalles: res.errores ?? [],
+          });
           toast({ tone: 'error', title: 'No se pudo asentar', msg: res.error });
         }
       }
     } finally {
       setImportando(false);
-      setProgreso('');
+      setProgreso(''); setProgresoPct(null);
+    }
+  };
+
+  const ejecutarImportacion = async () => {
+    try {
+      await ejecutarImportacionInterno();
+    } catch (e: unknown) {
+      setImportando(false);
+      setProgreso(''); setProgresoPct(null);
+      setErrorImportacion({
+        titulo: 'La importación se interrumpió',
+        mensaje: e instanceof Error ? e.message : 'Error inesperado durante la importación.',
+        detalles: e instanceof ApiError ? e.errores : [],
+      });
     }
   };
 
@@ -651,6 +770,105 @@ export function ImportarCsvModal({
   return (
     <Modal open={open} onClose={onClose} title={cfg.title} subtitle={cfg.subtitle} width={780}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        {errorImportacion && (
+          <div
+            role="alert"
+            style={{
+              border: '1px solid #dc2626',
+              background: '#fef2f2',
+              color: '#7f1d1d',
+              borderRadius: 6,
+              padding: '10px 12px',
+              fontSize: 12.5,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'flex-start' }}>
+              <strong>{errorImportacion.titulo}</strong>
+              <button
+                type="button"
+                onClick={() => setErrorImportacion(null)}
+                aria-label="Cerrar detalle del error"
+                style={{
+                  border: 'none',
+                  background: 'transparent',
+                  color: '#7f1d1d',
+                  cursor: 'pointer',
+                  fontSize: 16,
+                  lineHeight: 1,
+                  padding: 0,
+                }}
+              >
+                ×
+              </button>
+            </div>
+            <p style={{ margin: '4px 0 0' }}>{errorImportacion.mensaje}</p>
+            {errorImportacion.detalles.length > 0 && (
+              <ul style={{ margin: '6px 0 0', paddingLeft: 18, maxHeight: 160, overflow: 'auto' }}>
+                {errorImportacion.detalles.map((detalle, i) => (
+                  <li key={`${i}-${detalle}`} style={{ marginBottom: 2 }}>
+                    {detalle}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p style={{ margin: '6px 0 0', color: '#991b1b' }}>
+              Corrige el archivo y vuelve a importar. Este mensaje permanece visible hasta que cambies el archivo.
+            </p>
+          </div>
+        )}
+        {resumen && (
+          <div
+            role="status"
+            style={{
+              border: '1px solid #a7f3d0',
+              background: '#ecfdf5',
+              color: '#064e3b',
+              borderRadius: 6,
+              padding: '10px 12px',
+              fontSize: 12.5,
+            }}
+          >
+            <strong>{resumen.titulo}</strong>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+              {resumen.lineas.map((l) => (
+                <Badge key={l.label} tone="ok">
+                  {l.label}: {l.valor}
+                </Badge>
+              ))}
+            </div>
+            {resumen.errores.length > 0 && (
+              <>
+                <p style={{ margin: '8px 0 0' }}>Errores ({resumen.errores.length}):</p>
+                <ul style={{ margin: '4px 0 0', paddingLeft: 18, maxHeight: 140, overflow: 'auto' }}>
+                  {resumen.errores.map((err, i) => (
+                    <li key={`${i}-${err}`} style={{ marginBottom: 2 }}>
+                      {err}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+            <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+              {resumen.errores.length > 0 && (
+                <Btn
+                  size="xs"
+                  variant="outline"
+                  type="button"
+                  disabled={importando}
+                  onClick={() => void ejecutarImportacion()}
+                >
+                  Reintentar (omite lo ya creado)
+                </Btn>
+              )}
+              <Btn size="xs" variant="outline" type="button" onClick={resetModal}>
+                Importar otro archivo
+              </Btn>
+              <Btn size="xs" variant="primary" type="button" onClick={onClose}>
+                Cerrar
+              </Btn>
+            </div>
+          </div>
+        )}
         <div
           style={{
             display: 'flex',
@@ -1048,6 +1266,68 @@ export function ImportarCsvModal({
                 {rubrosParsed.sheetsOmitidas.join(' · ')}
               </div>
             )}
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+                gap: 8,
+              }}
+            >
+              {[
+                { label: 'Presupuesto actual', valor: fmtMoney(presupuestoActual) },
+                { label: 'Archivo', valor: fmtMoney(rubrosParsed.totalAnual) },
+                {
+                  label: reemplazarRubros ? 'Resultado (reemplazando)' : 'Resultado (sumando)',
+                  valor: fmtMoney(presupuestoResultante),
+                },
+              ].map((item) => (
+                <div
+                  key={item.label}
+                  style={{
+                    border: '1px solid var(--line)',
+                    borderRadius: 6,
+                    padding: '7px 10px',
+                    background: 'var(--bg)',
+                  }}
+                >
+                  <div style={{ fontSize: 11, color: 'var(--ink-2)' }}>{item.label}</div>
+                  <div className="mono" style={{ fontSize: 13.5, fontWeight: 700 }}>
+                    {item.valor}
+                  </div>
+                </div>
+              ))}
+            </div>
+            {sumaRiesgosa && (
+              <div
+                style={{
+                  border: '1px solid #d97706',
+                  background: '#fffbeb',
+                  color: '#92400e',
+                  borderRadius: 6,
+                  padding: '8px 10px',
+                  fontSize: 12,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                }}
+              >
+                <strong>Este archivo se sumará al presupuesto existente.</strong>
+                <span>
+                  Resultado estimado: {fmtMoney(presupuestoResultante)} (se conservan{' '}
+                  {fmtMoney(presupuestoConservado)} de rubros que no vienen en el archivo y se
+                  cargan {fmtMoney(rubrosParsed?.totalAnual ?? 0)} del archivo). Si el archivo es el
+                  presupuesto completo del año, activa “Reemplazar rubros genéricos anteriores”.
+                </span>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={confirmarSumaRubros}
+                    onChange={(e) => setConfirmarSumaRubros(e.target.checked)}
+                  />
+                  <span>Confirmo que quiero sumar estos rubros al presupuesto actual</span>
+                </label>
+              </div>
+            )}
             {rubrosParsed.errors.length > 0 && (
               <div
                 style={{
@@ -1266,6 +1546,28 @@ export function ImportarCsvModal({
           </div>
         )}
 
+        {importando && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <div
+              className="barra-progreso"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={progresoPct ?? undefined}
+            >
+              {progresoPct !== null ? (
+                <div className="barra-progreso-fill" style={{ width: `${progresoPct}%` }} />
+              ) : (
+                <div className="barra-progreso-fill barra-progreso-indeterminada" style={{ width: '30%' }} />
+              )}
+            </div>
+            {progresoPct !== null && (
+              <small className="mono" style={{ color: 'var(--ink-2)' }}>
+                {progresoPct}%
+              </small>
+            )}
+          </div>
+        )}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
           <small className="mono" style={{ color: 'var(--ink-2)' }}>{progreso}</small>
           <div style={{ display: 'flex', gap: 8 }}>
@@ -1277,8 +1579,10 @@ export function ImportarCsvModal({
               variant="primary"
               disabled={
                 importando ||
+                resumen !== null ||
                 totalCount === 0 ||
-                (parsed?.kind === 'saldos' && !saldosTotales?.cuadra)
+                (parsed?.kind === 'saldos' && !saldosTotales?.cuadra) ||
+                (sumaRiesgosa && !confirmarSumaRubros)
               }
               onClick={() => void ejecutarImportacion()}
             >

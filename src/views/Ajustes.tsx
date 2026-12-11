@@ -13,7 +13,7 @@ import {
   type PlacetoPayTestResult,
 } from '../api';
 import { MUNICIPIOS_DANE } from '../domain/exogena';
-import { fmtFechaHora, fmtMoney, fmtPeriodo, fmtPct } from '../domain/format';
+import { fmtFechaHora, fmtMoney, fmtPeriodo, fmtPctExacto, numeroAInput, parsePercentInput } from '../domain/format';
 import {
   PERMISOS_CATALOGO,
   ROLES_CONFIGURABLES,
@@ -171,10 +171,10 @@ export function Ajustes(props: VistaProps) {
   const [formEmpresa, setFormEmpresa] = useState({
     razonSocial: empresa.razonSocial,
     direccion: empresa.direccion,
-    fondoImprevistosPct: String(empresa.fondoImprevistosPct),
-    tasaMoraMensual: String(empresa.tasaMoraMensual),
+    fondoImprevistosPct: numeroAInput(empresa.fondoImprevistosPct),
+    tasaMoraMensual: numeroAInput(empresa.tasaMoraMensual),
     diaCorteProntoPago: String(empresa.diaCorteProntoPago),
-    descuentoProntoPagoPct: String(empresa.descuentoProntoPagoPct),
+    descuentoProntoPagoPct: numeroAInput(empresa.descuentoProntoPagoPct),
     llaveBreB: empresa.llaveBreB,
     pasarelaActiva: (empresa.pasarelaActiva ?? 'PLACETOPAY') as 'PLACETOPAY' | 'WOMPI',
     placetopayLogin: empresa.placetopayLogin ?? '',
@@ -235,10 +235,10 @@ export function Ajustes(props: VistaProps) {
     setFormEmpresa({
       razonSocial: empresa.razonSocial,
       direccion: empresa.direccion,
-      fondoImprevistosPct: String(empresa.fondoImprevistosPct),
-      tasaMoraMensual: String(empresa.tasaMoraMensual),
+      fondoImprevistosPct: numeroAInput(empresa.fondoImprevistosPct),
+      tasaMoraMensual: numeroAInput(empresa.tasaMoraMensual),
       diaCorteProntoPago: String(empresa.diaCorteProntoPago),
-      descuentoProntoPagoPct: String(empresa.descuentoProntoPagoPct),
+      descuentoProntoPagoPct: numeroAInput(empresa.descuentoProntoPagoPct),
       llaveBreB: empresa.llaveBreB,
       pasarelaActiva: (empresa.pasarelaActiva ?? 'PLACETOPAY') as 'PLACETOPAY' | 'WOMPI',
       placetopayLogin: empresa.placetopayLogin ?? '',
@@ -295,27 +295,27 @@ export function Ajustes(props: VistaProps) {
 
   const guardarParametros = async (e: React.FormEvent) => {
     e.preventDefault();
-    const fondoImprevistosPct = Number(formEmpresa.fondoImprevistosPct);
-    const tasaMoraMensual = Number(formEmpresa.tasaMoraMensual);
+    const fondoImprevistosPct = parsePercentInput(formEmpresa.fondoImprevistosPct);
+    const tasaMoraMensual = parsePercentInput(formEmpresa.tasaMoraMensual);
     const diaCorteProntoPago = Math.trunc(Number(formEmpresa.diaCorteProntoPago));
-    const descuentoProntoPagoPct = Number(formEmpresa.descuentoProntoPagoPct);
+    const descuentoProntoPagoPct = parsePercentInput(formEmpresa.descuentoProntoPagoPct);
     if (
       !formEmpresa.razonSocial.trim() ||
       !formEmpresa.direccion.trim() ||
-      !Number.isFinite(fondoImprevistosPct) ||
+      fondoImprevistosPct === null ||
       fondoImprevistosPct < 0 ||
-      !Number.isFinite(tasaMoraMensual) ||
+      tasaMoraMensual === null ||
       tasaMoraMensual < 0 ||
       !Number.isFinite(diaCorteProntoPago) ||
       diaCorteProntoPago < 1 ||
       diaCorteProntoPago > 31 ||
-      !Number.isFinite(descuentoProntoPagoPct) ||
+      descuentoProntoPagoPct === null ||
       descuentoProntoPagoPct < 0
     ) {
       toast({
         tone: 'error',
         title: 'Parámetros inválidos',
-        msg: 'Verifica razón social, dirección, porcentajes >= 0 y día de corte (1 a 31).',
+        msg: 'Verifica razón social, dirección, porcentajes (acepta coma o punto decimal) y día de corte (1 a 31).',
       });
       return;
     }
@@ -393,10 +393,10 @@ export function Ajustes(props: VistaProps) {
     { label: 'Ciudad', valor: empresa.ciudad },
     { label: 'Grupo NIIF', valor: `Grupo ${empresa.grupoNiif} · ESAL` },
     { label: 'Periodo actual', valor: fmtPeriodo(empresa.periodoActual) },
-    { label: 'Tasa de mora mensual', valor: fmtPct(empresa.tasaMoraMensual) },
+    { label: 'Tasa de mora mensual', valor: fmtPctExacto(empresa.tasaMoraMensual) },
     { label: 'Día de corte pronto pago', valor: empresa.diaCorteProntoPago },
-    { label: 'Descuento pronto pago', valor: fmtPct(empresa.descuentoProntoPagoPct) },
-    { label: 'Fondo de imprevistos', valor: fmtPct(empresa.fondoImprevistosPct) },
+    { label: 'Descuento pronto pago', valor: fmtPctExacto(empresa.descuentoProntoPagoPct) },
+    { label: 'Fondo de imprevistos', valor: fmtPctExacto(empresa.fondoImprevistosPct) },
     { label: 'Llave Bre-B', valor: empresa.llaveBreB || 'Sin configurar' },
     {
       label: esTecnico
@@ -489,11 +489,11 @@ export function Ajustes(props: VistaProps) {
                   <small>Tasa de mora mensual (%)</small>
                   <input
                     required
-                    type="number"
-                    step="0.01"
-                    min="0"
+                    type="text"
+                    inputMode="decimal"
                     value={formEmpresa.tasaMoraMensual}
                     onChange={(e) => setFormEmpresa((prev) => ({ ...prev, tasaMoraMensual: e.target.value }))}
+                    placeholder="1,5"
                     style={{ width: '100%', marginTop: 4 }}
                   />
                 </label>
@@ -514,11 +514,11 @@ export function Ajustes(props: VistaProps) {
                   <small>Descuento pronto pago (%)</small>
                   <input
                     required
-                    type="number"
-                    step="0.01"
-                    min="0"
+                    type="text"
+                    inputMode="decimal"
                     value={formEmpresa.descuentoProntoPagoPct}
                     onChange={(e) => setFormEmpresa((prev) => ({ ...prev, descuentoProntoPagoPct: e.target.value }))}
+                    placeholder="0"
                     style={{ width: '100%', marginTop: 4 }}
                   />
                 </label>
@@ -526,11 +526,11 @@ export function Ajustes(props: VistaProps) {
                   <small>Fondo de imprevistos (%)</small>
                   <input
                     required
-                    type="number"
-                    step="0.01"
-                    min="0"
+                    type="text"
+                    inputMode="decimal"
                     value={formEmpresa.fondoImprevistosPct}
                     onChange={(e) => setFormEmpresa((prev) => ({ ...prev, fondoImprevistosPct: e.target.value }))}
+                    placeholder="1"
                     style={{ width: '100%', marginTop: 4 }}
                   />
                 </label>
@@ -1135,10 +1135,9 @@ export function Ajustes(props: VistaProps) {
         </Card>
       )}
 
-      {apiEnabled && (
-        {puedeEditar && apiEnabled && (
-          <Card
-            title="Equipo contable · Invitar Contador"
+      {puedeEditar && apiEnabled && (
+        <Card
+          title="Equipo contable · Invitar Contador"
             subtitle={`Asigna un contador público exclusivamente a ${empresa.nombreCorto} (modelo Siigo/Alegra, sin consumir cupo del plan)`}
             actions={<Badge tone="info">Acceso por invitación</Badge>}
           >
@@ -1209,6 +1208,7 @@ export function Ajustes(props: VistaProps) {
           </Card>
         )}
 
+      {apiEnabled && (
         <Card
           title="Buzón de Facturas Electrónicas (DIAN)"
           subtitle="Reenvía o direcciona aquí los correos con XML/ZIP DIAN para radicarlos automáticamente en la Bandeja"

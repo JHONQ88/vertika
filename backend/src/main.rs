@@ -238,10 +238,30 @@ fn build_router(state: Arc<AppState>) -> Router {
             post(routes::accounting::close_company_period),
         )
         .route(
+            "/api/v1/companies/:company_id/periods/:period/reopen",
+            post(routes::accounting::reopen_company_period),
+        )
+        .route(
             "/api/v1/companies/:company_id/reports/balance",
             get(routes::accounting::company_trial_balance),
         )
         .route("/api/v1/companies/:company_id/audit", get(routes::accounting::company_audit))
+        .route(
+            "/api/v1/companies/:company_id/audit-notes",
+            post(routes::accounting::create_company_audit_note),
+        )
+        .route(
+            "/api/v1/companies/:company_id/approvals",
+            post(routes::accounting::create_company_approval),
+        )
+        .route(
+            "/api/v1/companies/:company_id/approvals",
+            get(routes::accounting::list_company_approvals),
+        )
+        .route(
+            "/api/v1/companies/:company_id/approvals/:approval_id/decide",
+            post(routes::accounting::decide_company_approval),
+        )
         // Endpoints Bloque C (causación masiva, apertura de periodo y CRUD maestros)
         .route(
             "/api/v1/companies/:company_id/periods/:period/bill",
@@ -1180,14 +1200,25 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn puc_returns_all_59_accounts() {
+    async fn puc_returns_all_ph_accounts() {
         let res = app()
             .oneshot(Request::get("/api/v1/puc").body(Body::empty()).unwrap())
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         let body = json_body(res).await;
-        assert_eq!(body.as_array().unwrap().len(), 59);
+        let cuentas = body.as_array().unwrap();
+        assert_eq!(cuentas.len(), 67, "El catálogo PUC ESAL debe tener 67 cuentas");
+        for requerida in [
+            "112005", "233525", "233530", "233535", "233550", "233595", "236805", "281005",
+        ] {
+            assert!(
+                cuentas
+                    .iter()
+                    .any(|c| c["code"].as_str() == Some(requerida)),
+                "Falta la cuenta {requerida} en el catálogo PUC ESAL"
+            );
+        }
     }
 
     #[tokio::test]
@@ -1508,6 +1539,593 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(good_login.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn p1_invitation_without_password_and_quota_overview_work() {
+        let router = app();
+        let tok_contador = login_as(&router, "contador@vertika.co").await;
+
+        // T21: crear usuario sin contraseña devuelve un enlace de activación.
+        let created = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/users")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "email": "invitado.p1@vertika.co",
+                            "nombre": "Invitado P1",
+                            "rol": "ADMINISTRADOR"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(created.status(), StatusCode::CREATED);
+        let created_json = json_body(created).await;
+        assert_eq!(created_json["user"]["rol"], "ADMINISTRADOR");
+        let invite_url = created_json["inviteUrl"]
+            .as_str()
+            .expect("sin correo configurado debe devolver inviteUrl");
+        assert!(invite_url.contains("reset_token="));
+
+        // La contraseña generada es aleatoria: nadie puede entrar con una vacía.
+        let login_vacio = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/login")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "email": "invitado.p1@vertika.co", "password": "" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(login_vacio.status(), StatusCode::UNAUTHORIZED);
+
+        // T22: el resumen del superadmin expone contadores sobre cupo de forma consistente.
+        let tok_sa = login_as(&router, "superadmin@vertika.co").await;
+        let overview = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/admin/overview")
+                    .header("authorization", format!("Bearer {tok_sa}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(overview.status(), StatusCode::OK);
+        let overview_json = json_body(overview).await;
+        let reportado = overview_json["contadoresSobreCupo"]
+            .as_u64()
+            .expect("contadoresSobreCupo debe ser numérico");
+        let calculado = overview_json["contadores"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| {
+                let activo = c["activo"].as_bool().unwrap_or(false);
+                let max = c["maxCopropiedades"].as_i64().unwrap_or(0);
+                let usadas = c["copropiedadesUsadas"].as_i64().unwrap_or(0);
+                activo && max > 0 && usadas > max
+            })
+            .count() as u64;
+        assert_eq!(reportado, calculado);
+    }
+
+    #[tokio::test]
+    async fn p1_reopen_period_one_use_token_and_quota_assignment_work() {
+        let router = app();
+        let tok_sa = login_as(&router, "superadmin@vertika.co").await;
+        let tok_contador = login_as(&router, "contador@vertika.co").await;
+
+        // T16: cerrar 2026-11 como contador; la reapertura es solo SUPER_ADMIN.
+        let close_res = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/periods/2026-11/close")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "depreciacion": true, "provision": true, "traslado": true }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(close_res.status(), StatusCode::OK);
+
+        let reopen_contador = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/periods/2026-11/reopen")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(reopen_contador.status(), StatusCode::FORBIDDEN);
+
+        let reopen_sa = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/periods/2026-11/reopen")
+                    .header("authorization", format!("Bearer {tok_sa}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(reopen_sa.status(), StatusCode::OK);
+        let reopen_json = json_body(reopen_sa).await;
+        assert_eq!(reopen_json["periodoAbierto"], "2026-11");
+        assert_eq!(reopen_json["comprobanteReverso"]["origen"], "REAPERTURA_SUPERADMIN");
+
+        // Ya abierto: segundo intento -> 409. Y se puede volver a cerrar.
+        let reopen_again = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/periods/2026-11/reopen")
+                    .header("authorization", format!("Bearer {tok_sa}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(reopen_again.status(), StatusCode::CONFLICT);
+
+        let close_again = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/periods/2026-11/close")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "depreciacion": true, "provision": true, "traslado": true }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(close_again.status(), StatusCode::OK);
+
+        // T21: el enlace de activación es de un solo uso.
+        let created = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/users")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "email": "un-solo-uso@vertika.co",
+                            "nombre": "Usuario Un Solo Uso",
+                            "rol": "ADMINISTRADOR"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(created.status(), StatusCode::CREATED);
+        let created_json = json_body(created).await;
+        let invite_url = created_json["inviteUrl"].as_str().unwrap();
+        let (_, tok) = invite_url.split_once("reset_token=").unwrap();
+
+        let reset1 = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/reset-password")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "token": tok, "newPassword": "ClaveUnica2026!" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(reset1.status(), StatusCode::OK);
+
+        let reset2 = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/reset-password")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "token": tok, "newPassword": "OtraClave2026!!" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(reset2.status(), StatusCode::UNAUTHORIZED);
+
+        let login_ok = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/login")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "email": "un-solo-uso@vertika.co", "password": "ClaveUnica2026!" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(login_ok.status(), StatusCode::OK);
+
+        let login_bad = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/login")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "email": "un-solo-uso@vertika.co", "password": "OtraClave2026!!" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(login_bad.status(), StatusCode::UNAUTHORIZED);
+
+        // T22: crear una firma asignándole más copropiedades que su cupo -> 422.
+        let boot_res = router
+            .clone()
+            .oneshot(Request::get("/api/v1/bootstrap").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(boot_res.status(), StatusCode::OK);
+        let boot = json_body(boot_res).await;
+        let companies = boot["datos"]["companies"].as_array().unwrap();
+        let id0 = companies[0]["id"].as_str().unwrap().to_string();
+        let id1 = companies[1]["id"].as_str().unwrap().to_string();
+
+        let denied = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/admin/contadores")
+                    .header("authorization", format!("Bearer {tok_sa}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "email": "sobrecupo@vertika.co",
+                            "nombre": "Firma Sobrecupo",
+                            "password": "ClaveSegura2026",
+                            "maxCopropiedades": 1,
+                            "companyIds": [id0, id1]
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        let ok_create = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/admin/contadores")
+                    .header("authorization", format!("Bearer {tok_sa}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "email": "dentro-cupos@vertika.co",
+                            "nombre": "Firma Dentro De Cupo",
+                            "password": "ClaveSegura2026",
+                            "maxCopropiedades": 2,
+                            "companyIds": [id0, id1]
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ok_create.status(), StatusCode::CREATED);
+    }
+
+    #[tokio::test]
+    async fn p2_audit_notes_work_for_revisor_and_block_admin() {
+        let router = app();
+        let tok_revisor = login_as(&router, "revisor@vertika.co").await;
+        let tok_admin = login_as(&router, "admin@vertika.co").await;
+
+        // T23: el revisor registra un hallazgo trazable en la bitácora.
+        let created = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/audit-notes")
+                    .header("authorization", format!("Bearer {tok_revisor}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "titulo": "Causación sin soporte",
+                            "detalle": "La factura de vigilancia de octubre no tiene acta de recibo en la carpeta del periodo.",
+                            "severidad": "HALLAZGO",
+                            "periodo": "2026-11"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(created.status(), StatusCode::OK);
+        let ev = json_body(created).await;
+        assert_eq!(ev["accion"], "Hallazgo de revisión");
+        assert!(ev["detalle"]
+            .as_str()
+            .unwrap()
+            .contains("[HALLAZGO] Causación sin soporte"));
+
+        // El hallazgo aparece en la bitácora del conjunto.
+        let audit_res = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/companies/altavista/audit")
+                    .header("authorization", format!("Bearer {tok_revisor}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(audit_res.status(), StatusCode::OK);
+        let audit = json_body(audit_res).await;
+        assert!(audit
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["accion"] == "Hallazgo de revisión"));
+
+        // El administrador operativo no puede registrar hallazgos (403).
+        let denied = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/audit-notes")
+                    .header("authorization", format!("Bearer {tok_admin}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "titulo": "Intento del admin",
+                            "detalle": "Detalle suficientemente largo para pasar la validación formal.",
+                            "severidad": "INFO"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+
+        // Severidad inválida -> 422.
+        let bad = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/audit-notes")
+                    .header("authorization", format!("Bearer {tok_revisor}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "titulo": "Severidad inválida",
+                            "detalle": "Detalle suficientemente largo para pasar la validación formal.",
+                            "severidad": "URGENTE_X"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
+    async fn p3_approval_workflow_decides_and_blocks_roles() {
+        let router = app();
+        let tok_contador = login_as(&router, "contador@vertika.co").await;
+        let tok_revisor = login_as(&router, "revisor@vertika.co").await;
+        let tok_consejo = login_as(&router, "consejo@vertika.co").await;
+        let tok_admin = login_as(&router, "admin@vertika.co").await;
+
+        // El contador radica una solicitud de aprobación del presupuesto.
+        let created = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/approvals")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "tipo": "PRESUPUESTO",
+                            "titulo": "Presupuesto 2026-12",
+                            "detalle": "Ejecución presupuestal acumulada al corte de noviembre.",
+                            "periodo": "2026-12"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(created.status(), StatusCode::OK);
+        let sol = json_body(created).await;
+        assert_eq!(sol["estado"], "PENDIENTE");
+        assert_eq!(sol["tipo"], "PRESUPUESTO");
+        let sol_id = sol["id"].as_str().unwrap().to_string();
+
+        // El administrador no puede radicar ni decidir solicitudes.
+        let admin_create = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/approvals")
+                    .header("authorization", format!("Bearer {tok_admin}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "tipo": "OTRO", "titulo": "Intento del admin" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(admin_create.status(), StatusCode::FORBIDDEN);
+
+        let admin_decide = router
+            .clone()
+            .oneshot(
+                Request::post(format!(
+                    "/api/v1/companies/altavista/approvals/{sol_id}/decide"
+                ))
+                .header("authorization", format!("Bearer {tok_admin}"))
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "decision": "APROBADA" }).to_string()))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(admin_decide.status(), StatusCode::FORBIDDEN);
+
+        // El revisor la ve en el listado y la aprueba con comentario.
+        let list_res = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/companies/altavista/approvals")
+                    .header("authorization", format!("Bearer {tok_revisor}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(list_res.status(), StatusCode::OK);
+        let list = json_body(list_res).await;
+        assert!(list
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["id"] == sol_id && a["estado"] == "PENDIENTE"));
+
+        let approved = router
+            .clone()
+            .oneshot(
+                Request::post(format!(
+                    "/api/v1/companies/altavista/approvals/{sol_id}/decide"
+                ))
+                .header("authorization", format!("Bearer {tok_revisor}"))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "decision": "APROBADA",
+                        "comentario": "Cuadra con el plan de trabajo aprobado en asamblea."
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(approved.status(), StatusCode::OK);
+        let approved_json = json_body(approved).await;
+        assert_eq!(approved_json["estado"], "APROBADA");
+        assert!(approved_json["decididoPor"]
+            .as_str()
+            .unwrap()
+            .contains("REVISOR_FISCAL"));
+
+        // Una solicitud ya decidida no cambia de estado (409).
+        let again = router
+            .clone()
+            .oneshot(
+                Request::post(format!(
+                    "/api/v1/companies/altavista/approvals/{sol_id}/decide"
+                ))
+                .header("authorization", format!("Bearer {tok_consejo}"))
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "decision": "RECHAZADA" }).to_string()))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(again.status(), StatusCode::CONFLICT);
+
+        // El consejo también decide; el contador no decide sus propias solicitudes.
+        let created2 = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/approvals")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "tipo": "SALIDAS",
+                            "titulo": "Salidas de tesorería diciembre",
+                            "detalle": "Pagos programados de proveedores habituales."
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(created2.status(), StatusCode::OK);
+        let sol2_id = json_body(created2).await["id"].as_str().unwrap().to_string();
+
+        let contador_decide = router
+            .clone()
+            .oneshot(
+                Request::post(format!(
+                    "/api/v1/companies/altavista/approvals/{sol2_id}/decide"
+                ))
+                .header("authorization", format!("Bearer {tok_contador}"))
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "decision": "APROBADA" }).to_string()))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(contador_decide.status(), StatusCode::FORBIDDEN);
+
+        let rejected = router
+            .clone()
+            .oneshot(
+                Request::post(format!(
+                    "/api/v1/companies/altavista/approvals/{sol2_id}/decide"
+                ))
+                .header("authorization", format!("Bearer {tok_consejo}"))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "decision": "RECHAZADA",
+                        "comentario": "Falta el certificado bancario de la cuenta de recaudo."
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rejected.status(), StatusCode::OK);
+        assert_eq!(json_body(rejected).await["estado"], "RECHAZADA");
+
+        // Tipo inválido -> 422.
+        let bad_tipo = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/approvals")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "tipo": "MAGIA", "titulo": "Solicitud inválida" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_tipo.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 
     #[tokio::test]
@@ -2293,6 +2911,7 @@ mod tests {
     async fn portal_links_lookup_checkout_wompi_webhook_and_idempotency_work() {
         let router = app();
         let tok_contador = login_as(&router, "contador@vertika.co").await;
+        let tok_admin = login_as(&router, "admin@vertika.co").await;
 
         // 1. Configure Wompi Sandbox keys on Altavista
         let cfg_res = router
@@ -2323,7 +2942,7 @@ mod tests {
             .clone()
             .oneshot(
                 Request::get("/api/v1/companies/altavista/portal-links")
-                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .header("authorization", format!("Bearer {tok_admin}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -2679,6 +3298,7 @@ mod tests {
     async fn portal_branding_settings_update_and_validation_work() {
         let router = app();
         let tok_contador = login_as(&router, "contador@vertika.co").await;
+        let tok_admin = login_as(&router, "admin@vertika.co").await;
         let tiny_png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
 
         // 1. Reject invalid javascript: URL -> 422
@@ -2759,7 +3379,7 @@ mod tests {
             .clone()
             .oneshot(
                 Request::get("/api/v1/companies/altavista/portal-links")
-                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .header("authorization", format!("Bearer {tok_admin}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -2844,13 +3464,13 @@ mod tests {
     #[tokio::test]
     async fn send_portal_emails_filters_balance_and_logs_dispatches() {
         let router = app();
-        let tok_contador = login_as(&router, "contador@vertika.co").await;
+        let tok_admin = login_as(&router, "admin@vertika.co").await;
 
         let res = router
             .clone()
             .oneshot(
                 Request::post("/api/v1/companies/altavista/portal-links/send-emails")
-                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .header("authorization", format!("Bearer {tok_admin}"))
                     .header("content-type", "application/json")
                     .body(Body::from(
                         json!({
@@ -2875,7 +3495,7 @@ mod tests {
             .clone()
             .oneshot(
                 Request::get("/api/v1/companies/altavista/portal-links/dispatches")
-                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .header("authorization", format!("Bearer {tok_admin}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -2884,6 +3504,183 @@ mod tests {
         assert_eq!(hist_res.status(), StatusCode::OK);
         let hist_body = json_body(hist_res).await;
         assert!(!hist_body["dispatches"].as_array().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn duplicate_nit_is_rejected_after_normalization() {
+        let router = app();
+        let tok = login_as(&router, "contador@vertika.co").await;
+
+        let create = |nit: &str| {
+            let router = router.clone();
+            let tok = tok.clone();
+            let body = json!({
+                "nit": nit,
+                "razonSocial": "Conjunto Prueba NIT P.H.",
+                "nombreCorto": "Prueba NIT"
+            })
+            .to_string();
+            async move {
+                router
+                    .oneshot(
+                        Request::post("/api/v1/companies")
+                            .header("authorization", format!("Bearer {tok}"))
+                            .header("content-type", "application/json")
+                            .body(Body::from(body))
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap()
+            }
+        };
+
+        let first = create("901.777.123-9").await;
+        assert_eq!(first.status(), StatusCode::CREATED);
+
+        // Mismo NIT sin puntos ni guion: debe rechazarse por duplicado.
+        let second = create("9017771239").await;
+        assert_eq!(second.status(), StatusCode::CONFLICT);
+
+        let third = create("901 777 123 9").await;
+        assert_eq!(third.status(), StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn rbac_function_matrix_blocks_row_actions_by_api() {
+        let router = app();
+        let tok_admin = login_as(&router, "admin@vertika.co").await;
+        let tok_contador = login_as(&router, "contador@vertika.co").await;
+        let tok_revisor = login_as(&router, "revisor@vertika.co").await;
+        let tok_consejo = login_as(&router, "consejo@vertika.co").await;
+
+        let boot_res = router
+            .clone()
+            .oneshot(Request::get("/api/v1/bootstrap").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let boot = json_body(boot_res).await;
+        let uid = boot["datos"]["units"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|u| u["empresaId"] == "altavista")
+            .map(|u| u["id"].as_str().unwrap().to_string())
+            .expect("unidad de altavista");
+
+        let cobro_payload = json!({
+            "gestionCobro": "RECORDATORIO_PREVENTIVO",
+            "fechaGestionCobro": "2026-12-10",
+            "notaCobro": "Prueba RBAC backend"
+        });
+
+        let check_forbidden = |tok: String, router: Router, uid: String, payload: Value| async move {
+            let links = router
+                .clone()
+                .oneshot(
+                    Request::get("/api/v1/companies/altavista/portal-links")
+                        .header("authorization", format!("Bearer {tok}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(links.status(), StatusCode::FORBIDDEN, "portal-links debe exigir enviar_cobros");
+            let cobro = router
+                .clone()
+                .oneshot(
+                    Request::put(format!("/api/v1/companies/altavista/units/{uid}/cobro"))
+                        .header("authorization", format!("Bearer {tok}"))
+                        .header("content-type", "application/json")
+                        .body(Body::from(payload.to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(cobro.status(), StatusCode::FORBIDDEN, "cobro debe exigir gestionar_cobro");
+        };
+        check_forbidden(tok_revisor, router.clone(), uid.clone(), cobro_payload.clone()).await;
+        check_forbidden(tok_consejo, router.clone(), uid.clone(), cobro_payload.clone()).await;
+        // El contador tiene rol permitido pero su matriz por defecto no incluye estas funciones.
+        check_forbidden(tok_contador, router.clone(), uid.clone(), cobro_payload.clone()).await;
+
+        // El administrador sí puede.
+        let links_admin = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/companies/altavista/portal-links")
+                    .header("authorization", format!("Bearer {tok_admin}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(links_admin.status(), StatusCode::OK);
+        let cobro_admin = router
+            .clone()
+            .oneshot(
+                Request::put(format!("/api/v1/companies/altavista/units/{uid}/cobro"))
+                    .header("authorization", format!("Bearer {tok_admin}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(cobro_payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cobro_admin.status(), StatusCode::OK);
+
+        // La matriz personalizada puede revocar el permiso incluso al administrador.
+        let patch_revoke = router
+            .clone()
+            .oneshot(
+                Request::patch("/api/v1/companies/altavista/settings")
+                    .header("authorization", format!("Bearer {tok_admin}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "matrizRoles": { "ADMINISTRADOR": { "enviar_cobros": false } } })
+                            .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(patch_revoke.status(), StatusCode::OK);
+
+        let links_revoked = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/companies/altavista/portal-links")
+                    .header("authorization", format!("Bearer {tok_admin}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(links_revoked.status(), StatusCode::FORBIDDEN);
+
+        // Restablecer la matriz devuelve el permiso por defecto.
+        let patch_reset = router
+            .clone()
+            .oneshot(
+                Request::patch("/api/v1/companies/altavista/settings")
+                    .header("authorization", format!("Bearer {tok_admin}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "resetMatrizRoles": true }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(patch_reset.status(), StatusCode::OK);
+        let links_restored = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/companies/altavista/portal-links")
+                    .header("authorization", format!("Bearer {tok_admin}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(links_restored.status(), StatusCode::OK);
     }
 
     #[tokio::test]
@@ -2960,7 +3757,21 @@ mod tests {
         assert!(forgot_json["emailConfigured"].is_boolean());
 
         // 3. Reset-password with signed token updates password and allows login
-        let tok_reset = auth::issue_password_reset_token(&uid, "recuperable@vertika.co").unwrap();
+        let link_res = router
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/v1/admin/users/{uid}/reset-link"))
+                    .header("authorization", format!("Bearer {tok_sa}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(link_res.status(), StatusCode::OK);
+        let link_json = json_body(link_res).await;
+        let reset_url = link_json["resetUrl"].as_str().unwrap();
+        let tok_reset = reset_url.split("reset_token=").nth(1).unwrap().to_string();
         let reset_res = router
             .clone()
             .oneshot(
@@ -4309,13 +5120,14 @@ mod tests {
     async fn placetopay_settings_checkout_webhook_sha256_and_sha1_idempotency_work() {
         let router = app();
         let tok_contador = login_as(&router, "contador@vertika.co").await;
+        let tok_admin = login_as(&router, "admin@vertika.co").await;
 
         // 1. Fetch signed portal links for Altavista and pick two units with balance
         let links_res = router
             .clone()
             .oneshot(
                 Request::get("/api/v1/companies/altavista/portal-links")
-                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .header("authorization", format!("Bearer {tok_admin}"))
                     .body(Body::empty())
                     .unwrap(),
             )

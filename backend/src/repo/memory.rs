@@ -7,16 +7,16 @@ use crate::auth::{
     UpdateAdminUserRequest, DEMO_PASSWORD, DEMO_SUPER_ADMIN, DEMO_USERS,
 };
 use crate::domain::{
-    demo_puc, ledger, third_parties_from_seed, ApproveResult, BalanceRequest, BillPeriodRequest,
+    demo_puc, ledger, nit_key, third_parties_from_seed, ApproveResult, ApprovalDecisionInput, ApprovalRequestInput, AuditNoteRequest, BalanceRequest, BillPeriodRequest,
     BillPeriodResult, BootstrapDatos, BulkImportCensoRequest, BulkImportCensoResult,
     BulkImportOperacionRequest, BulkImportOperacionResult, BulkImportUnitsRequest,
     BulkImportUnitsResult, ClosePeriodRequest, ClosePeriodResult, CopyThirdPartiesRequest,
     CopyThirdPartiesResult, CreateCompanyRequest, CreateCompanyResult, CreateEntryRequest,
     CreatePreEntryRequest, CreatePreEntryResult, CreatePucAccountRequest, FrontendAuditoria,
-    FrontendComprobante, FrontendCopropiedad, FrontendEstadoApp, FrontendLinea,
+    FrontendAprobacion, FrontendComprobante, FrontendCopropiedad, FrontendEstadoApp, FrontendLinea,
     FrontendMantenimientoPh, FrontendMascota, FrontendPqrsPh, FrontendPreAsiento,
     FrontendReservaZonaPh, FrontendRubro, FrontendTercero, FrontendUnidad, FrontendVehiculo,
-    ImportUnitRow, LedgerAccount, OpenNextPeriodResult, PortalCheckoutRequest,
+    ImportUnitRow, LedgerAccount, OpenNextPeriodResult, ReopenPeriodResult, PortalCheckoutRequest,
     PortalCheckoutResponse, PortalCompanyPublicInfo, PortalEmailDispatchItem, PortalEmailTarget,
     PortalIntencionPagoItem, PortalLookupRequest, PortalLookupResponse, PortalLookupUnitMatch,
     PortalUnitLinkItem, PortalUnitStatement, PostEntryResult, RecordPortalDispatchInput,
@@ -48,6 +48,7 @@ use crate::repo::{
     validate_and_hash_frontend_lines, validate_create_pre_entry_input, validate_hex_color,
     validate_portal_image_url, verify_wompi_event_checksum, build_ubl_pre_entry_lines,
     extract_email_address, inbound_email_configured, inbound_email_domain, is_sender_authorized,
+    audit_note_detalle, normalize_approval_decision, validate_approval_input,
 };
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use rust_decimal::Decimal;
@@ -138,6 +139,7 @@ struct MemoryData {
     saas_plans: Vec<AdminPlanItem>,
     tenant_subscriptions: HashMap<String, MemoryTenantSubscription>,
     platform_audit: Vec<AdminPlatformAuditItem>,
+    aprobaciones: Vec<FrontendAprobacion>,
     legacy_override: Option<Value>,
 }
 
@@ -323,6 +325,7 @@ impl MemoryRepo {
             saas_plans: default_saas_plans(),
             tenant_subscriptions: HashMap::new(),
             platform_audit: Vec::new(),
+            aprobaciones: Vec::new(),
             legacy_override: None,
         })
     }
@@ -508,6 +511,15 @@ impl MemoryRepo {
             None => Vec::new(),
         };
 
+        // T22: no asignar más copropiedades que el cupo del plan. El exceso
+        // solo puede venir de una ampliación posterior del cupo (overage visible).
+        if roles.len() > max_copropiedades as usize {
+            return Err(ApiError::unprocessable(format!(
+                "El cupo del plan ({max_copropiedades}) es menor que las {} copropiedades asignadas. Aumenta el cupo o asigna menos copropiedades.",
+                roles.len()
+            )));
+        }
+
         let user = AuthUser {
             id: format!("usr-{}", Uuid::new_v4().simple()),
             email,
@@ -572,6 +584,24 @@ impl MemoryRepo {
                     "La cuenta con ese correo está suspendida. Contacta a soporte de Vértika."
                         .into(),
                 ));
+            }
+
+            // T22: una firma con cupo de plan no puede vincularse a más
+            // copropiedades que su cupo (las cuentas invitadas sin plan, con
+            // cupo 0, quedan exentas: se vinculan caso por caso).
+            {
+                let u = &g.users[idx].user;
+                let ya_vinculado = u.roles.iter().any(|r| r.company_id == company_id);
+                if !ya_vinculado && u.max_copropiedades > 0 {
+                    let asignadas =
+                        u.roles.iter().filter(|r| r.role == Role::Contador).count();
+                    if asignadas >= u.max_copropiedades as usize {
+                        return Err(ApiError::unprocessable(format!(
+                            "La firma ya alcanzó su cupo ({asignadas}/{} copropiedades). Amplía el cupo antes de vincularla a otra copropiedad.",
+                            u.max_copropiedades
+                        )));
+                    }
+                }
             }
 
             {
@@ -732,6 +762,14 @@ impl MemoryRepo {
             .collect();
 
         let total_contadores = contadores.len();
+        let contadores_sobre_cupo = contadores
+            .iter()
+            .filter(|c| {
+                c.activo
+                    && c.max_copropiedades > 0
+                    && c.copropiedades_usadas > c.max_copropiedades as usize
+            })
+            .count();
         let contadores_activos = contadores.iter().filter(|c| c.activo && !c.vencido).count();
         let pruebas_activas = contadores
             .iter()
@@ -997,6 +1035,7 @@ impl MemoryRepo {
             pruebas_por_vencer_5d,
             mrr_propiedades_cop,
             propiedades_sobre_cupo,
+            contadores_sobre_cupo,
             actividad: AdminActivityMetrics {
                 comprobantes_30d,
                 facturas_xml_30d,
@@ -1548,19 +1587,26 @@ impl MemoryRepo {
     pub async fn find_user_for_password_reset(
         &self,
         email: &str,
-    ) -> Result<Option<(String, String, String)>, ApiError> {
+    ) -> Result<Option<(String, String, String, i32)>, ApiError> {
         let needle = email.trim();
         let g = self.inner.read().await;
         Ok(g.users
             .iter()
             .find(|u| u.activo && u.user.email.eq_ignore_ascii_case(needle))
-            .map(|u| (u.user.id.clone(), u.user.email.clone(), u.user.nombre.clone())))
+            .map(|u| {
+                (
+                    u.user.id.clone(),
+                    u.user.email.clone(),
+                    u.user.nombre.clone(),
+                    u.user.token_version,
+                )
+            }))
     }
 
     pub async fn find_user_for_password_reset_by_id(
         &self,
         user_id: &str,
-    ) -> Result<Option<(String, String, String)>, ApiError> {
+    ) -> Result<Option<(String, String, String, i32)>, ApiError> {
         let needle = user_id.trim();
         let g = self.inner.read().await;
         Ok(g.users
@@ -1568,7 +1614,14 @@ impl MemoryRepo {
             .find(|u| {
                 u.activo && (u.user.id == needle || u.user.email.eq_ignore_ascii_case(needle))
             })
-            .map(|u| (u.user.id.clone(), u.user.email.clone(), u.user.nombre.clone())))
+            .map(|u| {
+                (
+                    u.user.id.clone(),
+                    u.user.email.clone(),
+                    u.user.nombre.clone(),
+                    u.user.token_version,
+                )
+            }))
     }
 
     pub async fn reset_password_by_id(
@@ -1638,6 +1691,22 @@ impl MemoryRepo {
             .iter()
             .position(|u| u.user.id == owner_user_id)
             .ok_or_else(|| ApiError::NotFound("Usuario autenticado no encontrado.".into()))?;
+
+        let clave_nit = nit_key(&nit);
+        if clave_nit.len() < 6 {
+            return Err(ApiError::unprocessable(
+                "El NIT debe tener al menos 6 dígitos.",
+            ));
+        }
+        if g.datos
+            .companies
+            .iter()
+            .any(|c| nit_key(&c.nit) == clave_nit)
+        {
+            return Err(ApiError::Conflict(
+                "Ya existe una copropiedad registrada con ese NIT.".into(),
+            ));
+        }
 
         if !is_super_admin {
             let max_raw = g.users[user_idx].user.max_copropiedades;
@@ -1892,6 +1961,15 @@ impl MemoryRepo {
     #[allow(dead_code)]
     pub async fn bootstrap(&self) -> Result<Value, ApiError> {
         self.bootstrap_scoped(None, None, false).await
+    }
+
+    pub async fn company_matriz_roles(&self, company_id: &str) -> Result<Option<Value>, ApiError> {
+        let g = self.inner.read().await;
+        Ok(g.datos
+            .companies
+            .iter()
+            .find(|c| c.id == company_id)
+            .and_then(|c| c.matriz_roles.clone()))
     }
 
     pub async fn bootstrap_scoped(
@@ -2646,6 +2724,236 @@ impl MemoryRepo {
             periodo_cerrado: period.into(),
             auditoria: ev,
         })
+    }
+
+    /// Reabre el periodo actual (solo SUPER_ADMIN desde la ruta). Anula el
+    /// comprobante de cierre con un reverso y libera el periodo para corregir.
+    /// No se permite reabrir periodos históricos cuando ya se abrió el siguiente.
+    pub async fn reopen_period(
+        &self,
+        company_id: &str,
+        period: &str,
+        actor: &str,
+    ) -> Result<ReopenPeriodResult, ApiError> {
+        let mut g = self.inner.write().await;
+        let company = Self::find_company(&g.datos, company_id)?.clone();
+        let period = period.trim();
+        if company.periodo_actual.trim() != period {
+            return Err(ApiError::Conflict(format!(
+                "Solo puedes reabrir el periodo actual ({}). El periodo {period} ya es histórico.",
+                company.periodo_actual
+            )));
+        }
+        let esta_cerrado = g
+            .estado
+            .periodos_cerrados
+            .get(&company.id)
+            .is_some_and(|periodos| periodos.iter().any(|p| p == period));
+        if !esta_cerrado {
+            return Err(ApiError::Conflict(format!(
+                "El periodo {period} no está cerrado."
+            )));
+        }
+
+        let close_idx = g
+            .estado
+            .comprobantes
+            .iter()
+            .rposition(|c| {
+                c.empresa_id == company.id
+                    && c.periodo == period
+                    && c.origen == "CIERRE_AUTOMATICO"
+                    && c.estado != "ANULADO"
+            })
+            .ok_or_else(|| {
+                ApiError::Conflict(format!(
+                    "No se encontró el comprobante de cierre activo de {period}."
+                ))
+            })?;
+        let orig = g.estado.comprobantes[close_idx].clone();
+
+        let consecutivo = Self::next_consecutive(&g.estado, &company.id, "NC");
+        let rev_id = format!("{}-NC-{}", company.id, consecutivo);
+        let rev_desc = format!(
+            "Reapertura {period}: reverso del cierre {}-{}",
+            orig.tipo, orig.consecutivo
+        );
+        let rev_lines = build_reversal_lines(&orig.lineas, &rev_id);
+        let (total_debit, total_credit, hash) = validate_and_hash_frontend_lines(
+            &company.id,
+            period,
+            "NC",
+            &orig.fecha,
+            &rev_desc,
+            &rev_lines,
+            &g.puc,
+        )?;
+        let reverso = FrontendComprobante {
+            id: rev_id,
+            empresa_id: company.id.clone(),
+            periodo: period.into(),
+            tipo: "NC".into(),
+            consecutivo,
+            fecha: orig.fecha.clone(),
+            estado: "ASENTADO".into(),
+            origen: "REAPERTURA_SUPERADMIN".into(),
+            descripcion: rev_desc,
+            lineas: rev_lines,
+            total_debito: total_debit,
+            total_credito: total_credit,
+            referencia: Some(format!("{}-{}", orig.tipo, orig.consecutivo)),
+            canal_pago: None,
+            hash,
+            creado_por: actor.into(),
+            created_at: Utc::now().to_rfc3339(),
+        };
+
+        g.estado.comprobantes[close_idx].estado = "ANULADO".into();
+        g.estado.comprobantes.push(reverso.clone());
+        if let Some(periodos) = g.estado.periodos_cerrados.get_mut(&company.id) {
+            periodos.retain(|p| p != period);
+        }
+        let ev = Self::make_audit(
+            &company.id,
+            actor,
+            "Reabrió periodo",
+            format!(
+                "{period} reabierto; cierre {}-{} anulado con reverso NC-{consecutivo}",
+                orig.tipo, orig.consecutivo
+            ),
+        );
+        g.estado.auditoria.insert(0, ev.clone());
+        g.estado.auditoria.truncate(200);
+
+        Ok(ReopenPeriodResult {
+            comprobante_reverso: reverso,
+            periodo_abierto: period.into(),
+            auditoria: ev,
+        })
+    }
+
+    /// T23: hallazgo/marca de revisión del revisor o el consejo. Queda como
+    /// evento "Hallazgo de revisión" en la bitácora inmutable de la empresa.
+    pub async fn create_audit_note(
+        &self,
+        company_id: &str,
+        req: &AuditNoteRequest,
+        actor: &str,
+    ) -> Result<FrontendAuditoria, ApiError> {
+        let mut g = self.inner.write().await;
+        let company = Self::find_company(&g.datos, company_id)?.clone();
+        let detalle = audit_note_detalle(req, &company.periodo_actual)?;
+        let ev = Self::make_audit(&company.id, actor, "Hallazgo de revisión", detalle);
+        g.estado.auditoria.insert(0, ev.clone());
+        g.estado.auditoria.truncate(200);
+        Ok(ev)
+    }
+
+    /// T23: radica una solicitud de aprobación en estado PENDIENTE.
+    pub async fn create_approval(
+        &self,
+        company_id: &str,
+        req: &ApprovalRequestInput,
+        actor: &str,
+    ) -> Result<FrontendAprobacion, ApiError> {
+        let mut g = self.inner.write().await;
+        let company = Self::find_company(&g.datos, company_id)?.clone();
+        let (tipo, titulo, detalle, referencia, periodo) =
+            validate_approval_input(req, &company.periodo_actual)?;
+        let sol = FrontendAprobacion {
+            id: format!("apr-{}", Uuid::new_v4().simple()),
+            empresa_id: company.id.clone(),
+            tipo: tipo.clone(),
+            titulo: titulo.clone(),
+            detalle,
+            referencia,
+            estado: "PENDIENTE".into(),
+            solicitado_por: actor.into(),
+            decidido_por: None,
+            comentario_decision: None,
+            periodo,
+            created_at: Utc::now().to_rfc3339(),
+            decidido_at: None,
+        };
+        g.aprobaciones.push(sol.clone());
+        let ev = Self::make_audit(
+            &company.id,
+            actor,
+            "Solicitó aprobación",
+            format!("{tipo} · {titulo}"),
+        );
+        g.estado.auditoria.insert(0, ev);
+        g.estado.auditoria.truncate(200);
+        Ok(sol)
+    }
+
+    pub async fn list_approvals(
+        &self,
+        company_id: &str,
+    ) -> Result<Vec<FrontendAprobacion>, ApiError> {
+        let g = self.inner.read().await;
+        Self::find_company(&g.datos, company_id)?;
+        Ok(g.aprobaciones
+            .iter()
+            .rev()
+            .filter(|a| a.empresa_id == company_id)
+            .cloned()
+            .collect())
+    }
+
+    /// T23: el revisor o el consejo aprueban/rechazan una solicitud pendiente.
+    pub async fn decide_approval(
+        &self,
+        company_id: &str,
+        solicitud_id: &str,
+        req: &ApprovalDecisionInput,
+        actor: &str,
+    ) -> Result<FrontendAprobacion, ApiError> {
+        let decision = normalize_approval_decision(&req.decision)?;
+        let mut g = self.inner.write().await;
+        let company = Self::find_company(&g.datos, company_id)?.clone();
+        let sol = g
+            .aprobaciones
+            .iter_mut()
+            .find(|a| a.empresa_id == company.id && a.id == solicitud_id)
+            .ok_or_else(|| {
+                ApiError::NotFound(format!("Solicitud '{solicitud_id}' no encontrada."))
+            })?;
+        if sol.estado != "PENDIENTE" {
+            return Err(ApiError::Conflict(format!(
+                "La solicitud ya fue {} y no puede cambiar de estado.",
+                sol.estado.to_lowercase()
+            )));
+        }
+        sol.estado = decision.clone();
+        sol.decidido_por = Some(actor.into());
+        sol.comentario_decision = req
+            .comentario
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        sol.decidido_at = Some(Utc::now().to_rfc3339());
+        let actualizado = sol.clone();
+        let accion = if decision == "APROBADA" {
+            "Aprobó solicitud"
+        } else {
+            "Rechazó solicitud"
+        };
+        let detalle = format!(
+            "{} · {}{}",
+            actualizado.tipo,
+            actualizado.titulo,
+            actualizado
+                .comentario_decision
+                .as_deref()
+                .map(|c| format!(" — {c}"))
+                .unwrap_or_default()
+        );
+        let ev = Self::make_audit(&company.id, actor, accion, detalle);
+        g.estado.auditoria.insert(0, ev);
+        g.estado.auditoria.truncate(200);
+        Ok(actualizado)
     }
 
     pub async fn list_entries(

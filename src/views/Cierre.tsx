@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { fmtMoney, fmtPeriodo, ultimoDia } from '../domain/format';
-import { ejecucionPresupuestal, previewCierre } from '../domain/engine';
+import { ejecucionPresupuestal, lineasCierre, previewCierre, validarAsiento } from '../domain/engine';
 import {
   FORMATOS_EXOGENA,
   construirFormato1001,
@@ -27,7 +27,7 @@ import {
 import { acciones, DATOS, esPeriodoBloqueado, rubrosDe, tienePermiso, unidadesDe, useAuth } from '../store';
 import { CUENTA_MAP } from '../domain/puc';
 import type { VistaProps } from '../ui-types';
-import { Badge, Btn, Card, Stat, Toggle, ViewHeader } from '../components/ui';
+import { Badge, Btn, Card, Modal, Stat, Toggle, ViewHeader } from '../components/ui';
 import { Icon } from '../components/Icon';
 
 export function Cierre(props: VistaProps) {
@@ -37,6 +37,11 @@ export function Cierre(props: VistaProps) {
   const [provision, setProvision] = useState(true);
   const [traslado, setTraslado] = useState(true);
   const [abriendo, setAbriendo] = useState(false);
+  const [confirmandoCierre, setConfirmandoCierre] = useState(false);
+  const [confirmacionPeriodo, setConfirmacionPeriodo] = useState('');
+  const [confirmandoReapertura, setConfirmandoReapertura] = useState(false);
+  const [confirmacionReapertura, setConfirmacionReapertura] = useState('');
+  const [reabriendo, setReabriendo] = useState(false);
   const [formatoExogena, setFormatoExogena] = useState<FormatoExogena>('1001');
   const [terceroCertId, setTerceroCertId] = useState('');
 
@@ -45,7 +50,13 @@ export function Cierre(props: VistaProps) {
     [estado, empresa],
   );
   const bloqueado = esPeriodoBloqueado(estado, estado.periodo);
+  const lineasPreview = useMemo(
+    () => lineasCierre(empresa, estado.periodo, preview, rubrosDe(estado)),
+    [empresa, estado, preview],
+  );
+  const validacionPreview = useMemo(() => validarAsiento(lineasPreview), [lineasPreview]);
   const puedeContabilizar = tienePermiso(auth.user.rol, 'contabilidad');
+  const esSuperAdmin = auth.user.rol === 'SUPER_ADMIN' || auth.user.isSuperAdmin === true;
   const cerrados = estado.periodosCerrados[empresa.id] ?? [];
   const periodoActualCerrado = cerrados.includes(empresa.periodoActual);
   const cierreExistente = estado.comprobantes.find(
@@ -88,6 +99,19 @@ export function Cierre(props: VistaProps) {
     }
   };
 
+  const abrirConfirmacionCierre = () => {
+    if (bloqueado || !puedeContabilizar) return;
+    setConfirmacionPeriodo('');
+    setConfirmandoCierre(true);
+  };
+
+  const confirmarCierre = async () => {
+    if (confirmacionPeriodo.trim() !== estado.periodo || !validacionPreview.ok) return;
+    setConfirmandoCierre(false);
+    setConfirmacionPeriodo('');
+    await ejecutar();
+  };
+
   const abrirSiguiente = async () => {
     setAbriendo(true);
     try {
@@ -99,6 +123,33 @@ export function Cierre(props: VistaProps) {
       }
     } finally {
       setAbriendo(false);
+    }
+  };
+
+  const abrirConfirmacionReapertura = () => {
+    if (!bloqueado || !esSuperAdmin) return;
+    setConfirmacionReapertura('');
+    setConfirmandoReapertura(true);
+  };
+
+  const confirmarReapertura = async () => {
+    if (confirmacionReapertura.trim() !== estado.periodo) return;
+    setConfirmandoReapertura(false);
+    setConfirmacionReapertura('');
+    setReabriendo(true);
+    try {
+      const res = await acciones.reabrirPeriodo(estado.periodo);
+      if (res.ok) {
+        toast({
+          tone: 'ok',
+          title: 'Periodo reabierto',
+          msg: `${res.detalle}. Corrige y vuelve a cerrar.`,
+        });
+      } else {
+        toast({ tone: 'error', title: 'No se pudo reabrir', msg: res.error });
+      }
+    } finally {
+      setReabriendo(false);
     }
   };
 
@@ -202,6 +253,18 @@ export function Cierre(props: VistaProps) {
             ) : (
               <Badge tone="ok">Periodo abierto</Badge>
             )}
+            {bloqueado && esSuperAdmin && (
+              <Btn
+                size="sm"
+                variant="outline"
+                icon="lock"
+                disabled={reabriendo}
+                onClick={abrirConfirmacionReapertura}
+                title="Acción excepcional: anula el cierre con reverso y deja auditoría"
+              >
+                {reabriendo ? 'Reabriendo…' : 'Reabrir periodo'}
+              </Btn>
+            )}
             {periodoActualCerrado && estado.periodo === empresa.periodoActual && (
               <Btn
                 size="sm"
@@ -270,8 +333,8 @@ export function Cierre(props: VistaProps) {
             <Btn
               variant="primary"
               icon="lock"
-              onClick={() => void ejecutar()}
-              disabled={bloqueado || !puedeContabilizar}
+              onClick={abrirConfirmacionCierre}
+              disabled={bloqueado || !puedeContabilizar || lineasPreview.length === 0}
               title={!puedeContabilizar ? 'Solo el contador puede ejecutar cierres' : undefined}
             >
               {bloqueado ? 'Periodo cerrado' : 'Ejecutar cierre y bloquear periodo'}
@@ -413,6 +476,131 @@ export function Cierre(props: VistaProps) {
           </div>
         </div>
       </Card>
+
+      <Modal
+        open={confirmandoCierre}
+        onClose={() => setConfirmandoCierre(false)}
+        title={`Confirmar cierre de ${fmtPeriodo(estado.periodo)}`}
+        subtitle="Revisa el comprobante NC y confirma escribiendo el periodo. El cierre es irreversible desde la UI."
+        width={620}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className="stat-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))' }}>
+            <Stat label="Cartera total" value={fmtMoney(preview.carteraTotal)} icon="wallet" />
+            <Stat label="Depreciación" value={fmtMoney(preview.depreciacion)} icon="refresh" />
+            <Stat label="Provisión 5%" value={fmtMoney(preview.provision)} icon="alert" />
+            <Stat label="Fondo" value={fmtMoney(preview.trasladoFondo)} icon="lock" />
+          </div>
+
+          <div
+            style={{
+              border: `1px solid ${validacionPreview.ok ? 'var(--line)' : '#dc2626'}`,
+              borderRadius: 6,
+              padding: 10,
+              background: validacionPreview.ok ? 'var(--bg)' : '#fef2f2',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
+              <strong style={{ fontSize: 12.5 }}>Comprobante NC propuesto</strong>
+              <Badge tone={validacionPreview.ok ? 'ok' : 'error'}>
+                {validacionPreview.ok
+                  ? `Cuadrado · ${fmtMoney(validacionPreview.totalDebito ?? 0)}`
+                  : `Descuadre ${fmtMoney(validacionPreview.diferencia ?? 0)}`}
+              </Badge>
+            </div>
+            <table className="table table-tight">
+              <thead>
+                <tr>
+                  <th>Cuenta</th>
+                  <th className="num">Débito</th>
+                  <th className="num">Crédito</th>
+                </tr>
+              </thead>
+              <tbody>
+                {lineasPreview.map((l) => (
+                  <tr key={l.id}>
+                    <td>
+                      <span className="cuenta-cod">{l.cuenta}</span>
+                      <span className="cuenta-nom">{CUENTA_MAP[l.cuenta]?.nombre}</span>
+                    </td>
+                    <td className="num">{l.debito > 0 ? fmtMoney(l.debito) : '—'}</td>
+                    <td className="num">{l.credito > 0 ? fmtMoney(l.credito) : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <p style={{ margin: 0, fontSize: 12.5, color: '#92400e' }}>
+            Al confirmar, el periodo <strong>{fmtPeriodo(estado.periodo)}</strong> quedará bloqueado y no se podrán
+            asentar más comprobantes. Escribe el periodo exacto (<span className="mono">{estado.periodo}</span>) para
+            habilitar la confirmación.
+          </p>
+
+          <label className="field">
+            <span>Periodo a cerrar</span>
+            <input
+              value={confirmacionPeriodo}
+              onChange={(e) => setConfirmacionPeriodo(e.target.value)}
+              placeholder={estado.periodo}
+              autoFocus
+            />
+          </label>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <Btn variant="ghost" onClick={() => setConfirmandoCierre(false)}>
+              Cancelar
+            </Btn>
+            <Btn
+              variant="primary"
+              icon="lock"
+              onClick={() => void confirmarCierre()}
+              disabled={confirmacionPeriodo.trim() !== estado.periodo || !validacionPreview.ok}
+              title={!validacionPreview.ok ? 'El comprobante de cierre no cuadra' : undefined}
+            >
+              Confirmar cierre
+            </Btn>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={confirmandoReapertura}
+        onClose={() => setConfirmandoReapertura(false)}
+        title={`Reabrir ${fmtPeriodo(estado.periodo)}`}
+        subtitle="Acción excepcional de SUPER_ADMIN. El cierre se anula con un comprobante de reverso y queda auditado."
+        width={520}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <p style={{ margin: 0, fontSize: 12.5, color: '#92400e' }}>
+            Se generará una NC de reverso del cierre y el periodo volverá a estar abierto para corregir. El cierre
+            original no se borra: queda anulado y trazable. Escribe el periodo exacto (
+            <span className="mono">{estado.periodo}</span>) para confirmar.
+          </p>
+          <label className="field">
+            <span>Periodo a reabrir</span>
+            <input
+              value={confirmacionReapertura}
+              onChange={(e) => setConfirmacionReapertura(e.target.value)}
+              placeholder={estado.periodo}
+              autoFocus
+            />
+          </label>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <Btn variant="ghost" onClick={() => setConfirmandoReapertura(false)}>
+              Cancelar
+            </Btn>
+            <Btn
+              variant="primary"
+              icon="lock"
+              onClick={() => void confirmarReapertura()}
+              disabled={confirmacionReapertura.trim() !== estado.periodo}
+            >
+              Confirmar reapertura
+            </Btn>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

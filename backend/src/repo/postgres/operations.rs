@@ -1337,6 +1337,19 @@ impl PostgresRepo {
         })
     }
 
+    /// Matriz funcional personalizada (NULL = usar defaults del rol).
+    pub async fn company_matriz_roles(&self, company_id: &str) -> Result<Option<Value>, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let row = sqlx::query("SELECT matriz_roles FROM copropiedades WHERE id = $1")
+            .bind(company.uuid)
+            .fetch_one(&mut *tx)
+            .await?;
+        let raw: Option<Value> = row.try_get("matriz_roles")?;
+        tx.commit().await?;
+        Ok(raw)
+    }
+
 
     async fn upsert_unit_batch_pg(
         tx: &mut Transaction<'_, Postgres>,

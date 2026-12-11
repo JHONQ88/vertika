@@ -125,6 +125,7 @@ pub struct ChangePasswordRequest {
 pub struct CreateUserRequest {
     pub email: String,
     pub nombre: String,
+    #[serde(default)]
     pub password: String,
     pub rol: Role,
     #[serde(default, alias = "company_ids")]
@@ -443,6 +444,8 @@ pub struct AdminOverviewResponse {
     pub mrr_propiedades_cop: Decimal,
     #[serde(default)]
     pub propiedades_sobre_cupo: usize,
+    #[serde(default)]
+    pub contadores_sobre_cupo: usize,
     pub actividad: AdminActivityMetrics,
     pub planes: Vec<AdminPlanItem>,
     pub usuarios: Vec<AdminUserDirectoryItem>,
@@ -554,6 +557,59 @@ impl AuthContext {
             None => Err(ApiError::Forbidden(format!(
                 "Sin acceso asignado a la copropiedad '{company_id}'."
             ))),
+        }
+    }
+
+    /// Refuerza un permiso de la matriz funcional de la copropiedad. La matriz
+    /// personalizada (JSON guardado) manda; si la clave no existe, se usa el
+    /// valor por defecto del rol. SUPER_ADMIN siempre pasa.
+    pub fn require_funcion(
+        &self,
+        company_id: &str,
+        permiso: &str,
+        matriz: Option<&serde_json::Value>,
+    ) -> Result<(), ApiError> {
+        if self.is_super_admin() {
+            return Ok(());
+        }
+        if !crate::domain::permisos::PERMISOS_FUNCION.contains(&permiso) {
+            return Err(ApiError::Forbidden(
+                "Permiso funcional desconocido.".into(),
+            ));
+        }
+        let rol = self
+            .user
+            .roles
+            .iter()
+            .find(|r| r.company_id == company_id)
+            .map(|r| r.role)
+            .or_else(|| {
+                // Fallback al rol global solo si no hay asignación por empresa.
+                if self.user.roles.is_empty() {
+                    Some(self.user.rol)
+                } else {
+                    None
+                }
+            });
+        let Some(rol) = rol else {
+            return Err(ApiError::Forbidden(format!(
+                "Sin acceso asignado a la copropiedad '{company_id}'."
+            )));
+        };
+        let rol_key = rol.as_str();
+        let permitido = matriz
+            .and_then(|m| m.get(rol_key))
+            .and_then(|perms| perms.get(permiso))
+            .and_then(|v| v.as_bool())
+            .unwrap_or_else(|| {
+                crate::domain::permisos::permiso_por_defecto(rol_key, permiso)
+            });
+        if permitido {
+            Ok(())
+        } else {
+            Err(ApiError::Forbidden(format!(
+                "El rol {rol_key} no tiene el permiso '{permiso}' en la copropiedad '{company_id}'."
+            )))
         }
     }
 
@@ -930,17 +986,23 @@ pub struct PasswordResetClaims {
     pub sub: String,
     pub email: String,
     pub exp: i64,
+    /// Versión de sesión del usuario al emitir el enlace. Se incrementa al
+    /// cambiar la contraseña, así que el mismo enlace no puede reutilizarse.
+    #[serde(default)]
+    pub ver: i32,
 }
 
 pub fn issue_password_reset_token_with_ttl(
     user_id: &str,
     email: &str,
+    ver: i32,
     ttl_seconds: i64,
 ) -> Result<String, ApiError> {
     let claims = PasswordResetClaims {
         sub: user_id.trim().to_string(),
         email: email.trim().to_lowercase(),
         exp: Utc::now().timestamp() + ttl_seconds,
+        ver,
     };
     let payload_json = serde_json::to_vec(&claims)
         .map_err(|e| ApiError::Internal(format!("No se pudo serializar token reset: {e}")))?;
@@ -955,12 +1017,16 @@ pub fn issue_password_reset_token_with_ttl(
     Ok(format!("{payload_b64}.{sig_b64}"))
 }
 
-pub fn issue_password_reset_token(user_id: &str, email: &str) -> Result<String, ApiError> {
-    issue_password_reset_token_with_ttl(user_id, email, 60 * 30)
+pub fn issue_password_reset_token(
+    user_id: &str,
+    email: &str,
+    ver: i32,
+) -> Result<String, ApiError> {
+    issue_password_reset_token_with_ttl(user_id, email, ver, 60 * 30)
 }
 
-pub fn issue_invitation_token(user_id: &str, email: &str) -> Result<String, ApiError> {
-    issue_password_reset_token_with_ttl(user_id, email, 60 * 60 * 72)
+pub fn issue_invitation_token(user_id: &str, email: &str, ver: i32) -> Result<String, ApiError> {
+    issue_password_reset_token_with_ttl(user_id, email, ver, 60 * 60 * 72)
 }
 
 pub fn verify_password_reset_token(token: &str) -> Result<PasswordResetClaims, ApiError> {

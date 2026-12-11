@@ -1,9 +1,10 @@
 import { useMemo } from 'react';
-import { cartera, ejecucionPresupuestal } from '../domain/engine';
+import { cartera, ejecucionPresupuestal, saldoFondoImprevistos as calcularSaldoFondo } from '../domain/engine';
 import { cuotaMensual } from '../domain/seed';
 import { descargarArchivo, generarInformeConsejoMensualHTML } from '../domain/reports';
 import { fmtMoney, fmtNum, fmtPeriodo, hoyISO } from '../domain/format';
 import { puedeFuncion, useMatrizRoles, type PermisoFuncion } from '../domain/roles';
+import { nombreParaSaludo } from '../domain/texto';
 import {
   contratosDe,
   DATOS,
@@ -234,18 +235,10 @@ export function Inicio(props: VistaProps) {
     return total;
   }, [estado.comprobantes, empresa]);
 
-  const saldoFondoImprevistos = useMemo(() => {
-    let total = empresa.saldosIniciales['111010'] ?? 0;
-    for (const c of estado.comprobantes) {
-      if (c.estado === 'ANULADO' || c.empresaId !== empresa.id) continue;
-      for (const l of c.lineas) {
-        if (l.cuenta === '111010') {
-          total += l.debito - l.credito;
-        }
-      }
-    }
-    return total;
-  }, [estado.comprobantes, empresa]);
+  const saldoFondoImprevistos = useMemo(
+    () => calcularSaldoFondo(estado.comprobantes, empresa, estado.periodo),
+    [estado.comprobantes, empresa, estado.periodo],
+  );
 
   const resumenPresupuesto = useMemo(() => {
     const rubros = DATOS.rubros.filter((r) => r.empresaId === empresa.id);
@@ -341,7 +334,7 @@ export function Inicio(props: VistaProps) {
   const tituloSaludo =
     isSuperAdmin || primerNombre.toLowerCase() === 'propietario'
       ? `Resumen · ${empresa.nombreCorto}`
-      : `Hola, ${primerNombre}`;
+      : `Hola, ${nombreParaSaludo(auth.user.nombre)}`;
 
   return (
     <div className="vista">
@@ -423,7 +416,7 @@ export function Inicio(props: VistaProps) {
             </div>
             <div onClick={() => setView('balance')} style={{ cursor: 'pointer' }}>
               <Stat
-                label="Fondo de Imprevistos (111010)"
+                label="Fondo de Imprevistos (281510)"
                 value={fmtMoney(saldoFondoImprevistos)}
                 hint={`Reserva legal ${empresa.fondoImprevistosPct}% Ley 675`}
                 tone="ok"

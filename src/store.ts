@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type {
+  Aprobacion,
   Comprobante,
   ContratoPolizaPh,
   Copropiedad,
@@ -30,8 +31,18 @@ import {
   validarAsiento,
 } from './domain/engine';
 import { fmtPeriodo, ultimoDia } from './domain/format';
+import { repararMojibake } from './domain/texto';
 import {
+  guardarPeriodo,
+  leerPeriodos,
+  limpiarPeriodos,
+  normalizarEstadoContexto,
+  resolverPeriodo,
+} from './domain/periodoContexto';
+import {
+  ApiError,
   apiEnabled,
+  esFalloSinSesion,
   approvePreEntryApi,
   billPeriodApi,
   bulkImportBlindajeApi,
@@ -57,7 +68,11 @@ import {
   copyThirdPartiesApi,
   createCompanyApi,
   createContratoPolizaApi,
+  createAuditNoteApi,
+  createApprovalApi,
   createEntryApi,
+  decideApprovalApi,
+  listApprovalsApi,
   createMantenimientoApi,
   createPersonalOperativoApi,
   createPetApi,
@@ -85,6 +100,7 @@ import {
   loginApi,
   logoutApi,
   openNextPeriodApi,
+  reopenPeriodApi,
   rejectPreEntryApi,
   resetRemote,
   setAuthToken,
@@ -130,7 +146,8 @@ const BASE_PUC_CODES = new Set(CUENTAS.map((c) => c.codigo));
 
 const KEY = 'vertika.estado.v4';
 const DATOS_KEY = 'vertika.datos.v1';
-const AUTH_KEY = 'vertika.auth.v1';
+const AUTH_KEY = 'vertika.staff.auth.v1';
+const LEGACY_AUTH_KEY = 'vertika.auth.v1';
 const PUC_KEY = 'vertika.puc.v1';
 const VERSION = 4;
 
@@ -200,7 +217,16 @@ function defaultAuthSession(): AuthSession {
 function loadAuthSession(): AuthSession {
   try {
     if (typeof localStorage === 'undefined') return defaultAuthSession();
-    const raw = localStorage.getItem(AUTH_KEY);
+    let raw = localStorage.getItem(AUTH_KEY);
+    if (!raw) {
+      // Migración única desde la clave legacy compartida con el portal.
+      const legacy = localStorage.getItem(LEGACY_AUTH_KEY);
+      if (legacy) {
+        localStorage.setItem(AUTH_KEY, legacy);
+        localStorage.removeItem(LEGACY_AUTH_KEY);
+        raw = legacy;
+      }
+    }
     if (raw) {
       const parsed = JSON.parse(raw) as AuthUser;
       if (parsed && parsed.rol && parsed.nombre) {
@@ -219,7 +245,10 @@ const authListeners = new Set<() => void>();
 function setAuthSession(user: AuthUser, token: string | null) {
   setAuthToken(token);
   try {
-    if (typeof localStorage !== 'undefined') localStorage.setItem(AUTH_KEY, JSON.stringify(user));
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(AUTH_KEY, JSON.stringify(user));
+      localStorage.removeItem(LEGACY_AUTH_KEY);
+    }
   } catch {
     // Storage no disponible
   }
@@ -350,6 +379,8 @@ function saveDatosLocal() {
 export interface SyncStatus {
   mode: 'local' | 'demo-memory' | 'postgres';
   syncing: boolean;
+  /** false mientras el bootstrap inicial de una sesión API está en curso. */
+  hydrated: boolean;
   switchingCompanyName: string | null;
   lastError: string | null;
 }
@@ -357,6 +388,7 @@ export interface SyncStatus {
 let syncStatus: SyncStatus = {
   mode: apiEnabled ? 'demo-memory' : 'local',
   syncing: false,
+  hydrated: !apiEnabled || !authSession.token,
   switchingCompanyName: null,
   lastError: null,
 };
@@ -397,6 +429,7 @@ function estadoInicial(): EstadoApp {
         empresaId: DATOS.companies[0].id,
       },
     ],
+    aprobaciones: [],
   };
 }
 
@@ -405,7 +438,15 @@ function cargar(): EstadoApp {
     const raw = localStorage.getItem(KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as EstadoApp;
-      if (parsed.version === VERSION && Array.isArray(parsed.comprobantes)) return parsed;
+      if (parsed.version === VERSION && Array.isArray(parsed.comprobantes)) {
+        // En modo API la empresa persistida puede no estar aún en DATOS (seed);
+        // se conserva para pedirla al backend. El gate de hidratación evita
+        // mostrar una pareja empresa+periodo incorrecta.
+        const conocida = DATOS.companies.some((c) => c.id === parsed.activeCompanyId);
+        if (apiEnabled && authSession.token && !conocida) return parsed;
+        // Nunca mezclar la empresa activa con el periodo de otra (T11).
+        return normalizarEstadoContexto(parsed, DATOS.companies, leerPeriodos());
+      }
     }
   } catch {
     // Estado corrupto: se regenera la demo.
@@ -425,6 +466,8 @@ function persistLocal(next: EstadoApp) {
 }
 
 function commitLocal(next: EstadoApp) {
+  // Persistimos el periodo elegido POR empresa; otras empresas no se tocan.
+  guardarPeriodo(next.activeCompanyId, next.periodo);
   state = next;
   persistLocal(next);
   listeners.forEach((l) => l());
@@ -518,10 +561,11 @@ export function tercerosDe(estado: EstadoApp) {
 }
 
 export function esPeriodoBloqueado(estado: EstadoApp, periodo: string): boolean {
-  const cerrados = estado.periodosCerrados[estado.activeCompanyId] ?? [];
+  const empresa = empresaActiva(estado);
+  if (!empresa.id) return false;
+  const cerrados = estado.periodosCerrados[empresa.id] ?? [];
   if (cerrados.includes(periodo)) return true;
-  const actual = empresaActiva(estado).periodoActual;
-  return periodo > actual;
+  return periodo > empresa.periodoActual;
 }
 
 export function evento(actor: string, accion: string, detalle: string, empresaId?: string): EventoAuditoria {
@@ -538,6 +582,8 @@ export function evento(actor: string, accion: string, detalle: string, empresaId
 export interface Resultado {
   ok: boolean;
   error?: string;
+  /** Detalle de validación devuelto por la API (una entrada por línea inválida). */
+  errores?: string[];
   comprobante?: Comprobante;
   detalle?: string;
 }
@@ -616,7 +662,7 @@ export const acciones = {
 
   cerrarSesion() {
     bootstrapSeq += 1;
-    setSyncStatus({ syncing: false, switchingCompanyName: null, lastError: null });
+    setSyncStatus({ syncing: false, hydrated: true, switchingCompanyName: null, lastError: null });
     if (apiEnabled && authSession.token) {
       void logoutApi();
     }
@@ -627,6 +673,8 @@ export const acciones = {
     } catch {
       // Ignorar
     }
+    // El periodo elegido pertenece al usuario/empresa; no debe sobrevivir el logout.
+    limpiarPeriodos();
     if (apiEnabled) {
       DATOS = {
         ...DATOS,
@@ -675,7 +723,188 @@ export const acciones = {
     }
   },
 
-  async crearUsuario(payload: CreateUserPayload): Promise<Resultado> {
+  /** T23: carga las solicitudes de aprobación de la copropiedad activa. */
+  async cargarAprobaciones(): Promise<Resultado> {
+    if (!apiEnabled) return { ok: true };
+    const empresa = empresaActiva(state);
+    try {
+      const lista = await listApprovalsApi(empresa.id);
+      commitLocal({ ...state, aprobaciones: lista });
+      return { ok: true };
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : 'No se pudieron cargar las solicitudes.';
+      return { ok: false, error: msg };
+    }
+  },
+
+  /** T23: el contador radica una solicitud de aprobación (queda PENDIENTE). */
+  async solicitarAprobacion(payload: {
+    tipo: string;
+    titulo: string;
+    detalle?: string;
+    referencia?: string;
+    periodo?: string;
+  }): Promise<Resultado> {
+    const rol = authSession.user.rol;
+    if (rol !== 'CONTADOR' && rol !== 'SUPER_ADMIN' && !authSession.user.isSuperAdmin) {
+      return { ok: false, error: `El rol ${rol} no puede radicar solicitudes de aprobación.` };
+    }
+    const titulo = payload.titulo.trim();
+    if (titulo.length < 3) {
+      return { ok: false, error: 'Escribe un título (mín. 3 caracteres) para la solicitud.' };
+    }
+    const empresa = empresaActiva(state);
+    const periodo = payload.periodo ?? state.periodo;
+    if (apiEnabled) {
+      setSyncStatus({ syncing: true, lastError: null });
+      try {
+        const sol = await createApprovalApi(empresa.id, {
+          tipo: payload.tipo,
+          titulo,
+          detalle: payload.detalle,
+          referencia: payload.referencia,
+          periodo,
+        });
+        commitLocal({ ...state, aprobaciones: [sol, ...(state.aprobaciones ?? [])] });
+        setSyncStatus({ syncing: false, lastError: null });
+        return { ok: true, detalle: `${sol.tipo} · ${sol.titulo}` };
+      } catch (e: unknown) {
+        const msg = e instanceof Error ? e.message : 'No se pudo radicar la solicitud.';
+        setSyncStatus({ syncing: false, lastError: msg });
+        return { ok: false, error: msg };
+      }
+    }
+    const sol: Aprobacion = {
+      id: `apr-${Date.now().toString(36)}${Math.floor(Math.random() * 1e6)}`,
+      empresaId: empresa.id,
+      tipo: payload.tipo,
+      titulo,
+      detalle: payload.detalle?.trim() ?? '',
+      referencia: payload.referencia?.trim() || null,
+      estado: 'PENDIENTE',
+      solicitadoPor: actorActual(),
+      decididoPor: null,
+      comentarioDecision: null,
+      periodo,
+      createdAt: new Date().toISOString(),
+      decididoAt: null,
+    };
+    const ev = evento(actorActual(), 'Solicitó aprobación', `${sol.tipo} · ${sol.titulo}`, empresa.id);
+    commitLocal({
+      ...state,
+      aprobaciones: [sol, ...(state.aprobaciones ?? [])],
+      auditoria: [ev, ...state.auditoria].slice(0, 200),
+    });
+    return { ok: true, detalle: `${sol.tipo} · ${sol.titulo}` };
+  },
+
+  /** T23: el revisor o el consejo aprueban/rechazan una solicitud pendiente. */
+  async decidirAprobacion(
+    solicitudId: string,
+    decision: 'APROBADA' | 'RECHAZADA',
+    comentario?: string,
+  ): Promise<Resultado> {
+    const rol = authSession.user.rol;
+    if (!['SUPER_ADMIN', 'REVISOR_FISCAL', 'CONSEJO'].includes(rol)) {
+      return { ok: false, error: `El rol ${rol} no puede decidir solicitudes de aprobación.` };
+    }
+    const empresa = empresaActiva(state);
+    if (apiEnabled) {
+      setSyncStatus({ syncing: true, lastError: null });
+      try {
+        const sol = await decideApprovalApi(empresa.id, solicitudId, {
+          decision,
+          comentario: comentario?.trim() || undefined,
+        });
+        commitLocal({
+          ...state,
+          aprobaciones: (state.aprobaciones ?? []).map((a) => (a.id === sol.id ? sol : a)),
+        });
+        setSyncStatus({ syncing: false, lastError: null });
+        return { ok: true, detalle: `${sol.tipo} · ${sol.titulo}` };
+      } catch (e: unknown) {
+        const msg = e instanceof Error ? e.message : 'No se pudo decidir la solicitud.';
+        setSyncStatus({ syncing: false, lastError: msg });
+        return { ok: false, error: msg };
+      }
+    }
+    const actual = (state.aprobaciones ?? []).find((a) => a.id === solicitudId);
+    if (!actual) return { ok: false, error: 'La solicitud no existe en el estado local.' };
+    if (actual.estado !== 'PENDIENTE') {
+      return { ok: false, error: 'La solicitud ya fue decidida y no puede cambiar de estado.' };
+    }
+    const comentarioTxt = comentario?.trim() || null;
+    const actualizada: Aprobacion = {
+      ...actual,
+      estado: decision,
+      decididoPor: actorActual(),
+      comentarioDecision: comentarioTxt,
+      decididoAt: new Date().toISOString(),
+    };
+    const ev = evento(
+      actorActual(),
+      decision === 'APROBADA' ? 'Aprobó solicitud' : 'Rechazó solicitud',
+      `${actual.tipo} · ${actual.titulo}${comentarioTxt ? ` — ${comentarioTxt}` : ''}`,
+      empresa.id,
+    );
+    commitLocal({
+      ...state,
+      aprobaciones: (state.aprobaciones ?? []).map((a) => (a.id === actual.id ? actualizada : a)),
+      auditoria: [ev, ...state.auditoria].slice(0, 200),
+    });
+    return { ok: true, detalle: `${actualizada.tipo} · ${actualizada.titulo}` };
+  },
+
+  /** T23: hallazgo/marca de revisión trazable en la bitácora (revisor/consejo/contador). */
+  async registrarHallazgo(payload: {
+    titulo: string;
+    detalle: string;
+    severidad: string;
+  }): Promise<Resultado> {
+    const rol = authSession.user.rol;
+    if (!['SUPER_ADMIN', 'CONTADOR', 'REVISOR_FISCAL', 'CONSEJO'].includes(rol)) {
+      return { ok: false, error: `El rol ${rol} no puede registrar hallazgos de revisión.` };
+    }
+    const titulo = payload.titulo.trim();
+    const detalle = payload.detalle.trim();
+    if (titulo.length < 3 || detalle.length < 5) {
+      return { ok: false, error: 'Escribe un título (mín. 3 caracteres) y un detalle (mín. 5 caracteres).' };
+    }
+    const empresa = empresaActiva(state);
+    const severidad = ['INFO', 'OBSERVACION', 'HALLAZGO', 'CRITICO'].includes(payload.severidad)
+      ? payload.severidad
+      : 'OBSERVACION';
+    if (apiEnabled) {
+      setSyncStatus({ syncing: true, lastError: null });
+      try {
+        const ev = await createAuditNoteApi(empresa.id, {
+          titulo,
+          detalle,
+          severidad,
+          periodo: state.periodo,
+        });
+        commitLocal({ ...state, auditoria: [ev, ...state.auditoria].slice(0, 200) });
+        setSyncStatus({ syncing: false, lastError: null });
+        return { ok: true, detalle: ev.detalle };
+      } catch (e: unknown) {
+        const msg = e instanceof Error ? e.message : 'No se pudo registrar el hallazgo.';
+        setSyncStatus({ syncing: false, lastError: msg });
+        return { ok: false, error: msg };
+      }
+    }
+    const ev = evento(
+      actorActual(),
+      'Hallazgo de revisión',
+      `[${severidad}] ${titulo} — ${detalle} (Periodo ${state.periodo})`,
+      empresa.id,
+    );
+    commitLocal({ ...state, auditoria: [ev, ...state.auditoria].slice(0, 200) });
+    return { ok: true, detalle: ev.detalle };
+  },
+
+  async crearUsuario(
+    payload: CreateUserPayload,
+  ): Promise<Resultado & { inviteUrl?: string | null; emailSent?: boolean }> {
     if (!apiEnabled) {
       return {
         ok: false,
@@ -692,7 +921,12 @@ export const acciones = {
     try {
       const res = await createUserApi(payload);
       setSyncStatus({ syncing: false, lastError: null });
-      return { ok: true, detalle: `${res.user.nombre} (${res.user.rol})` };
+      return {
+        ok: true,
+        detalle: res.message ?? `${res.user.nombre} (${res.user.rol})`,
+        inviteUrl: res.inviteUrl ?? null,
+        emailSent: res.emailSent,
+      };
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'No se pudo crear el usuario.';
       setSyncStatus({ syncing: false, lastError: msg });
@@ -828,7 +1062,11 @@ export const acciones = {
     const empresa = DATOS.companies.find((c) => c.id === id);
     if (!apiEnabled) {
       if (!empresa) return;
-      commitLocal({ ...state, activeCompanyId: id, periodo: empresa.periodoActual });
+      commitLocal({
+        ...state,
+        activeCompanyId: id,
+        periodo: resolverPeriodo(id, DATOS.companies, leerPeriodos()),
+      });
       return;
     }
     if (empresa && state.activeCompanyId === id && !syncStatus.switchingCompanyName) {
@@ -1074,7 +1312,11 @@ export const acciones = {
       } catch (e: unknown) {
         const msg = e instanceof Error ? e.message : 'No se pudo asentar el comprobante.';
         setSyncStatus({ syncing: false, lastError: msg });
-        return { ok: false, error: msg };
+        return {
+          ok: false,
+          error: msg,
+          errores: e instanceof ApiError ? e.errores : undefined,
+        };
       }
     }
 
@@ -3358,6 +3600,116 @@ export const acciones = {
     return { ok: true, comprobante: comp, detalle: `${comp.tipo}-${comp.consecutivo}` };
   },
 
+  /** T16: reapertura excepcional del periodo actual. Solo SUPER_ADMIN. */
+  async reabrirPeriodo(periodo: string): Promise<Resultado> {
+    if (authSession.user.rol !== 'SUPER_ADMIN' && !authSession.user.isSuperAdmin) {
+      return { ok: false, error: 'Solo el SUPER_ADMIN puede reabrir un periodo cerrado.' };
+    }
+    const empresa = empresaActiva(state);
+    if (apiEnabled) {
+      setSyncStatus({ syncing: true, lastError: null });
+      try {
+        const res = await reopenPeriodApi(empresa.id, periodo);
+        const cerrados = state.periodosCerrados[empresa.id] ?? [];
+        commitLocal({
+          ...state,
+          comprobantes: [
+            ...state.comprobantes.map((c) =>
+              c.empresaId === empresa.id &&
+              c.periodo === periodo &&
+              c.origen === 'CIERRE_AUTOMATICO' &&
+              c.estado !== 'ANULADO'
+                ? { ...c, estado: 'ANULADO' as const }
+                : c,
+            ),
+            res.comprobanteReverso,
+          ],
+          periodosCerrados: {
+            ...state.periodosCerrados,
+            [empresa.id]: cerrados.filter((p) => p !== res.periodoAbierto),
+          },
+          auditoria: [res.auditoria, ...state.auditoria].slice(0, 200),
+        });
+        setSyncStatus({ syncing: false, lastError: null });
+        return {
+          ok: true,
+          comprobante: res.comprobanteReverso,
+          detalle: `${res.periodoAbierto} · reverso ${res.comprobanteReverso.tipo}-${res.comprobanteReverso.consecutivo}`,
+        };
+      } catch (e: unknown) {
+        const msg = e instanceof Error ? e.message : 'No se pudo reabrir el periodo.';
+        setSyncStatus({ syncing: false, lastError: msg });
+        return { ok: false, error: msg };
+      }
+    }
+
+    const cerrados = state.periodosCerrados[empresa.id] ?? [];
+    if (!cerrados.includes(periodo)) {
+      return { ok: false, error: `El periodo ${fmtPeriodo(periodo)} no está cerrado.` };
+    }
+    if (empresa.periodoActual !== periodo) {
+      return { ok: false, error: 'Solo puedes reabrir el periodo actual.' };
+    }
+    const orig = state.comprobantes.find(
+      (c) =>
+        c.empresaId === empresa.id &&
+        c.periodo === periodo &&
+        c.origen === 'CIERRE_AUTOMATICO' &&
+        c.estado !== 'ANULADO',
+    );
+    if (!orig) {
+      return { ok: false, error: 'No se encontró el comprobante de cierre activo.' };
+    }
+    const consecutivo = proximoConsecutivo(state.comprobantes, empresa.id, 'NC');
+    const revId = `${empresa.id}-NC-${consecutivo}`;
+    const revLineas: Linea[] = orig.lineas.map((l, idx) => ({
+      ...l,
+      id: `${revId}-${idx + 1}`,
+      descripcion: `Reverso: ${l.descripcion}`,
+      debito: l.credito,
+      credito: l.debito,
+    }));
+    const valid = validarAsiento(revLineas);
+    if (!valid.ok) return { ok: false, error: valid.errores[0] ?? 'El reverso no cuadra.' };
+    const base: Omit<Comprobante, 'hash'> = {
+      id: revId,
+      empresaId: empresa.id,
+      periodo,
+      tipo: 'NC',
+      consecutivo,
+      fecha: orig.fecha,
+      estado: 'ASENTADO',
+      origen: 'REAPERTURA_SUPERADMIN',
+      descripcion: `Reapertura ${periodo}: reverso del cierre ${orig.tipo}-${orig.consecutivo}`,
+      lineas: revLineas,
+      totalDebito: valid.totalDebito,
+      totalCredito: valid.totalCredito,
+      referencia: `${orig.tipo}-${orig.consecutivo}`,
+      creadoPor: actorActual(),
+      createdAt: new Date().toISOString(),
+    };
+    const reverso: Comprobante = { ...base, hash: hashDe(base) };
+    const ev = evento(
+      actorActual(),
+      'Reabrió periodo',
+      `${periodo} reabierto; cierre ${orig.tipo}-${orig.consecutivo} anulado con reverso NC-${consecutivo}`,
+      empresa.id,
+    );
+    commitLocal({
+      ...state,
+      comprobantes: [
+        ...state.comprobantes.map((c) => (c.id === orig.id ? { ...c, estado: 'ANULADO' as const } : c)),
+        reverso,
+      ],
+      periodosCerrados: {
+        ...state.periodosCerrados,
+        [empresa.id]: cerrados.filter((p) => p !== periodo),
+      },
+      auditoria: [ev, ...state.auditoria].slice(0, 200),
+    });
+    return { ok: true, comprobante: reverso, detalle: `NC-${consecutivo}` };
+  },
+
   async restablecer() {
     if (apiEnabled) {
       setSyncStatus({ syncing: true, lastError: null });
@@ -3391,11 +3743,11 @@ export const acciones = {
 
   async sincronizar(targetCompanyId?: string) {
     const prevCompany = state.activeCompanyId;
-    const prevPeriodo = state.periodo;
     const desired = targetCompanyId ?? prevCompany;
     await bootstrapFromApi(desired || undefined);
     if (!targetCompanyId && DATOS.companies.some((c) => c.id === prevCompany) && state.activeCompanyId === prevCompany) {
-      commitLocal({ ...state, activeCompanyId: prevCompany, periodo: prevPeriodo });
+      const periodo = resolverPeriodo(prevCompany, DATOS.companies, leerPeriodos());
+      if (periodo && periodo !== state.periodo) commitLocal({ ...state, periodo });
     }
   },
 };
@@ -3407,16 +3759,46 @@ export function exportarEstado(): string {
 export const API_MODE = apiEnabled;
 
 async function bootstrapFromApi(requestedCompanyId?: string) {
-  if (!apiEnabled || !authSession.authenticated) return;
+  if (!apiEnabled || !authSession.token) {
+    setSyncStatus({ hydrated: true });
+    return;
+  }
   const seq = ++bootstrapSeq;
   setSyncStatus({ syncing: true, lastError: null });
   try {
-    const boot = await fetchBootstrap(requestedCompanyId);
+    let boot;
+    try {
+      boot = await fetchBootstrap(requestedCompanyId);
+    } catch (e: unknown) {
+      // La empresa recordada pudo perder acceso: se reintenta sin filtro.
+      if (
+        requestedCompanyId &&
+        e instanceof ApiError &&
+        (e.status === 403 || e.status === 404)
+      ) {
+        boot = await fetchBootstrap();
+      } else {
+        throw e;
+      }
+    }
     if (seq !== bootstrapSeq) return;
 
     if (boot?.datos) {
       DATOS = {
         ...boot.datos,
+        companies: Array.isArray(boot.datos.companies)
+          ? boot.datos.companies.map((c: Copropiedad) => ({
+              ...c,
+              nombreCorto: repararMojibake(c.nombreCorto),
+              razonSocial: repararMojibake(c.razonSocial),
+            }))
+          : [],
+        terceros: Array.isArray(boot.datos.terceros)
+          ? boot.datos.terceros.map((t: Tercero) => ({
+              ...t,
+              nombre: repararMojibake(t.nombre),
+            }))
+          : [],
         vehiculos: Array.isArray(boot.datos.vehiculos) ? boot.datos.vehiculos : [],
         mascotas: Array.isArray(boot.datos.mascotas) ? boot.datos.mascotas : [],
         mantenimientos: Array.isArray(boot.datos.mantenimientos) ? boot.datos.mantenimientos : [],
@@ -3448,23 +3830,28 @@ async function bootstrapFromApi(requestedCompanyId?: string) {
     if (boot?.estado) {
       const nextEstado: EstadoApp = {
         ...boot.estado,
+        aprobaciones: Array.isArray(boot.estado.aprobaciones) ? boot.estado.aprobaciones : [],
         activeCompanyId: activeId,
         periodo:
-          DATOS.companies.find((c) => c.id === activeId)?.periodoActual ??
-          DATOS.companies[0]?.periodoActual ??
-          boot.estado.periodo ??
+          resolverPeriodo(activeId, DATOS.companies, leerPeriodos()) ||
+          boot.estado.periodo ||
           EMPTY_COMPANY.periodoActual,
       };
       commitLocal(nextEstado);
     }
     const mode = boot?.mode === 'postgres' ? 'postgres' : 'demo-memory';
-    setSyncStatus({ mode, syncing: false, switchingCompanyName: null, lastError: null });
+    setSyncStatus({ mode, syncing: false, hydrated: true, switchingCompanyName: null, lastError: null });
   } catch (e: unknown) {
     if (seq !== bootstrapSeq) return;
+    if (esFalloSinSesion(e)) {
+      // T18: sin sesión válida se vuelve al login en silencio (sin error de
+      // consola ni modo local). El token ya fue limpiado por request().
+      acciones.cerrarSesion();
+      return;
+    }
     const msg = e instanceof Error ? e.message : 'Backend no disponible; operando en modo local.';
-    setSyncStatus({ syncing: false, switchingCompanyName: null, lastError: msg });
-    console.error('No se pudo cargar bootstrap desde backend; se usa modo local.', e);
+    setSyncStatus({ syncing: false, hydrated: true, switchingCompanyName: null, lastError: msg });
   }
 }
 
-void bootstrapFromApi();
+void bootstrapFromApi(state.activeCompanyId || undefined);

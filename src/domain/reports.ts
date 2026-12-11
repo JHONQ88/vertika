@@ -8,7 +8,14 @@ import type {
   Tercero,
 } from './types';
 import { CUENTA_MAP } from './puc';
-import { balancePrueba, type FilaEjecucion, type FilaCartera } from './engine';
+import {
+  balancePrueba,
+  CUENTAS_FONDO_EFECTIVO,
+  CUENTAS_FONDO_PASIVO,
+  CUENTA_RESERVA_FONDO,
+  type FilaEjecucion,
+  type FilaCartera,
+} from './engine';
 import { fmtFecha, fmtMoney, fmtNum, fmtPeriodo, fmtPeriodoLargo, hoyISO } from './format';
 import {
   construirFormato1001,
@@ -461,8 +468,14 @@ export function generarEstadosFinancierosHTML(
     </tr>`;
   };
 
-  const saldoBancoFondo = esf.activos.find((a) => a.codigo === '111010')?.saldo ?? 0;
-  const saldoPasivoFondo = esf.pasivos.find((p) => p.codigo === '281510')?.saldo ?? 0;
+  const saldoBancoFondo = esf.activos
+    .filter((a) => CUENTAS_FONDO_EFECTIVO.includes(a.codigo))
+    .reduce((s, a) => s + a.saldo, 0);
+  const saldoPasivoFondo = esf.pasivos
+    .filter((p) => CUENTAS_FONDO_PASIVO.includes(p.codigo))
+    .reduce((s, p) => s + p.saldo, 0);
+  const saldoReservaFondo = esf.patrimonio.find((p) => p.codigo === CUENTA_RESERVA_FONDO)?.saldo ?? 0;
+  const fondoConcilia = Math.abs(saldoBancoFondo - (saldoPasivoFondo + saldoReservaFondo)) <= 1;
   const saldoCarteraBruta = esf.activos
     .filter((a) => a.codigo.startsWith('1305'))
     .reduce((s, a) => s + a.saldo, 0);
@@ -555,7 +568,7 @@ export function generarEstadosFinancierosHTML(
       <strong>Nota 1 · Entidad y marco normativo:</strong> ${escHtml(empresa.razonSocial)} (NIT ${escHtml(empresa.nit)}) es una persona jurídica sin ánimo de lucro regulada por la Ley 675 de 2001. Su contabilidad se prepara bajo Marco Técnico Normativo Grupo ${empresa.grupoNiif} y la Orientación Técnica No. 15 del CTCP. Moneda funcional: Peso Colombiano (COP).
     </div>
     <div class="nota">
-      <strong>Nota 2 · Efectivo restringido y Fondo de Imprevistos (Art. 35 Ley 675):</strong> La cuenta restringida de bancos Fondo de Imprevistos (<code>111010</code>) presenta saldo de <strong>${escHtml(fmtMoney(saldoBancoFondo))}</strong> frente al fondo acumulado por ejecutar en el pasivo (<code>281510</code>) de <strong>${escHtml(fmtMoney(saldoPasivoFondo))}</strong> (apropiación configurada: ${empresa.fondoImprevistosPct}% del presupuesto anual).
+      <strong>Nota 2 · Efectivo restringido y Fondo de Imprevistos (Art. 35 Ley 675):</strong> El efectivo restringido del fondo (<code>111010</code> + <code>112005</code>) presenta saldo de <strong>${escHtml(fmtMoney(saldoBancoFondo))}</strong> frente al fondo acumulado por ejecutar en el pasivo (<code>281510</code> + <code>281005</code>) de <strong>${escHtml(fmtMoney(saldoPasivoFondo))}</strong> y la reserva patrimonial (<code>330505</code>) de <strong>${escHtml(fmtMoney(saldoReservaFondo))}</strong>. ${fondoConcilia ? 'El fondo concilia (efectivo = pasivo + reserva).' : 'El fondo no concilia: revise la apertura y los traslados pendientes.'} (Apropiación configurada: ${empresa.fondoImprevistosPct}% del presupuesto anual).
     </div>
     <div class="nota">
       <strong>Nota 3 · Deudores por cuotas de administración y deterioro:</strong> La cartera bruta por cuotas, mora y sanciones (<code>1305*</code>) asciende a <strong>${escHtml(fmtMoney(saldoCarteraBruta))}</strong>, menos un deterioro acumulado (<code>139905</code>) de <strong>${escHtml(fmtMoney(saldoDeterioro))}</strong>, para una cartera neta de <strong>${escHtml(fmtMoney(saldoCarteraBruta - saldoDeterioro))}</strong>.
@@ -1187,7 +1200,7 @@ export function generarInformeConsejoMensualHTML(params: {
 
     <div class="kpis">
       <div class="kpi"><small>Bancos y caja disponibles</small><strong class="mono">${escHtml(fmtMoney(disponiblesBancos))}</strong></div>
-      <div class="kpi"><small>Fondo de Imprevistos (111010)</small><strong class="mono">${escHtml(fmtMoney(saldoFondoImprevistos))}</strong></div>
+      <div class="kpi"><small>Fondo de Imprevistos acumulado (281510)</small><strong class="mono">${escHtml(fmtMoney(saldoFondoImprevistos))}</strong></div>
       <div class="kpi"><small>Recaudo del periodo (${rcMes.length} RC)</small><strong class="mono">${escHtml(fmtMoney(totalRecaudadoMes))}</strong></div>
       <div class="kpi"><small>Cartera total (${alDiaCount}/${filasCartera.length} al día)</small><strong class="mono">${escHtml(fmtMoney(carteraTotal))}</strong></div>
       <div class="kpi"><small>Cartera vencida en mora</small><strong class="mono" style="color:#b91c1c">${escHtml(fmtMoney(carteraVencida))}</strong></div>

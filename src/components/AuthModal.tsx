@@ -33,6 +33,7 @@ export function AuthModal({
   const [nuevoEmail, setNuevoEmail] = useState('');
   const [nuevoNombre, setNuevoNombre] = useState('');
   const [nuevoPassword, setNuevoPassword] = useState('');
+  const [nuevoInvitacion, setNuevoInvitacion] = useState<string | null>(null);
   const [nuevoRol, setNuevoRol] = useState<UserRole>('ADMINISTRADOR');
   const [alcanceEmpresa, setAlcanceEmpresa] = useState<string>(() => DATOS.companies[0]?.id ?? 'ALL');
 
@@ -101,6 +102,7 @@ export function AuthModal({
   const enviarNuevoUsuario = async (e: React.FormEvent) => {
     e.preventDefault();
     setCargando(true);
+    setNuevoInvitacion(null);
     try {
       const targetCompany =
         nuevoRol === 'CONSEJO' && alcanceEmpresa === 'ALL'
@@ -114,12 +116,21 @@ export function AuthModal({
         companyIds: targetCompany === 'ALL' || !targetCompany ? undefined : [targetCompany],
       });
       if (res.ok) {
-        toast({ tone: 'ok', title: 'Usuario creado', msg: res.detalle });
+        if (res.inviteUrl) {
+          setNuevoInvitacion(res.inviteUrl);
+          toast({
+            tone: 'ok',
+            title: 'Invitación creada',
+            msg: res.detalle ?? 'Comparte el enlace de activación (72 horas).',
+          });
+        } else {
+          toast({ tone: 'ok', title: 'Invitación enviada', msg: res.detalle });
+          setPanelExtra('none');
+        }
         setNuevoEmail('');
         setNuevoNombre('');
         setNuevoPassword('');
         setAlcanceEmpresa('ALL');
-        setPanelExtra('none');
       } else {
         toast({ tone: 'error', title: 'No se pudo crear el usuario', msg: res.error });
       }
@@ -349,7 +360,7 @@ export function AuthModal({
           onSubmit={(e) => void enviarNuevoUsuario(e)}
           style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--line)' }}
         >
-          <h3 style={{ margin: '0 0 8px', fontSize: 13 }}>Registrar nuevo usuario</h3>
+          <h3 style={{ margin: '0 0 8px', fontSize: 13 }}>Invitar usuario</h3>
           <div className="campos" style={{ marginBottom: 10 }}>
             <label className="campo">
               <small>Nombre completo</small>
@@ -374,16 +385,43 @@ export function AuthModal({
               />
             </label>
             <label className="campo">
-              <small>Contraseña inicial (mín. 8 caracteres)</small>
+              <small>Contraseña temporal (opcional; si la dejas vacía se envía invitación)</small>
               <input
                 type="password"
-                required
                 minLength={8}
                 value={nuevoPassword}
                 onChange={(e) => setNuevoPassword(e.target.value)}
+                placeholder="••••••••"
                 style={{ width: '100%', marginTop: 4 }}
               />
             </label>
+            {nuevoInvitacion && (
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 6,
+                  border: '1px solid #a7f3d0',
+                  background: '#ecfdf5',
+                  fontSize: 12,
+                }}
+              >
+                <div style={{ marginBottom: 6, fontWeight: 600 }}>Enlace de activación (72 horas)</div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <input readOnly value={nuevoInvitacion} className="mono" style={{ flex: 1, fontSize: 11 }} />
+                  <Btn
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(nuevoInvitacion);
+                      toast({ tone: 'ok', title: 'Enlace copiado' });
+                    }}
+                  >
+                    Copiar
+                  </Btn>
+                </div>
+              </div>
+            )}
             <label className="campo">
               <small>Rol asignado</small>
               <select

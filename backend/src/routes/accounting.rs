@@ -2,7 +2,7 @@ use crate::{
     auth::{self, Role},
     domain::{
         ledger::{self, EntryDraft, PreEntryDraft},
-        BalanceRequest, BillPeriodRequest, ClosePeriodRequest, CreateCompanyRequest,
+        ApprovalDecisionInput, ApprovalRequestInput, AuditNoteRequest, BalanceRequest, BillPeriodRequest, ClosePeriodRequest, CreateCompanyRequest,
         CreateEntryRequest, CreatePreEntryRequest, LedgerAccount, UpdatePreEntryLinesRequest,
         ValidationResult, VoidEntryRequest,
     },
@@ -466,6 +466,22 @@ pub async fn close_company_period(
     Ok(Json(serde_json::to_value(out).unwrap_or_else(|_| json!({}))))
 }
 
+/// T16: la reapertura es una acción excepcional de soporte. Solo SUPER_ADMIN,
+/// queda auditada y anula el cierre con un comprobante de reverso.
+pub async fn reopen_company_period(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, period)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_super_admin()?;
+    let out = state
+        .store
+        .reopen_period(&company_id, &period, &ctx.actor_label())
+        .await?;
+    Ok(Json(serde_json::to_value(out).unwrap_or_else(|_| json!({}))))
+}
+
 pub async fn company_trial_balance(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -494,6 +510,73 @@ pub async fn company_audit(
     )?;
     let events = state.store.list_audit(&company_id).await?;
     Ok(Json(serde_json::to_value(events).unwrap_or_else(|_| json!([]))))
+}
+
+/// T23: el revisor fiscal y el consejo dejan hallazgos/marcas de revisión
+/// trazables en la bitácora. El contador también puede registrarlos; el
+/// administrador operativo no (separación de funciones).
+pub async fn create_company_audit_note(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<AuditNoteRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(
+        &company_id,
+        &[Role::Contador, Role::RevisorFiscal, Role::Consejo],
+    )?;
+    let ev = state
+        .store
+        .create_audit_note(&company_id, &req, &ctx.actor_label())
+        .await?;
+    Ok(Json(serde_json::to_value(ev).unwrap_or_else(|_| json!({}))))
+}
+
+/// T23: el contador radica una solicitud de aprobación (pendiente de decisión).
+pub async fn create_company_approval(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<ApprovalRequestInput>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador])?;
+    let sol = state
+        .store
+        .create_approval(&company_id, &req, &ctx.actor_label())
+        .await?;
+    Ok(Json(serde_json::to_value(sol).unwrap_or_else(|_| json!({}))))
+}
+
+pub async fn list_company_approvals(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(
+        &company_id,
+        &[Role::Contador, Role::Administrador, Role::RevisorFiscal, Role::Consejo],
+    )?;
+    let list = state.store.list_approvals(&company_id).await?;
+    Ok(Json(serde_json::to_value(list).unwrap_or_else(|_| json!([]))))
+}
+
+/// T23: el revisor fiscal o el consejo aprueban/rechazan la solicitud.
+pub async fn decide_company_approval(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, approval_id)): Path<(String, String)>,
+    Json(req): Json<ApprovalDecisionInput>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::RevisorFiscal, Role::Consejo])?;
+    let sol = state
+        .store
+        .decide_approval(&company_id, &approval_id, &req, &ctx.actor_label())
+        .await?;
+    Ok(Json(serde_json::to_value(sol).unwrap_or_else(|_| json!({}))))
 }
 
 pub async fn bill_company_period(

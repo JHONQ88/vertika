@@ -17,7 +17,8 @@ export type Origen =
   | 'IMPORTACION_CSV'
   | 'TESORERIA_PAYOUT'
   | 'CIERRE_AUTOMATICO'
-  | 'CONTADOR_MANUAL';
+  | 'CONTADOR_MANUAL'
+  | 'REAPERTURA_SUPERADMIN';
 
 export interface CuentaPuc {
   codigo: string;
@@ -367,6 +368,24 @@ export interface EstadoApp {
   comprobantes: Comprobante[];
   periodosCerrados: Record<string, string[]>;
   auditoria: EventoAuditoria[];
+  /** T23: solicitudes de aprobación de la copropiedad activa (modo local). */
+  aprobaciones?: Aprobacion[];
+}
+
+export interface Aprobacion {
+  id: string;
+  empresaId: string;
+  tipo: string;
+  titulo: string;
+  detalle: string;
+  referencia?: string | null;
+  estado: string;
+  solicitadoPor: string;
+  decididoPor?: string | null;
+  comentarioDecision?: string | null;
+  periodo: string;
+  createdAt: string;
+  decididoAt?: string | null;
 }
 
 export interface EventoAuditoria {

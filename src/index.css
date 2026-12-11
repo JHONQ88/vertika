@@ -2428,6 +2428,34 @@ button,
   }
 }
 
+/* T19: barra de progreso de importaciones (determinada o indeterminada) */
+.barra-progreso {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.barra-progreso-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent, #0e9f6e);
+  transition: width 0.25s ease;
+}
+
+.barra-progreso-indeterminada {
+  animation: barra-progreso-slide 1.1s ease-in-out infinite;
+}
+
+@keyframes barra-progreso-slide {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(360%);
+  }
+}
+
 @media (max-width: 640px) {
   .brand {
     display: none;

@@ -287,6 +287,7 @@ export function AdminPanel({
   const [uNombre, setUNombre] = useState('');
   const [uEmail, setUEmail] = useState('');
   const [uPassword, setUPassword] = useState('');
+  const [uInvitacion, setUInvitacion] = useState<string | null>(null);
   const [uRol, setURol] = useState<'ADMINISTRADOR' | 'REVISOR_FISCAL' | 'CONSEJO'>('ADMINISTRADOR');
   const [uCompanyIds, setUCompanyIds] = useState<string[]>([]);
   const [uCrearConjunto, setUCrearConjunto] = useState(false);
@@ -664,6 +665,8 @@ export function AdminPanel({
     setUConjuntoRazon('');
     setUConjuntoNit('');
     setUConjuntoCiudad('Bogotá D.C.');
+    setUInvitacion(null);
+    setUPassword('');
     setModalCrearUsuario(true);
   };
 
@@ -675,11 +678,11 @@ export function AdminPanel({
 
   const crearUsuarioRol = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!uNombre.trim() || !uEmail.includes('@') || uPassword.trim().length < 8) {
+    if (!uNombre.trim() || !uEmail.includes('@') || (uPassword.trim().length > 0 && uPassword.trim().length < 8)) {
       toast({
         tone: 'error',
         title: 'Datos incompletos',
-        msg: 'Ingresa nombre, correo válido y contraseña de al menos 8 caracteres.',
+        msg: 'Ingresa nombre y correo válido. La contraseña es opcional: si la dejas vacía se envía una invitación de activación.',
       });
       return;
     }
@@ -700,6 +703,7 @@ export function AdminPanel({
       return;
     }
     setCreandoUsuario(true);
+    setUInvitacion(null);
     try {
       const finalCompanyIds = [...uCompanyIds];
       let nuevoConjuntoNombre: string | null = null;
@@ -716,10 +720,20 @@ export function AdminPanel({
       const res = await createUserApi({
         nombre: uNombre.trim(),
         email: uEmail.trim(),
-        password: uPassword,
+        password: uPassword.trim(),
         rol: uRol as UserRole,
         companyIds: finalCompanyIds,
       });
+      if (res.inviteUrl) {
+        setUInvitacion(res.inviteUrl);
+        toast({
+          tone: 'ok',
+          title: `${etiquetaRol(res.user.rol)} invitado`,
+          msg: res.message ?? 'Comparte el enlace de activación: el usuario define su propia contraseña.',
+        });
+        await cargar();
+        return;
+      }
       toast({
         tone: 'ok',
         title: `${etiquetaRol(res.user.rol)} creado`,
@@ -924,16 +938,16 @@ export function AdminPanel({
             <Stat
               label="Capacidad / Upgrades"
               value={
-                (data.propiedadesSobreCupo ?? 0) > 0
-                  ? `${data.propiedadesSobreCupo} sobre cupo`
+                (data.propiedadesSobreCupo ?? 0) + (data.contadoresSobreCupo ?? 0) > 0
+                  ? `${(data.propiedadesSobreCupo ?? 0) + (data.contadoresSobreCupo ?? 0)} sobre cupo`
                   : 'Dentro de cupo'
               }
               hint={
-                (data.propiedadesSobreCupo ?? 0) > 0
-                  ? 'Propiedades listas para subir de plan'
-                  : 'Todas las propiedades dentro de su rango'
+                (data.propiedadesSobreCupo ?? 0) + (data.contadoresSobreCupo ?? 0) > 0
+                  ? `${data.propiedadesSobreCupo ?? 0} propiedad(es) y ${data.contadoresSobreCupo ?? 0} firma(s) listas para subir de plan`
+                  : 'Todas las propiedades y firmas dentro de su cupo'
               }
-              tone={(data.propiedadesSobreCupo ?? 0) > 0 ? 'warn' : 'ok'}
+              tone={(data.propiedadesSobreCupo ?? 0) + (data.contadoresSobreCupo ?? 0) > 0 ? 'warn' : 'ok'}
             />
             <Stat
               label="Usuarios globales"
@@ -2141,9 +2155,12 @@ export function AdminPanel({
       {/* Modal crear Administrador / Revisor Fiscal / Consejo */}
       <Modal
         open={modalCrearUsuario}
-        onClose={() => setModalCrearUsuario(false)}
+        onClose={() => {
+          setModalCrearUsuario(false);
+          setUInvitacion(null);
+        }}
         title="Crear Administrador / Revisor / Consejo"
-        subtitle="Asigna un usuario operativo directamente a una o varias copropiedades existentes"
+        subtitle="Invita por correo; el usuario define su propia contraseña (sin claves compartidas)"
         width={500}
       >
         <form onSubmit={(e) => void crearUsuarioRol(e)} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -2183,10 +2200,9 @@ export function AdminPanel({
             </label>
           </div>
           <label className="campo">
-            <small>Contraseña inicial (mínimo 8 caracteres)</small>
+            <small>Contraseña temporal (opcional · si la dejas vacía se envía invitación)</small>
             <input
               type="password"
-              required
               minLength={8}
               value={uPassword}
               onChange={(e) => setUPassword(e.target.value)}
@@ -2194,6 +2210,33 @@ export function AdminPanel({
               style={{ width: '100%', marginTop: 4 }}
             />
           </label>
+          {uInvitacion && (
+            <div
+              style={{
+                padding: '10px 12px',
+                borderRadius: 6,
+                border: '1px solid #a7f3d0',
+                background: '#ecfdf5',
+                fontSize: 12,
+              }}
+            >
+              <div style={{ marginBottom: 6, fontWeight: 600 }}>Enlace de activación (72 horas)</div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input readOnly value={uInvitacion} className="mono" style={{ flex: 1, fontSize: 11 }} />
+                <Btn
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(uInvitacion);
+                    toast({ tone: 'ok', title: 'Enlace copiado' });
+                  }}
+                >
+                  Copiar
+                </Btn>
+              </div>
+            </div>
+          )}
           <div className="campo">
             <label
               style={{

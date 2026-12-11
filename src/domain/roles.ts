@@ -7,6 +7,8 @@ export type PermisoFuncion =
   | 'ver_cartera'
   | 'cobrar_cuotas'
   | 'enviar_cobros'
+  | 'gestionar_cobro'
+  | 'emitir_paz_y_salvo'
   | 'gestionar_unidades'
   | 'ver_operacion'
   | 'gestionar_operacion'
@@ -45,6 +47,18 @@ export const PERMISOS_CATALOGO: DefinicionPermiso[] = [
     label: 'Enviar links de pago (WhatsApp / correo)',
     grupo: 'Recaudo y Residentes',
     descripcion: 'Compartir cuentas de cobro y enlaces de la pasarela a propietarios.',
+  },
+  {
+    key: 'gestionar_cobro',
+    label: 'Gestionar cobro prejurídico y etapas de mora',
+    grupo: 'Recaudo y Residentes',
+    descripcion: 'Registrar etapas de cobro, acuerdos y generar cartas prejurídicas.',
+  },
+  {
+    key: 'emitir_paz_y_salvo',
+    label: 'Emitir paz y salvo',
+    grupo: 'Recaudo y Residentes',
+    descripcion: 'Generar certificados de paz y salvo para unidades al día.',
   },
   {
     key: 'gestionar_unidades',
@@ -137,6 +151,8 @@ export function matrizRolesPorDefecto(): MatrizRoles {
       ver_cartera: true,
       cobrar_cuotas: false,
       enviar_cobros: false,
+      gestionar_cobro: false,
+      emitir_paz_y_salvo: false,
       gestionar_unidades: false,
       ver_operacion: false,
       gestionar_operacion: false,
@@ -152,6 +168,8 @@ export function matrizRolesPorDefecto(): MatrizRoles {
       ver_cartera: true,
       cobrar_cuotas: true,
       enviar_cobros: true,
+      gestionar_cobro: true,
+      emitir_paz_y_salvo: true,
       gestionar_unidades: true,
       ver_operacion: true,
       gestionar_operacion: true,
@@ -167,6 +185,8 @@ export function matrizRolesPorDefecto(): MatrizRoles {
       ver_cartera: true,
       cobrar_cuotas: false,
       enviar_cobros: false,
+      gestionar_cobro: false,
+      emitir_paz_y_salvo: false,
       gestionar_unidades: false,
       ver_operacion: true,
       gestionar_operacion: false,
@@ -182,6 +202,8 @@ export function matrizRolesPorDefecto(): MatrizRoles {
       ver_cartera: true,
       cobrar_cuotas: false,
       enviar_cobros: false,
+      gestionar_cobro: false,
+      emitir_paz_y_salvo: false,
       gestionar_unidades: false,
       ver_operacion: true,
       gestionar_operacion: false,

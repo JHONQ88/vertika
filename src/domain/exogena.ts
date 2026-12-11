@@ -1,4 +1,5 @@
 import type { Comprobante, Copropiedad, Tercero } from './types';
+import { repararMojibake } from './texto';
 
 export type FormatoExogena = '1001' | '1003' | '1007' | '1008' | '1009';
 
@@ -276,49 +277,107 @@ export function construirFormato1001(
   anio: string,
 ): Fila1001[] {
   const mapa = new Map<string, Fila1001>();
+
+  const crearFila = (tpId: string, concepto: string): Fila1001 => {
+    const key = `${concepto}|${tpId}`;
+    const existente = mapa.get(key);
+    if (existente) return existente;
+    const tp = terceros.find((t) => t.id === tpId);
+    const fila: Fila1001 = {
+      ...buildIdentidadTercero(tp, empresa, tpId),
+      concepto,
+      pagoDeducible: 0,
+      pagoNoDeducible: 0,
+      ivaMayorValorDeducible: 0,
+      ivaMayorValorNoDeducible: 0,
+      retefuentePracticada: 0,
+      retefuenteAsumida: 0,
+      reteivaRegComun: 0,
+      reteica: 0,
+    };
+    mapa.set(key, fila);
+    return fila;
+  };
+
   for (const c of comprobantes) {
     if (c.estado === 'ANULADO' || c.empresaId !== empresa.id || !c.periodo.startsWith(anio)) continue;
-    const defaultTp = c.lineas.find((l) => l.terceroId)?.terceroId ?? 'sin-tercero';
-    const gastoLines = c.lineas.filter((l) => (l.cuenta.startsWith('5') || l.cuenta.startsWith('15')) && l.debito > 0);
-    const rf = c.lineas.filter((l) => l.cuenta.startsWith('2365')).reduce((s, l) => s + l.credito, 0);
-    const ri = c.lineas.filter((l) => l.cuenta.startsWith('2368')).reduce((s, l) => s + l.credito, 0);
-    const riva = c.lineas.filter((l) => l.cuenta.startsWith('2367')).reduce((s, l) => s + l.credito, 0);
-    const ivaDesc = c.lineas.filter((l) => l.cuenta.startsWith('135515')).reduce((s, l) => s + l.debito, 0);
 
-    if (gastoLines.length === 0 && rf === 0 && ri === 0 && riva === 0) continue;
+    type Acumulado = { total: number; sinTercero: number; porTercero: Map<string, number> };
+    const acumular = (
+      filtro: (cuenta: string) => boolean,
+      monto: (l: Comprobante['lineas'][number]) => number,
+    ): Acumulado => {
+      const acc: Acumulado = { total: 0, sinTercero: 0, porTercero: new Map() };
+      for (const l of c.lineas) {
+        if (!filtro(l.cuenta)) continue;
+        const valor = monto(l);
+        if (!Number.isFinite(valor) || valor <= 0) continue;
+        acc.total += valor;
+        if (l.terceroId) {
+          acc.porTercero.set(l.terceroId, (acc.porTercero.get(l.terceroId) ?? 0) + valor);
+        } else {
+          acc.sinTercero += valor;
+        }
+      }
+      return acc;
+    };
 
-    const totalBase = gastoLines.reduce((s, l) => s + l.debito, 0);
-    const lines = gastoLines.length > 0 ? gastoLines : [{ cuenta: '519595', debito: 0, terceroId: defaultTp }];
+    const rf = acumular((cta) => cta.startsWith('2365'), (l) => l.credito);
+    const ri = acumular((cta) => cta.startsWith('2368'), (l) => l.credito);
+    const riva = acumular((cta) => cta.startsWith('2367'), (l) => l.credito);
+    const iva = acumular((cta) => cta.startsWith('135515'), (l) => l.debito);
+    const gastos = c.lineas.filter(
+      (l) => (l.cuenta.startsWith('5') || l.cuenta.startsWith('15')) && l.debito > 0,
+    );
+    const hayRetenciones = rf.total > 0 || ri.total > 0 || riva.total > 0;
 
-    lines.forEach((l, idx) => {
-      const tpId = l.terceroId ?? defaultTp;
+    // Sin líneas de gasto pero con retenciones: se reporta cada tercero por
+    // separado (nunca se hereda el tercero de otra línea del comprobante).
+    if (gastos.length === 0) {
+      if (!hayRetenciones) continue;
+      const ids = new Set<string>([
+        ...rf.porTercero.keys(),
+        ...ri.porTercero.keys(),
+        ...riva.porTercero.keys(),
+        ...iva.porTercero.keys(),
+      ]);
+      if (rf.sinTercero + ri.sinTercero + riva.sinTercero + iva.sinTercero > 0) {
+        ids.add('sin-tercero');
+      }
+      for (const tpId of ids) {
+        const fila = crearFila(tpId, '5016');
+        const esSinTercero = tpId === 'sin-tercero';
+        fila.retefuentePracticada += Math.round((rf.porTercero.get(tpId) ?? 0) + (esSinTercero ? rf.sinTercero : 0));
+        fila.reteivaRegComun += Math.round((riva.porTercero.get(tpId) ?? 0) + (esSinTercero ? riva.sinTercero : 0));
+        fila.reteica += Math.round((ri.porTercero.get(tpId) ?? 0) + (esSinTercero ? ri.sinTercero : 0));
+        fila.ivaMayorValorNoDeducible += Math.round((iva.porTercero.get(tpId) ?? 0) + (esSinTercero ? iva.sinTercero : 0));
+      }
+      continue;
+    }
+
+    // Base de gasto por tercero: las retenciones de un tercero se reparten
+    // entre SUS propias líneas, nunca entre las de otro tercero.
+    const basePorTercero = new Map<string, number>();
+    for (const l of gastos) {
+      const tpId = l.terceroId ?? 'sin-tercero';
+      basePorTercero.set(tpId, (basePorTercero.get(tpId) ?? 0) + l.debito);
+    }
+    const retenidoDe = (acc: Acumulado, tpId: string) =>
+      (acc.porTercero.get(tpId) ?? 0) + (tpId === 'sin-tercero' ? acc.sinTercero : 0);
+
+    gastos.forEach((l) => {
+      const tpId = l.terceroId ?? 'sin-tercero';
       const concepto = concepto1001PorCuenta(l.cuenta);
-      const key = `${concepto}|${tpId}`;
-      const tp = terceros.find((t) => t.id === tpId);
-      const share = totalBase > 0 ? l.debito / totalBase : idx === 0 ? 1 : 0;
-
-      const cur =
-        mapa.get(key) ??
-        ({
-          ...buildIdentidadTercero(tp, empresa, tpId),
-          concepto,
-          pagoDeducible: 0,
-          pagoNoDeducible: 0,
-          ivaMayorValorDeducible: 0,
-          ivaMayorValorNoDeducible: 0,
-          retefuentePracticada: 0,
-          retefuenteAsumida: 0,
-          reteivaRegComun: 0,
-          reteica: 0,
-        } satisfies Fila1001);
+      const baseTp = basePorTercero.get(tpId) ?? 0;
+      const shareTp = baseTp > 0 ? l.debito / baseTp : 0;
+      const fila = crearFila(tpId, concepto);
 
       // En PH (no contribuyentes de renta art. 23 E.T.), se reporta como pago o abono no deducible
-      cur.pagoNoDeducible += Math.round(l.debito);
-      cur.ivaMayorValorNoDeducible += Math.round(ivaDesc * share);
-      cur.retefuentePracticada += Math.round(rf * share);
-      cur.reteivaRegComun += Math.round(riva * share);
-      cur.reteica += Math.round(ri * share);
-      mapa.set(key, cur);
+      fila.pagoNoDeducible += Math.round(l.debito);
+      fila.ivaMayorValorNoDeducible += Math.round(retenidoDe(iva, tpId) * shareTp);
+      fila.retefuentePracticada += Math.round(retenidoDe(rf, tpId) * shareTp);
+      fila.reteivaRegComun += Math.round(retenidoDe(riva, tpId) * shareTp);
+      fila.reteica += Math.round(retenidoDe(ri, tpId) * shareTp);
     });
   }
   return Array.from(mapa.values()).sort(
@@ -525,7 +584,9 @@ export function validarExogenaDIAN(
 }
 
 function csvRow(vals: Array<string | number>): string {
-  return vals.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',');
+  return vals
+    .map((v) => `"${String(typeof v === 'string' ? repararMojibake(v) : v).replace(/"/g, '""')}"`)
+    .join(',');
 }
 
 export function generarExogenaCSV(formato: FormatoExogena, filas: FilaExogenaAny[]): string {
@@ -711,7 +772,7 @@ export function generarExogenaCSV(formato: FormatoExogena, filas: FilaExogenaAny
 }
 
 function escXml(s: string): string {
-  return s
+  return repararMojibake(s)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')

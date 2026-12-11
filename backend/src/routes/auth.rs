@@ -95,10 +95,10 @@ pub async fn auth_forgot_password(
         })));
     }
 
-    if let Ok(Some((uid, user_email, user_nombre))) =
+    if let Ok(Some((uid, user_email, user_nombre, ver))) =
         state.store.find_user_for_password_reset(&email).await
     {
-        if let Ok(tok) = auth::issue_password_reset_token(&uid, &user_email) {
+        if let Ok(tok) = auth::issue_password_reset_token(&uid, &user_email, ver) {
             let reset_url = format!("{base_url}/?reset_token={}", repo::url_encode_component(&tok));
             match reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(12))
@@ -167,6 +167,22 @@ pub async fn auth_reset_password(
     Json(req): Json<ResetPasswordRequest>,
 ) -> Result<Json<Value>, ApiError> {
     let claims = auth::verify_password_reset_token(&req.token)?;
+    // T21: enlace de un solo uso. Si la contraseña ya cambió, token_version
+    // avanzó y el mismo enlace deja de ser válido.
+    let Some((_, _, _, current_ver)) = state
+        .store
+        .find_user_for_password_reset_by_id(&claims.sub)
+        .await?
+    else {
+        return Err(ApiError::Unauthorized(
+            "El enlace ya no es válido. Solicita uno nuevo.".into(),
+        ));
+    };
+    if claims.ver != current_ver {
+        return Err(ApiError::Unauthorized(
+            "Este enlace ya fue utilizado o fue revocado. Solicita uno nuevo.".into(),
+        ));
+    }
     state
         .store
         .reset_password_by_id(&claims.sub, &req.new_password)
@@ -228,8 +244,75 @@ pub async fn auth_create_user(
     };
     req.company_ids = scoped_companies;
 
+    // T21: sin contraseña inicial se envía una invitación de activación. El
+    // administrador nunca conoce ni comparte la clave del invitado.
+    let wants_invite = req.password.trim().is_empty();
+    let rol_label = req.rol.as_str().to_string();
+    let email_destino = req.email.trim().to_lowercase();
+    let nombre_destino = req.nombre.trim().to_string();
+    if wants_invite {
+        req.password = format!(
+            "{}{}",
+            uuid::Uuid::new_v4().simple(),
+            uuid::Uuid::new_v4().simple()
+        );
+    }
+
     let user = state.store.create_user(req, Some(&ctx.user.id)).await?;
-    Ok((StatusCode::CREATED, Json(json!({ "user": user }))))
+
+    if !wants_invite {
+        return Ok((StatusCode::CREATED, Json(json!({ "user": user }))));
+    }
+
+    let base_url = normalize_portal_base_url("");
+    let tok = auth::issue_invitation_token(&user.id, &user.email, user.token_version)?;
+    let invite_url = format!("{base_url}/?reset_token={}", repo::url_encode_component(&tok));
+    let email_cfg = mailer::EmailConfig::from_env("Vértika <soporte@vertika.co>");
+    let mut email_sent = false;
+    if email_cfg.is_configured() {
+        if let Ok(client) = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(12))
+            .build()
+        {
+            let html = format!(
+                "<div style=\"font-family:Inter,Arial,sans-serif;background:#F8F8F7;padding:24px;color:#0F172A;\">\
+                  <div style=\"max-width:520px;margin:0 auto;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:10px;padding:28px;\">\
+                    <div style=\"font-size:12px;color:#108A5E;font-weight:700;letter-spacing:0.04em;\">VÉRTIKA · INVITACIÓN</div>\
+                    <h2 style=\"margin:8px 0 12px;font-size:20px;\">Activa tu acceso</h2>\
+                    <p style=\"margin:0 0 14px;font-size:14px;color:#334155;\">Hola {}, {} te invitó como <strong>{}</strong>.</p>\
+                    <p style=\"margin:0 0 18px;font-size:14px;color:#334155;\">Por seguridad, tú mismo defines tu contraseña desde el siguiente botón:</p>\
+                    <a href=\"{}\" style=\"display:inline-block;background:#108A5E;color:#FFFFFF;text-decoration:none;font-weight:600;padding:12px 18px;border-radius:8px;font-size:14px;\">Crear mi contraseña y entrar</a>\
+                    <p style=\"margin:16px 0 0;font-size:12px;color:#64748B;\">Este enlace vence en 72 horas.</p>\
+                  </div>\
+                </div>",
+                esc_html(&nombre_destino),
+                esc_html(&ctx.user.nombre),
+                esc_html(&rol_label),
+                esc_html(&invite_url),
+            );
+            let subject = format!("Invitación a Vértika · {rol_label}");
+            if mailer::send_email(&client, &email_cfg, &email_destino, &subject, &html)
+                .await
+                .is_ok()
+            {
+                email_sent = true;
+            }
+        }
+    }
+
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({
+            "user": user,
+            "inviteUrl": if email_sent { Value::Null } else { Value::String(invite_url.clone()) },
+            "emailSent": email_sent,
+            "message": if email_sent {
+                format!("Invitación enviada por correo a {email_destino} (válida 72 horas).")
+            } else {
+                format!("Usuario invitado. Comparte este enlace de activación con {email_destino}.")
+            },
+        })),
+    ))
 }
 
 pub async fn auth_invite_contador(
@@ -299,7 +382,11 @@ pub async fn auth_invite_contador(
             }
         }
     } else {
-        let tok = auth::issue_invitation_token(&outcome.user.id, &outcome.user.email)?;
+        let tok = auth::issue_invitation_token(
+            &outcome.user.id,
+            &outcome.user.email,
+            outcome.user.token_version,
+        )?;
         let invite_url = format!("{base_url}/?reset_token={}", repo::url_encode_component(&tok));
         if email_cfg.is_configured() {
             if let Ok(client) = reqwest::Client::builder()

@@ -339,6 +339,7 @@ impl PostgresRepo {
             )
             .fetch_all(&mut *tx)
             .await?;
+            let mut matched: Vec<(Uuid, String)> = Vec::new();
             for cr in comp_rows {
                 let cid: Uuid = cr.try_get("id")?;
                 let slug: String = cr.try_get("slug")?;
@@ -346,6 +347,16 @@ impl PostgresRepo {
                 if !scope.iter().any(|s| s == &slug || s == &cid_str) {
                     continue;
                 }
+                matched.push((cid, slug));
+            }
+            // T22: no asignar más copropiedades que el cupo del plan.
+            if matched.len() > max_copropiedades as usize {
+                return Err(ApiError::unprocessable(format!(
+                    "El cupo del plan ({max_copropiedades}) es menor que las {} copropiedades asignadas. Aumenta el cupo o asigna menos copropiedades.",
+                    matched.len()
+                )));
+            }
+            for (cid, slug) in matched {
                 sqlx::query(
                     "INSERT INTO usuario_copropiedad_roles (usuario_id, copropiedad_id, rol)
                      VALUES ($1, $2, 'CONTADOR') ON CONFLICT DO NOTHING",
@@ -428,6 +439,31 @@ impl PostgresRepo {
             let plan_nombre: String = row.try_get("plan_nombre")?;
             let expires_at_dt: Option<DateTime<Utc>> = row.try_get("expires_at")?;
             let token_version: i32 = row.try_get("token_version")?;
+
+            // T22: una firma con cupo de plan no puede vincularse a más
+            // copropiedades que su cupo (cupo 0 = invitado caso por caso).
+            let ya_vinculado: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM usuario_copropiedad_roles
+                 WHERE usuario_id = $1 AND copropiedad_id = $2)",
+            )
+            .bind(uid)
+            .bind(company.uuid)
+            .fetch_one(&mut *tx)
+            .await?;
+            if !ya_vinculado && max_copropiedades > 0 {
+                let asignadas: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM usuario_copropiedad_roles
+                      WHERE usuario_id = $1 AND rol = 'CONTADOR'",
+                )
+                .bind(uid)
+                .fetch_one(&mut *tx)
+                .await?;
+                if asignadas >= i64::from(max_copropiedades) {
+                    return Err(ApiError::unprocessable(format!(
+                        "La firma ya alcanzó su cupo ({asignadas}/{max_copropiedades} copropiedades). Amplía el cupo antes de vincularla a otra copropiedad."
+                    )));
+                }
+            }
 
             sqlx::query(
                 "INSERT INTO usuario_copropiedad_roles (usuario_id, copropiedad_id, rol)
@@ -566,9 +602,9 @@ impl PostgresRepo {
     pub async fn find_user_for_password_reset(
         &self,
         email: &str,
-    ) -> Result<Option<(String, String, String)>, ApiError> {
+    ) -> Result<Option<(String, String, String, i32)>, ApiError> {
         let row = sqlx::query(
-            "SELECT id::text AS uid, email, nombre
+            "SELECT id::text AS uid, email, nombre, COALESCE(token_version, 1) AS ver
                FROM usuarios
               WHERE LOWER(email) = LOWER($1) AND activo = TRUE
               LIMIT 1",
@@ -577,7 +613,12 @@ impl PostgresRepo {
         .fetch_optional(&self.db.pool)
         .await?;
         Ok(match row {
-            Some(r) => Some((r.try_get("uid")?, r.try_get("email")?, r.try_get("nombre")?)),
+            Some(r) => Some((
+                r.try_get("uid")?,
+                r.try_get("email")?,
+                r.try_get("nombre")?,
+                r.try_get::<i32, _>("ver")?,
+            )),
             None => None,
         })
     }
@@ -585,9 +626,9 @@ impl PostgresRepo {
     pub async fn find_user_for_password_reset_by_id(
         &self,
         user_id: &str,
-    ) -> Result<Option<(String, String, String)>, ApiError> {
+    ) -> Result<Option<(String, String, String, i32)>, ApiError> {
         let row = sqlx::query(
-            "SELECT id::text AS uid, email, nombre
+            "SELECT id::text AS uid, email, nombre, COALESCE(token_version, 1) AS ver
                FROM usuarios
               WHERE (id::text = $1 OR LOWER(email) = LOWER($1)) AND activo = TRUE
               LIMIT 1",
@@ -596,7 +637,12 @@ impl PostgresRepo {
         .fetch_optional(&self.db.pool)
         .await?;
         Ok(match row {
-            Some(r) => Some((r.try_get("uid")?, r.try_get("email")?, r.try_get("nombre")?)),
+            Some(r) => Some((
+                r.try_get("uid")?,
+                r.try_get("email")?,
+                r.try_get("nombre")?,
+                r.try_get::<i32, _>("ver")?,
+            )),
             None => None,
         })
     }

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { acciones, DATOS, useAuth } from '../store';
 import { BRAND_COLOR_PRESETS, compressImageToDataUrl, normalizeBrandHex } from '../lib/imageUpload';
+import { fromCents, parseMoneyInput, parsePercentInput, toCents } from '../domain/format';
 import type { ToastData } from '../ui-types';
 import { Badge, Btn, CompanyAvatar, Modal } from './ui';
 
@@ -19,7 +20,7 @@ export function NuevaCopropiedadModal({
   const [nombreCorto, setNombreCorto] = useState('');
   const [ciudad, setCiudad] = useState('Bogotá D.C.');
   const [direccion, setDireccion] = useState('');
-  const [presupuestoAnual, setPresupuestoAnual] = useState('180000000');
+  const [presupuestoAnual, setPresupuestoAnual] = useState('180.000.000');
   const [fondoPct, setFondoPct] = useState('1');
   const [moraPct, setMoraPct] = useState('1.5');
   const [grupoNiif, setGrupoNiif] = useState('3');
@@ -60,6 +61,51 @@ export function NuevaCopropiedadModal({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    // Se interpretan los valores tal como los escribe una persona en Colombia
+    // ("180.000.000", "180,000,000", "1,5"). Nunca se usa Number() directo.
+    const presupuesto = parseMoneyInput(presupuestoAnual);
+    const fondo = parsePercentInput(fondoPct);
+    const mora = parsePercentInput(moraPct);
+
+    const nitDigitos = nit.replace(/\D/g, '');
+    if (nitDigitos.length < 6) {
+      toast({
+        tone: 'error',
+        title: 'NIT inválido',
+        msg: 'Escribe el NIT con al menos 6 dígitos. Ej: 901.234.567-8',
+      });
+      return;
+    }
+
+    if (presupuesto === null || presupuesto < 1_000_000) {
+      toast({
+        tone: 'error',
+        title: 'Presupuesto anual inválido',
+        msg: 'Escribe un monto en pesos mayor o igual a 1.000.000. Ej: 180.000.000',
+      });
+      return;
+    }
+    if (fondo === null || fondo < 1 || fondo > 20) {
+      toast({
+        tone: 'error',
+        title: 'Fondo de imprevistos inválido',
+        msg: 'El porcentaje debe estar entre 1 y 20. Ej: 1 (para 1%).',
+      });
+      return;
+    }
+    if (mora === null || mora < 0 || mora > 5) {
+      toast({
+        tone: 'error',
+        title: 'Tasa de mora inválida',
+        msg: 'La tasa mensual debe estar entre 0 y 5. Ej: 1,5 (para 1,5%).',
+      });
+      return;
+    }
+
+    // Se envía en centavos enteros para no arrastrar ruido de punto flotante.
+    const presupuestoCentavos = fromCents(toCents(presupuesto));
+
     setGuardando(true);
     try {
       const res = await acciones.crearCopropiedad({
@@ -68,9 +114,9 @@ export function NuevaCopropiedadModal({
         nombreCorto: nombreCorto.trim(),
         ciudad: ciudad.trim() || undefined,
         direccion: direccion.trim() || undefined,
-        presupuestoAnual: Number(presupuestoAnual) || 120000000,
-        fondoImprevistosPct: Number(fondoPct) || 1,
-        tasaMoraMensual: Number(moraPct) || 1.5,
+        presupuestoAnual: presupuestoCentavos,
+        fondoImprevistosPct: fondo,
+        tasaMoraMensual: mora,
         grupoNiif: Number(grupoNiif) === 2 ? 2 : 3,
         periodoActual: periodoActual.trim() || undefined,
         portalLogoUrl: portalLogoUrl.trim() || undefined,
@@ -197,35 +243,34 @@ export function NuevaCopropiedadModal({
             <label className="field">
               <span>Presupuesto anual (COP)</span>
               <input
-                type="number"
-                min={1000000}
-                step={100000}
+                type="text"
+                inputMode="numeric"
                 value={presupuestoAnual}
                 onChange={(e) => setPresupuestoAnual(e.target.value)}
+                placeholder="180.000.000"
                 disabled={cupoLleno}
               />
+              <small style={{ color: 'var(--ink-2)' }}>Puedes escribir puntos o comas de miles.</small>
             </label>
             <label className="field">
               <span>Fondo imprevistos %</span>
               <input
-                type="number"
-                min={1}
-                max={20}
-                step={0.5}
+                type="text"
+                inputMode="decimal"
                 value={fondoPct}
                 onChange={(e) => setFondoPct(e.target.value)}
+                placeholder="1"
                 disabled={cupoLleno}
               />
             </label>
             <label className="field">
               <span>Mora mensual %</span>
               <input
-                type="number"
-                min={0}
-                max={5}
-                step={0.1}
+                type="text"
+                inputMode="decimal"
                 value={moraPct}
                 onChange={(e) => setMoraPct(e.target.value)}
+                placeholder="1,5"
                 disabled={cupoLleno}
               />
             </label>

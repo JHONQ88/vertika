@@ -40,16 +40,28 @@ describe('Módulo 03 · Segregación estricta de roles y RBAC (Ley 675)', () => 
     restablecerMatrizRoles('conjunto-test');
   });
 
-  it('define 13 permisos en catálogo y todas las claves en cada rol configurable', () => {
-    assert.equal(PERMISOS_CATALOGO.length, 13);
+  it('define 15 permisos en catálogo y todas las claves en cada rol configurable', () => {
+    assert.equal(PERMISOS_CATALOGO.length, 15);
     const keys = new Set(PERMISOS_CATALOGO.map((p) => p.key));
-    assert.equal(keys.size, 13);
+    assert.equal(keys.size, 15);
+    for (const requerida of ['gestionar_cobro', 'emitir_paz_y_salvo']) {
+      assert.ok(keys.has(requerida as never), `Falta el permiso ${requerida}`);
+    }
     const def = matrizRolesPorDefecto();
     for (const { rol } of ROLES_CONFIGURABLES) {
       for (const k of keys) {
         assert.equal(typeof def[rol][k], 'boolean');
       }
     }
+    // T05: revisor y consejo no pueden gestionar cobro ni emitir paz y salvo.
+    for (const rol of ['REVISOR_FISCAL', 'CONSEJO'] as const) {
+      assert.equal(def[rol].gestionar_cobro, false, `${rol} no debe gestionar cobro`);
+      assert.equal(def[rol].emitir_paz_y_salvo, false, `${rol} no debe emitir paz y salvo`);
+      assert.equal(def[rol].enviar_cobros, false, `${rol} no debe enviar cobros`);
+    }
+    // El administrador sí puede ejecutar la gestión de cobro completa.
+    assert.equal(def.ADMINISTRADOR.gestionar_cobro, true);
+    assert.equal(def.ADMINISTRADOR.emitir_paz_y_salvo, true);
   });
 
   it('restringe vistas estrictamente por perfil según su operación', () => {

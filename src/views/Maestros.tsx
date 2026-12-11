@@ -31,6 +31,8 @@ import {
 import type { VistaProps } from '../ui-types';
 import { Badge, Btn, Card, Modal, Toggle, ViewHeader } from '../components/ui';
 import { ImportarCsvModal } from '../components/ImportarCsvModal';
+import { BotonMostrarMas } from '../components/PaginacionTabla';
+import { FILAS_POR_PAGINA, paginarFilas, siguienteLimite } from '../domain/paginacion';
 
 type Tab = 'puc' | 'unidades' | 'terceros';
 type SubTabUnidades = 'censo' | 'vehiculos' | 'mascotas';
@@ -54,6 +56,12 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
   const tab: Tab = lockedTab ?? internalTab;
   const [q, setQ] = useState('');
   const [tipo, setTipo] = useState<string>('TODOS');
+  // T17: paginación incremental compartida por las tablas de maestros.
+  // El límite se reinicia al cambiar la clave de filtros (derivado en render).
+  const [paginaMaestrosEstado, setPaginaMaestrosEstado] = useState({
+    clave: '',
+    limite: FILAS_POR_PAGINA,
+  });
   const [guardando, setGuardando] = useState(false);
 
   const [modalPuc, setModalPuc] = useState(false);
@@ -222,6 +230,19 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
       .includes(needle);
   });
 
+  const clavePaginaMaestros = `${empresa.id}|${q}|${tab}|${subTabUnidades}|${soloVacunacionPendiente ? 1 : 0}`;
+  const limiteMaestros =
+    paginaMaestrosEstado.clave === clavePaginaMaestros
+      ? paginaMaestrosEstado.limite
+      : FILAS_POR_PAGINA;
+  const mostrarMasMaestros = (total: number) =>
+    setPaginaMaestrosEstado({
+      clave: clavePaginaMaestros,
+      limite: siguienteLimite(limiteMaestros, total),
+    });
+
+  const paginaUnidades = paginarFilas(unidades, limiteMaestros);
+
   const vehiculosFiltrados = todosVehiculos.filter((v) => {
     if (!needle) return true;
     const u = todasUnidades.find((x) => x.id === v.unidadId);
@@ -229,6 +250,8 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
       .toLowerCase()
       .includes(needle);
   });
+
+  const paginaVehiculos = paginarFilas(vehiculosFiltrados, limiteMaestros);
 
   const mascotasFiltradas = todasMascotas
     .filter((m) => !soloVacunacionPendiente || m.carnetVacunacion !== 'VIGENTE')
@@ -240,9 +263,13 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
         .includes(needle);
     });
 
+  const paginaMascotas = paginarFilas(mascotasFiltradas, limiteMaestros);
+
   const terceros = todosTerceros.filter(
     (t) => !needle || `${t.nombre} ${t.documento}`.toLowerCase().includes(needle),
   );
+
+  const paginaTerceros = paginarFilas(terceros, limiteMaestros);
 
   const coefTotal = todasUnidades.reduce((s, u) => s + u.coeficiente, 0);
 
@@ -845,7 +872,7 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {unidades.map((u) => {
+                  {paginaUnidades.visibles.map((u) => {
                     const prop = todosTerceros.find((t) => t.id === u.propietarioId);
                     const arr = u.arrendatarioId ? todosTerceros.find((t) => t.id === u.arrendatarioId) : undefined;
                     const cod = u.codigoUnidad || deriveCodigoUnidad(u.torre, u.numero);
@@ -935,6 +962,11 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
                   </tr>
                 </tfoot>
               </table>
+              <BotonMostrarMas
+                visibles={paginaUnidades.visibles.length}
+                total={paginaUnidades.total}
+                onMostrarMas={() => mostrarMasMaestros(paginaUnidades.total)}
+              />
             </div>
           )}
 
@@ -960,7 +992,7 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
                       </td>
                     </tr>
                   ) : (
-                    vehiculosFiltrados.map((v) => {
+                    paginaVehiculos.visibles.map((v) => {
                       const u = todasUnidades.find((x) => x.id === v.unidadId);
                       const cod = u?.codigoUnidad || deriveCodigoUnidad(u?.torre ?? '', u?.numero ?? '');
                       return (
@@ -1014,6 +1046,11 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
                   )}
                 </tbody>
               </table>
+              <BotonMostrarMas
+                visibles={paginaVehiculos.visibles.length}
+                total={paginaVehiculos.total}
+                onMostrarMas={() => mostrarMasMaestros(paginaVehiculos.total)}
+              />
             </div>
           )}
 
@@ -1038,7 +1075,7 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
                       </td>
                     </tr>
                   ) : (
-                    mascotasFiltradas.map((m) => {
+                    paginaMascotas.visibles.map((m) => {
                       const u = todasUnidades.find((x) => x.id === m.unidadId);
                       const cod = u?.codigoUnidad || deriveCodigoUnidad(u?.torre ?? '', u?.numero ?? '');
                       const telDigits = m.tenedorTelefono.replace(/\D/g, '');
@@ -1111,6 +1148,11 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
                   )}
                 </tbody>
               </table>
+              <BotonMostrarMas
+                visibles={paginaMascotas.visibles.length}
+                total={paginaMascotas.total}
+                onMostrarMas={() => mostrarMasMaestros(paginaMascotas.total)}
+              />
             </div>
           )}
         </>
@@ -1132,7 +1174,7 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
               </tr>
             </thead>
             <tbody>
-              {terceros.map((t) => (
+              {paginaTerceros.visibles.map((t) => (
                 <tr key={t.id}>
                   <td>
                     <strong>{t.nombre}</strong>
@@ -1163,6 +1205,11 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
               ))}
             </tbody>
           </table>
+          <BotonMostrarMas
+            visibles={paginaTerceros.visibles.length}
+            total={paginaTerceros.total}
+            onMostrarMas={() => mostrarMasMaestros(paginaTerceros.total)}
+          />
         </div>
       )}
 

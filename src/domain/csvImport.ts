@@ -1,4 +1,5 @@
 import type { CuentaPuc, MascotaUnidad, Tercero, TipoOcupacion, Unidad, VehiculoUnidad } from './types';
+import { repararMojibake } from './texto';
 
 export type CsvImportKind =
   | 'unidades'
@@ -636,7 +637,7 @@ export function parseColombianMoney(raw: string | undefined): number {
 
 function pick(row: Record<string, string>, keys: string[]): string {
   for (const k of keys) {
-    if (row[k] !== undefined && row[k] !== '') return row[k];
+    if (row[k] !== undefined && row[k] !== '') return repararMojibake(row[k]);
   }
   return '';
 }
@@ -1705,7 +1706,10 @@ export function parseSaldosInicialesCsv(raw: string): { rows: SaldoInicialCsvRow
 
   objs.forEach((r, idx) => {
     const line = idx + 2;
-    const cuenta = pick(r, ['cuenta', 'codigo', 'codigocuenta', 'puc']).replace(/[^0-9]/g, '');
+    const cuentaRaw = pick(r, ['cuenta', 'codigo', 'codigocuenta', 'puc']).replace(/[^0-9]/g, '');
+    const descripcion =
+      pick(r, ['descripcion', 'concepto', 'detalle']) || `Saldo inicial cuenta ${cuentaRaw}`;
+    const { cuenta, alias } = mapearAliasFondo(cuentaRaw, descripcion);
     const debito = Math.round(parseColombianMoney(pick(r, ['debito', 'debe', 'db'])));
     const credito = Math.round(parseColombianMoney(pick(r, ['credito', 'haber', 'cr'])));
     if (!cuenta) {
@@ -1724,7 +1728,7 @@ export function parseSaldosInicialesCsv(raw: string): { rows: SaldoInicialCsvRow
       cuenta,
       terceroDocumento: pick(r, ['tercerodocumento', 'documento', 'nit', 'cedula', 'tercero']).replace(/[^0-9A-Za-z]/g, ''),
       unidadCodigo: pick(r, ['unidad', 'codigounidad', 'apto', 'apartamento', 'inmueble']),
-      descripcion: pick(r, ['descripcion', 'concepto', 'detalle']) || `Saldo inicial cuenta ${cuenta}`,
+      descripcion: alias ? `${descripcion} (${alias})` : descripcion,
       debito,
       credito,
     });
@@ -1734,6 +1738,27 @@ export function parseSaldosInicialesCsv(raw: string): { rows: SaldoInicialCsvRow
     errors.push('No se encontraron filas de saldos iniciales.');
   }
   return { rows, errors };
+}
+
+/**
+ * T09 · Normaliza los códigos de fondo usados por paquetes contables externos.
+ * `112005` solo se mapea a efectivo restringido si el concepto es del fondo;
+ * `281005` siempre es alias del pasivo canónico `281510`.
+ */
+function mapearAliasFondo(
+  cuenta: string,
+  descripcion: string,
+): { cuenta: string; alias?: string } {
+  if (cuenta === '112005') {
+    if (/(fondo|imprevisto|restringid)/i.test(descripcion)) {
+      return { cuenta: '111010', alias: 'alias 112005→111010' };
+    }
+    return { cuenta };
+  }
+  if (cuenta === '281005') {
+    return { cuenta: '281510', alias: 'alias 281005→281510' };
+  }
+  return { cuenta };
 }
 
 function inferirTipoNaturalezaPuc(

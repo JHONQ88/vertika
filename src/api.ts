@@ -1,4 +1,5 @@
 import type {
+  Aprobacion,
   Comprobante,
   ContratoPolizaPh,
   Copropiedad,
@@ -19,6 +20,7 @@ import type {
   Unidad,
   VehiculoUnidad,
 } from './domain/types';
+import { repararMojibake } from './domain/texto';
 
 export const API_URL: string = (import.meta as any).env?.VITE_API_URL || '';
 export const apiEnabled = !!API_URL;
@@ -49,7 +51,9 @@ export interface LoginResponse {
   user: AuthUser;
 }
 
-const TOKEN_KEY = 'vertika.token.v1';
+const LEGACY_TOKEN_KEY = 'vertika.token.v1';
+/** Token del staff (consola). El portal nunca lo lee, envía ni borra. */
+export const STAFF_TOKEN_KEY = 'vertika.staff.token.v1';
 
 function isJwtExpired(token: string): boolean {
   try {
@@ -67,10 +71,20 @@ function isJwtExpired(token: string): boolean {
 export function getAuthToken(): string | null {
   try {
     if (typeof localStorage === 'undefined') return null;
-    const raw = localStorage.getItem(TOKEN_KEY);
+    // Lee la clave nueva y migra una sola vez desde la legacy.
+    let raw = localStorage.getItem(STAFF_TOKEN_KEY);
+    if (!raw) {
+      const legacy = localStorage.getItem(LEGACY_TOKEN_KEY);
+      if (legacy) {
+        localStorage.setItem(STAFF_TOKEN_KEY, legacy);
+        localStorage.removeItem(LEGACY_TOKEN_KEY);
+        raw = legacy;
+      }
+    }
     if (!raw) return null;
     if (isJwtExpired(raw)) {
-      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(STAFF_TOKEN_KEY);
+      localStorage.removeItem(LEGACY_TOKEN_KEY);
       return null;
     }
     return raw;
@@ -82,8 +96,9 @@ export function getAuthToken(): string | null {
 export function setAuthToken(token: string | null): void {
   try {
     if (typeof localStorage === 'undefined') return;
-    if (token) localStorage.setItem(TOKEN_KEY, token);
-    else localStorage.removeItem(TOKEN_KEY);
+    if (token) localStorage.setItem(STAFF_TOKEN_KEY, token);
+    else localStorage.removeItem(STAFF_TOKEN_KEY);
+    localStorage.removeItem(LEGACY_TOKEN_KEY);
   } catch {
     // Storage no disponible
   }
@@ -93,6 +108,49 @@ export interface BootstrapPayload {
   datos: any;
   estado: EstadoApp;
   mode?: 'demo-memory' | 'postgres' | string;
+}
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  readonly details?: unknown;
+  /** Lista plana de errores de validación devuelta por la API (`details.errors`). */
+  readonly errores: string[];
+
+  constructor(status: number, message: string, code?: string, details?: unknown) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.details = details;
+    this.errores = extraerErrores(details);
+  }
+}
+
+/**
+ * T18: un 401 significa "sin sesión válida" (token vencido o ausente), no un
+ * error operativo. Quien carga el bootstrap lo trata en silencio y vuelve al
+ * login, sin ruido en consola ni caída a modo local.
+ */
+export function esFalloSinSesion(e: unknown): boolean {
+  return e instanceof ApiError && e.status === 401;
+}
+
+function extraerErrores(details: unknown): string[] {
+  if (!details) return [];
+  if (Array.isArray(details)) {
+    return details.filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
+  }
+  if (typeof details === 'object') {
+    const errors = (details as { errors?: unknown }).errors;
+    if (typeof errors === 'string') return errors.trim() ? [errors] : [];
+    if (Array.isArray(errors)) {
+      return errors
+        .map((e) => (typeof e === 'string' ? e : JSON.stringify(e)))
+        .filter((e) => e.trim().length > 0);
+    }
+  }
+  return [];
 }
 
 export interface ApproveResponse {
@@ -145,6 +203,12 @@ export interface OpenNextPeriodResponse {
   empresaId: string;
   periodoAnterior: string;
   periodoNuevo: string;
+  auditoria: EventoAuditoria;
+}
+
+export interface ReopenPeriodResponse {
+  comprobanteReverso: Comprobante;
+  periodoAbierto: string;
   auditoria: EventoAuditoria;
 }
 
@@ -210,37 +274,66 @@ export interface BackendLedgerAccount {
   note?: string | null;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const token = getAuthToken();
+type RequestAuth = 'staff' | 'none';
+
+const esEndpointPublicoPortal = (path: string) =>
+  path.startsWith('/api/v1/portal/') || path.startsWith('/api/v1/cron/');
+
+async function request<T>(
+  path: string,
+  init?: RequestInit,
+  opts: { auth?: RequestAuth } = {},
+): Promise<T> {
+  const auth = opts.auth ?? (esEndpointPublicoPortal(path) ? 'none' : 'staff');
+  const token = auth === 'staff' ? getAuthToken() : null;
   const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
   const res = await fetch(`${API_URL}${path}`, {
     headers: { 'Content-Type': 'application/json', ...authHeaders, ...(init?.headers || {}) },
     ...init,
   });
   if (!res.ok) {
-    if (res.status === 401 && token && !path.startsWith('/api/v1/auth/login')) {
+    // Un 401 del portal o de un endpoint público nunca debe cerrar la sesión staff.
+    if (
+      res.status === 401 &&
+      token &&
+      auth === 'staff' &&
+      !path.startsWith('/api/v1/auth/login')
+    ) {
       setAuthToken(null);
     }
     const text = await res.text().catch(() => '');
     let msg = text;
+    let code: string | undefined;
+    let details: unknown;
     if (text) {
       try {
-        const parsed = JSON.parse(text) as { error?: string; message?: string };
+        const parsed = JSON.parse(text) as {
+          error?: string;
+          message?: string;
+          code?: string;
+          details?: unknown;
+        };
         msg = parsed.error || parsed.message || text;
+        code = parsed.code;
+        details = parsed.details;
       } catch {
         // Texto plano
       }
     }
-    throw new Error(msg || `HTTP ${res.status}`);
+    throw new ApiError(res.status, msg || `HTTP ${res.status}`, code, details);
   }
   return (await res.json()) as T;
 }
 
 export async function loginApi(email: string, password: string): Promise<LoginResponse> {
-  return request<LoginResponse>('/api/v1/auth/login', {
+  const res = await request<LoginResponse>('/api/v1/auth/login', {
     method: 'POST',
     body: JSON.stringify({ email, password }),
   });
+  return {
+    ...res,
+    user: { ...res.user, nombre: repararMojibake(res.user.nombre) },
+  };
 }
 
 export async function logoutApi(): Promise<void> {
@@ -261,7 +354,8 @@ export async function logoutApi(): Promise<void> {
 }
 
 export async function meApi(): Promise<{ user: AuthUser }> {
-  return request<{ user: AuthUser }>('/api/v1/auth/me');
+  const res = await request<{ user: AuthUser }>('/api/v1/auth/me');
+  return { user: { ...res.user, nombre: repararMojibake(res.user.nombre) } };
 }
 
 export async function changePasswordApi(
@@ -282,8 +376,15 @@ export interface CreateUserPayload {
   companyIds?: string[];
 }
 
-export async function createUserApi(payload: CreateUserPayload): Promise<{ user: AuthUser }> {
-  return request<{ user: AuthUser }>('/api/v1/auth/users', {
+export interface CreateUserResponse {
+  user: AuthUser;
+  inviteUrl?: string | null;
+  emailSent?: boolean;
+  message?: string;
+}
+
+export async function createUserApi(payload: CreateUserPayload): Promise<CreateUserResponse> {
+  return request<CreateUserResponse>('/api/v1/auth/users', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
@@ -494,6 +595,7 @@ export interface AdminOverviewResponse {
   pruebasPorVencer5d: number;
   mrrPropiedadesCop: number;
   propiedadesSobreCupo: number;
+  contadoresSobreCupo: number;
   actividad: AdminActivityMetrics;
   planes: AdminPlanItem[];
   usuarios: AdminUserDirectoryItem[];
@@ -772,6 +874,56 @@ export async function voidEntryApi(id: string, reason?: string): Promise<VoidRes
   });
 }
 
+export interface AuditNotePayload {
+  titulo: string;
+  detalle: string;
+  severidad: string;
+  periodo?: string;
+}
+
+export async function createAuditNoteApi(
+  companyId: string,
+  payload: AuditNotePayload,
+): Promise<EventoAuditoria> {
+  return request<EventoAuditoria>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/audit-notes`,
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+}
+
+export interface ApprovalRequestPayload {
+  tipo: string;
+  titulo: string;
+  detalle?: string;
+  referencia?: string;
+  periodo?: string;
+}
+
+export async function createApprovalApi(
+  companyId: string,
+  payload: ApprovalRequestPayload,
+): Promise<Aprobacion> {
+  return request<Aprobacion>(`/api/v1/companies/${encodeURIComponent(companyId)}/approvals`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function listApprovalsApi(companyId: string): Promise<Aprobacion[]> {
+  return request<Aprobacion[]>(`/api/v1/companies/${encodeURIComponent(companyId)}/approvals`);
+}
+
+export async function decideApprovalApi(
+  companyId: string,
+  approvalId: string,
+  payload: { decision: string; comentario?: string },
+): Promise<Aprobacion> {
+  return request<Aprobacion>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/approvals/${encodeURIComponent(approvalId)}/decide`,
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+}
+
 export async function closePeriodApi(
   companyId: string,
   period: string,
@@ -797,6 +949,16 @@ export async function billPeriodApi(
 export async function openNextPeriodApi(companyId: string): Promise<OpenNextPeriodResponse> {
   return request<OpenNextPeriodResponse>(
     `/api/v1/companies/${encodeURIComponent(companyId)}/periods/open-next`,
+    { method: 'POST' },
+  );
+}
+
+export async function reopenPeriodApi(
+  companyId: string,
+  period: string,
+): Promise<ReopenPeriodResponse> {
+  return request<ReopenPeriodResponse>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/periods/${encodeURIComponent(period)}/reopen`,
     { method: 'POST' },
   );
 }

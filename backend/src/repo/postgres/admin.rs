@@ -163,6 +163,14 @@ impl PostgresRepo {
                 .await?;
 
         let total_contadores = contadores.len();
+        let contadores_sobre_cupo = contadores
+            .iter()
+            .filter(|c| {
+                c.activo
+                    && c.max_copropiedades > 0
+                    && c.copropiedades_usadas > c.max_copropiedades as usize
+            })
+            .count();
         let contadores_activos = contadores.iter().filter(|c| c.activo && !c.vencido).count();
         let pruebas_activas = contadores
             .iter()
@@ -451,6 +459,7 @@ impl PostgresRepo {
             pruebas_por_vencer_5d,
             mrr_propiedades_cop,
             propiedades_sobre_cupo,
+            contadores_sobre_cupo,
             actividad: AdminActivityMetrics {
                 comprobantes_30d: comprobantes_30d.max(0) as usize,
                 facturas_xml_30d: facturas_xml_30d.max(0) as usize,

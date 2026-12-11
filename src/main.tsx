@@ -12,6 +12,35 @@ const routes = {
 const path = window.location.pathname;
 const payMatch = path.match(/^\/pagar\/([^/]+)\/?$/);
 const portalMatch = path.match(/^\/portal\/([^/]+)\/?$/);
+// /portal o /pagar sin slug/token NO deben caer en la consola staff (T10).
+const portalSinDestino =
+  !payMatch &&
+  !portalMatch &&
+  (path === '/portal' || path.startsWith('/portal/') || path === '/pagar' || path.startsWith('/pagar/'));
+
+const portalFallback = (
+  <div
+    style={{
+      minHeight: '100vh',
+      display: 'grid',
+      placeItems: 'center',
+      padding: 24,
+      fontFamily: 'system-ui, sans-serif',
+      background: '#f8fafc',
+      color: '#0f172a',
+    }}
+  >
+    <div style={{ maxWidth: 420, textAlign: 'center' }}>
+      <div style={{ fontSize: 42, marginBottom: 8 }}>🔗</div>
+      <h1 style={{ fontSize: 18, margin: '0 0 8px' }}>Enlace de portal incompleto</h1>
+      <p style={{ fontSize: 14, color: '#475569', margin: 0 }}>
+        Verifica que el enlace incluya el conjunto (por ejemplo <code>/portal/los-cedros</code>) o el
+        token de pago. Si eres del equipo administrativo, entra por la consola en{' '}
+        <a href="/" style={{ color: '#0f766e' }}>la página principal</a>.
+      </p>
+    </div>
+  </div>
+);
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -20,6 +49,8 @@ createRoot(document.getElementById('root')!).render(
         <routes.portal initialToken={decodeURIComponent(payMatch[1])} />
       ) : portalMatch ? (
         <routes.portal companySlug={decodeURIComponent(portalMatch[1])} />
+      ) : portalSinDestino ? (
+        portalFallback
       ) : (
         <routes.app />
       )}

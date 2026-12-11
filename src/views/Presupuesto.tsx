@@ -24,6 +24,8 @@ export function Presupuesto(props: VistaProps) {
   useMatrizRoles(empresa.id);
   const puedeEditar =
     tienePermiso(auth.user.rol, 'maestros') || tienePermiso(auth.user.rol, 'contabilidad');
+  const puedeSolicitarAprobacion =
+    auth.user.rol === 'CONTADOR' || auth.user.rol === 'SUPER_ADMIN' || auth.user.isSuperAdmin === true;
   const puedeVerLibros = puedeFuncion(auth.user.rol, 'ver_libros', empresa.id);
 
   const [alcance, setAlcance] = useState<AlcancePresupuesto>('acumulado');
@@ -208,6 +210,24 @@ export function Presupuesto(props: VistaProps) {
     });
   };
 
+  const solicitarAprobacionPresupuesto = async () => {
+    const res = await acciones.solicitarAprobacion({
+      tipo: 'PRESUPUESTO',
+      titulo: `Presupuesto ${periodoActivo}`,
+      detalle: `Solicitud de aprobación de la ejecución presupuestal (${alcance}) de ${empresa.nombreCorto}.`,
+      periodo: periodoActivo,
+    });
+    if (res.ok) {
+      toast({
+        tone: 'ok',
+        title: 'Solicitud radicada',
+        msg: `${res.detalle} · la decide revisor/consejo en Auditoría`,
+      });
+    } else {
+      toast({ tone: 'error', title: 'No se pudo radicar', msg: res.error });
+    }
+  };
+
   const etiquetaAlcance =
     alcance === 'mensual'
       ? 'Presupuesto del mes'
@@ -243,6 +263,16 @@ export function Presupuesto(props: VistaProps) {
             >
               Exportar CSV
             </Btn>
+            {puedeSolicitarAprobacion && (
+              <Btn
+                size="sm"
+                variant="outline"
+                icon="shield"
+                onClick={() => void solicitarAprobacionPresupuesto()}
+              >
+                Solicitar aprobación
+              </Btn>
+            )}
             {puedeEditar && (
               <>
                 <Btn size="sm" variant="outline" icon="file" onClick={() => setImportOpen(true)}>

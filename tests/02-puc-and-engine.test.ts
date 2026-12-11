@@ -14,10 +14,15 @@ import {
   proximoConsecutivo,
   resumenPeriodo,
   saldoCuenta,
+  saldoEfectivoRestringido,
+  saldoFondoImprevistos,
+  saldoReservaFondo,
   totalesLineas,
+  trasladoFondoObjetivo,
   validarAsiento,
 } from '../src/domain/engine';
 import { buildSeed } from '../src/domain/seed';
+import type { Comprobante, Unidad } from '../src/domain/types';
 
 describe('Módulo 02 · Catálogo PUC ESAL, motor contable y cartera', () => {
   const seed = buildSeed();
@@ -144,5 +149,115 @@ describe('Módulo 02 · Catálogo PUC ESAL, motor contable y cartera', () => {
     const res = resumenPeriodo(seed.comprobantes, empresa, unidades, seed.terceros, empresa.periodoActual);
     assert.ok(res.facturado > 0);
     assert.equal(res.unidadesAlDia + res.unidadesEnMora, unidades.length);
+  });
+
+  it('T06 · cartera suma saldos crudos y redondea una sola vez (sin brecha de $150)', () => {
+    const periodo = '2026-12';
+    const tresUnidades: Unidad[] = unidades.slice(0, 3).map((u) => ({ ...u }));
+    assert.equal(tresUnidades.length, 3);
+
+    // Cada unidad debe $1.050. Redondear por unidad daría 3 × $1.100 = $3.300,
+    // una brecha de $150 frente al saldo real ($3.150).
+    const comprobantes: Comprobante[] = tresUnidades.map((u, i) => ({
+      id: `t06-${i}`,
+      empresaId: empresa.id,
+      periodo,
+      tipo: 'FA',
+      consecutivo: i + 1,
+      fecha: '2026-12-05',
+      estado: 'ASENTADO',
+      origen: 'CONTADOR_MANUAL',
+      descripcion: `Cuota T06 ${u.numero}`,
+      lineas: [
+        {
+          id: `t06-d-${i}`,
+          cuenta: '130505',
+          descripcion: 'Cuota',
+          debito: 1050,
+          credito: 0,
+          unidadId: u.id,
+        },
+        {
+          id: `t06-c-${i}`,
+          cuenta: '111005',
+          descripcion: 'Contrapartida',
+          debito: 0,
+          credito: 1050,
+        },
+      ],
+      totalDebito: 1050,
+      totalCredito: 1050,
+      hash: `t06-${i}`,
+      creadoPor: 'test',
+      createdAt: '2026-12-05T00:00:00.000Z',
+    }));
+
+    const rows = cartera(comprobantes, empresa, tresUnidades, seed.terceros, periodo);
+    assert.equal(rows.reduce((s, r) => s + r.saldo, 0), 3150);
+
+    const prev = previewCierre(comprobantes, empresa, tresUnidades, seed.terceros, periodo);
+    assert.equal(prev.carteraTotal, 3150);
+  });
+
+  it('T09 · unifica el fondo entre efectivo, pasivo, reserva y alias de apertura', () => {
+    const periodo = '2026-12';
+
+    // El helper coincide con el mayor de 281510 y suma el alias 281005.
+    const pasivoCanonico = saldoCuenta(seed.comprobantes, empresa, '281510', 'todos');
+    const base = saldoFondoImprevistos(seed.comprobantes, empresa);
+    assert.equal(base, pasivoCanonico);
+
+    const comprobanteAlias: Comprobante = {
+      id: 't09-alias',
+      empresaId: empresa.id,
+      periodo,
+      tipo: 'FA',
+      consecutivo: 900,
+      fecha: '2026-12-20',
+      estado: 'ASENTADO',
+      origen: 'CONTADOR_MANUAL',
+      descripcion: 'Apropiación fondo (alias 281005)',
+      lineas: [
+        { id: 'a1', cuenta: '130505', descripcion: 'CxC', debito: 100000, credito: 0, unidadId: unidades[0].id },
+        { id: 'a2', cuenta: '281005', descripcion: 'Fondo alias', debito: 0, credito: 100000 },
+      ],
+      totalDebito: 100000,
+      totalCredito: 100000,
+      hash: 't09-alias',
+      creadoPor: 'test',
+      createdAt: '2026-12-20T00:00:00.000Z',
+    };
+    assert.equal(
+      saldoFondoImprevistos([...seed.comprobantes, comprobanteAlias], empresa),
+      base + 100000,
+    );
+
+    // La apertura no se cuenta como traslado del periodo ni contamina el cierre.
+    const apertura: Comprobante = {
+      ...comprobanteAlias,
+      id: 't09-apertura',
+      tipo: 'CC',
+      consecutivo: 901,
+      referencia: `APERTURA-${periodo}`,
+      origen: 'IMPORTACION_CSV',
+      descripcion: 'Asiento de apertura / Saldos iniciales',
+      lineas: [
+        { id: 'b1', cuenta: '111010', descripcion: 'Banco fondo', debito: 99000000, credito: 0 },
+        { id: 'b2', cuenta: '281510', descripcion: 'Fondo inicial', debito: 0, credito: 99000000 },
+      ],
+      totalDebito: 99000000,
+      totalCredito: 99000000,
+    };
+    const conApertura = [...seed.comprobantes, apertura];
+    const prev = previewCierre(conApertura, empresa, unidades, seed.terceros, periodo);
+    assert.equal(prev.trasladoFondo, trasladoFondoObjetivo(conApertura, empresa, periodo));
+    assert.ok(prev.trasladoFondo < 99000000, 'la apertura no debe re-trasladarse');
+
+    // El efectivo restringido y la reserva leen sus cuentas canónicas.
+    assert.equal(
+      saldoEfectivoRestringido(conApertura, empresa),
+      saldoCuenta(conApertura, empresa, '111010', 'todos'),
+    );
+    assert.equal(saldoReservaFondo(seed.comprobantes, empresa), saldoCuenta(seed.comprobantes, empresa, '330505', 'todos'));
   });
 });

@@ -177,7 +177,7 @@ pub async fn admin_generate_reset_link(
 ) -> Result<Json<Value>, ApiError> {
     let ctx = extract_verified_auth(&state, &headers, true).await?;
     ctx.require_super_admin()?;
-    let Some((uid, user_email, user_nombre)) = state
+    let Some((uid, user_email, user_nombre, ver)) = state
         .store
         .find_user_for_password_reset_by_id(&user_id)
         .await?
@@ -189,7 +189,7 @@ pub async fn admin_generate_reset_link(
             .and_then(|b| b.reset_base_url.as_deref())
             .unwrap_or(""),
     );
-    let tok = auth::issue_password_reset_token(&uid, &user_email)?;
+    let tok = auth::issue_password_reset_token(&uid, &user_email, ver)?;
     let reset_url = format!("{base_url}/?reset_token={}", repo::url_encode_component(&tok));
     state
         .store

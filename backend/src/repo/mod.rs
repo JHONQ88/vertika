@@ -9,17 +9,17 @@ use crate::auth::{
 };
 use crate::domain::{
     ledger::{self, CARTERA_ACCOUNTS},
-    ApproveResult, BillPeriodRequest, BillPeriodResult, BootstrapDatos, BulkImportCensoRequest,
+    ApproveResult, ApprovalDecisionInput, ApprovalRequestInput, AuditNoteRequest, BillPeriodRequest, BillPeriodResult, BootstrapDatos, BulkImportCensoRequest,
     BulkImportCensoResult, BulkImportUnitsRequest, BulkImportUnitsResult, ClosePeriodRequest,
     ClosePeriodResult, CopyThirdPartiesRequest, CopyThirdPartiesResult, CreateCompanyRequest,
     CreateCompanyResult, CreateEntryRequest, CreatePreEntryRequest, CreatePreEntryResult,
     CreatePucAccountRequest, FrontendAuditoria, FrontendComprobante, FrontendCopropiedad,
     FrontendEstadoApp, FrontendLinea, FrontendMascota, FrontendPreAsiento, FrontendRubro,
-    FrontendTercero, FrontendUnidad, FrontendVehiculo, ImportUnitRow, LedgerAccount,
+    FrontendAprobacion, FrontendTercero, FrontendUnidad, FrontendVehiculo, ImportUnitRow, LedgerAccount,
     OpenNextPeriodResult, PortalCheckoutRequest, PortalCheckoutResponse, PortalCompanyPublicInfo,
     PortalEmailDispatchItem, PortalEmailTarget, PortalLookupRequest, PortalLookupResponse,
     PortalMovimientoItem, PortalUnitLinkItem, PortalUnitStatement, PostEntryResult,
-    RecordPortalDispatchInput, ThirdParty, UpdateCompanySettingsRequest, UpsertMascotaRequest,
+    RecordPortalDispatchInput, ReopenPeriodResult, ThirdParty, UpdateCompanySettingsRequest, UpsertMascotaRequest,
     UpsertThirdPartyRequest, UpsertUnitRequest, UpsertVehiculoRequest, VoidEntryResult, BulkImportOperacionRequest, BulkImportOperacionResult,
     FrontendMantenimientoPh, FrontendPqrsPh, FrontendReservaZonaPh, UpsertMantenimientoRequest,
     UpsertPqrsRequest, UpsertReservaZonaRequest, BulkImportRecaudosRequest,
@@ -82,7 +82,7 @@ impl Store {
     pub async fn find_user_for_password_reset(
         &self,
         email: &str,
-    ) -> Result<Option<(String, String, String)>, ApiError> {
+    ) -> Result<Option<(String, String, String, i32)>, ApiError> {
         match self {
             Store::Memory(r) => r.find_user_for_password_reset(email).await,
             Store::Postgres(r) => r.find_user_for_password_reset(email).await,
@@ -92,7 +92,7 @@ impl Store {
     pub async fn find_user_for_password_reset_by_id(
         &self,
         user_id: &str,
-    ) -> Result<Option<(String, String, String)>, ApiError> {
+    ) -> Result<Option<(String, String, String, i32)>, ApiError> {
         match self {
             Store::Memory(r) => r.find_user_for_password_reset_by_id(user_id).await,
             Store::Postgres(r) => r.find_user_for_password_reset_by_id(user_id).await,
@@ -294,6 +294,15 @@ impl Store {
         self.bootstrap_scoped(None, None, false).await
     }
 
+    /// Matriz funcional personalizada de una copropiedad (`None` = usar
+    /// valores por defecto del rol).
+    pub async fn company_matriz_roles(&self, company_id: &str) -> Result<Option<Value>, ApiError> {
+        match self {
+            Store::Memory(r) => r.company_matriz_roles(company_id).await,
+            Store::Postgres(r) => r.company_matriz_roles(company_id).await,
+        }
+    }
+
     pub async fn bootstrap_scoped(
         &self,
         allowed_companies: Option<&[String]>,
@@ -427,6 +436,18 @@ impl Store {
         match self {
             Store::Memory(r) => r.close_period(company_id, period, req, actor).await,
             Store::Postgres(r) => r.close_period(company_id, period, req, actor).await,
+        }
+    }
+
+    pub async fn reopen_period(
+        &self,
+        company_id: &str,
+        period: &str,
+        actor: &str,
+    ) -> Result<ReopenPeriodResult, ApiError> {
+        match self {
+            Store::Memory(r) => r.reopen_period(company_id, period, actor).await,
+            Store::Postgres(r) => r.reopen_period(company_id, period, actor).await,
         }
     }
 
@@ -1220,6 +1241,53 @@ impl Store {
         }
     }
 
+    pub async fn create_audit_note(
+        &self,
+        company_id: &str,
+        req: &AuditNoteRequest,
+        actor: &str,
+    ) -> Result<FrontendAuditoria, ApiError> {
+        match self {
+            Store::Memory(r) => r.create_audit_note(company_id, req, actor).await,
+            Store::Postgres(r) => r.create_audit_note(company_id, req, actor).await,
+        }
+    }
+
+    pub async fn create_approval(
+        &self,
+        company_id: &str,
+        req: &ApprovalRequestInput,
+        actor: &str,
+    ) -> Result<FrontendAprobacion, ApiError> {
+        match self {
+            Store::Memory(r) => r.create_approval(company_id, req, actor).await,
+            Store::Postgres(r) => r.create_approval(company_id, req, actor).await,
+        }
+    }
+
+    pub async fn list_approvals(
+        &self,
+        company_id: &str,
+    ) -> Result<Vec<FrontendAprobacion>, ApiError> {
+        match self {
+            Store::Memory(r) => r.list_approvals(company_id).await,
+            Store::Postgres(r) => r.list_approvals(company_id).await,
+        }
+    }
+
+    pub async fn decide_approval(
+        &self,
+        company_id: &str,
+        solicitud_id: &str,
+        req: &ApprovalDecisionInput,
+        actor: &str,
+    ) -> Result<FrontendAprobacion, ApiError> {
+        match self {
+            Store::Memory(r) => r.decide_approval(company_id, solicitud_id, req, actor).await,
+            Store::Postgres(r) => r.decide_approval(company_id, solicitud_id, req, actor).await,
+        }
+    }
+
     pub async fn pre_entry_company_id(&self, pre_id: &str) -> Result<Option<String>, ApiError> {
         match self {
             Store::Memory(r) => r.pre_entry_company_id(pre_id).await,
@@ -1373,6 +1441,89 @@ pub fn normalize_frontend_lines(lineas: Vec<FrontendLinea>, prefix: &str) -> Vec
         .collect()
 }
 
+/// T23: valida un hallazgo de revisión y arma el detalle que queda en la
+/// bitácora: `[SEVERIDAD] Título — Detalle (Periodo YYYY-MM)`.
+pub fn audit_note_detalle(req: &AuditNoteRequest, periodo_fallback: &str) -> Result<String, ApiError> {
+    let titulo = req.titulo.trim();
+    let detalle = req.detalle.trim();
+    if titulo.len() < 3 || detalle.len() < 5 {
+        return Err(ApiError::unprocessable(
+            "Escribe un título (mín. 3 caracteres) y un detalle (mín. 5) para el hallazgo.",
+        ));
+    }
+    let severidad = req
+        .severidad
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("OBSERVACION")
+        .to_uppercase();
+    if !matches!(severidad.as_str(), "INFO" | "OBSERVACION" | "HALLAZGO" | "CRITICO") {
+        return Err(ApiError::unprocessable(
+            "Severidad inválida. Usa INFO, OBSERVACION, HALLAZGO o CRITICO.",
+        ));
+    }
+    let periodo = req
+        .periodo
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(periodo_fallback);
+    Ok(format!("[{severidad}] {titulo} — {detalle} (Periodo {periodo})"))
+}
+
+/// T23: tipos de solicitud de aprobación admitidos.
+pub const APROBACION_TIPOS: [&str; 4] = ["PRESUPUESTO", "CIERRE", "SALIDAS", "OTRO"];
+
+pub fn validate_approval_input(
+    req: &ApprovalRequestInput,
+    periodo_fallback: &str,
+) -> Result<(String, String, String, Option<String>, String), ApiError> {
+    let tipo = req.tipo.trim().to_uppercase();
+    if !APROBACION_TIPOS.contains(&tipo.as_str()) {
+        return Err(ApiError::unprocessable(
+            "Tipo de solicitud inválido. Usa PRESUPUESTO, CIERRE, SALIDAS u OTRO.",
+        ));
+    }
+    let titulo = req.titulo.trim().to_string();
+    if titulo.len() < 3 {
+        return Err(ApiError::unprocessable(
+            "Escribe un título (mín. 3 caracteres) para la solicitud.",
+        ));
+    }
+    let detalle = req
+        .detalle
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+    let referencia = req
+        .referencia
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let periodo = req
+        .periodo
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(periodo_fallback)
+        .to_string();
+    Ok((tipo, titulo, detalle, referencia, periodo))
+}
+
+pub fn normalize_approval_decision(raw: &str) -> Result<String, ApiError> {
+    let decision = raw.trim().to_uppercase();
+    if decision == "APROBADA" || decision == "RECHAZADA" {
+        Ok(decision)
+    } else {
+        Err(ApiError::unprocessable(
+            "Decisión inválida. Usa APROBADA o RECHAZADA.",
+        ))
+    }
+}
+
 pub fn build_reversal_lines(original: &[FrontendLinea], prefix: &str) -> Vec<FrontendLinea> {
     original
         .iter()
@@ -1412,13 +1563,13 @@ pub fn compute_cartera_total(
             *acc += l.debito - l.credito;
         }
     }
-    unit_ids
-        .iter()
-        .map(|uid| {
-            let raw = unit_net.get(uid.as_str()).copied().unwrap_or(Decimal::ZERO);
-            ledger::round_cop(raw)
-        })
-        .sum()
+    // Suma cruda por unidad y redondeo único al final: concilia al peso con el
+    // mayor (no aplicar round_cop por unidad, causaba diferencias de $150).
+    let mut total = Decimal::ZERO;
+    for uid in unit_ids {
+        total += unit_net.get(uid.as_str()).copied().unwrap_or(Decimal::ZERO);
+    }
+    ledger::round_cop(total)
 }
 
 pub fn compute_unit_overdue_balances(
@@ -1584,8 +1735,17 @@ pub fn compute_traslado_fondo(
         if c.estado == "ANULADO" || c.empresa_id != company_id || c.periodo != period {
             continue;
         }
+        // T09: el asiento de apertura trae saldos iniciales; no es un traslado
+        // del periodo y no debe volver a apropiarse al fondo.
+        if c.referencia
+            .as_deref()
+            .map(|r| r.trim().to_uppercase().starts_with("APERTURA"))
+            .unwrap_or(false)
+        {
+            continue;
+        }
         for l in &c.lineas {
-            if l.cuenta == "281510" && l.credito > Decimal::ZERO {
+            if ledger::FONDO_PASIVO_ACCOUNTS.contains(&l.cuenta.as_str()) && l.credito > Decimal::ZERO {
                 raw += l.credito;
             }
         }
@@ -1601,7 +1761,10 @@ pub fn closing_audit_detail(period: &str, lines: &[FrontendLinea]) -> String {
     if lines.iter().any(|l| l.cuenta == "519905") {
         ops.push("provisión de cartera");
     }
-    if lines.iter().any(|l| l.cuenta == "111010") {
+    if lines
+        .iter()
+        .any(|l| ledger::FONDO_EFECTIVO_ACCOUNTS.contains(&l.cuenta.as_str()))
+    {
         ops.push("traslado al fondo");
     }
     format!("{period}: {}.", ops.join(", "))
@@ -2100,9 +2263,11 @@ pub fn compute_unit_portal_figures(
     }
 
     movimientos.sort_by(|a, b| b.fecha.cmp(&a.fecha).then_with(|| b.comprobante.cmp(&a.comprobante)));
+    // T06: el saldo se calcula con los montos crudos y se redondea una sola vez.
+    // Redondear cargado y pagado por separado desalineaba el portal del cierre.
+    let saldo_actual = ledger::round_cop(cargado_total - pagado_total).max(Decimal::ZERO);
     let cargado_r = ledger::round_cop(cargado_total);
     let pagado_r = ledger::round_cop(pagado_total);
-    let saldo_actual = (cargado_r - pagado_r).max(Decimal::ZERO);
 
     let today_day = Utc::now().day() as i16;
     let descuento_pronto_pago = if saldo_actual > Decimal::ZERO

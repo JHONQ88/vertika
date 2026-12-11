@@ -6,6 +6,7 @@ WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 COPY migrations ./migrations
 COPY src ./src
+COPY puc_esal.json ./
 COPY seed_bootstrap.json ./
 
 ENV CARGO_BUILD_JOBS=2

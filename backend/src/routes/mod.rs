@@ -6,6 +6,22 @@ pub mod portal;
 
 use serde::Deserialize;
 
+use crate::auth::AuthContext;
+use crate::error::ApiError;
+use crate::repo::Store;
+
+/// Obtiene la matriz funcional de la copropiedad y verifica el permiso.
+/// La UI ya oculta las acciones; esto evita que se invoquen directo por API.
+pub async fn require_funcion(
+    store: &Store,
+    ctx: &AuthContext,
+    company_id: &str,
+    permiso: &str,
+) -> Result<(), ApiError> {
+    let matriz = store.company_matriz_roles(company_id).await?;
+    ctx.require_funcion(company_id, permiso, matriz.as_ref())
+}
+
 #[derive(Debug, Deserialize, Default)]
 pub struct CompanyQuery {
     pub company_id: Option<String>,
