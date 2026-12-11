@@ -601,6 +601,9 @@ export function ImportarCsvModal({
             reteicaPct: row.reteicaPct,
             reteivaPct: row.reteivaPct,
             noObligado: row.noObligado,
+            banco: row.banco,
+            tipoCuenta: row.tipoCuenta,
+            cuentaBancaria: row.cuentaBancaria,
           });
           if (res.ok) {
             existentes.add(key);

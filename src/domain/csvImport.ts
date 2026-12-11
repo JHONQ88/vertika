@@ -107,6 +107,9 @@ export interface TerceroCsvRow {
   reteicaPct: number;
   reteivaPct: number;
   noObligado: boolean;
+  banco?: string;
+  tipoCuenta?: string;
+  cuentaBancaria?: string;
 }
 
 export interface UnidadCsvRow {
@@ -690,6 +693,9 @@ export function parseTercerosCsv(raw: string): { rows: TerceroCsvRow[]; errors: 
       reteicaPct: parseColombianNumber(pick(r, ['reteicapct', 'reteica', 'ica'])),
       reteivaPct: parseColombianNumber(pick(r, ['reteivapct', 'reteiva'])),
       noObligado: ['SI', 'SÍ', 'TRUE', '1', 'YES'].includes(noOblRaw),
+      banco: pick(r, ['banco', 'entidadbancaria']) || undefined,
+      tipoCuenta: pick(r, ['tipocuenta', 'tipodecuenta']) || undefined,
+      cuentaBancaria: pick(r, ['cuentabancaria', 'numerocuenta', 'cuenta']) || undefined,
     });
   });
 

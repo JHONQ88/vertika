@@ -248,6 +248,9 @@ export interface UpsertThirdPartyPayload {
   direccion?: string;
   codigoDaneMpio?: string;
   codigoPais?: string;
+  banco?: string;
+  tipoCuenta?: string;
+  cuentaBancaria?: string;
 }
 
 export interface CreatePucPayload {

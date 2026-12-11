@@ -291,8 +291,9 @@ impl PostgresRepo {
             "INSERT INTO terceros (
                 id, clave_externa, copropiedad_id, nombre, tipo, documento, dv,
                 email, telefono, ciudad, retefuente_pct, reteica_pct, reteiva_pct,
-                regimen_especial, no_obligado, tipo_documento, direccion, codigo_dane_mpio, codigo_pais
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)",
+                regimen_especial, no_obligado, tipo_documento, direccion, codigo_dane_mpio, codigo_pais,
+                banco, tipo_cuenta, cuenta_bancaria
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)",
         )
         .bind(tid)
         .bind(&ext_id)
@@ -313,6 +314,9 @@ impl PostgresRepo {
         .bind(&direccion_clean)
         .bind(&codigo_dane_mpio)
         .bind(&codigo_pais)
+        .bind(req.banco.as_deref().unwrap_or("").trim())
+        .bind(req.tipo_cuenta.as_deref().unwrap_or("").trim())
+        .bind(req.cuenta_bancaria.as_deref().unwrap_or("").trim())
         .execute(&mut *tx)
         .await?;
 
@@ -339,6 +343,9 @@ impl PostgresRepo {
             direccion: direccion_clean,
             codigo_dane_mpio,
             codigo_pais,
+            banco: req.banco.as_deref().unwrap_or("").trim().into(),
+            tipo_cuenta: req.tipo_cuenta.as_deref().unwrap_or("").trim().into(),
+            cuenta_bancaria: req.cuenta_bancaria.as_deref().unwrap_or("").trim().into(),
         })
     }
 
@@ -402,7 +409,9 @@ impl PostgresRepo {
                 SET nombre = $2, tipo = $3, documento = $4, dv = $5, email = $6,
                     telefono = $7, ciudad = $8, retefuente_pct = $9, reteica_pct = $10,
                     reteiva_pct = $11, regimen_especial = $12, no_obligado = $13,
-                    tipo_documento = $14, direccion = $15, codigo_dane_mpio = $16, codigo_pais = $17
+                    tipo_documento = $14, direccion = $15, codigo_dane_mpio = $16, codigo_pais = $17,
+                    banco = COALESCE($18, banco), tipo_cuenta = COALESCE($19, tipo_cuenta),
+                    cuenta_bancaria = COALESCE($20, cuenta_bancaria)
               WHERE id = $1",
         )
         .bind(tid)
@@ -422,6 +431,9 @@ impl PostgresRepo {
         .bind(&direccion_clean)
         .bind(&codigo_dane_mpio)
         .bind(&codigo_pais)
+        .bind(req.banco.as_deref().unwrap_or("").trim())
+        .bind(req.tipo_cuenta.as_deref().unwrap_or("").trim())
+        .bind(req.cuenta_bancaria.as_deref().unwrap_or("").trim())
         .execute(&mut *tx)
         .await?;
 
@@ -454,6 +466,9 @@ impl PostgresRepo {
             direccion: direccion_clean,
             codigo_dane_mpio,
             codigo_pais,
+            banco: req.banco.as_deref().unwrap_or("").trim().into(),
+            tipo_cuenta: req.tipo_cuenta.as_deref().unwrap_or("").trim().into(),
+            cuenta_bancaria: req.cuenta_bancaria.as_deref().unwrap_or("").trim().into(),
         })
     }
 
@@ -489,7 +504,10 @@ impl PostgresRepo {
                     COALESCE(NULLIF(tipo_documento, ''), '13') AS tipo_documento,
                     COALESCE(direccion, '') AS direccion,
                     COALESCE(NULLIF(codigo_dane_mpio, ''), '11001') AS codigo_dane_mpio,
-                    COALESCE(NULLIF(codigo_pais, ''), '169') AS codigo_pais
+                    COALESCE(NULLIF(codigo_pais, ''), '169') AS codigo_pais,
+                    COALESCE(banco, '') AS banco,
+                    COALESCE(tipo_cuenta, '') AS tipo_cuenta,
+                    COALESCE(cuenta_bancaria, '') AS cuenta_bancaria
                FROM terceros
               WHERE copropiedad_id = $1
               ORDER BY nombre",
@@ -542,13 +560,17 @@ impl PostgresRepo {
             let direccion: String = row.try_get("direccion")?;
             let codigo_dane_mpio: String = row.try_get("codigo_dane_mpio")?;
             let codigo_pais: String = row.try_get("codigo_pais")?;
+            let banco: String = row.try_get("banco")?;
+            let tipo_cuenta: String = row.try_get("tipo_cuenta")?;
+            let cuenta_bancaria: String = row.try_get("cuenta_bancaria")?;
 
             sqlx::query(
                 "INSERT INTO terceros (
                     id, clave_externa, copropiedad_id, nombre, tipo, documento, dv,
                     email, telefono, ciudad, retefuente_pct, reteica_pct, reteiva_pct,
-                    regimen_especial, no_obligado, tipo_documento, direccion, codigo_dane_mpio, codigo_pais
-                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)",
+                    regimen_especial, no_obligado, tipo_documento, direccion, codigo_dane_mpio, codigo_pais,
+                    banco, tipo_cuenta, cuenta_bancaria
+                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)",
             )
             .bind(new_uuid)
             .bind(&new_ext)
@@ -569,6 +591,9 @@ impl PostgresRepo {
             .bind(&direccion)
             .bind(&codigo_dane_mpio)
             .bind(&codigo_pais)
+            .bind(&banco)
+            .bind(&tipo_cuenta)
+            .bind(&cuenta_bancaria)
             .execute(&mut *tx)
             .await?;
 
@@ -591,6 +616,9 @@ impl PostgresRepo {
                 direccion,
                 codigo_dane_mpio,
                 codigo_pais,
+                banco,
+                tipo_cuenta,
+                cuenta_bancaria,
             });
         }
 
@@ -1529,6 +1557,9 @@ impl PostgresRepo {
                         direccion: String::new(),
                         codigo_dane_mpio: "11001".into(),
                         codigo_pais: "169".into(),
+                        banco: String::new(),
+                        tipo_cuenta: String::new(),
+                        cuenta_bancaria: String::new(),
                     });
                     doc_to_tp.insert(doc_key.clone(), (tid, t_ext.clone()));
                     propietarios_creados += 1;
@@ -1608,6 +1639,9 @@ impl PostgresRepo {
                         direccion: String::new(),
                         codigo_dane_mpio: "11001".into(),
                         codigo_pais: "169".into(),
+                        banco: String::new(),
+                        tipo_cuenta: String::new(),
+                        cuenta_bancaria: String::new(),
                     });
                     doc_to_tp.insert(arr_key, (tid, t_ext.clone()));
                     arrendatarios_creados += 1;

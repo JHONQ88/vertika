@@ -775,6 +775,55 @@ export function generarMediosMagneticosXML(
   return generarExogenaXML('1001', empresa, anio, filas);
 }
 
+export interface FilaDispersion {
+  fecha: string;
+  comprobante: string;
+  beneficiario: string;
+  documento: string;
+  banco: string;
+  tipoCuenta: string;
+  cuenta: string;
+  valor: number;
+  referencia: string;
+}
+
+/**
+ * Archivo plano de dispersión para ese tipo: una fila por egreso (CE) con los
+ * datos bancarios del beneficiario. Es el insumo que el tesorero carga en el
+ * portal de su banco; el layout final depende de cada banco (este es genérico
+ * y auditable, no reemplaza la confirmación bancaria).
+ */
+export function generarArchivoDispersionCsv(filas: FilaDispersion[]): string {
+  const esc = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
+  const header = [
+    'fecha',
+    'comprobante',
+    'beneficiario',
+    'documento',
+    'banco',
+    'tipo_cuenta',
+    'cuenta',
+    'valor',
+    'referencia',
+  ];
+  const lines = filas.map((f) =>
+    [
+      f.fecha,
+      f.comprobante,
+      f.beneficiario,
+      f.documento,
+      f.banco,
+      f.tipoCuenta,
+      f.cuenta,
+      String(Math.round(f.valor)),
+      f.referencia,
+    ]
+      .map(esc)
+      .join(','),
+  );
+  return `\uFEFF${[header.join(','), ...lines].join('\r\n')}`;
+}
+
 export function generarEjecucionPresupuestalCSV(filas: FilaEjecucion[]): string {
   const encabezado = ['Rubro', 'Cuenta', 'Centro de costo', 'Presupuesto anual', 'Ejecutado', 'Disponible', 'Avance %', 'Estado'];
   const lineas = filas.map((f) => [

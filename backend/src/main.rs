@@ -2528,6 +2528,89 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn p4_tercero_bank_fields_roundtrip() {
+        let router = app();
+
+        // Alta con datos bancarios (dispersión de pagos, ítem 5).
+        let created = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/third-parties")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "nombre": "Seguridad Atlas S.A.S.",
+                            "tipo": "PROVEEDOR",
+                            "documento": "900555111",
+                            "email": "pagos@atlas.co",
+                            "telefono": "6015551111",
+                            "ciudad": "Bogotá D.C.",
+                            "retefuentePct": 2,
+                            "reteicaPct": 0.966,
+                            "reteivaPct": 0,
+                            "banco": "Bancolombia",
+                            "tipoCuenta": "AHORROS",
+                            "cuentaBancaria": "123-456789-0"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(created.status(), StatusCode::CREATED);
+        let created_json = json_body(created).await;
+        assert_eq!(created_json["banco"], "Bancolombia");
+        assert_eq!(created_json["tipoCuenta"], "AHORROS");
+        assert_eq!(created_json["cuentaBancaria"], "123-456789-0");
+        let tp_id = created_json["id"].as_str().unwrap().to_string();
+
+        // Persistencia visible en el bootstrap del conjunto.
+        let boot_res = router
+            .clone()
+            .oneshot(Request::get("/api/v1/bootstrap").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(boot_res.status(), StatusCode::OK);
+        let boot = json_body(boot_res).await;
+        let found = boot["datos"]["terceros"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["documento"] == "900555111")
+            .expect("el tercero bancario debe estar en el bootstrap");
+        assert_eq!(found["cuentaBancaria"], "123-456789-0");
+
+        // Update cambia la cuenta sin perder el resto.
+        let updated = router
+            .clone()
+            .oneshot(
+                Request::put(format!("/api/v1/companies/altavista/third-parties/{tp_id}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "nombre": "Seguridad Atlas S.A.S.",
+                            "tipo": "PROVEEDOR",
+                            "documento": "900555111",
+                            "retefuentePct": 2,
+                            "reteicaPct": 0.966,
+                            "reteivaPct": 0,
+                            "cuentaBancaria": "987-654321-1"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated.status(), StatusCode::OK);
+        let updated_json = json_body(updated).await;
+        assert_eq!(updated_json["cuentaBancaria"], "987-654321-1");
+        // Sin banco en el payload, el update lo conserva (COALESCE en PG).
+        assert_eq!(updated_json["banco"], "Bancolombia");
+    }
+
+    #[tokio::test]
     async fn security_headers_secret_guard_rate_limit_and_tenant_isolation_work() {
         // 1. validate_production_secret rules
         assert!(auth::validate_production_secret(false, true, None).is_ok());

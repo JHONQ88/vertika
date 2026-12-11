@@ -6,6 +6,7 @@ import { previewCierre } from '../src/domain/engine';
 
 const round100 = (n: number) => Math.round(n / 100) * 100;
 import { FILAS_POR_PAGINA, paginarFilas, siguienteLimite } from '../src/domain/paginacion';
+import { generarArchivoDispersionCsv } from '../src/domain/reports';
 import { buildSeed } from '../src/domain/seed';
 import { nombreParaSaludo } from '../src/domain/texto';
 
@@ -127,5 +128,30 @@ describe('Módulo 09 · Correcciones P2 (paginación, saludo, sesión)', () => {
     const resUna = parseUnidadesCsv(unaFila);
     assert.equal(resUna.rows.length, 1);
     assert.equal(resUna.rows[0].coeficiente, 57.96);
+  });
+
+  it('Payouts · el archivo de dispersión escapa comillas y lleva BOM + encabezado fijo', () => {
+    const csv = generarArchivoDispersionCsv([
+      {
+        fecha: '2026-12-05',
+        comprobante: 'CE-3',
+        beneficiario: 'Seguridad "Atlas", S.A.S.',
+        documento: '900555111',
+        banco: 'Bancolombia',
+        tipoCuenta: 'AHORROS',
+        cuenta: '123-456789-0',
+        valor: 4850000,
+        referencia: 'REF-1',
+      },
+    ]);
+    assert.ok(csv.startsWith('\uFEFF'), 'debe llevar BOM para Excel en español');
+    const lineas = csv.slice(1).split('\r\n');
+    assert.equal(
+      lineas[0],
+      'fecha,comprobante,beneficiario,documento,banco,tipo_cuenta,cuenta,valor,referencia',
+    );
+    assert.ok(lineas[1].includes('"Seguridad ""Atlas"", S.A.S."'));
+    assert.ok(lineas[1].includes('"4850000"'));
+    assert.ok(lineas[1].endsWith('"REF-1"'));
   });
 });

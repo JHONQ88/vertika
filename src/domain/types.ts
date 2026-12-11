@@ -213,6 +213,9 @@ export interface Tercero {
   direccion?: string;
   codigoDaneMpio?: string;
   codigoPais?: string;
+  banco?: string;
+  tipoCuenta?: string;
+  cuentaBancaria?: string;
 }
 
 export interface Rubro {

@@ -256,6 +256,12 @@ pub struct FrontendTercero {
     pub codigo_dane_mpio: String,
     #[serde(rename = "codigoPais", default = "default_codigo_pais")]
     pub codigo_pais: String,
+    #[serde(default, rename = "banco")]
+    pub banco: String,
+    #[serde(default, rename = "tipoCuenta")]
+    pub tipo_cuenta: String,
+    #[serde(default, rename = "cuentaBancaria")]
+    pub cuenta_bancaria: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -773,6 +779,12 @@ pub struct UpsertThirdPartyRequest {
     pub codigo_dane_mpio: Option<String>,
     #[serde(rename = "codigoPais", alias = "codigo_pais", default)]
     pub codigo_pais: Option<String>,
+    #[serde(default)]
+    pub banco: Option<String>,
+    #[serde(rename = "tipoCuenta", alias = "tipo_cuenta", default)]
+    pub tipo_cuenta: Option<String>,
+    #[serde(rename = "cuentaBancaria", alias = "cuenta_bancaria", default)]
+    pub cuenta_bancaria: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

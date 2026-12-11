@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { cuentasPorPagar } from '../domain/engine';
 import { fmtMoney, fmtPeriodo, hoyISO } from '../domain/format';
-import { descargarArchivo } from '../domain/reports';
+import { descargarArchivo, generarArchivoDispersionCsv, type FilaDispersion } from '../domain/reports';
 import {
   acciones,
   contratosDe,
@@ -252,6 +252,61 @@ export function ProveedoresPagar(props: VistaProps) {
     }
   };
 
+  const generarDispersion = () => {
+    const ces = estado.comprobantes.filter(
+      (c) =>
+        c.empresaId === empresa.id &&
+        c.tipo === 'CE' &&
+        c.estado !== 'ANULADO' &&
+        c.periodo === estado.periodo,
+    );
+    const filas: FilaDispersion[] = [];
+    let omitidos = 0;
+    for (const ce of ces) {
+      const lineaPago =
+        ce.lineas.find((l) => l.terceroId && l.debito > 0) ?? ce.lineas.find((l) => l.debito > 0);
+      const ter = lineaPago?.terceroId
+        ? DATOS.terceros.find((t) => t.id === lineaPago.terceroId)
+        : undefined;
+      if (!ter?.cuentaBancaria?.trim() || !ter?.banco?.trim()) {
+        omitidos += 1;
+        continue;
+      }
+      filas.push({
+        fecha: ce.fecha,
+        comprobante: `${ce.tipo}-${ce.consecutivo}`,
+        beneficiario: ter.nombre,
+        documento: ter.documento,
+        banco: ter.banco,
+        tipoCuenta: ter.tipoCuenta ?? '',
+        cuenta: ter.cuentaBancaria,
+        valor: ce.totalDebito,
+        referencia: ce.referencia ?? `${ce.tipo}-${ce.consecutivo}`,
+      });
+    }
+    if (filas.length === 0) {
+      toast({
+        tone: 'info',
+        title: 'Sin egresos con datos bancarios',
+        msg:
+          ces.length === 0
+            ? `No hay comprobantes de egreso (CE) en ${fmtPeriodo(estado.periodo)}.`
+            : `${omitidos} egreso(s) omitido(s): el beneficiario no tiene banco/cuenta cargados en Maestros → Terceros.`,
+      });
+      return;
+    }
+    descargarArchivo(
+      `dispersion-${empresa.id}-${estado.periodo}.csv`,
+      generarArchivoDispersionCsv(filas),
+      'text/csv;charset=utf-8',
+    );
+    toast({
+      tone: 'ok',
+      title: 'Archivo de dispersión generado',
+      msg: `${filas.length} egreso(s) incluidos${omitidos > 0 ? ` · ${omitidos} omitido(s) sin datos bancarios` : ''}. Verifica el archivo antes de cargarlo en tu banco.`,
+    });
+  };
+
   return (
     <div className="vista">
       <ViewHeader
@@ -262,6 +317,16 @@ export function ProveedoresPagar(props: VistaProps) {
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <Btn size="sm" variant="outline" icon="download" onClick={exportarCsv} disabled={filtrados.length === 0}>
               Exportar CSV
+            </Btn>
+            <Btn
+              size="sm"
+              variant="outline"
+              icon="file"
+              onClick={generarDispersion}
+              disabled={!puedePagar}
+              title="Archivo plano de dispersión con los CE del periodo y los datos bancarios de cada proveedor"
+            >
+              Archivo de dispersión
             </Btn>
             <Btn size="sm" variant="outline" icon="database" onClick={() => setView('proveedores')}>
               Directorio de proveedores

@@ -192,6 +192,9 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
     tipoDocumento: string;
     direccion: string;
     codigoDaneMpio: string;
+    banco: string;
+    tipoCuenta: string;
+    cuentaBancaria: string;
   }>({
     nombre: '',
     tipo: 'PROVEEDOR',
@@ -208,6 +211,9 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
     tipoDocumento: '31',
     direccion: '',
     codigoDaneMpio: inferirCodigoDane(empresa.ciudad, empresa.codigoDaneMpio),
+    banco: '',
+    tipoCuenta: '',
+    cuentaBancaria: '',
   });
 
   const needle = q.trim().toLowerCase();
@@ -509,6 +515,9 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
       tipoDocumento: '31',
       direccion: '',
       codigoDaneMpio: inferirCodigoDane(empresa.ciudad, empresa.codigoDaneMpio),
+      banco: '',
+      tipoCuenta: '',
+      cuentaBancaria: '',
     });
     setModalTercero(true);
   };
@@ -531,6 +540,9 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
       tipoDocumento: inferirTipoDocumento(t),
       direccion: t.direccion ?? '',
       codigoDaneMpio: inferirCodigoDane(t.ciudad || empresa.ciudad, t.codigoDaneMpio),
+      banco: t.banco ?? '',
+      tipoCuenta: t.tipoCuenta ?? '',
+      cuentaBancaria: t.cuentaBancaria ?? '',
     });
     setModalTercero(true);
   };
@@ -640,6 +652,9 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
       direccion: terceroForm.direccion.trim(),
       codigoDaneMpio: terceroForm.codigoDaneMpio || '11001',
       codigoPais: '169',
+      banco: terceroForm.banco.trim() || undefined,
+      tipoCuenta: terceroForm.tipoCuenta.trim() || undefined,
+      cuentaBancaria: terceroForm.cuentaBancaria.trim() || undefined,
     };
     setGuardando(true);
     try {
@@ -1928,6 +1943,39 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
                 min="0"
                 value={terceroForm.reteivaPct}
                 onChange={(e) => setTerceroForm((prev) => ({ ...prev, reteivaPct: e.target.value }))}
+                style={{ width: '100%', marginTop: 4 }}
+              />
+            </label>
+          </div>
+          <div className="campos" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', marginBottom: 14 }}>
+            <label className="campo">
+              <small>Banco (dispersión de pagos)</small>
+              <input
+                value={terceroForm.banco}
+                onChange={(e) => setTerceroForm((prev) => ({ ...prev, banco: e.target.value }))}
+                placeholder="Bancolombia"
+                style={{ width: '100%', marginTop: 4 }}
+              />
+            </label>
+            <label className="campo">
+              <small>Tipo de cuenta</small>
+              <select
+                value={terceroForm.tipoCuenta}
+                onChange={(e) => setTerceroForm((prev) => ({ ...prev, tipoCuenta: e.target.value }))}
+                style={{ width: '100%', marginTop: 4 }}
+              >
+                <option value="">Sin definir</option>
+                <option value="AHORROS">Ahorros</option>
+                <option value="CORRIENTE">Corriente</option>
+              </select>
+            </label>
+            <label className="campo">
+              <small>Cuenta bancaria</small>
+              <input
+                value={terceroForm.cuentaBancaria}
+                onChange={(e) => setTerceroForm((prev) => ({ ...prev, cuentaBancaria: e.target.value }))}
+                placeholder="123-456789-0"
+                className="mono"
                 style={{ width: '100%', marginTop: 4 }}
               />
             </label>

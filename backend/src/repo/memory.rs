@@ -3459,6 +3459,9 @@ impl MemoryRepo {
                 .filter(|s| !s.is_empty())
                 .unwrap_or("169")
                 .to_string(),
+            banco: req.banco.as_deref().unwrap_or("").trim().to_string(),
+            tipo_cuenta: req.tipo_cuenta.as_deref().unwrap_or("").trim().to_string(),
+            cuenta_bancaria: req.cuenta_bancaria.as_deref().unwrap_or("").trim().to_string(),
         };
         let nit = match &tp.dv {
             Some(d) => format!("{}-{d}", tp.documento),
@@ -3532,6 +3535,15 @@ impl MemoryRepo {
         }
         if let Some(pais) = req.codigo_pais.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
             g.datos.terceros[idx].codigo_pais = pais;
+        }
+        if let Some(v) = req.banco.as_deref() {
+            g.datos.terceros[idx].banco = v.trim().to_string();
+        }
+        if let Some(v) = req.tipo_cuenta.as_deref() {
+            g.datos.terceros[idx].tipo_cuenta = v.trim().to_string();
+        }
+        if let Some(v) = req.cuenta_bancaria.as_deref() {
+            g.datos.terceros[idx].cuenta_bancaria = v.trim().to_string();
         }
         let updated = g.datos.terceros[idx].clone();
 
@@ -5050,6 +5062,9 @@ impl MemoryRepo {
                         direccion: String::new(),
                         codigo_dane_mpio: "11001".into(),
                         codigo_pais: "169".into(),
+                        banco: String::new(),
+                        tipo_cuenta: String::new(),
+                        cuenta_bancaria: String::new(),
                     };
                     g.datos.terceros.push(tp.clone());
                     new_terceros.push(tp);
@@ -5110,6 +5125,9 @@ impl MemoryRepo {
                         direccion: String::new(),
                         codigo_dane_mpio: "11001".into(),
                         codigo_pais: "169".into(),
+                        banco: String::new(),
+                        tipo_cuenta: String::new(),
+                        cuenta_bancaria: String::new(),
                     };
                     g.datos.terceros.push(tp.clone());
                     new_terceros.push(tp);
@@ -7142,6 +7160,9 @@ impl MemoryRepo {
                 direccion: "Dirección por actualizar".into(),
                 codigo_dane_mpio: "11001".into(),
                 codigo_pais: "CO".into(),
+                banco: String::new(),
+                tipo_cuenta: String::new(),
+                cuenta_bancaria: String::new(),
             };
             g.datos.terceros.push(new_t);
             (Some(new_tid), None)

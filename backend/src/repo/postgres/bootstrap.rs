@@ -492,7 +492,10 @@ impl PostgresRepo {
                     COALESCE(NULLIF(tipo_documento, ''), '13') AS tipo_documento,
                     COALESCE(direccion, '') AS direccion,
                     COALESCE(NULLIF(codigo_dane_mpio, ''), '11001') AS codigo_dane_mpio,
-                    COALESCE(NULLIF(codigo_pais, ''), '169') AS codigo_pais
+                    COALESCE(NULLIF(codigo_pais, ''), '169') AS codigo_pais,
+                    COALESCE(banco, '') AS banco,
+                    COALESCE(tipo_cuenta, '') AS tipo_cuenta,
+                    COALESCE(cuenta_bancaria, '') AS cuenta_bancaria
                FROM terceros
               WHERE ($1::uuid IS NULL OR copropiedad_id IS NULL OR copropiedad_id = $1)
               ORDER BY created_at, ext_id",
@@ -523,6 +526,9 @@ impl PostgresRepo {
                 direccion: tr.try_get("direccion")?,
                 codigo_dane_mpio: tr.try_get("codigo_dane_mpio")?,
                 codigo_pais: tr.try_get("codigo_pais")?,
+                banco: tr.try_get("banco")?,
+                tipo_cuenta: tr.try_get("tipo_cuenta")?,
+                cuenta_bancaria: tr.try_get("cuenta_bancaria")?,
             });
         }
 
