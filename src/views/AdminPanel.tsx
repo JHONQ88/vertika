@@ -2245,6 +2245,12 @@ export function AdminPanel({
             </div>
           )}
           <div className="campo">
+            {uRol === 'SUPER_ADMIN' && (
+              <small style={{ color: '#991B1B', display: 'block', marginBottom: 8 }}>
+                El Super Admin ve <strong>todas</strong> las copropiedades: no es necesario asignarle ninguna.
+                Puedes crear la cuenta sin marcar conjuntos.
+              </small>
+            )}
             <label
               style={{
                 display: 'flex',
@@ -2378,7 +2384,10 @@ export function AdminPanel({
             <Btn
               type="submit"
               variant="primary"
-              disabled={creandoUsuario || (!uCrearConjunto && uCompanyIds.length === 0)}
+              disabled={
+                creandoUsuario ||
+                (uRol !== 'SUPER_ADMIN' && !uCrearConjunto && uCompanyIds.length === 0)
+              }
             >
               {creandoUsuario
                 ? 'Creando…'
