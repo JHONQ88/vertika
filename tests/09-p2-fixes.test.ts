@@ -98,6 +98,16 @@ describe('Módulo 09 · Correcciones P2 (paginación, saludo, sesión)', () => {
       '2026-12',
     );
     assert.equal(conMovimiento.depreciacion, round100(2_500_000 * base.escala));
+
+    // Ítem 3: la base es parametrizable por conjunto (default 2.500.000).
+    const conBase = previewCierre(
+      [],
+      { ...base, saldosIniciales: { '152405': 10_000_000 }, depreciacionMensual: 1_000_000 },
+      [],
+      seed.terceros,
+      '2026-12',
+    );
+    assert.equal(conBase.depreciacion, round100(1_000_000 * base.escala));
   });
 
   it('H2 · el censo reescala coeficientes a 100% con aviso y no toca una sola fila', () => {

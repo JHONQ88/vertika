@@ -428,6 +428,7 @@ export interface CreateCompanyPayload {
   presupuestoAnual?: number;
   fondoImprevistosPct?: number;
   tasaMoraMensual?: number;
+  depreciacionMensual?: number;
   portalLogoUrl?: string;
   portalCoverUrl?: string;
   portalColorPrimario?: string;
@@ -935,6 +936,17 @@ export async function closePeriodApi(
   );
 }
 
+export async function previewCloseApi(
+  companyId: string,
+  period: string,
+  opts: { depreciacion: boolean; provision: boolean; traslado: boolean },
+): Promise<{ lineas: Linea[] }> {
+  return request<{ lineas: Linea[] }>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/periods/${encodeURIComponent(period)}/close-preview`,
+    { method: 'POST', body: JSON.stringify(opts) },
+  );
+}
+
 export async function billPeriodApi(
   companyId: string,
   period: string,
@@ -1108,6 +1120,7 @@ export interface UpdateCompanySettingsPayload
       | 'direccion'
       | 'fondoImprevistosPct'
       | 'tasaMoraMensual'
+      | 'depreciacionMensual'
       | 'diaCorteProntoPago'
       | 'descuentoProntoPagoPct'
       | 'llaveBreB'

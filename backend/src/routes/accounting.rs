@@ -466,6 +466,21 @@ pub async fn close_company_period(
     Ok(Json(serde_json::to_value(out).unwrap_or_else(|_| json!({}))))
 }
 
+/// Preview del cierre: mismo cálculo que el posteo, sin persistir (para que
+/// el modal de confirmación muestre exactamente el asiento que se asentará).
+pub async fn preview_company_close(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, period)): Path<(String, String)>,
+    body: Option<Json<ClosePeriodRequest>>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador])?;
+    let req = body.map(|b| b.0).unwrap_or_default();
+    let lines = state.store.preview_close(&company_id, &period, &req).await?;
+    Ok(Json(json!({ "lineas": lines })))
+}
+
 /// T16: la reapertura es una acción excepcional de soporte. Solo SUPER_ADMIN,
 /// queda auditada y anula el cierre con un comprobante de reverso.
 pub async fn reopen_company_period(

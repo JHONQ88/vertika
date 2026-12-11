@@ -65,6 +65,7 @@ import {
   type BulkImportUnitRow,
   type BulkImportUnitsResult,
   closePeriodApi,
+  previewCloseApi,
   copyThirdPartiesApi,
   createCompanyApi,
   createContratoPolizaApi,
@@ -586,6 +587,7 @@ export interface Resultado {
   errores?: string[];
   comprobante?: Comprobante;
   detalle?: string;
+  lineas?: Linea[];
 }
 
 function origenDe(pre: PreAsiento): Comprobante['origen'] {
@@ -3524,6 +3526,43 @@ export const acciones = {
     const ev = evento(actorActual(), 'Actualizó parámetros', empresa.razonSocial);
     commitLocal({ ...state, auditoria: [ev, ...state.auditoria].slice(0, 200) });
     return { ok: true, detalle: empresa.razonSocial };
+  },
+
+  /** Preview del cierre con el cálculo del backend (fuente única); en local usa el motor. */
+  async previsualizarCierre(
+    periodo: string,
+    opciones?: { depreciacion: boolean; provision: boolean; traslado: boolean },
+  ): Promise<Resultado & { lineas?: Linea[] }> {
+    if (!tienePermiso(authSession.user.rol, 'contabilidad')) {
+      return { ok: false, error: `El rol ${authSession.user.rol} no puede previsualizar cierres.` };
+    }
+    const opts = opciones ?? { depreciacion: true, provision: true, traslado: true };
+    const empresa = empresaActiva(state);
+    if (apiEnabled) {
+      try {
+        const res = await previewCloseApi(empresa.id, periodo, opts);
+        return { ok: true, lineas: res.lineas };
+      } catch (e: unknown) {
+        return {
+          ok: false,
+          error: e instanceof Error ? e.message : 'No se pudo previsualizar el cierre.',
+        };
+      }
+    }
+    const preview = previewCierre(
+      state.comprobantes,
+      empresa,
+      unidadesDe(state),
+      DATOS.terceros,
+      periodo,
+    );
+    const lineas = lineasCierre(empresa, periodo, preview, rubrosDe(state)).filter((l) => {
+      if (!opts.depreciacion && (l.cuenta === '516005' || l.cuenta === '159215')) return false;
+      if (!opts.provision && (l.cuenta === '519905' || l.cuenta === '139905')) return false;
+      if (!opts.traslado && (l.cuenta === '111010' || l.cuenta === '111005')) return false;
+      return true;
+    });
+    return { ok: true, lineas };
   },
 
   async ejecutarCierre(

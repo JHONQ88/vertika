@@ -240,6 +240,7 @@ impl PostgresRepo {
             descuento_pronto_pago_pct: comp_meta.try_get("desc_pct")?,
             llave_bre_b: comp_meta.try_get("llave_bre_b")?,
             presupuesto_anual: comp_meta.try_get("presupuesto_anual")?,
+            depreciacion_mensual: company.depreciacion_mensual,
             periodo_actual: company.periodo_actual.clone(),
             saldos_iniciales: saldos_map,
             escala: company.escala,
@@ -353,6 +354,7 @@ impl PostgresRepo {
             descuento_pronto_pago_pct: comp_meta.try_get("desc_pct")?,
             llave_bre_b: comp_meta.try_get("llave_bre_b")?,
             presupuesto_anual: comp_meta.try_get("presupuesto_anual")?,
+            depreciacion_mensual: company_row.depreciacion_mensual,
             periodo_actual: company_row.periodo_actual.clone(),
             saldos_iniciales: saldos_map,
             escala: company_row.escala,
@@ -1368,6 +1370,7 @@ impl PostgresRepo {
             descuento_pronto_pago_pct: comp_meta.try_get("desc_pct")?,
             llave_bre_b: comp_meta.try_get("llave_bre_b")?,
             presupuesto_anual: comp_meta.try_get("presupuesto_anual")?,
+            depreciacion_mensual: company_row.depreciacion_mensual,
             periodo_actual: company_row.periodo_actual.clone(),
             saldos_iniciales: saldos_map,
             escala: company_row.escala,
@@ -1626,6 +1629,7 @@ impl PostgresRepo {
                     tasa_mora_mensual, COALESCE(dia_corte_pronto_pago, 10::smallint) AS dia_corte,
                     COALESCE(descuento_pronto_pago_pct, 0) AS desc_pct,
                     COALESCE(llave_bre_b, '') AS llave_bre_b, presupuesto_anual,
+                    COALESCE(depreciacion_mensual_cop, 2500000) AS depreciacion_mensual,
                     periodo_actual, saldos_iniciales, escala, color,
                     COALESCE(wompi_public_key, '') AS wompi_public_key,
                     COALESCE(wompi_sandbox, TRUE) AS wompi_sandbox,
@@ -1677,6 +1681,7 @@ impl PostgresRepo {
                 descuento_pronto_pago_pct: r.try_get("desc_pct")?,
                 llave_bre_b: r.try_get("llave_bre_b")?,
                 presupuesto_anual: r.try_get("presupuesto_anual")?,
+                depreciacion_mensual: r.try_get("depreciacion_mensual")?,
                 periodo_actual: r.try_get::<String, _>("periodo_actual")?.trim().to_string(),
                 saldos_iniciales: saldos,
                 escala: r.try_get("escala")?,
@@ -1928,6 +1933,7 @@ impl PostgresRepo {
             periodo_actual: company_periodo.clone(),
             escala: Decimal::ONE,
             saldos_iniciales: json!({}),
+            depreciacion_mensual: Decimal::from(2_500_000),
         };
 
         if !is_sender_authorized(&allowed_csv, &from_addr) {

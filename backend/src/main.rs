@@ -242,6 +242,10 @@ fn build_router(state: Arc<AppState>) -> Router {
             post(routes::accounting::close_company_period),
         )
         .route(
+            "/api/v1/companies/:company_id/periods/:period/close-preview",
+            post(routes::accounting::preview_company_close),
+        )
+        .route(
             "/api/v1/companies/:company_id/periods/:period/reopen",
             post(routes::accounting::reopen_company_period),
         )
@@ -2330,6 +2334,67 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(again.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn p4_close_preview_matches_posted_voucher() {
+        let router = app();
+        let tok_contador = login_as(&router, "contador@vertika.co").await;
+        let tok_admin = login_as(&router, "admin@vertika.co").await;
+        let payload = json!({ "depreciacion": true, "provision": true, "traslado": true }).to_string();
+
+        // Solo el Contador puede previsualizar (misma compuerta que el cierre).
+        let denied = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/periods/2026-11/close-preview")
+                    .header("authorization", format!("Bearer {tok_admin}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(payload.clone()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+
+        let preview_res = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/periods/2026-11/close-preview")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(payload.clone()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(preview_res.status(), StatusCode::OK);
+        let preview = json_body(preview_res).await;
+        let preview_lines = preview["lineas"].as_array().unwrap().clone();
+        assert!(!preview_lines.is_empty());
+
+        let close_res = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/periods/2026-11/close")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(payload))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(close_res.status(), StatusCode::OK);
+        let close_json = json_body(close_res).await;
+        let posted = close_json["comprobante"]["lineas"].as_array().unwrap().clone();
+
+        // H1/preview único: lo previsualizado ES lo asentado (cuenta@débito@crédito).
+        let key = |l: &Value| format!("{}|{}|{}", l["cuenta"], l["debito"], l["credito"]);
+        let mut a: Vec<String> = preview_lines.iter().map(key).collect();
+        let mut b: Vec<String> = posted.iter().map(key).collect();
+        a.sort();
+        b.sort();
+        assert_eq!(a, b, "preview y posteo deben ser idénticos");
     }
 
     #[tokio::test]

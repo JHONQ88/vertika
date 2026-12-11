@@ -89,6 +89,7 @@ pub(super) struct CompanyRow {
     pub(super) periodo_actual: String,
     pub(super) escala: Decimal,
     pub(super) saldos_iniciales: Value,
+    pub(super) depreciacion_mensual: Decimal,
 }
 
 impl PostgresRepo {
@@ -592,7 +593,8 @@ impl PostgresRepo {
     ) -> Result<CompanyRow, ApiError> {
         let row = sqlx::query(
             "SELECT id, COALESCE(slug, id::text) AS slug, COALESCE(nombre_corto, razon_social) AS nombre_corto,
-                    periodo_actual, escala, saldos_iniciales
+                    periodo_actual, escala, saldos_iniciales,
+                    COALESCE(depreciacion_mensual_cop, 2500000) AS depreciacion_mensual
                FROM copropiedades
               WHERE slug = $1 OR id::text = $1",
         )
@@ -617,6 +619,9 @@ impl PostgresRepo {
             periodo_actual: row.try_get::<String, _>("periodo_actual")?.trim().to_string(),
             escala: row.try_get("escala")?,
             saldos_iniciales: row.try_get("saldos_iniciales")?,
+            depreciacion_mensual: row
+                .try_get::<Decimal, _>("depreciacion_mensual")
+                .unwrap_or_else(|_| Decimal::from(2_500_000)),
         })
     }
 

@@ -1884,7 +1884,7 @@ impl MemoryRepo {
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .unwrap_or("Bogotá D.C.")
+                .unwrap_or("")
                 .into(),
             direccion: req
                 .direccion
@@ -1900,6 +1900,10 @@ impl MemoryRepo {
             descuento_pronto_pago_pct: Decimal::ZERO,
             llave_bre_b: String::new(),
             presupuesto_anual: presupuesto,
+            depreciacion_mensual: req
+                .depreciacion_mensual
+                .filter(|v| *v >= Decimal::ZERO)
+                .unwrap_or_else(|| Decimal::from(2_500_000)),
             periodo_actual: periodo,
             saldos_iniciales: HashMap::new(),
             escala: Decimal::ONE,
@@ -2703,17 +2707,14 @@ impl MemoryRepo {
         })
     }
 
-    pub async fn close_period(
-        &self,
-        company_id: &str,
+    /// Cálculo único del asiento de cierre (preview y posteo comparten esta
+    /// ruta: lo que se previsualiza es exactamente lo que se asienta).
+    fn closing_lines_for(
+        g: &MemoryData,
+        company: &FrontendCopropiedad,
         period: &str,
-        req: ClosePeriodRequest,
-        actor: &str,
-    ) -> Result<ClosePeriodResult, ApiError> {
-        let mut g = self.inner.write().await;
-        let company = Self::find_company(&g.datos, company_id)?.clone();
-        Self::ensure_period_open(&g.estado, &company, period)?;
-
+        req: &ClosePeriodRequest,
+    ) -> Vec<FrontendLinea> {
         let unit_ids: Vec<String> = g
             .datos
             .units
@@ -2728,21 +2729,35 @@ impl MemoryRepo {
             .filter(|r| r.empresa_id == company.id)
             .cloned()
             .collect();
-
         let cartera_total =
             compute_cartera_total(&g.estado.comprobantes, &unit_ids, &company.id, period);
         let traslado_fondo =
             compute_traslado_fondo(&g.estado.comprobantes, &company.id, period);
-        let ppe_saldo = compute_ppe_saldo(&g.estado.comprobantes, &company);
-        let lines = ledger::build_closing_lines(
+        let ppe_saldo = compute_ppe_saldo(&g.estado.comprobantes, company);
+        ledger::build_closing_lines(
             period,
             company.escala,
             cartera_total,
             traslado_fondo,
             ppe_saldo,
-            &req,
+            company.depreciacion_mensual,
+            req,
             &rubros,
-        );
+        )
+    }
+
+    pub async fn close_period(
+        &self,
+        company_id: &str,
+        period: &str,
+        req: ClosePeriodRequest,
+        actor: &str,
+    ) -> Result<ClosePeriodResult, ApiError> {
+        let mut g = self.inner.write().await;
+        let company = Self::find_company(&g.datos, company_id)?.clone();
+        Self::ensure_period_open(&g.estado, &company, period)?;
+
+        let lines = Self::closing_lines_for(&g, &company, period, &req);
         if lines.len() < 2 {
             return Err(ApiError::unprocessable(
                 "Debe ejecutar al menos una operación de cierre con valor mayor a cero.",
@@ -2807,6 +2822,18 @@ impl MemoryRepo {
     /// Reabre el periodo actual (solo SUPER_ADMIN desde la ruta). Anula el
     /// comprobante de cierre con un reverso y libera el periodo para corregir.
     /// No se permite reabrir periodos históricos cuando ya se abrió el siguiente.
+    /// Preview de cierre: mismo cálculo que `close_period`, sin persistir.
+    pub async fn preview_close(
+        &self,
+        company_id: &str,
+        period: &str,
+        req: &ClosePeriodRequest,
+    ) -> Result<Vec<FrontendLinea>, ApiError> {
+        let g = self.inner.read().await;
+        let company = Self::find_company(&g.datos, company_id)?.clone();
+        Ok(Self::closing_lines_for(&g, &company, period, req))
+    }
+
     pub async fn reopen_period(
         &self,
         company_id: &str,
@@ -4001,6 +4028,14 @@ impl MemoryRepo {
         }
         if let Some(v) = req.codigo_dane_mpio.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
             c.codigo_dane_mpio = v;
+        }
+        if let Some(v) = req.depreciacion_mensual {
+            if v < Decimal::ZERO {
+                return Err(ApiError::unprocessable(
+                    "La depreciación mensual no puede ser negativa.",
+                ));
+            }
+            c.depreciacion_mensual = v;
         }
         let inbound_senders_patch = req.inbound_remitentes_autorizados.map(|s| s.trim().to_string());
         if let Some(v) = req.portal_mensaje_bienvenida {

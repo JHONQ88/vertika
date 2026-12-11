@@ -47,6 +47,11 @@ fn default_pasarela_activa() -> String {
     "PLACETOPAY".into()
 }
 
+/// Base histórica de la depreciación mensual (antes constante en el ledger).
+pub fn default_depreciacion_mensual() -> Decimal {
+    Decimal::from(2_500_000)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FrontendCopropiedad {
     pub id: String,
@@ -72,6 +77,8 @@ pub struct FrontendCopropiedad {
     pub llave_bre_b: String,
     #[serde(rename = "presupuestoAnual")]
     pub presupuesto_anual: Decimal,
+    #[serde(default = "default_depreciacion_mensual", rename = "depreciacionMensual")]
+    pub depreciacion_mensual: Decimal,
     #[serde(rename = "periodoActual")]
     pub periodo_actual: String,
     #[serde(rename = "saldosIniciales")]
@@ -967,6 +974,8 @@ pub struct UpdateCompanySettingsRequest {
     pub fondo_imprevistos_pct: Option<Decimal>,
     #[serde(rename = "tasaMoraMensual", alias = "tasa_mora_mensual", default)]
     pub tasa_mora_mensual: Option<Decimal>,
+    #[serde(rename = "depreciacionMensual", alias = "depreciacion_mensual", default)]
+    pub depreciacion_mensual: Option<Decimal>,
     #[serde(rename = "diaCorteProntoPago", alias = "dia_corte_pronto_pago", default)]
     pub dia_corte_pronto_pago: Option<i16>,
     #[serde(rename = "descuentoProntoPagoPct", alias = "descuento_pronto_pago_pct", default)]
@@ -1128,6 +1137,8 @@ pub struct CreateCompanyRequest {
     pub fondo_imprevistos_pct: Option<Decimal>,
     #[serde(default, alias = "tasa_mora_mensual")]
     pub tasa_mora_mensual: Option<Decimal>,
+    #[serde(default, alias = "depreciacion_mensual")]
+    pub depreciacion_mensual: Option<Decimal>,
     #[serde(default, alias = "portal_logo_url")]
     pub portal_logo_url: Option<String>,
     #[serde(default, alias = "portal_cover_url")]

@@ -48,6 +48,7 @@ export interface Copropiedad {
   descuentoProntoPagoPct: number;
   llaveBreB: string;
   presupuestoAnual: number;
+  depreciacionMensual?: number;
   periodoActual: string;
   saldosIniciales: Record<string, number>;
   escala: number;

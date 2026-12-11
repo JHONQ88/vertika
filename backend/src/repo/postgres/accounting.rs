@@ -662,17 +662,14 @@ impl PostgresRepo {
         })
     }
 
-    pub async fn close_period(
-        &self,
-        company_id: &str,
+    /// Cálculo único del asiento de cierre (preview y posteo comparten esta
+    /// ruta: lo que se previsualiza es exactamente lo que se asienta).
+    async fn compute_closing_lines_tx(
+        tx: &mut Transaction<'_, Postgres>,
+        company: &CompanyRow,
         period: &str,
-        req: ClosePeriodRequest,
-        actor: &str,
-    ) -> Result<ClosePeriodResult, ApiError> {
-        let mut tx = self.db.pool.begin().await?;
-        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
-        Self::ensure_period_open_tx(&mut tx, &company, period).await?;
-
+        req: &ClosePeriodRequest,
+    ) -> Result<Vec<FrontendLinea>, ApiError> {
         let cartera_rows = sqlx::query(
             "SELECT m.unidad_id, COALESCE(SUM(m.debito - m.credito), 0) AS neto
                FROM movimientos_ledger m
@@ -686,7 +683,7 @@ impl PostgresRepo {
         )
         .bind(company.uuid)
         .bind(period)
-        .fetch_all(&mut *tx)
+        .fetch_all(&mut **tx)
         .await?;
 
         // T06: sumar los saldos crudos y redondear UNA sola vez. Redondear por
@@ -711,7 +708,7 @@ impl PostgresRepo {
         )
         .bind(company.uuid)
         .bind(period)
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut **tx)
         .await?;
         let traslado_fondo = ledger::round_cop(traslado_raw);
 
@@ -725,7 +722,7 @@ impl PostgresRepo {
               WHERE r.copropiedad_id = $1",
         )
         .bind(company.uuid)
-        .fetch_all(&mut *tx)
+        .fetch_all(&mut **tx)
         .await?;
         let mut rubros = Vec::with_capacity(rub_rows.len());
         for rr in rub_rows {
@@ -755,7 +752,7 @@ impl PostgresRepo {
         )
         .bind(company.uuid)
         .bind(period)
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut **tx)
         .await?;
         let ppe_apertura: Decimal = ["152405", "152805"]
             .iter()
@@ -769,15 +766,45 @@ impl PostgresRepo {
             .sum();
         let ppe_saldo = ppe_mov + ppe_apertura;
 
-        let lines = ledger::build_closing_lines(
+        Ok(ledger::build_closing_lines(
             period,
             company.escala,
             cartera_total,
             traslado_fondo,
             ppe_saldo,
-            &req,
+            company.depreciacion_mensual,
+            req,
             &rubros,
-        );
+        ))
+    }
+
+    /// Preview de cierre: mismo cálculo que `close_period`, sin persistir.
+    pub async fn preview_close(
+        &self,
+        company_id: &str,
+        period: &str,
+        req: &ClosePeriodRequest,
+    ) -> Result<Vec<FrontendLinea>, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let lines = Self::compute_closing_lines_tx(&mut tx, &company, period, req).await?;
+        tx.commit().await?;
+        Ok(lines)
+    }
+
+    pub async fn close_period(
+        &self,
+        company_id: &str,
+        period: &str,
+        req: ClosePeriodRequest,
+        actor: &str,
+    ) -> Result<ClosePeriodResult, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        Self::ensure_period_open_tx(&mut tx, &company, period).await?;
+
+        let lines = Self::compute_closing_lines_tx(&mut tx, &company, period, &req).await?;
         if lines.len() < 2 {
             return Err(ApiError::unprocessable(
                 "Debe ejecutar al menos una operación de cierre con valor mayor a cero.",
@@ -1489,13 +1516,17 @@ impl PostgresRepo {
             .tasa_mora_mensual
             .filter(|v| *v >= Decimal::ZERO)
             .unwrap_or_else(|| Decimal::new(15, 1));
+        let depreciacion_mensual = req
+            .depreciacion_mensual
+            .filter(|v| *v >= Decimal::ZERO)
+            .unwrap_or_else(|| Decimal::from(2_500_000));
         let grupo_niif = req.grupo_niif.unwrap_or(3).clamp(2, 3);
         let ciudad = req
             .ciudad
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .unwrap_or("Bogotá D.C.")
+            .unwrap_or("")
             .to_string();
         let direccion = req
             .direccion
@@ -1569,8 +1600,9 @@ impl PostgresRepo {
                 portal_logo_url, portal_cover_url, portal_color_primario,
                 portal_mensaje_bienvenida, portal_whatsapp_soporte,
                 representante_legal, contador_nombre, contador_tp,
-                revisor_fiscal_nombre, revisor_fiscal_tp, codigo_dane_mpio
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,10,0,'',$12,$13,'{}'::jsonb,1,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)",
+                revisor_fiscal_nombre, revisor_fiscal_tp, codigo_dane_mpio,
+                depreciacion_mensual_cop
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,10,0,'',$12,$13,'{}'::jsonb,1,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)",
         )
         .bind(cid)
         .bind(&slug)
@@ -1599,6 +1631,7 @@ impl PostgresRepo {
         .bind(&revisor_fiscal_nombre)
         .bind(&revisor_fiscal_tp)
         .bind(&codigo_dane_mpio)
+        .bind(depreciacion_mensual)
         .execute(&mut *tx)
         .await?;
 
@@ -1737,6 +1770,7 @@ impl PostgresRepo {
             descuento_pronto_pago_pct: Decimal::ZERO,
             llave_bre_b: String::new(),
             presupuesto_anual: presupuesto,
+            depreciacion_mensual,
             periodo_actual: periodo,
             saldos_iniciales: HashMap::new(),
             escala: Decimal::ONE,
@@ -1866,6 +1900,7 @@ impl PostgresRepo {
             descuento_pronto_pago_pct: comp_meta.try_get("desc_pct")?,
             llave_bre_b: comp_meta.try_get("llave_bre_b")?,
             presupuesto_anual: comp_meta.try_get("presupuesto_anual")?,
+            depreciacion_mensual: company_row.depreciacion_mensual,
             periodo_actual: company_row.periodo_actual.clone(),
             saldos_iniciales: saldos_map,
             escala: company_row.escala,

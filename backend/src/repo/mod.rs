@@ -449,6 +449,18 @@ impl Store {
         }
     }
 
+    pub async fn preview_close(
+        &self,
+        company_id: &str,
+        period: &str,
+        req: &ClosePeriodRequest,
+    ) -> Result<Vec<FrontendLinea>, ApiError> {
+        match self {
+            Store::Memory(r) => r.preview_close(company_id, period, req).await,
+            Store::Postgres(r) => r.preview_close(company_id, period, req).await,
+        }
+    }
+
     pub async fn reopen_period(
         &self,
         company_id: &str,

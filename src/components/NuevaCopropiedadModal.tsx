@@ -23,6 +23,7 @@ export function NuevaCopropiedadModal({
   const [presupuestoAnual, setPresupuestoAnual] = useState('180.000.000');
   const [fondoPct, setFondoPct] = useState('1');
   const [moraPct, setMoraPct] = useState('1.5');
+  const [depreciacionMensual, setDepreciacionMensual] = useState('2.500.000');
   const [grupoNiif, setGrupoNiif] = useState('3');
   const [periodoActual, setPeriodoActual] = useState(() => {
     const now = new Date();
@@ -105,6 +106,15 @@ export function NuevaCopropiedadModal({
 
     // Se envía en centavos enteros para no arrastrar ruido de punto flotante.
     const presupuestoCentavos = fromCents(toCents(presupuesto));
+    const depreciacionMensualVal = parseMoneyInput(depreciacionMensual);
+    if (depreciacionMensualVal === null || depreciacionMensualVal < 0) {
+      toast({
+        tone: 'error',
+        title: 'Depreciación inválida',
+        msg: 'Escribe la depreciación mensual en pesos (0 si el conjunto no deprecia). Ej: 2.500.000.',
+      });
+      return;
+    }
 
     setGuardando(true);
     try {
@@ -117,6 +127,7 @@ export function NuevaCopropiedadModal({
         presupuestoAnual: presupuestoCentavos,
         fondoImprevistosPct: fondo,
         tasaMoraMensual: mora,
+        depreciacionMensual: depreciacionMensualVal,
         grupoNiif: Number(grupoNiif) === 2 ? 2 : 3,
         periodoActual: periodoActual.trim() || undefined,
         portalLogoUrl: portalLogoUrl.trim() || undefined,
@@ -273,6 +284,18 @@ export function NuevaCopropiedadModal({
                 placeholder="1,5"
                 disabled={cupoLleno}
               />
+            </label>
+            <label className="field">
+              <span>Depreciación mensual (COP)</span>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={depreciacionMensual}
+                onChange={(e) => setDepreciacionMensual(e.target.value)}
+                placeholder="2.500.000"
+                disabled={cupoLleno}
+              />
+              <small style={{ color: 'var(--ink-2)' }}>Base mensual si hay PP&E; 0 = no depreciar.</small>
             </label>
           </div>
 

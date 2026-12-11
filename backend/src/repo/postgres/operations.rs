@@ -1160,6 +1160,14 @@ impl PostgresRepo {
         let wa_opt = req
             .portal_whatsapp_soporte
             .map(|v| v.trim().chars().take(40).collect::<String>());
+        let depreciacion_opt = req.depreciacion_mensual;
+        if let Some(v) = depreciacion_opt {
+            if v < Decimal::ZERO {
+                return Err(ApiError::unprocessable(
+                    "La depreciación mensual no puede ser negativa.",
+                ));
+            }
+        }
 
         let r = sqlx::query(
             "UPDATE copropiedades
@@ -1203,7 +1211,8 @@ impl PostgresRepo {
                     placetopay_secret_key = COALESCE($35, placetopay_secret_key),
                     placetopay_base_url = COALESCE($36, placetopay_base_url),
                     placetopay_sandbox = COALESCE($37, placetopay_sandbox),
-                    inbound_remitentes_autorizados = COALESCE($38, inbound_remitentes_autorizados)
+                    inbound_remitentes_autorizados = COALESCE($38, inbound_remitentes_autorizados),
+                    depreciacion_mensual_cop = COALESCE($39, depreciacion_mensual_cop)
               WHERE id = $1
              RETURNING nit, razon_social, COALESCE(nombre_corto, razon_social) AS nombre_corto,
                        sigla, ciudad, direccion, grupo_niif,
@@ -1211,7 +1220,9 @@ impl PostgresRepo {
                        tasa_mora_mensual, COALESCE(dia_corte_pronto_pago, 10::smallint) AS dia_corte,
                        COALESCE(descuento_pronto_pago_pct, 0) AS desc_pct,
                        COALESCE(llave_bre_b, '') AS llave_bre_b,
-                       presupuesto_anual, periodo_actual, saldos_iniciales, escala, color,
+                       presupuesto_anual,
+                       COALESCE(depreciacion_mensual_cop, 2500000) AS depreciacion_mensual,
+                       periodo_actual, saldos_iniciales, escala, color,
                        COALESCE(wompi_public_key, '') AS wompi_public_key,
                        COALESCE(wompi_sandbox, TRUE) AS wompi_sandbox,
                        (COALESCE(wompi_public_key, '') <> '' AND COALESCE(wompi_integrity_secret, '') <> '') AS wompi_configurado,
@@ -1278,6 +1289,7 @@ impl PostgresRepo {
         .bind(p2p_base_url_opt)
         .bind(req.placetopay_sandbox)
         .bind(req.inbound_remitentes_autorizados.map(|s| s.trim().to_string()))
+        .bind(depreciacion_opt)
         .fetch_one(&mut *tx)
         .await?;
 
@@ -1303,6 +1315,7 @@ impl PostgresRepo {
             descuento_pronto_pago_pct: r.try_get("desc_pct")?,
             llave_bre_b: r.try_get("llave_bre_b")?,
             presupuesto_anual: r.try_get("presupuesto_anual")?,
+            depreciacion_mensual: r.try_get("depreciacion_mensual")?,
             periodo_actual: r.try_get::<String, _>("periodo_actual")?.trim().to_string(),
             saldos_iniciales: saldos,
             escala: r.try_get("escala")?,

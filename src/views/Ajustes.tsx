@@ -13,7 +13,7 @@ import {
   type PlacetoPayTestResult,
 } from '../api';
 import { MUNICIPIOS_DANE } from '../domain/exogena';
-import { fmtFechaHora, fmtMoney, fmtPeriodo, fmtPctExacto, numeroAInput, parsePercentInput } from '../domain/format';
+import { fmtFechaHora, fmtMoney, fmtPeriodo, fmtPctExacto, moneyAInput, numeroAInput, parseMoneyInput, parsePercentInput } from '../domain/format';
 import {
   PERMISOS_CATALOGO,
   ROLES_CONFIGURABLES,
@@ -173,6 +173,7 @@ export function Ajustes(props: VistaProps) {
     direccion: empresa.direccion,
     fondoImprevistosPct: numeroAInput(empresa.fondoImprevistosPct),
     tasaMoraMensual: numeroAInput(empresa.tasaMoraMensual),
+    depreciacionMensual: moneyAInput(empresa.depreciacionMensual ?? 2_500_000),
     diaCorteProntoPago: String(empresa.diaCorteProntoPago),
     descuentoProntoPagoPct: numeroAInput(empresa.descuentoProntoPagoPct),
     llaveBreB: empresa.llaveBreB,
@@ -237,6 +238,7 @@ export function Ajustes(props: VistaProps) {
       direccion: empresa.direccion,
       fondoImprevistosPct: numeroAInput(empresa.fondoImprevistosPct),
       tasaMoraMensual: numeroAInput(empresa.tasaMoraMensual),
+      depreciacionMensual: moneyAInput(empresa.depreciacionMensual ?? 2_500_000),
       diaCorteProntoPago: String(empresa.diaCorteProntoPago),
       descuentoProntoPagoPct: numeroAInput(empresa.descuentoProntoPagoPct),
       llaveBreB: empresa.llaveBreB,
@@ -299,6 +301,7 @@ export function Ajustes(props: VistaProps) {
     const tasaMoraMensual = parsePercentInput(formEmpresa.tasaMoraMensual);
     const diaCorteProntoPago = Math.trunc(Number(formEmpresa.diaCorteProntoPago));
     const descuentoProntoPagoPct = parsePercentInput(formEmpresa.descuentoProntoPagoPct);
+    const depreciacionMensual = parseMoneyInput(formEmpresa.depreciacionMensual);
     if (
       !formEmpresa.razonSocial.trim() ||
       !formEmpresa.direccion.trim() ||
@@ -310,7 +313,9 @@ export function Ajustes(props: VistaProps) {
       diaCorteProntoPago < 1 ||
       diaCorteProntoPago > 31 ||
       descuentoProntoPagoPct === null ||
-      descuentoProntoPagoPct < 0
+      descuentoProntoPagoPct < 0 ||
+      depreciacionMensual === null ||
+      depreciacionMensual < 0
     ) {
       toast({
         tone: 'error',
@@ -326,6 +331,7 @@ export function Ajustes(props: VistaProps) {
         direccion: formEmpresa.direccion.trim(),
         fondoImprevistosPct,
         tasaMoraMensual,
+        depreciacionMensual,
         diaCorteProntoPago,
         descuentoProntoPagoPct,
         llaveBreB: formEmpresa.llaveBreB.trim(),
@@ -394,6 +400,10 @@ export function Ajustes(props: VistaProps) {
     { label: 'Grupo NIIF', valor: `Grupo ${empresa.grupoNiif} · ESAL` },
     { label: 'Periodo actual', valor: fmtPeriodo(empresa.periodoActual) },
     { label: 'Tasa de mora mensual', valor: fmtPctExacto(empresa.tasaMoraMensual) },
+    {
+      label: 'Depreciación mensual (base)',
+      valor: fmtMoney(empresa.depreciacionMensual ?? 2_500_000),
+    },
     { label: 'Día de corte pronto pago', valor: empresa.diaCorteProntoPago },
     { label: 'Descuento pronto pago', valor: fmtPctExacto(empresa.descuentoProntoPagoPct) },
     { label: 'Fondo de imprevistos', valor: fmtPctExacto(empresa.fondoImprevistosPct) },
@@ -494,6 +504,18 @@ export function Ajustes(props: VistaProps) {
                     value={formEmpresa.tasaMoraMensual}
                     onChange={(e) => setFormEmpresa((prev) => ({ ...prev, tasaMoraMensual: e.target.value }))}
                     placeholder="1,5"
+                    style={{ width: '100%', marginTop: 4 }}
+                  />
+                </label>
+                <label className="campo">
+                  <small>Depreciación mensual (COP, base sin escala)</small>
+                  <input
+                    required
+                    type="text"
+                    inputMode="decimal"
+                    value={formEmpresa.depreciacionMensual}
+                    onChange={(e) => setFormEmpresa((prev) => ({ ...prev, depreciacionMensual: e.target.value }))}
+                    placeholder="2.500.000"
                     style={{ width: '100%', marginTop: 4 }}
                   />
                 </label>

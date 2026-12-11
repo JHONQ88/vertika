@@ -683,7 +683,8 @@ export function previewCierre(
     }
   }
   return {
-    depreciacion: ppeSaldo > 0 ? round100(2_500_000 * empresa.escala) : 0,
+    depreciacion:
+      ppeSaldo > 0 ? round100((empresa.depreciacionMensual ?? 2_500_000) * empresa.escala) : 0,
     provision: round100(carteraTotal * 0.05),
     trasladoFondo: trasladoFondoObjetivo(comprobantes, empresa, periodo),
     carteraTotal,

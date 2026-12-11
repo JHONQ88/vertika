@@ -316,12 +316,13 @@ pub fn build_closing_lines(
     cartera_total: Decimal,
     traslado_fondo: Decimal,
     ppe_saldo: Decimal,
+    depreciacion_mensual: Decimal,
     opts: &ClosePeriodRequest,
     rubros: &[FrontendRubro],
 ) -> Vec<FrontendLinea> {
     let find_rubro = |key: &str| rubros.iter().find(|r| r.key == key).map(|r| r.id.clone());
     let depreciacion = if ppe_saldo > Decimal::ZERO {
-        round_cop(Decimal::from(2_500_000) * escala)
+        round_cop(depreciacion_mensual.max(Decimal::ZERO) * escala)
     } else {
         Decimal::ZERO
     };
@@ -523,6 +524,7 @@ mod tests {
             d("1000000"),
             Decimal::ZERO,
             Decimal::ZERO,
+            d("2500000"),
             &req,
             &vacio,
         );
@@ -538,6 +540,7 @@ mod tests {
             d("1000000"),
             Decimal::ZERO,
             d("50000000"),
+            d("2500000"),
             &req,
             &vacio,
         );
@@ -546,6 +549,23 @@ mod tests {
             .find(|l| l.cuenta == "516005")
             .expect("con PP&E debe causarse depreciación");
         assert_eq!(dep.debito, d("2500000"));
+
+        // Base parametrizable por conjunto: manda el monto configurado.
+        let custom = build_closing_lines(
+            "2026-12",
+            Decimal::ONE,
+            d("1000000"),
+            Decimal::ZERO,
+            d("50000000"),
+            d("1000000"),
+            &req,
+            &vacio,
+        );
+        let dep_custom = custom
+            .iter()
+            .find(|l| l.cuenta == "516005")
+            .expect("con PP&E debe causarse depreciación");
+        assert_eq!(dep_custom.debito, d("1000000"));
     }
 
     fn draft(lines: Vec<Line>) -> EntryDraft {

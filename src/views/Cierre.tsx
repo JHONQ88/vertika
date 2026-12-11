@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { fmtMoney, fmtPeriodo, ultimoDia } from '../domain/format';
 import { ejecucionPresupuestal, lineasCierre, previewCierre, validarAsiento } from '../domain/engine';
 import {
@@ -27,6 +27,7 @@ import {
 import { acciones, DATOS, esPeriodoBloqueado, rubrosDe, tienePermiso, unidadesDe, useAuth } from '../store';
 import { CUENTA_MAP } from '../domain/puc';
 import type { VistaProps } from '../ui-types';
+import type { Linea } from '../domain/types';
 import { Badge, Btn, Card, Modal, Stat, Toggle, ViewHeader } from '../components/ui';
 import { Icon } from '../components/Icon';
 
@@ -39,6 +40,7 @@ export function Cierre(props: VistaProps) {
   const [abriendo, setAbriendo] = useState(false);
   const [confirmandoCierre, setConfirmandoCierre] = useState(false);
   const [confirmacionPeriodo, setConfirmacionPeriodo] = useState('');
+  const [previewApi, setPreviewApi] = useState<Linea[] | null>(null);
   const [confirmandoReapertura, setConfirmandoReapertura] = useState(false);
   const [confirmacionReapertura, setConfirmacionReapertura] = useState('');
   const [reabriendo, setReabriendo] = useState(false);
@@ -54,7 +56,33 @@ export function Cierre(props: VistaProps) {
     () => lineasCierre(empresa, estado.periodo, preview, rubrosDe(estado)),
     [empresa, estado, preview],
   );
-  const validacionPreview = useMemo(() => validarAsiento(lineasPreview), [lineasPreview]);
+  // Preview unificado: en modo API manda el cálculo del backend (el mismo que
+  // postea el cierre); en local se filtra por toggles igual que al ejecutar.
+  const lineasLocales = useMemo(
+    () =>
+      lineasPreview.filter((l) => {
+        if (!depreciacion && (l.cuenta === '516005' || l.cuenta === '159215')) return false;
+        if (!provision && (l.cuenta === '519905' || l.cuenta === '139905')) return false;
+        if (!traslado && (l.cuenta === '111010' || l.cuenta === '111005')) return false;
+        return true;
+      }),
+    [lineasPreview, depreciacion, provision, traslado],
+  );
+  const lineasMostradas = previewApi ?? lineasLocales;
+  const validacionPreview = useMemo(() => validarAsiento(lineasMostradas), [lineasMostradas]);
+
+  useEffect(() => {
+    if (!confirmandoCierre) return;
+    let cancelled = false;
+    void acciones.previsualizarCierre(estado.periodo, { depreciacion, provision, traslado }).then(
+      (res) => {
+        if (!cancelled && res.ok) setPreviewApi(res.lineas ?? null);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [confirmandoCierre, estado.periodo, depreciacion, provision, traslado]);
   const puedeContabilizar = tienePermiso(auth.user.rol, 'contabilidad');
   const esSuperAdmin = auth.user.rol === 'SUPER_ADMIN' || auth.user.isSuperAdmin === true;
   const cerrados = estado.periodosCerrados[empresa.id] ?? [];
@@ -108,6 +136,7 @@ export function Cierre(props: VistaProps) {
   const confirmarCierre = async () => {
     if (confirmacionPeriodo.trim() !== estado.periodo || !validacionPreview.ok) return;
     setConfirmandoCierre(false);
+    setPreviewApi(null);
     setConfirmacionPeriodo('');
     await ejecutar();
   };
@@ -479,7 +508,10 @@ export function Cierre(props: VistaProps) {
 
       <Modal
         open={confirmandoCierre}
-        onClose={() => setConfirmandoCierre(false)}
+        onClose={() => {
+          setConfirmandoCierre(false);
+          setPreviewApi(null);
+        }}
         title={`Confirmar cierre de ${fmtPeriodo(estado.periodo)}`}
         subtitle="Revisa el comprobante NC y confirma escribiendo el periodo. El cierre es irreversible desde la UI."
         width={620}
@@ -517,7 +549,7 @@ export function Cierre(props: VistaProps) {
                 </tr>
               </thead>
               <tbody>
-                {lineasPreview.map((l) => (
+                {lineasMostradas.map((l) => (
                   <tr key={l.id}>
                     <td>
                       <span className="cuenta-cod">{l.cuenta}</span>
