@@ -2,23 +2,28 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowRight,
+  Bell,
   Building2,
   Calculator,
-  CalendarCheck,
+  Check,
   ClipboardList,
+  Clock,
   FileCheck2,
   FileSpreadsheet,
   Home,
   KeyRound,
-  Lock,
   LockKeyhole,
   MessageCircle,
-  PiggyBank,
   ReceiptText,
   Scale,
   ScrollText,
+  Search,
+  Settings,
   ShieldCheck,
   Sparkles,
+  Truck,
+  Upload,
+  User,
   Wallet,
 } from 'lucide-react';
 import { apiEnabled, fetchSubscriptionPlansApi } from '../api';
@@ -55,68 +60,175 @@ const PLANES = [
 
 // Contador animado ("number ticker"): sube hasta el valor con easing.
 function CountUp({ valor }: { valor: number }) {
-  const [n, setN] = useState(() =>
-    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-      ? valor
-      : 0,
-  );
+  const reducido =
+    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const [n, setN] = useState(reducido ? valor : 0);
+  const spanRef = useRef<HTMLSpanElement>(null);
   const rafRef = useRef(0);
+  const iniciadoRef = useRef(false);
   useEffect(() => {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const t0 = performance.now();
-    const tick = (t: number) => {
-      const p = Math.min(1, (t - t0) / 1400);
-      setN(Math.round(valor * (1 - Math.pow(1 - p, 3))));
-      if (p < 1) rafRef.current = requestAnimationFrame(tick);
+    if (reducido) return;
+    const animar = () => {
+      if (iniciadoRef.current) return;
+      iniciadoRef.current = true;
+      const t0 = performance.now();
+      const tick = (t: number) => {
+        const p = Math.min(1, (t - t0) / 1400);
+        setN(Math.round(valor * (1 - Math.pow(1 - p, 3))));
+        if (p < 1) rafRef.current = requestAnimationFrame(tick);
+      };
+      rafRef.current = requestAnimationFrame(tick);
     };
-    rafRef.current = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafRef.current);
-  }, [valor]);
-  return <>{n.toLocaleString('es-CO')}</>;
+    const el = spanRef.current;
+    if (!el || !('IntersectionObserver' in window)) {
+      animar();
+      return () => cancelAnimationFrame(rafRef.current);
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const en of entries) {
+          if (en.isIntersecting) {
+            animar();
+            io.disconnect();
+          }
+        }
+      },
+      { threshold: 0.4 },
+    );
+    io.observe(el);
+    return () => {
+      io.disconnect();
+      cancelAnimationFrame(rafRef.current);
+    };
+  }, [valor, reducido]);
+  return <span ref={spanRef}>{n.toLocaleString('es-CO')}</span>;
 }
 
-// Hero visual: el software real en un marco de navegador. Las tarjetas flotantes
-// van en los bordes del marco, sobre el fondo oscuro: no tapan ningún texto.
-function CapturaHero() {
+// Hero visual: una mini-app viva del administrador (construida en el DOM, sin
+// flotantes): KPIs con contadores, cartera por unidad y el último recaudo aplicado.
+// Datos de demostración del panel del hero (conciliación bancaria).
+const WIN_CONCILIACION = [
+  { unidad: 'Apto 402 · Torre A', monto: '$485.000', fecha: 'Hoy, 9:42 a. m.' },
+  { unidad: 'Apto 502 · Torre A', monto: '$320.000', fecha: 'Hoy, 8:15 a. m.' },
+] as const;
+
+function PanelHero() {
+  const [activa, setActiva] = useState(0);
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const id = window.setInterval(
+      () => setActiva((a) => (a + 1) % WIN_CONCILIACION.length),
+      2200,
+    );
+    return () => window.clearInterval(id);
+  }, []);
   return (
-    <figure className="vl-shotframe">
-      <div className="vl-shotbar" aria-hidden="true">
-        <span className="vl-dots">
-          <i />
-          <i />
-          <i />
-        </span>
-        <span className="vl-shoturl">
-          <Lock size={11} /> vertikaph.com
-        </span>
-      </div>
-      <img
-        src="/landing/inicio.jpg"
-        alt="Vértika abierto en el navegador: resumen del mes con cartera por cobrar, proveedores por pagar y bancos, con datos de demostración"
-        width={1920}
-        height={1200}
-        decoding="async"
-      />
-      <p className="vl-chip-float vl-chip-1" aria-hidden="true">
-        <span className="vl-chip-ico">
-          <Wallet size={16} />
-        </span>
-        Recaudo conciliado
-      </p>
-      <div className="vl-kpi-float" aria-hidden="true">
-        <span className="vl-kpi-ico">
-          <PiggyBank size={18} />
-        </span>
-        <span className="vl-kpi-txt">
-          <small>Cartera por cobrar</small>
-          <strong>
-            $<CountUp valor={45000800} />
-          </strong>
-          <span className="vl-kpi-bar">
-            <i />
+    <figure
+      className="vl-herowin"
+      role="img"
+      aria-label="Demostración de Vértika para el administrador: cartera por cobrar, recaudo del mes, disponible en bancos y conciliación bancaria automática con pagos PSE ya conciliados"
+    >
+      <div aria-hidden="true">
+        <div className="vl-win-shell">
+          <nav className="vl-win-rail">
+            <span className="vl-win-rail-ico activo">
+              <Home size={16} />
+            </span>
+            <span className="vl-win-rail-ico">
+              <Wallet size={16} />
+            </span>
+            <span className="vl-win-rail-ico">
+              <Scale size={16} />
+            </span>
+            <span className="vl-win-rail-ico">
+              <Truck size={16} />
+            </span>
+            <span className="vl-win-rail-ico bottom">
+              <Settings size={16} />
+            </span>
+          </nav>
+          <div className="vl-win-main">
+        <div className="vl-win-head">
+          <span className="vl-win-brand">
+            <LogoMark size={24} /> Vértika
+            <span className="vl-win-tag">Altavista</span>
           </span>
-          <small>10 en mora · 9 al día</small>
-        </span>
+          <span className="vl-win-tools">
+            <Search size={16} />
+            <Bell size={16} />
+            <span className="vl-win-avatar">
+              <User size={14} />
+            </span>
+          </span>
+        </div>
+        <div className="vl-win-top">
+          <div className="vl-win-bigkpi">
+            <small>Cartera por cobrar</small>
+            <strong>
+              $<CountUp valor={45000800} /> <span className="vl-win-cop">COP</span>
+            </strong>
+            <span className="vl-win-pill">
+              <Clock size={12} /> 10 en mora
+            </span>
+          </div>
+          <div className="vl-win-chart vl-win-minikpi">
+            <small>Recaudo del mes</small>
+            <strong>
+              $<CountUp valor={31624350} />
+            </strong>
+          </div>
+          <div className="vl-win-chart vl-win-minikpi">
+            <small>Disponible en bancos</small>
+            <strong>
+              $<CountUp valor={276906900} />
+            </strong>
+          </div>
+        </div>
+        <div className="vl-win-conc">
+          <div className="vl-win-conc-head">
+            <strong>Conciliación bancaria automática</strong>
+            <span className="vl-win-head-r">
+              <span className="vl-win-status">
+                <i /> Banco en línea
+                <span className="vl-win-extracto">
+                  <em />
+                </span>
+              </span>
+              <span className="vl-win-btn sm">
+                <Upload size={13} /> Subir extracto
+              </span>
+            </span>
+          </div>
+          <div className="vl-win-thead">
+            <span>Unidad</span>
+            <span>Banco</span>
+            <span className="vl-win-hide-sm">Fecha</span>
+            <span style={{ textAlign: 'right' }}>Monto pago</span>
+          </div>
+          {WIN_CONCILIACION.map((u, i) => (
+            <div className={`vl-win-trow${i === activa ? ' activa' : ''}`} key={u.unidad}>
+              <span>{u.unidad}</span>
+              <span>
+                <em className="vl-win-chip2">
+                  <Check size={11} /> Conciliado vía PSE
+                </em>
+              </span>
+              <span className="vl-win-hide-sm">{u.fecha}</span>
+              <strong>{u.monto}</strong>
+            </div>
+          ))}
+          <div className="vl-win-actions">
+            <span className="vl-win-btn primary">
+              <Check size={14} /> Aprobar lote
+            </span>
+            <span className="vl-win-btn">
+              <ReceiptText size={14} /> Generar recibos
+            </span>
+          </div>
+        </div>
+        <p className="vl-win-note">Ejemplo con datos de demostración</p>
+          </div>
+        </div>
       </div>
     </figure>
   );
@@ -362,7 +474,7 @@ export default function Landing() {
               <Sparkles size={14} aria-hidden="true" /> Para administradores de copropiedades
             </p>
             <h1>
-              Cada apartamento, con sus <span className="vl-grad">cuentas claras</span>
+              Concilia tu copropiedad <span className="vl-grad">en minutos</span>
             </h1>
             <p>
               Cartera, recaudo, proveedores y residentes al día en un solo lugar, para administrar varios
@@ -382,18 +494,18 @@ export default function Landing() {
             </p>
             <ul className="vl-datos">
               <li>
-                <ShieldCheck size={15} aria-hidden="true" /> Pensado para la Ley 675 de 2001
+                <Check size={15} aria-hidden="true" /> Cero digitación manual de extractos
               </li>
               <li>
-                <Home size={15} aria-hidden="true" /> Portal y pago en línea para el residente
+                <Check size={15} aria-hidden="true" /> Portal para el residente, sin app que instalar
               </li>
               <li>
-                <CalendarCheck size={15} aria-hidden="true" /> Prueba de 30 días
+                <Check size={15} aria-hidden="true" /> Balance listo para la revisoría fiscal
               </li>
             </ul>
           </div>
           <div className="vl-hero-visual">
-            <CapturaHero />
+            <PanelHero />
           </div>
         </section>
 
