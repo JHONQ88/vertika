@@ -2906,6 +2906,25 @@ mod tests {
 
         // Regresión purga FK: borrar el contador dueño de empresas con periodos
         // cerrados debe funcionar (periodos_cerrados antes que comprobantes).
+        // En Postgres el superadmin no viene sembrado (solo por env
+        // SUPER_ADMIN_*): se crea igual que en ensure_super_admin_from_env.
+        let sa_hash = auth::hash_password(auth::DEMO_PASSWORD, "salt-superadmin-v1");
+        sqlx::query(
+            "INSERT INTO usuarios (
+                 id, email, nombre, password_hash, activo,
+                 is_super_admin, max_copropiedades, plan_nombre, expires_at
+             )
+             SELECT $1, 'superadmin@vertika.co', 'Propietario Vértika', $2,
+                    TRUE, TRUE, 999, 'OWNER', NULL
+              WHERE NOT EXISTS (
+                  SELECT 1 FROM usuarios WHERE LOWER(email) = 'superadmin@vertika.co'
+              )",
+        )
+        .bind(uuid::Uuid::new_v4())
+        .bind(sa_hash)
+        .execute(&db.pool)
+        .await
+        .unwrap();
         let contador_uuid: uuid::Uuid = sqlx::query_scalar(
             "SELECT id FROM usuarios WHERE LOWER(email) = 'contador@vertika.co'",
         )
@@ -2913,6 +2932,13 @@ mod tests {
         .await
         .unwrap();
         let tok_sa_pg = login_as(&router, "superadmin@vertika.co").await;
+        // Altavista quedó con periodo cerrado en el lifecycle: al hacer al
+        // contador su dueño, la purga debe borrar la empresa (FK de periodos).
+        sqlx::query("UPDATE copropiedades SET owner_user_id = $1 WHERE slug = 'altavista'")
+            .bind(contador_uuid)
+            .execute(&db.pool)
+            .await
+            .unwrap();
         let purge_res = router
             .clone()
             .oneshot(
