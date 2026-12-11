@@ -1,7 +1,12 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiError, esFalloSinSesion } from '../src/api';
+import { parseUnidadesCsv, PLANTILLA_UNIDADES_CSV } from '../src/domain/csvImport';
+import { previewCierre } from '../src/domain/engine';
+
+const round100 = (n: number) => Math.round(n / 100) * 100;
 import { FILAS_POR_PAGINA, paginarFilas, siguienteLimite } from '../src/domain/paginacion';
+import { buildSeed } from '../src/domain/seed';
 import { nombreParaSaludo } from '../src/domain/texto';
 
 describe('Módulo 09 · Correcciones P2 (paginación, saludo, sesión)', () => {
@@ -50,5 +55,67 @@ describe('Módulo 09 · Correcciones P2 (paginación, saludo, sesión)', () => {
     assert.equal(esFalloSinSesion(new Error('red')), false);
     assert.equal(esFalloSinSesion(null), false);
     assert.equal(esFalloSinSesion('401'), false);
+  });
+
+  it('H1 · el preview de cierre deprecia solo con saldo PP&E (incl. saldos iniciales)', () => {
+    const seed = buildSeed();
+    const base = seed.companies[0];
+
+    const sinPpe = previewCierre([], { ...base, saldosIniciales: {} }, [], seed.terceros, '2026-12');
+    assert.equal(sinPpe.depreciacion, 0);
+
+    const conSaldos = previewCierre(
+      [],
+      { ...base, saldosIniciales: { '152405': 10_000_000 } },
+      [],
+      seed.terceros,
+      '2026-12',
+    );
+    assert.equal(conSaldos.depreciacion, round100(2_500_000 * base.escala));
+
+    const plantilla = seed.comprobantes[0];
+    const compPpe = {
+      ...plantilla,
+      empresaId: base.id,
+      periodo: '2026-11',
+      estado: 'ASENTADO' as const,
+      referencia: null,
+      lineas: [
+        {
+          id: 'h1-linea-1',
+          cuenta: '152405',
+          descripcion: 'Equipo de cómputo',
+          debito: 5_000_000,
+          credito: 0,
+        },
+      ],
+    };
+    const conMovimiento = previewCierre(
+      [compPpe],
+      { ...base, saldosIniciales: {} },
+      [],
+      seed.terceros,
+      '2026-12',
+    );
+    assert.equal(conMovimiento.depreciacion, round100(2_500_000 * base.escala));
+  });
+
+  it('H2 · el censo reescala coeficientes a 100% con aviso y no toca una sola fila', () => {
+    const res = parseUnidadesCsv(PLANTILLA_UNIDADES_CSV);
+    assert.equal(res.rows.length, 3);
+    const suma = res.rows.reduce((s, r) => s + r.coeficiente, 0);
+    assert.ok(Math.abs(suma - 100) < 0.000001, `la suma debe ser 100, fue ${suma}`);
+    assert.ok(
+      res.errors.some((e) => e.includes('reescalados')),
+      'debe avisar el reescalado en el resumen de la importación',
+    );
+
+    const unaFila = [
+      'codigo_unidad;torre;piso;numero;tipo;area;coeficiente;matricula;propietario_nombre;propietario_documento',
+      'T1-101;Torre 1;1;101;APARTAMENTO;68;0.5796;50N-20101;Ana María Torres;52123456',
+    ].join('\n');
+    const resUna = parseUnidadesCsv(unaFila);
+    assert.equal(resUna.rows.length, 1);
+    assert.equal(resUna.rows[0].coeficiente, 57.96);
   });
 });

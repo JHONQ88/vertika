@@ -308,16 +308,23 @@ pub fn carry_forward(pre: &PreEntryDraft, third_parties: &[ThirdParty]) -> Optio
 }
 
 /// Calcula líneas del comprobante de cierre mensual respetando toggles y omitiendo montos en cero.
+/// H1: la depreciación solo se causa si existe saldo de PP&E (152405/152805);
+/// antes era una constante incondicional que el preview frontend no reproducía.
 pub fn build_closing_lines(
     period: &str,
     escala: Decimal,
     cartera_total: Decimal,
     traslado_fondo: Decimal,
+    ppe_saldo: Decimal,
     opts: &ClosePeriodRequest,
     rubros: &[FrontendRubro],
 ) -> Vec<FrontendLinea> {
     let find_rubro = |key: &str| rubros.iter().find(|r| r.key == key).map(|r| r.id.clone());
-    let depreciacion = round_cop(Decimal::from(2_500_000) * escala);
+    let depreciacion = if ppe_saldo > Decimal::ZERO {
+        round_cop(Decimal::from(2_500_000) * escala)
+    } else {
+        Decimal::ZERO
+    };
     let provision = round_cop(cartera_total * Decimal::new(5, 2));
     let traslado = round_cop(traslado_fondo);
 
@@ -503,6 +510,42 @@ mod tests {
             unit_id: None,
             rubric_id: None,
         }
+    }
+
+    #[test]
+    fn closing_lines_depreciation_only_with_ppe_balance() {
+        // H1: sin saldo PP&E no se causa depreciación (el preview debe coincidir).
+        let req = crate::domain::ClosePeriodRequest::default();
+        let vacio: Vec<crate::domain::FrontendRubro> = Vec::new();
+        let sin_ppe = build_closing_lines(
+            "2026-12",
+            Decimal::ONE,
+            d("1000000"),
+            Decimal::ZERO,
+            Decimal::ZERO,
+            &req,
+            &vacio,
+        );
+        assert!(
+            sin_ppe.iter().all(|l| l.cuenta != "516005" && l.cuenta != "159215"),
+            "sin PP&E no debe haber depreciación: {sin_ppe:?}"
+        );
+        assert!(sin_ppe.iter().any(|l| l.cuenta == "519905"));
+
+        let con_ppe = build_closing_lines(
+            "2026-12",
+            Decimal::ONE,
+            d("1000000"),
+            Decimal::ZERO,
+            d("50000000"),
+            &req,
+            &vacio,
+        );
+        let dep = con_ppe
+            .iter()
+            .find(|l| l.cuenta == "516005")
+            .expect("con PP&E debe causarse depreciación");
+        assert_eq!(dep.debito, d("2500000"));
     }
 
     fn draft(lines: Vec<Line>) -> EntryDraft {

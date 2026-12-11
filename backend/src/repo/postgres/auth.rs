@@ -69,7 +69,8 @@ impl PostgresRepo {
                 .collect()
         } else {
             let role_rows = sqlx::query(
-                "SELECT COALESCE(co.slug, co.id::text) AS slug, r.rol
+                "SELECT COALESCE(co.slug, co.id::text) AS slug, r.rol,
+                        COALESCE(NULLIF(co.suscripcion_estado, ''), 'ACTIVA') AS suscripcion_estado
                    FROM usuario_copropiedad_roles r
                    JOIN copropiedades co ON co.id = r.copropiedad_id
                   WHERE r.usuario_id = $1
@@ -79,8 +80,20 @@ impl PostgresRepo {
             .fetch_all(&self.db.pool)
             .await?;
 
+            // M2: las copropiedades SUSPENDIDA/VENCIDA salen de los roles; si
+            // no queda ninguna vigente se rechaza el acceso.
             let mut out = Vec::with_capacity(role_rows.len());
+            let mut total_roles = 0usize;
             for rr in role_rows {
+                total_roles += 1;
+                let suscripcion: String = rr.try_get("suscripcion_estado").unwrap_or_default();
+                let vigente = matches!(
+                    suscripcion.trim().to_uppercase().as_str(),
+                    "" | "ACTIVA" | "PRUEBA"
+                );
+                if !vigente {
+                    continue;
+                }
                 let slug: String = rr.try_get("slug")?;
                 let rol_str: String = rr.try_get("rol")?;
                 if let Some(role) = Role::from_str_code(&rol_str) {
@@ -89,6 +102,11 @@ impl PostgresRepo {
                         role,
                     });
                 }
+            }
+            if out.is_empty() && total_roles > 0 {
+                return Err(ApiError::Forbidden(
+                    "La suscripción de tu copropiedad está suspendida o vencida. Contacta a Vértika para reactivar el servicio.".into(),
+                ));
             }
             out
         };
@@ -191,6 +209,34 @@ impl PostgresRepo {
             return Err(ApiError::Conflict(
                 "Ya existe un usuario con ese correo.".into(),
             ));
+        }
+
+        // B1: un CONTADOR creado por esta ruta no puede recibir más empresas
+        // que su cupo fijo (1) — misma guarda que en create_contador.
+        if req.rol == Role::Contador {
+            let comp_rows_q = sqlx::query(
+                "SELECT id, COALESCE(slug, id::text) AS slug FROM copropiedades ORDER BY created_at, slug",
+            )
+            .fetch_all(&mut *tx)
+            .await?;
+            let scope_q = normalize_requested_companies(req.company_ids.as_deref());
+            let mut matched = 0usize;
+            for cr in &comp_rows_q {
+                let cid_q: Uuid = cr.try_get("id")?;
+                let slug_q: String = cr.try_get("slug")?;
+                let cid_str_q = cid_q.to_string();
+                if let Some(scope) = &scope_q {
+                    if !scope.iter().any(|s| s == &slug_q || s == &cid_str_q) {
+                        continue;
+                    }
+                }
+                matched += 1;
+            }
+            if matched > 1 {
+                return Err(ApiError::unprocessable(format!(
+                    "El cupo del plan (1) es menor que las {matched} copropiedades asignadas. Aumenta el cupo o asigna menos copropiedades."
+                )));
+            }
         }
 
         let uid = Uuid::new_v4();

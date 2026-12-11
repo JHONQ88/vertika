@@ -23,8 +23,9 @@ pub const PERMISOS_FUNCION: [&str; 15] = [
     "configurar_conjunto",
 ];
 
-const CONTADOR: [&str; 8] = [
+const CONTADOR: [&str; 9] = [
     "ver_cartera",
+    "cobrar_cuotas",
     "ver_contratos_arl",
     "pagar_proveedores",
     "contabilizar_facturas",

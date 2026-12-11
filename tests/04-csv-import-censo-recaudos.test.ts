@@ -61,7 +61,10 @@ describe('Módulo 04 · Importación CSV/Excel: Censo, Recaudos, Terceros, Saldo
 
   it('importa censo integral (unidades, vehículos y mascotas) y omite filas TOTAL', () => {
     const unidadesRes = parseUnidadesCsv(PLANTILLA_UNIDADES_CSV);
-    assert.equal(unidadesRes.errors.length, 0);
+    // H2: la plantilla de ejemplo suma 3,52%; ahora se reescala a 100% con aviso.
+    assert.equal(unidadesRes.errors.length, 1);
+    assert.ok(unidadesRes.errors[0].includes('reescalados'));
+    assert.ok(Math.abs(unidadesRes.rows.reduce((s, r) => s + r.coeficiente, 0) - 100) < 0.000001);
     assert.equal(unidadesRes.rows.length, 3);
     assert.equal(unidadesRes.rows[1].tipoOcupacion, 'ARRENDADO');
     assert.equal(unidadesRes.rows[2].tipoOcupacion, 'DESOCUPADO');

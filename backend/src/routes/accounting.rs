@@ -8,7 +8,7 @@ use crate::{
     },
     error::ApiError,
     extract_verified_auth,
-    routes::{CompanyQuery, PeriodQuery},
+    routes::{require_funcion, CompanyQuery, PeriodQuery},
     AppState,
 };
 use axum::{
@@ -587,6 +587,8 @@ pub async fn bill_company_period(
 ) -> Result<Json<Value>, ApiError> {
     let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    // M3: paridad UI/API — la matriz funcional gobierna la facturación.
+    require_funcion(&state.store, &ctx, &company_id, "cobrar_cuotas").await?;
     let req = body.map(|b| b.0).unwrap_or_default();
     let out = state
         .store

@@ -8,7 +8,7 @@ import {
   type PortalUnitLinkItem,
   type SendPortalEmailsResult,
 } from '../api';
-import { cartera } from '../domain/engine';
+import { cartera, esComprobanteApertura } from '../domain/engine';
 import { cuotaMensual } from '../domain/seed';
 import {
   descargarArchivo,
@@ -57,6 +57,12 @@ export function Cartera(props: VistaProps) {
   const puedeEnviarCobros = puedeFuncion(auth.user.rol, 'enviar_cobros', empresa.id);
   const puedeGestionarCobro = puedeFuncion(auth.user.rol, 'gestionar_cobro', empresa.id);
   const puedeEmitirPazSalvo = puedeFuncion(auth.user.rol, 'emitir_paz_y_salvo', empresa.id);
+  // M4: advertir si se factura sin saldos iniciales (riesgo de duplicar cartera).
+  const tieneSaldosIniciales =
+    estado.comprobantes.some(
+      (c) => c.empresaId === empresa.id && esComprobanteApertura(c),
+    ) ||
+    Object.values(empresa.saldosIniciales ?? {}).reduce((s, v) => s + Math.abs(v), 0) > 0;
 
   // Registro rápido de Recibo de Caja (RC)
   const [rcFila, setRcFila] = useState<(typeof filas)[number] | null>(null);
@@ -926,6 +932,23 @@ export function Cartera(props: VistaProps) {
           coeficiente entre {filas.length} unidades, apropiando {empresa.fondoImprevistosPct}% al fondo de imprevistos
           (cuenta <span className="mono">281510</span>).
         </p>
+        {!tieneSaldosIniciales && (
+          <p
+            style={{
+              margin: '0 0 14px',
+              fontSize: 12.5,
+              color: '#92400e',
+              background: '#fffbeb',
+              border: '1px solid #fcd34d',
+              borderRadius: 6,
+              padding: '8px 10px',
+            }}
+          >
+            <strong>Advertencia:</strong> este conjunto aún no tiene saldos iniciales cargados.
+            Si los importas después de facturar, la cartera inicial puede duplicarse con esta
+            causación. Se recomienda importar primero el balance de apertura desde Comprobantes.
+          </p>
+        )}
         <div className="checklist" style={{ marginBottom: 14 }}>
           <div className="check-item">
             <Toggle checked={incluirMora} onChange={setIncluirMora} />

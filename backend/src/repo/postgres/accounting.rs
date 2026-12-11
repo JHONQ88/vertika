@@ -742,11 +742,39 @@ impl PostgresRepo {
             });
         }
 
+        // H1: saldo PP&E real (movimientos + saldos iniciales parametrizados)
+        // para decidir la depreciación; sin PP&E no se causa depreciación.
+        let ppe_mov: Decimal = sqlx::query_scalar(
+            "SELECT COALESCE(SUM(m.debito - m.credito), 0)
+               FROM movimientos_ledger m
+               JOIN comprobantes_contables c ON c.id = m.comprobante_id
+              WHERE c.copropiedad_id = $1
+                AND c.estado <> 'ANULADO'
+                AND c.periodo <= $2
+                AND m.cuenta_codigo IN ('152405','152805')",
+        )
+        .bind(company.uuid)
+        .bind(period)
+        .fetch_one(&mut *tx)
+        .await?;
+        let ppe_apertura: Decimal = ["152405", "152805"]
+            .iter()
+            .map(|code| {
+                company
+                    .saldos_iniciales
+                    .get(*code)
+                    .and_then(|v| v.to_string().parse::<Decimal>().ok())
+                    .unwrap_or_default()
+            })
+            .sum();
+        let ppe_saldo = ppe_mov + ppe_apertura;
+
         let lines = ledger::build_closing_lines(
             period,
             company.escala,
             cartera_total,
             traslado_fondo,
+            ppe_saldo,
             &req,
             &rubros,
         );

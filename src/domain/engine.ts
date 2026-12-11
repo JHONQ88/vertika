@@ -669,12 +669,13 @@ export function previewCierre(
 ): CierrePreview {
   const rows = cartera(comprobantes, empresa, unidades, terceros, periodo);
   const carteraTotal = rows.reduce((s, r) => s + r.saldo, 0);
-  let ppeSaldo = 0;
+  // H1: misma base que el backend (compute_ppe_saldo): saldos iniciales
+  // parametrizados + todos los movimientos activos. La apertura SÍ cuenta
+  // como saldo de PP&E (excluirla solo aplica al traslado del fondo, T09).
+  let ppeSaldo =
+    (empresa.saldosIniciales['152405'] ?? 0) + (empresa.saldosIniciales['152805'] ?? 0);
   for (const c of comprobantes) {
     if (!estaActivo(c) || c.empresaId !== empresa.id || c.periodo > periodo) continue;
-    // El asiento de apertura no es actividad del periodo: si se contara, el
-    // fondo inicial se "trasladaría" otra vez en el primer cierre (T09).
-    if (esComprobanteApertura(c)) continue;
     for (const l of c.lineas) {
       if (l.cuenta === '152405' || l.cuenta === '152805') {
         ppeSaldo += l.debito - l.credito;

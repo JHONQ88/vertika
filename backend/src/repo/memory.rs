@@ -38,7 +38,7 @@ use crate::error::ApiError;
 use crate::placetopay::{self, PlacetoPayConfig, PlacetoPaySessionInput};
 use crate::repo::{
     append_query_param, build_billing_lines, build_portal_rc_lines, build_pre_entry_document,
-    build_reversal_lines, build_wompi_checkout_url, closing_audit_detail, compute_cartera_total,
+    build_reversal_lines, build_wompi_checkout_url, closing_audit_detail, compute_cartera_total, compute_ppe_saldo,
     compute_traslado_fondo, compute_unit_overdue_balances, compute_unit_portal_figures,
     default_rubros_for_company, derive_sigla, extract_digits, last_day_of_period, next_period_ym,
     normalize_batch_coefficients, normalize_frontend_lines, normalize_organizacion_tipo,
@@ -351,6 +351,37 @@ impl MemoryRepo {
                 "Tu periodo de prueba finalizó. Contacta a Vértika para activar tu plan.".into(),
             ));
         }
+        // M2: enforcement de suscripción por copropiedad. Se excluyen de los
+        // roles las empresas SUSPENDIDA/VENCIDA; si no queda ninguna vigente
+        // se rechaza el acceso (SUPER_ADMIN exento).
+        if !found.user.is_super_admin
+            && found.user.rol != Role::SuperAdmin
+            && !found.user.roles.is_empty()
+        {
+            let vigentes: Vec<CompanyRole> = found
+                .user
+                .roles
+                .iter()
+                .filter(|r| {
+                    g.tenant_subscriptions
+                        .get(&r.company_id)
+                        .map(|s| matches!(s.suscripcion_estado.as_str(), "ACTIVA" | "PRUEBA"))
+                        .unwrap_or(true)
+                })
+                .cloned()
+                .collect();
+            if vigentes.is_empty() {
+                return Err(ApiError::Forbidden(
+                    "La suscripción de tu copropiedad está suspendida o vencida. Contacta a Vértika para reactivar el servicio.".into(),
+                ));
+            }
+            let mut user = found.user.clone();
+            user.roles = vigentes;
+            if let Some(first) = user.roles.first() {
+                user.rol = first.role;
+            }
+            return Ok(user);
+        }
         Ok(found.user.clone())
     }
 
@@ -429,6 +460,14 @@ impl MemoryRepo {
             return Err(ApiError::BadRequest(
                 "Ninguna copropiedad válida seleccionada.".into(),
             ));
+        }
+        // B1: la ruta alterna de usuarios también valida el cupo del CONTADOR
+        // (su max_copropiedades fijo en esta ruta es 1).
+        if req.rol == Role::Contador && roles.len() > 1 {
+            return Err(ApiError::unprocessable(format!(
+                "El cupo del plan (1) es menor que las {} copropiedades asignadas. Aumenta el cupo o asigna menos copropiedades.",
+                roles.len()
+            )));
         }
         let user = AuthUser {
             id: format!("usr-{}", Uuid::new_v4().simple()),
@@ -2657,11 +2696,13 @@ impl MemoryRepo {
             compute_cartera_total(&g.estado.comprobantes, &unit_ids, &company.id, period);
         let traslado_fondo =
             compute_traslado_fondo(&g.estado.comprobantes, &company.id, period);
+        let ppe_saldo = compute_ppe_saldo(&g.estado.comprobantes, &company);
         let lines = ledger::build_closing_lines(
             period,
             company.escala,
             cartera_total,
             traslado_fondo,
+            ppe_saldo,
             &req,
             &rubros,
         );

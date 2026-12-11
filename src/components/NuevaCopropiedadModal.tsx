@@ -18,7 +18,7 @@ export function NuevaCopropiedadModal({
   const [nit, setNit] = useState('');
   const [razonSocial, setRazonSocial] = useState('');
   const [nombreCorto, setNombreCorto] = useState('');
-  const [ciudad, setCiudad] = useState('Bogotá D.C.');
+  const [ciudad, setCiudad] = useState('');
   const [direccion, setDireccion] = useState('');
   const [presupuestoAnual, setPresupuestoAnual] = useState('180.000.000');
   const [fondoPct, setFondoPct] = useState('1');
@@ -226,7 +226,7 @@ export function NuevaCopropiedadModal({
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
             <label className="field">
               <span>Ciudad</span>
-              <input value={ciudad} onChange={(e) => setCiudad(e.target.value)} disabled={cupoLleno} />
+              <input value={ciudad} onChange={(e) => setCiudad(e.target.value)} disabled={cupoLleno} placeholder="Ej. Medellín" />
             </label>
             <label className="field">
               <span>Dirección</span>

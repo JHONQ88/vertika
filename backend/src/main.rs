@@ -2129,6 +2129,142 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn p4_suspended_tenant_and_alt_quota_path_block_access() {
+        let router = app();
+        let tok_sa = login_as(&router, "superadmin@vertika.co").await;
+
+        // IDs de las copropiedades demo desde el bootstrap.
+        let boot_res = router
+            .clone()
+            .oneshot(Request::get("/api/v1/bootstrap").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(boot_res.status(), StatusCode::OK);
+        let boot = json_body(boot_res).await;
+        let company_ids: Vec<String> = boot["datos"]["companies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["id"].as_str().unwrap().to_string())
+            .collect();
+        assert!(company_ids.len() >= 2);
+
+        // B1: crear un CONTADOR por /auth/users con más empresas que su cupo (1) -> 422.
+        let denied_quota = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/users")
+                    .header("authorization", format!("Bearer {tok_sa}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "email": "contador-sobrecupo@vertika.co",
+                            "nombre": "Contador Sobrecupo",
+                            "password": "ClaveSegura2026",
+                            "rol": "CONTADOR",
+                            "companyIds": [company_ids[0], company_ids[1]]
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(denied_quota.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        let ok_quota = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/users")
+                    .header("authorization", format!("Bearer {tok_sa}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "email": "contador-dentro@vertika.co",
+                            "nombre": "Contador Dentro",
+                            "password": "ClaveSegura2026",
+                            "rol": "CONTADOR",
+                            "companyIds": [company_ids[0]]
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ok_quota.status(), StatusCode::CREATED);
+
+        // M2: suspender TODAS las copropiedades del contador demo -> login 403.
+        for cid in &company_ids {
+            let upd = router
+                .clone()
+                .oneshot(
+                    Request::patch(format!("/api/v1/admin/tenants/{cid}/subscription"))
+                        .header("authorization", format!("Bearer {tok_sa}"))
+                        .header("content-type", "application/json")
+                        .body(Body::from(
+                            json!({ "suscripcionEstado": "SUSPENDIDA" }).to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(upd.status(), StatusCode::OK, "suspender {cid}");
+        }
+
+        let login_blocked = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/login")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "email": "contador@vertika.co", "password": auth::DEMO_PASSWORD })
+                            .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(login_blocked.status(), StatusCode::FORBIDDEN);
+
+        // Reactivar una sola copropiedad -> el acceso vuelve (solo a esa).
+        let reactivate = router
+            .clone()
+            .oneshot(
+                Request::patch(format!(
+                    "/api/v1/admin/tenants/{}/subscription",
+                    company_ids[0]
+                ))
+                .header("authorization", format!("Bearer {tok_sa}"))
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "suscripcionEstado": "ACTIVA" }).to_string()))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(reactivate.status(), StatusCode::OK);
+
+        let login_ok = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/login")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "email": "contador@vertika.co", "password": auth::DEMO_PASSWORD })
+                            .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(login_ok.status(), StatusCode::OK);
+        let login_json = json_body(login_ok).await;
+        let roles = login_json["user"]["roles"].as_array().unwrap();
+        assert_eq!(roles.len(), 1, "solo la copropiedad activa queda en roles");
+        assert_eq!(roles[0]["company_id"], company_ids[0]);
+    }
+
+    #[tokio::test]
     async fn security_headers_secret_guard_rate_limit_and_tenant_isolation_work() {
         // 1. validate_production_secret rules
         assert!(auth::validate_production_secret(false, true, None).is_ok());

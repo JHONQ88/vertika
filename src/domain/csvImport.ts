@@ -792,6 +792,27 @@ export function parseUnidadesObjects(
       : Number(r.coeficiente.toFixed(6)),
   }));
 
+  // H2: el censo integral es la foto completa del conjunto. Si los coeficientes
+  // en % no suman 100, se reescalan proporcionalmente (con aviso): sin esto,
+  // una plantilla parcial (ej. 3,52%) subfactura el mes en la misma proporción.
+  // Una sola fila no se reescala (puede ser un alta parcial legítima).
+  if (rows.length >= 2) {
+    const sumPct = rows.reduce((s, r) => s + r.coeficiente, 0);
+    if (sumPct > 0 && Math.abs(sumPct - 100) > 0.001) {
+      const factor = 100 / sumPct;
+      for (const r of rows) r.coeficiente = Number((r.coeficiente * factor).toFixed(6));
+      let idxMax = 0;
+      for (let i = 1; i < rows.length; i++) {
+        if (rows[i].coeficiente > rows[idxMax].coeficiente) idxMax = i;
+      }
+      const residual = Number((100 - rows.reduce((s, r) => s + r.coeficiente, 0)).toFixed(6));
+      rows[idxMax].coeficiente = Number((rows[idxMax].coeficiente + residual).toFixed(6));
+      errors.push(
+        `Coeficientes reescalados proporcionalmente de ${sumPct.toFixed(6)}% a 100% (normalización del censo).`,
+      );
+    }
+  }
+
   return { rows, coefNormalizadoDeDecimal, errors };
 }
 

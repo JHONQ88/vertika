@@ -149,7 +149,7 @@ export function matrizRolesPorDefecto(): MatrizRoles {
   return {
     CONTADOR: {
       ver_cartera: true,
-      cobrar_cuotas: false,
+      cobrar_cuotas: true,
       enviar_cobros: false,
       gestionar_cobro: false,
       emitir_paz_y_salvo: false,

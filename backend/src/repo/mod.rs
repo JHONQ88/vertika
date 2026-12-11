@@ -1572,6 +1572,33 @@ pub fn compute_cartera_total(
     ledger::round_cop(total)
 }
 
+/// H1: saldo de PP&E (152405/152805) para decidir la depreciación del cierre.
+/// Incluye saldos iniciales parametrizados —la vía de onboarding normal— y
+/// todos los movimientos activos (la apertura SÍ cuenta como saldo de PP&E;
+/// excluirla solo aplica al traslado del fondo, no al activo).
+pub fn compute_ppe_saldo(
+    entries: &[FrontendComprobante],
+    company: &FrontendCopropiedad,
+) -> Decimal {
+    let mut total = Decimal::ZERO;
+    for code in ["152405", "152805"] {
+        if let Some(v) = company.saldos_iniciales.get(code) {
+            total += *v;
+        }
+    }
+    for c in entries {
+        if c.estado == "ANULADO" || c.empresa_id != company.id {
+            continue;
+        }
+        for l in &c.lineas {
+            if l.cuenta == "152405" || l.cuenta == "152805" {
+                total += l.debito - l.credito;
+            }
+        }
+    }
+    total
+}
+
 pub fn compute_unit_overdue_balances(
     entries: &[FrontendComprobante],
     company_id: &str,
@@ -2221,6 +2248,7 @@ pub fn compute_unit_portal_figures(
 
     let mut cargado_total = Decimal::ZERO;
     let mut pagado_total = Decimal::ZERO;
+    let mut saldo_vencido = Decimal::ZERO;
     let mut movimientos = Vec::new();
 
     for c in entries {
@@ -2246,6 +2274,11 @@ pub fn compute_unit_portal_figures(
         if unit_debit > Decimal::ZERO || unit_credit > Decimal::ZERO {
             cargado_total += unit_debit;
             pagado_total += unit_credit;
+            // M5: solo lo de periodos anteriores al actual puede estar vencido;
+            // la factura del mes corriente es "Pendiente", no mora.
+            if c.periodo.as_str() < company.periodo_actual.as_str() {
+                saldo_vencido += unit_debit - unit_credit;
+            }
             movimientos.push(PortalMovimientoItem {
                 fecha: c.fecha.clone(),
                 periodo: c.periodo.clone(),
@@ -2285,7 +2318,7 @@ pub fn compute_unit_portal_figures(
         "CONGELADA".into()
     } else if saldo_actual <= Decimal::ZERO {
         "AL_DIA".into()
-    } else if cuota_mensual > Decimal::ZERO && saldo_actual > cuota_mensual {
+    } else if saldo_vencido > Decimal::ZERO {
         "EN_MORA".into()
     } else {
         "PENDIENTE".into()

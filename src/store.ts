@@ -765,7 +765,17 @@ export const acciones = {
           referencia: payload.referencia,
           periodo,
         });
-        commitLocal({ ...state, aprobaciones: [sol, ...(state.aprobaciones ?? [])] });
+        const ev = evento(
+          actorActual(),
+          'Solicitó aprobación',
+          `${sol.tipo} · ${sol.titulo}`,
+          empresa.id,
+        );
+        commitLocal({
+          ...state,
+          aprobaciones: [sol, ...(state.aprobaciones ?? [])],
+          auditoria: [ev, ...state.auditoria].slice(0, 200),
+        });
         setSyncStatus({ syncing: false, lastError: null });
         return { ok: true, detalle: `${sol.tipo} · ${sol.titulo}` };
       } catch (e: unknown) {
@@ -816,9 +826,16 @@ export const acciones = {
           decision,
           comentario: comentario?.trim() || undefined,
         });
+        const ev = evento(
+          actorActual(),
+          decision === 'APROBADA' ? 'Aprobó solicitud' : 'Rechazó solicitud',
+          `${sol.tipo} · ${sol.titulo}${comentario?.trim() ? ` — ${comentario.trim()}` : ''}`,
+          empresa.id,
+        );
         commitLocal({
           ...state,
           aprobaciones: (state.aprobaciones ?? []).map((a) => (a.id === sol.id ? sol : a)),
+          auditoria: [ev, ...state.auditoria].slice(0, 200),
         });
         setSyncStatus({ syncing: false, lastError: null });
         return { ok: true, detalle: `${sol.tipo} · ${sol.titulo}` };
@@ -3764,7 +3781,10 @@ async function bootstrapFromApi(requestedCompanyId?: string) {
     return;
   }
   const seq = ++bootstrapSeq;
-  setSyncStatus({ syncing: true, lastError: null });
+  // M1: con token, el contenido no se muestra hasta tener la empresa real
+  // (antes quedaba el estado semilla local —destello de Altavista— porque
+  // hydrated había quedado en true desde la carga sin sesión).
+  setSyncStatus({ syncing: true, hydrated: false, lastError: null });
   try {
     let boot;
     try {
