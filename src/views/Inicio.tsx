@@ -1,11 +1,18 @@
-import { useMemo } from 'react';
-import { cartera, ejecucionPresupuestal, saldoFondoImprevistos as calcularSaldoFondo } from '../domain/engine';
+import { useEffect, useMemo, useState } from 'react';
+import { apiEnabled, type ResumenOperativoApi } from '../api';
+import {
+  cartera,
+  ejecucionPresupuestal,
+  saldoFondoImprevistos as calcularSaldoFondo,
+  type FilaCartera,
+} from '../domain/engine';
 import { cuotaMensual } from '../domain/seed';
 import { descargarArchivo, generarInformeConsejoMensualHTML } from '../domain/reports';
 import { fmtMoney, fmtNum, fmtPeriodo, hoyISO } from '../domain/format';
 import { puedeFuncion, useMatrizRoles, type PermisoFuncion } from '../domain/roles';
 import { nombreParaSaludo } from '../domain/texto';
 import {
+  acciones,
   contratosDe,
   DATOS,
   esPeriodoBloqueado,
@@ -33,6 +40,21 @@ export function Inicio(props: VistaProps) {
   const esLectura = esRevisor || esConsejo;
   const esContador = !esAdmin && !esLectura;
   const bloqueado = esPeriodoBloqueado(estado, estado.periodo);
+  // M6: sin ver_libros el ledger no viaja en el bootstrap; los KPIs vienen
+  // del resumen operativo calculado en el servidor.
+  const sinLibros = apiEnabled && !puedeFuncion(rol, 'ver_libros', empresa.id);
+  const [resumenApi, setResumenApi] = useState<ResumenOperativoApi | null>(null);
+
+  useEffect(() => {
+    if (!sinLibros) return;
+    let cancelled = false;
+    void acciones.cargarResumenOperativo(estado.periodo).then((res) => {
+      if (!cancelled && res.ok) setResumenApi(res.resumen ?? null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [sinLibros, empresa.id, estado.periodo]);
   const primerNombre = auth.user.nombre.trim().split(/\s+/)[0] || auth.user.nombre;
 
   const unidadesEmpresa = useMemo(
@@ -184,6 +206,22 @@ export function Inicio(props: VistaProps) {
   }, [empresa, estado, unidadesEmpresa, filasCartera]);
 
   const resumenCartera = useMemo(() => {
+    if (sinLibros) {
+      const r = resumenApi;
+      return {
+        total: r?.carteraTotal ?? 0,
+        enMoraCount: r?.unidadesEnMora ?? 0,
+        alDia: r?.unidadesAlDia ?? 0,
+        topDeudores: (r?.topMorosos ?? []).map(
+          (m) =>
+            ({
+              unidad: { id: m.unidadId, torre: m.torre, numero: m.numero },
+              propietario: { nombre: m.propietario },
+              saldo: m.saldo,
+            }) as unknown as FilaCartera,
+        ),
+      };
+    }
     const total = filasCartera.reduce((s, f) => s + Math.max(0, f.saldo), 0);
     const enMora = filasCartera.filter((f) => f.estado === 'EN_MORA');
     const alDia = filasCartera.filter((f) => f.estado === 'AL_DIA').length;
@@ -192,9 +230,24 @@ export function Inicio(props: VistaProps) {
       .sort((a, b) => b.saldo - a.saldo)
       .slice(0, 5);
     return { total, enMoraCount: enMora.length, alDia, topDeudores };
-  }, [filasCartera]);
+  }, [filasCartera, sinLibros, resumenApi]);
 
   const resumenProveedores = useMemo(() => {
+    if (sinLibros) {
+      const r = resumenApi;
+      return {
+        total: r?.cxpTotal ?? 0,
+        count: r?.cxpProveedores ?? 0,
+        top: (r?.topProveedores ?? []).map((p) => ({
+          id: p.terceroId,
+          nombre: p.nombre,
+          doc: p.documento,
+          facturado: 0,
+          pagado: 0,
+          saldo: p.saldo,
+        })),
+      };
+    }
     const map = new Map<string, { id: string; nombre: string; doc: string; facturado: number; pagado: number }>();
     for (const c of estado.comprobantes) {
       if (c.estado === 'ANULADO' || c.empresaId !== empresa.id) continue;
@@ -220,9 +273,9 @@ export function Inicio(props: VistaProps) {
       .sort((a, b) => b.saldo - a.saldo);
     const total = lista.reduce((s, x) => s + x.saldo, 0);
     return { total, count: lista.length, top: lista.slice(0, 5) };
-  }, [estado.comprobantes, empresa.id]);
+  }, [estado.comprobantes, empresa.id, sinLibros, resumenApi]);
 
-  const disponiblesBancos = useMemo(() => {
+  const disponiblesBancosLocal = useMemo(() => {
     let total = (empresa.saldosIniciales['111005'] ?? 0) + (empresa.saldosIniciales['110505'] ?? 0);
     for (const c of estado.comprobantes) {
       if (c.estado === 'ANULADO' || c.empresaId !== empresa.id) continue;
@@ -234,20 +287,34 @@ export function Inicio(props: VistaProps) {
     }
     return total;
   }, [estado.comprobantes, empresa]);
+  const disponiblesBancos = sinLibros
+    ? (resumenApi?.bancosDisponible ?? 0)
+    : disponiblesBancosLocal;
 
   const saldoFondoImprevistos = useMemo(
-    () => calcularSaldoFondo(estado.comprobantes, empresa, estado.periodo),
-    [estado.comprobantes, empresa, estado.periodo],
+    () =>
+      sinLibros
+        ? (resumenApi?.fondoImprevistos ?? 0)
+        : calcularSaldoFondo(estado.comprobantes, empresa, estado.periodo),
+    [sinLibros, resumenApi, estado.comprobantes, empresa, estado.periodo],
   );
 
   const resumenPresupuesto = useMemo(() => {
+    if (sinLibros) {
+      return {
+        presupuesto: resumenApi?.ejecucionPresupuesto ?? 0,
+        ejecutado: resumenApi?.ejecucionEjecutado ?? 0,
+        pct: resumenApi?.ejecucionPct ?? 0,
+        filas: [],
+      };
+    }
     const rubros = DATOS.rubros.filter((r) => r.empresaId === empresa.id);
     const filas = ejecucionPresupuestal(estado.comprobantes, empresa, rubros, estado.periodo);
     const presupuesto = filas.reduce((s, f) => s + f.presupuesto, 0);
     const ejecutado = filas.reduce((s, f) => s + f.ejecutado, 0);
     const pct = presupuesto > 0 ? Math.round((ejecutado / presupuesto) * 100) : 0;
     return { presupuesto, ejecutado, pct, filas };
-  }, [estado.comprobantes, empresa, estado.periodo]);
+  }, [sinLibros, resumenApi, estado.comprobantes, empresa, estado.periodo]);
 
   const descargarInformeConsejo = () => {
     const html = generarInformeConsejoMensualHTML({
@@ -349,9 +416,11 @@ export function Inicio(props: VistaProps) {
         subtitle={`${empresa.nombreCorto} · ${fmtPeriodo(estado.periodo)} · ${etiquetaRol(rol)} · ${subtituloPerfil}`}
         actions={
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <Btn size="sm" variant="outline" icon="file" onClick={descargarInformeConsejo}>
-              Informe Consejo (PDF)
-            </Btn>
+            {!sinLibros && (
+              <Btn size="sm" variant="outline" icon="file" onClick={descargarInformeConsejo}>
+                Informe Consejo (PDF)
+              </Btn>
+            )}
             <Badge tone={bloqueado ? 'warn' : 'ok'}>
               {bloqueado ? 'Periodo cerrado' : 'Periodo abierto'}
             </Badge>

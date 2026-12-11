@@ -47,7 +47,10 @@ use crate::domain::{
 use crate::error::ApiError;
 use crate::placetopay::{self, PlacetoPayConfig, PlacetoPaySessionInput};
 use crate::repo::{
-    append_query_param, audit_note_detalle, normalize_approval_decision, validate_approval_input, build_billing_lines, build_portal_rc_lines, build_pre_entry_document,
+    append_query_param, audit_note_detalle, CarteraFilaOut, compute_cartera_rows,
+    compute_ces_dispersion, compute_cuentas_por_pagar, compute_ejecucion,
+    compute_resumen_operativo, compute_resumen_periodo, EjecucionReportOut, ProveedoresReportOut,
+    ResumenOperativoOut, normalize_approval_decision, validate_approval_input, build_billing_lines, build_portal_rc_lines, build_pre_entry_document,
     build_reversal_lines, build_wompi_checkout_url, closing_audit_detail,
     compute_unit_overdue_balances, compute_unit_portal_figures, default_rubros_for_company,
     derive_sigla, extract_digits, last_day_of_period, next_period_ym,

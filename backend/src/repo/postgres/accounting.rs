@@ -793,6 +793,162 @@ impl PostgresRepo {
         Ok(lines)
     }
 
+    async fn load_report_bundle(
+        &self,
+        company_id: &str,
+    ) -> Result<
+        (
+            CompanyRow,
+            BootstrapDatos,
+            FrontendEstadoApp,
+            Vec<LedgerAccount>,
+        ),
+        ApiError,
+    > {
+        let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let accounts = Self::fetch_company_puc_tx(&mut tx, company.uuid).await?;
+        tx.commit().await?;
+        let (datos, estado) = self
+            .load_bundle_inner(Some(&[company.slug.clone()]), Some(&company.slug.clone()), true)
+            .await?;
+        Ok((company, datos, estado, accounts))
+    }
+
+    fn report_company(
+        datos: &BootstrapDatos,
+        row: &CompanyRow,
+    ) -> Result<FrontendCopropiedad, ApiError> {
+        datos
+            .companies
+            .iter()
+            .find(|c| c.id == row.slug)
+            .cloned()
+            .ok_or_else(|| {
+                ApiError::NotFound(format!("Copropiedad '{}' no encontrada.", row.slug))
+            })
+    }
+
+    pub async fn cartera_report(
+        &self,
+        company_id: &str,
+        period: &str,
+    ) -> Result<Vec<CarteraFilaOut>, ApiError> {
+        let (row, datos, estado, _accounts) = self.load_report_bundle(company_id).await?;
+        let company = Self::report_company(&datos, &row)?;
+        let period = if period.trim().is_empty() {
+            company.periodo_actual.as_str()
+        } else {
+            period
+        };
+        let units: Vec<_> = datos
+            .units
+            .iter()
+            .filter(|u| u.empresa_id == company.id)
+            .cloned()
+            .collect();
+        Ok(compute_cartera_rows(
+            &estado.comprobantes,
+            &company,
+            &units,
+            &datos.terceros,
+            period,
+        ))
+    }
+
+    pub async fn proveedores_report(
+        &self,
+        company_id: &str,
+        period: &str,
+    ) -> Result<ProveedoresReportOut, ApiError> {
+        let (row, datos, estado, _accounts) = self.load_report_bundle(company_id).await?;
+        let company = Self::report_company(&datos, &row)?;
+        let period = if period.trim().is_empty() {
+            company.periodo_actual.as_str()
+        } else {
+            period
+        };
+        Ok(ProveedoresReportOut {
+            proveedores: compute_cuentas_por_pagar(
+                &estado.comprobantes,
+                &company.id,
+                &datos.terceros,
+                period,
+            ),
+            ces: compute_ces_dispersion(&estado.comprobantes, &company.id, period),
+        })
+    }
+
+    pub async fn ejecucion_report(
+        &self,
+        company_id: &str,
+        period: &str,
+        alcance: &str,
+    ) -> Result<EjecucionReportOut, ApiError> {
+        let (row, datos, estado, accounts) = self.load_report_bundle(company_id).await?;
+        let company = Self::report_company(&datos, &row)?;
+        let period = if period.trim().is_empty() {
+            company.periodo_actual.as_str()
+        } else {
+            period
+        };
+        let units: Vec<_> = datos
+            .units
+            .iter()
+            .filter(|u| u.empresa_id == company.id)
+            .cloned()
+            .collect();
+        let rubros: Vec<_> = datos
+            .rubros
+            .iter()
+            .filter(|r| r.empresa_id == company.id)
+            .cloned()
+            .collect();
+        let filas =
+            compute_ejecucion(&estado.comprobantes, &company, &rubros, &accounts, period, alcance);
+        let cartera_rows =
+            compute_cartera_rows(&estado.comprobantes, &company, &units, &datos.terceros, period);
+        let resumen =
+            compute_resumen_periodo(&estado.comprobantes, &company, &accounts, period, &cartera_rows);
+        Ok(EjecucionReportOut { filas, resumen })
+    }
+
+    pub async fn resumen_operativo(
+        &self,
+        company_id: &str,
+        period: &str,
+    ) -> Result<ResumenOperativoOut, ApiError> {
+        let (row, datos, estado, accounts) = self.load_report_bundle(company_id).await?;
+        let company = Self::report_company(&datos, &row)?;
+        let period = if period.trim().is_empty() {
+            company.periodo_actual.as_str()
+        } else {
+            period
+        };
+        let units: Vec<_> = datos
+            .units
+            .iter()
+            .filter(|u| u.empresa_id == company.id)
+            .cloned()
+            .collect();
+        let rubros: Vec<_> = datos
+            .rubros
+            .iter()
+            .filter(|r| r.empresa_id == company.id)
+            .cloned()
+            .collect();
+        Ok(compute_resumen_operativo(
+            &estado.comprobantes,
+            &company,
+            &units,
+            &datos.terceros,
+            &rubros,
+            &accounts,
+            period,
+        ))
+    }
+
     pub async fn close_period(
         &self,
         company_id: &str,

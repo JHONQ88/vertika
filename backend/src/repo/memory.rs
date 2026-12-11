@@ -38,7 +38,10 @@ use crate::error::ApiError;
 use crate::placetopay::{self, PlacetoPayConfig, PlacetoPaySessionInput};
 use crate::repo::{
     append_query_param, build_billing_lines, build_portal_rc_lines, build_pre_entry_document,
-    build_reversal_lines, build_wompi_checkout_url, closing_audit_detail, compute_cartera_total, compute_ppe_saldo,
+    build_reversal_lines, build_wompi_checkout_url, CarteraFilaOut, closing_audit_detail,
+    compute_cartera_rows, compute_cartera_total, compute_ces_dispersion, compute_cuentas_por_pagar,
+    compute_ejecucion, compute_ppe_saldo, compute_resumen_operativo, compute_resumen_periodo,
+    EjecucionReportOut, ProveedoresReportOut, ResumenOperativoOut,
     compute_traslado_fondo, compute_unit_overdue_balances, compute_unit_portal_figures,
     default_rubros_for_company, derive_sigla, extract_digits, last_day_of_period, next_period_ym,
     normalize_batch_coefficients, normalize_frontend_lines, normalize_organizacion_tipo,
@@ -2832,6 +2835,141 @@ impl MemoryRepo {
         let g = self.inner.read().await;
         let company = Self::find_company(&g.datos, company_id)?.clone();
         Ok(Self::closing_lines_for(&g, &company, period, req))
+    }
+
+    pub async fn cartera_report(
+        &self,
+        company_id: &str,
+        period: &str,
+    ) -> Result<Vec<CarteraFilaOut>, ApiError> {
+        let g = self.inner.read().await;
+        let company = Self::find_company(&g.datos, company_id)?.clone();
+        let period = if period.trim().is_empty() {
+            company.periodo_actual.as_str()
+        } else {
+            period
+        };
+        let units: Vec<_> = g
+            .datos
+            .units
+            .iter()
+            .filter(|u| u.empresa_id == company.id)
+            .cloned()
+            .collect();
+        Ok(compute_cartera_rows(
+            &g.estado.comprobantes,
+            &company,
+            &units,
+            &g.datos.terceros,
+            period,
+        ))
+    }
+
+    pub async fn proveedores_report(
+        &self,
+        company_id: &str,
+        period: &str,
+    ) -> Result<ProveedoresReportOut, ApiError> {
+        let g = self.inner.read().await;
+        let company = Self::find_company(&g.datos, company_id)?.clone();
+        let period = if period.trim().is_empty() {
+            company.periodo_actual.as_str()
+        } else {
+            period
+        };
+        Ok(ProveedoresReportOut {
+            proveedores: compute_cuentas_por_pagar(
+                &g.estado.comprobantes,
+                &company.id,
+                &g.datos.terceros,
+                period,
+            ),
+            ces: compute_ces_dispersion(&g.estado.comprobantes, &company.id, period),
+        })
+    }
+
+    pub async fn ejecucion_report(
+        &self,
+        company_id: &str,
+        period: &str,
+        alcance: &str,
+    ) -> Result<EjecucionReportOut, ApiError> {
+        let g = self.inner.read().await;
+        let company = Self::find_company(&g.datos, company_id)?.clone();
+        let period = if period.trim().is_empty() {
+            company.periodo_actual.as_str()
+        } else {
+            period
+        };
+        let units: Vec<_> = g
+            .datos
+            .units
+            .iter()
+            .filter(|u| u.empresa_id == company.id)
+            .cloned()
+            .collect();
+        let rubros: Vec<_> = g
+            .datos
+            .rubros
+            .iter()
+            .filter(|r| r.empresa_id == company.id)
+            .cloned()
+            .collect();
+        let filas = compute_ejecucion(
+            &g.estado.comprobantes,
+            &company,
+            &rubros,
+            &g.puc,
+            period,
+            alcance,
+        );
+        let cartera_rows =
+            compute_cartera_rows(&g.estado.comprobantes, &company, &units, &g.datos.terceros, period);
+        let resumen = compute_resumen_periodo(
+            &g.estado.comprobantes,
+            &company,
+            &g.puc,
+            period,
+            &cartera_rows,
+        );
+        Ok(EjecucionReportOut { filas, resumen })
+    }
+
+    pub async fn resumen_operativo(
+        &self,
+        company_id: &str,
+        period: &str,
+    ) -> Result<ResumenOperativoOut, ApiError> {
+        let g = self.inner.read().await;
+        let company = Self::find_company(&g.datos, company_id)?.clone();
+        let period = if period.trim().is_empty() {
+            company.periodo_actual.as_str()
+        } else {
+            period
+        };
+        let units: Vec<_> = g
+            .datos
+            .units
+            .iter()
+            .filter(|u| u.empresa_id == company.id)
+            .cloned()
+            .collect();
+        let rubros: Vec<_> = g
+            .datos
+            .rubros
+            .iter()
+            .filter(|r| r.empresa_id == company.id)
+            .cloned()
+            .collect();
+        Ok(compute_resumen_operativo(
+            &g.estado.comprobantes,
+            &company,
+            &units,
+            &g.datos.terceros,
+            &rubros,
+            &g.puc,
+            period,
+        ))
     }
 
     pub async fn reopen_period(

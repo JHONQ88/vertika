@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { apiEnabled, type CesApi, type ProveedorFilaApi } from '../api';
 import { cuentasPorPagar } from '../domain/engine';
 import { fmtMoney, fmtPeriodo, hoyISO } from '../domain/format';
 import { descargarArchivo, generarArchivoDispersionCsv, type FilaDispersion } from '../domain/reports';
@@ -23,6 +24,25 @@ export function ProveedoresPagar(props: VistaProps) {
     tienePermiso(auth.user.rol, 'contabilidad') ||
     (tienePermiso(auth.user.rol, 'maestros') && puedeFuncion(auth.user.rol, 'pagar_proveedores', empresa.id));
   const bloqueado = esPeriodoBloqueado(estado, estado.periodo);
+  // M6: sin ver_libros no hay ledger local; CxP y CE vienen del servidor.
+  const sinLibros = apiEnabled && !puedeFuncion(auth.user.rol, 'ver_libros', empresa.id);
+  const [proveedoresApi, setProveedoresApi] = useState<{
+    proveedores: ProveedorFilaApi[];
+    ces: CesApi[];
+  } | null>(null);
+
+  useEffect(() => {
+    if (!sinLibros) return;
+    let cancelled = false;
+    void acciones.cargarProveedoresReporte(estado.periodo).then((res) => {
+      if (!cancelled && res.ok) {
+        setProveedoresApi({ proveedores: res.proveedores ?? [], ces: res.ces ?? [] });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [sinLibros, empresa.id, estado.periodo]);
 
   const [q, setQ] = useState('');
   const [vistaEdades, setVistaEdades] = useState(false);
@@ -100,8 +120,11 @@ export function ProveedoresPagar(props: VistaProps) {
   };
 
   const proveedores = useMemo(
-    () => cuentasPorPagar(estado.comprobantes, empresa.id, DATOS.terceros, estado.periodo),
-    [estado.comprobantes, empresa.id, estado.periodo],
+    () =>
+      sinLibros
+        ? (proveedoresApi?.proveedores ?? [])
+        : cuentasPorPagar(estado.comprobantes, empresa.id, DATOS.terceros, estado.periodo),
+    [sinLibros, proveedoresApi, estado.comprobantes, empresa.id, estado.periodo],
   );
 
   const filtradosBase = useMemo(() => {
@@ -253,20 +276,42 @@ export function ProveedoresPagar(props: VistaProps) {
   };
 
   const generarDispersion = () => {
-    const ces = estado.comprobantes.filter(
-      (c) =>
-        c.empresaId === empresa.id &&
-        c.tipo === 'CE' &&
-        c.estado !== 'ANULADO' &&
-        c.periodo === estado.periodo,
-    );
+    type CeItem = {
+      fecha: string;
+      consecutivo: number;
+      referencia?: string;
+      totalDebito: number;
+      terceroId?: string;
+    };
+    const items: CeItem[] = sinLibros
+      ? (proveedoresApi?.ces ?? []).map((c) => ({
+          fecha: c.fecha,
+          consecutivo: c.consecutivo,
+          referencia: c.referencia ?? undefined,
+          totalDebito: c.totalDebito,
+          terceroId: c.terceroId ?? undefined,
+        }))
+      : estado.comprobantes
+          .filter(
+            (c) =>
+              c.empresaId === empresa.id &&
+              c.tipo === 'CE' &&
+              c.estado !== 'ANULADO' &&
+              c.periodo === estado.periodo,
+          )
+          .map((c) => ({
+            fecha: c.fecha,
+            consecutivo: c.consecutivo,
+            referencia: c.referencia ?? undefined,
+            totalDebito: c.totalDebito,
+            terceroId: c.lineas.find((l) => l.debito > 0 && l.terceroId)?.terceroId,
+          }));
+    const ces = items;
     const filas: FilaDispersion[] = [];
     let omitidos = 0;
     for (const ce of ces) {
-      const lineaPago =
-        ce.lineas.find((l) => l.terceroId && l.debito > 0) ?? ce.lineas.find((l) => l.debito > 0);
-      const ter = lineaPago?.terceroId
-        ? DATOS.terceros.find((t) => t.id === lineaPago.terceroId)
+      const ter = ce.terceroId
+        ? DATOS.terceros.find((t) => t.id === ce.terceroId)
         : undefined;
       if (!ter?.cuentaBancaria?.trim() || !ter?.banco?.trim()) {
         omitidos += 1;
@@ -274,14 +319,14 @@ export function ProveedoresPagar(props: VistaProps) {
       }
       filas.push({
         fecha: ce.fecha,
-        comprobante: `${ce.tipo}-${ce.consecutivo}`,
+        comprobante: `CE-${ce.consecutivo}`,
         beneficiario: ter.nombre,
         documento: ter.documento,
         banco: ter.banco,
         tipoCuenta: ter.tipoCuenta ?? '',
         cuenta: ter.cuentaBancaria,
         valor: ce.totalDebito,
-        referencia: ce.referencia ?? `${ce.tipo}-${ce.consecutivo}`,
+        referencia: ce.referencia ?? `CE-${ce.consecutivo}`,
       });
     }
     if (filas.length === 0) {

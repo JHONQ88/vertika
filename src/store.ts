@@ -25,6 +25,7 @@ import { deriveCodigoUnidad } from './domain/csvImport';
 import { CUENTAS, CUENTA_MAP } from './domain/puc';
 import {
   cartera,
+  type FilaCartera,
   lineasCierre,
   previewCierre,
   proximoConsecutivo,
@@ -52,6 +53,11 @@ import {
   bulkImportRubrosApi,
   bulkImportUnitsApi,
   changePasswordApi,
+  type CesApi,
+  type EjecucionFilaApi,
+  type ProveedorFilaApi,
+  type ResumenOperativoApi,
+  type ResumenPeriodoApi,
   type BulkImportBlindajePayload,
   type BulkImportBlindajeResult,
   type BulkImportCensoPayload,
@@ -65,6 +71,10 @@ import {
   type BulkImportUnitRow,
   type BulkImportUnitsResult,
   closePeriodApi,
+  fetchCarteraReporteApi,
+  fetchEjecucionReporteApi,
+  fetchProveedoresReporteApi,
+  fetchResumenOperativoApi,
   previewCloseApi,
   copyThirdPartiesApi,
   createCompanyApi,
@@ -3526,6 +3536,64 @@ export const acciones = {
     const ev = evento(actorActual(), 'Actualizó parámetros', empresa.razonSocial);
     commitLocal({ ...state, auditoria: [ev, ...state.auditoria].slice(0, 200) });
     return { ok: true, detalle: empresa.razonSocial };
+  },
+
+  /** M6: reportes operativos server-side (para roles sin `ver_libros`, p. ej. Administrador). */
+  async cargarCarteraReporte(
+    periodo?: string,
+  ): Promise<Resultado & { filas?: FilaCartera[] }> {
+    if (!apiEnabled) return { ok: false, error: 'El reporte de cartera requiere el backend.' };
+    try {
+      const res = await fetchCarteraReporteApi(empresaActiva(state).id, periodo ?? state.periodo);
+      return {
+        ok: true,
+        filas: res.filas.map((f) => ({
+          ...f,
+          propietario: f.propietario ?? undefined,
+          arrendatario: f.arrendatario ?? undefined,
+          estado: f.estado as FilaCartera['estado'],
+        })),
+      };
+    } catch (e: unknown) {
+      return { ok: false, error: e instanceof Error ? e.message : 'No se pudo cargar la cartera.' };
+    }
+  },
+
+  async cargarProveedoresReporte(
+    periodo?: string,
+  ): Promise<Resultado & { proveedores?: ProveedorFilaApi[]; ces?: CesApi[] }> {
+    if (!apiEnabled) return { ok: false, error: 'El reporte requiere el backend.' };
+    try {
+      const res = await fetchProveedoresReporteApi(empresaActiva(state).id, periodo ?? state.periodo);
+      return { ok: true, proveedores: res.proveedores, ces: res.ces };
+    } catch (e: unknown) {
+      return { ok: false, error: e instanceof Error ? e.message : 'No se pudieron cargar los proveedores.' };
+    }
+  },
+
+  async cargarEjecucionReporte(
+    periodo: string,
+    alcance: string,
+  ): Promise<Resultado & { filas?: EjecucionFilaApi[]; resumen?: ResumenPeriodoApi }> {
+    if (!apiEnabled) return { ok: false, error: 'El reporte requiere el backend.' };
+    try {
+      const res = await fetchEjecucionReporteApi(empresaActiva(state).id, periodo, alcance);
+      return { ok: true, filas: res.filas, resumen: res.resumen };
+    } catch (e: unknown) {
+      return { ok: false, error: e instanceof Error ? e.message : 'No se pudo cargar la ejecución.' };
+    }
+  },
+
+  async cargarResumenOperativo(
+    periodo?: string,
+  ): Promise<Resultado & { resumen?: ResumenOperativoApi }> {
+    if (!apiEnabled) return { ok: false, error: 'El resumen requiere el backend.' };
+    try {
+      const res = await fetchResumenOperativoApi(empresaActiva(state).id, periodo ?? state.periodo);
+      return { ok: true, resumen: res };
+    } catch (e: unknown) {
+      return { ok: false, error: e instanceof Error ? e.message : 'No se pudo cargar el resumen.' };
+    }
   },
 
   /** Preview del cierre con el cálculo del backend (fuente única); en local usa el motor. */

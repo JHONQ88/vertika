@@ -159,3 +159,15 @@ El código actual **recibe** UBL 2.1 DIAN (Bandeja/pre-asientos) y contabiliza D
 
 ### OCR — no implementado: decisión de proveedor
 Tesseract.js en el navegador implica assets WASM pesados y precisión pobre en documentos contables locales (facturas escaneadas con sellos); un proveedor de visión documental daría mejor resultado pero es una integración paga externa. La vía estructurada principal en Colombia (XML DIAN por correo/drag&drop) ya está cubierta. Se deja como decisión de proveedor cuando exista volumen de documentos en papel.
+
+---
+
+## 10. Ítem 6 · Cartera y reportes server-side; el Administrador ya no recibe el ledger (11-12-2026)
+
+Cierre de la minimización M6 (el resto de B2 queda como postura documentada en §8):
+
+- **Endpoints de reportes operativos** (réplica exacta del motor en Rust, `repo/mod.rs`): `GET reports/cartera` (filas FIFO con edades/estado idénticos a `cartera()`), `GET reports/proveedores` (CxP 220505 por proveedor + CE del periodo para dispersión), `GET reports/ejecucion` (filas + resumen del periodo, alcances anual/acumulado/mensual) y `GET reports/resumen-operativo` (KPIs del Inicio: cartera, bancos, fondo 281510+281005, CxP, ejecución y tops). Roles: cartera/proveedores/resumen para Contador+Administrador (+`ver_cartera` en cartera); ejecución suma Revisor/Consejo (lectura).
+- **Bootstrap sin ledger para el Administrador:** `filter_bootstrap_by_role` ahora también suprime `estado.comprobantes` para cuentas operadoras sin rol Contador (antes solo `preAsientos`). Consejo y Revisor conservan el ledger (su Informe Consejo y libros lo calculan en cliente; excepción de gobernanza documentada).
+- **Frontend condicionado por `ver_libros`:** Cartera, Inicio, Presupuesto y Proveedores por Pagar consumen los reportes cuando el rol no tiene `ver_libros` (botón «Informe Consejo» oculto en ese modo porque se genera desde el ledger local). El camino local del Contador no cambió.
+- **Pruebas:** paridad cartera↔mayor contra el balance (`p4_admin_books_minimization_work` extendida: bootstrap admin sin comprobantes ni pre-asientos, contador con ambos; endpoints 200/403 por rol; suma de saldos de cartera = movimientos 130505…130520 del balance). **Suite: 42/42 frontend · 71/71 backend.**
+- **Verificación E2E local** (backend en memoria + Vite): como Administrador demo, Inicio/Cartera/Proveedores/Presupuesto se poblaron desde el servidor con totales idénticos a la ruta local (cartera $44.998.000, CxP $75.891.000, ejecución $125.052.000) y como Contador la ruta local siguió intacta (Informe visible, mismas cifras). Consola sin errores en ambos roles.

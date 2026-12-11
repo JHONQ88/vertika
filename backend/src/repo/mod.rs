@@ -1,6 +1,8 @@
 pub mod memory;
 pub mod postgres;
 
+use serde::{Deserialize, Serialize};
+
 use crate::auth::{
     self, AdminContadorItem, AdminDeleteCompanyResponse, AdminDeleteUserResponse, AdminOverviewResponse, AdminPlanItem, Role,
     AdminSupportSessionResponse, AdminTenantHealthItem, AuthUser, CreateContadorRequest,
@@ -446,6 +448,51 @@ impl Store {
         match self {
             Store::Memory(r) => r.close_period(company_id, period, req, actor).await,
             Store::Postgres(r) => r.close_period(company_id, period, req, actor).await,
+        }
+    }
+
+    pub async fn cartera_report(
+        &self,
+        company_id: &str,
+        period: &str,
+    ) -> Result<Vec<CarteraFilaOut>, ApiError> {
+        match self {
+            Store::Memory(r) => r.cartera_report(company_id, period).await,
+            Store::Postgres(r) => r.cartera_report(company_id, period).await,
+        }
+    }
+
+    pub async fn proveedores_report(
+        &self,
+        company_id: &str,
+        period: &str,
+    ) -> Result<ProveedoresReportOut, ApiError> {
+        match self {
+            Store::Memory(r) => r.proveedores_report(company_id, period).await,
+            Store::Postgres(r) => r.proveedores_report(company_id, period).await,
+        }
+    }
+
+    pub async fn ejecucion_report(
+        &self,
+        company_id: &str,
+        period: &str,
+        alcance: &str,
+    ) -> Result<EjecucionReportOut, ApiError> {
+        match self {
+            Store::Memory(r) => r.ejecucion_report(company_id, period, alcance).await,
+            Store::Postgres(r) => r.ejecucion_report(company_id, period, alcance).await,
+        }
+    }
+
+    pub async fn resumen_operativo(
+        &self,
+        company_id: &str,
+        period: &str,
+    ) -> Result<ResumenOperativoOut, ApiError> {
+        match self {
+            Store::Memory(r) => r.resumen_operativo(company_id, period).await,
+            Store::Postgres(r) => r.resumen_operativo(company_id, period).await,
         }
     }
 
@@ -1632,6 +1679,750 @@ pub fn compute_ppe_saldo(
         }
     }
     total
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EdadesSaldoOut {
+    #[serde(rename = "d0_30")]
+    pub d0_30: Decimal,
+    #[serde(rename = "d31_60")]
+    pub d31_60: Decimal,
+    #[serde(rename = "d61_90")]
+    pub d61_90: Decimal,
+    #[serde(rename = "d90Mas")]
+    pub d90_mas: Decimal,
+    pub dias_max: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CarteraFilaOut {
+    pub unidad: FrontendUnidad,
+    pub propietario: Option<FrontendTercero>,
+    pub arrendatario: Option<FrontendTercero>,
+    pub coeficiente: Decimal,
+    pub cuota: Decimal,
+    pub cargado: Decimal,
+    pub pagado: Decimal,
+    pub saldo: Decimal,
+    pub meses_mora: i64,
+    pub dias_vencido: i64,
+    pub periodo_mas_antiguo: Option<String>,
+    pub estado: String,
+    pub edades: EdadesSaldoOut,
+}
+
+fn day_number(fecha: &str) -> i64 {
+    chrono::NaiveDate::parse_from_str(fecha.trim(), "%Y-%m-%d")
+        .map(|d| d.num_days_from_ce() as i64)
+        .unwrap_or(0)
+}
+
+/// Meses de diferencia entre dos periodos YYYY-MM (réplica de `diasVencido` del motor).
+pub fn dias_vencido_periods(desde: &str, hasta: &str) -> i64 {
+    let parse = |p: &str| -> (i64, i64) {
+        let mut it = p.split('-');
+        let y: i64 = it.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+        let m: i64 = it.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+        (y, m)
+    };
+    let (y1, m1) = parse(desde);
+    let (y2, m2) = parse(hasta);
+    (y2 - y1) * 12 + (m2 - m1)
+}
+
+/// Réplica de `calcularEdadesFIFO` del motor: abonos a los cargos más viejos primero.
+pub fn calcular_edades_fifo(
+    cargos: &[(String, Decimal)],
+    total_pagado: Decimal,
+    fecha_corte: &str,
+) -> EdadesSaldoOut {
+    let threshold = Decimal::new(1, 2);
+    let corte = day_number(fecha_corte);
+    let mut ordenados: Vec<&(String, Decimal)> =
+        cargos.iter().filter(|(_, m)| *m > threshold).collect();
+    ordenados.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut por_aplicar = total_pagado.max(Decimal::ZERO);
+    let mut out = EdadesSaldoOut {
+        d0_30: Decimal::ZERO,
+        d31_60: Decimal::ZERO,
+        d61_90: Decimal::ZERO,
+        d90_mas: Decimal::ZERO,
+        dias_max: 0,
+    };
+    for (fecha, monto) in ordenados {
+        let mut pendiente = *monto;
+        if por_aplicar > threshold {
+            let cubierto = pendiente.min(por_aplicar);
+            pendiente -= cubierto;
+            por_aplicar -= cubierto;
+        }
+        if pendiente <= threshold {
+            continue;
+        }
+        let dias = (corte - day_number(fecha)).max(0);
+        if dias > out.dias_max {
+            out.dias_max = dias;
+        }
+        if dias <= 30 {
+            out.d0_30 += pendiente;
+        } else if dias <= 60 {
+            out.d31_60 += pendiente;
+        } else if dias <= 90 {
+            out.d61_90 += pendiente;
+        } else {
+            out.d90_mas += pendiente;
+        }
+    }
+    out
+}
+
+/// Réplica server-side de `cartera()` del motor (misma semántica FIFO/estados).
+pub fn compute_cartera_rows(
+    entries: &[FrontendComprobante],
+    company: &FrontendCopropiedad,
+    units: &[FrontendUnidad],
+    terceros: &[FrontendTercero],
+    period: &str,
+) -> Vec<CarteraFilaOut> {
+    let threshold = Decimal::new(1, 2);
+    let fecha_corte = last_day_of_period(period).unwrap_or_else(|_| period.to_string());
+    let mut periodos: Vec<String> = Vec::new();
+    for c in entries {
+        if c.estado != "ANULADO"
+            && c.empresa_id == company.id
+            && c.periodo.as_str() <= period
+            && !periodos.contains(&c.periodo)
+        {
+            periodos.push(c.periodo.clone());
+        }
+    }
+    periodos.sort();
+
+    units
+        .iter()
+        .map(|unidad| {
+            let mut cargado = Decimal::ZERO;
+            let mut pagado = Decimal::ZERO;
+            let mut saldo_por_periodo = Decimal::ZERO;
+            let mut periodo_mas_antiguo: Option<String> = None;
+            let mut meses_mora: i64 = 0;
+            let mut cargos_unit: Vec<(String, Decimal)> = Vec::new();
+
+            for p in &periodos {
+                let mut cargo = Decimal::ZERO;
+                let mut abono = Decimal::ZERO;
+                for c in entries {
+                    if c.estado == "ANULADO" || c.empresa_id != company.id || &c.periodo != p {
+                        continue;
+                    }
+                    for l in &c.lineas {
+                        if l.unidad_id.as_deref() != Some(unidad.id.as_str()) {
+                            continue;
+                        }
+                        if !CARTERA_ACCOUNTS.contains(&l.cuenta.as_str()) {
+                            continue;
+                        }
+                        cargo += l.debito;
+                        abono += l.credito;
+                        if l.debito > Decimal::ZERO {
+                            cargos_unit.push((c.fecha.clone(), l.debito));
+                        }
+                    }
+                }
+                cargado += cargo;
+                pagado += abono;
+                saldo_por_periodo += cargo - abono;
+                if saldo_por_periodo <= threshold {
+                    periodo_mas_antiguo = None;
+                    meses_mora = 0;
+                } else if periodo_mas_antiguo.is_none() {
+                    periodo_mas_antiguo = Some(p.clone());
+                    meses_mora = dias_vencido_periods(p, period);
+                }
+            }
+
+            let saldo = cargado - pagado;
+            if saldo <= threshold {
+                periodo_mas_antiguo = None;
+                meses_mora = 0;
+            }
+            let edades = if saldo > threshold {
+                calcular_edades_fifo(&cargos_unit, pagado.max(Decimal::ZERO), &fecha_corte)
+            } else {
+                EdadesSaldoOut {
+                    d0_30: Decimal::ZERO,
+                    d31_60: Decimal::ZERO,
+                    d61_90: Decimal::ZERO,
+                    d90_mas: Decimal::ZERO,
+                    dias_max: 0,
+                }
+            };
+            let estado = if saldo <= threshold {
+                "AL_DIA"
+            } else if unidad.cartera_congelada {
+                "CONGELADA"
+            } else if periodo_mas_antiguo
+                .as_deref()
+                .is_some_and(|p| p < period)
+            {
+                "EN_MORA"
+            } else {
+                "POR_VENCER"
+            };
+            let cuota = ledger::round_cop(
+                (company.presupuesto_anual / Decimal::from(12)) * unidad.coeficiente
+                    / Decimal::from(100),
+            );
+            CarteraFilaOut {
+                propietario: terceros.iter().find(|t| t.id == unidad.propietario_id).cloned(),
+                arrendatario: unidad
+                    .arrendatario_id
+                    .as_ref()
+                    .and_then(|aid| terceros.iter().find(|t| &t.id == aid))
+                    .cloned(),
+                unidad: unidad.clone(),
+                coeficiente: unidad.coeficiente,
+                cuota,
+                cargado,
+                pagado,
+                saldo,
+                meses_mora,
+                dias_vencido: if saldo > threshold { edades.dias_max } else { 0 },
+                periodo_mas_antiguo,
+                estado: estado.to_string(),
+                edades,
+            }
+        })
+        .collect()
+}
+
+/// Saldo de un conjunto de cuentas (réplica de `saldoCuentas` del motor):
+/// saldos iniciales parametrizados + movimientos activos hasta el corte.
+pub fn saldo_cuentas_backend(
+    entries: &[FrontendComprobante],
+    company: &FrontendCopropiedad,
+    cuentas: &[&str],
+    naturaleza_credito: bool,
+    periodo: Option<&str>,
+) -> Decimal {
+    let mut total = Decimal::ZERO;
+    for code in cuentas {
+        if let Some(v) = company.saldos_iniciales.get(*code) {
+            total += *v;
+        }
+    }
+    for c in entries {
+        if c.estado == "ANULADO" || c.empresa_id != company.id {
+            continue;
+        }
+        if let Some(p) = periodo {
+            if c.periodo.as_str() > p {
+                continue;
+            }
+        }
+        for l in &c.lineas {
+            if !cuentas.contains(&l.cuenta.as_str()) {
+                continue;
+            }
+            total += if naturaleza_credito {
+                l.credito - l.debito
+            } else {
+                l.debito - l.credito
+            };
+        }
+    }
+    total
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProveedorFilaOut {
+    pub tercero_id: String,
+    pub nombre: String,
+    pub documento: String,
+    pub facturado: Decimal,
+    pub pagado: Decimal,
+    pub saldo: Decimal,
+    pub edades: EdadesSaldoOut,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CesOut {
+    pub id: String,
+    pub consecutivo: i64,
+    pub fecha: String,
+    pub referencia: Option<String>,
+    pub total_debito: Decimal,
+    pub tercero_id: Option<String>,
+}
+
+/// Réplica de `cuentasPorPagar` del motor (220505 por proveedor, FIFO).
+pub fn compute_cuentas_por_pagar(
+    entries: &[FrontendComprobante],
+    company_id: &str,
+    terceros: &[FrontendTercero],
+    period: &str,
+) -> Vec<ProveedorFilaOut> {
+    let threshold = Decimal::new(1, 2);
+    let fecha_corte = last_day_of_period(period).unwrap_or_else(|_| period.to_string());
+    struct Acc {
+        nombre: String,
+        documento: String,
+        facturado: Decimal,
+        pagado: Decimal,
+        facturas: Vec<(String, Decimal)>,
+    }
+    let mut map: std::collections::HashMap<String, Acc> = std::collections::HashMap::new();
+    let mut order: Vec<String> = Vec::new();
+    for c in entries {
+        if c.estado == "ANULADO" || c.empresa_id != company_id || c.periodo.as_str() > period {
+            continue;
+        }
+        for l in &c.lineas {
+            if l.cuenta != "220505" {
+                continue;
+            }
+            let tid = l
+                .tercero_id
+                .clone()
+                .unwrap_or_else(|| "__sin_tercero__".to_string());
+            if !map.contains_key(&tid) {
+                let tp = terceros.iter().find(|t| t.id == tid);
+                order.push(tid.clone());
+                map.insert(
+                    tid.clone(),
+                    Acc {
+                        nombre: tp
+                            .map(|t| t.nombre.clone())
+                            .unwrap_or_else(|| "Proveedor sin asignar".into()),
+                        documento: tp.map(|t| t.documento.clone()).unwrap_or_else(|| "—".into()),
+                        facturado: Decimal::ZERO,
+                        pagado: Decimal::ZERO,
+                        facturas: Vec::new(),
+                    },
+                );
+            }
+            let cur = map.get_mut(&tid).expect("recién insertado");
+            cur.facturado += l.credito;
+            cur.pagado += l.debito;
+            if l.credito > Decimal::ZERO {
+                cur.facturas.push((c.fecha.clone(), l.credito));
+            }
+        }
+    }
+    let mut out: Vec<ProveedorFilaOut> = order
+        .iter()
+        .map(|tid| {
+            let x = &map[tid];
+            let saldo = ledger::round_cop(x.facturado - x.pagado);
+            let edades = if saldo > threshold {
+                calcular_edades_fifo(&x.facturas, x.pagado.max(Decimal::ZERO), &fecha_corte)
+            } else {
+                EdadesSaldoOut {
+                    d0_30: Decimal::ZERO,
+                    d31_60: Decimal::ZERO,
+                    d61_90: Decimal::ZERO,
+                    d90_mas: Decimal::ZERO,
+                    dias_max: 0,
+                }
+            };
+            ProveedorFilaOut {
+                tercero_id: tid.clone(),
+                nombre: x.nombre.clone(),
+                documento: x.documento.clone(),
+                facturado: ledger::round_cop(x.facturado),
+                pagado: ledger::round_cop(x.pagado),
+                saldo,
+                edades,
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| b.saldo.cmp(&a.saldo));
+    out
+}
+
+/// CE activos del periodo para el archivo de dispersión (tercero del débito CxP).
+pub fn compute_ces_dispersion(
+    entries: &[FrontendComprobante],
+    company_id: &str,
+    period: &str,
+) -> Vec<CesOut> {
+    let mut out: Vec<CesOut> = Vec::new();
+    for c in entries {
+        if c.estado == "ANULADO"
+            || c.empresa_id != company_id
+            || c.tipo != "CE"
+            || c.periodo != period
+        {
+            continue;
+        }
+        let tercero_id = c
+            .lineas
+            .iter()
+            .find(|l| l.debito > Decimal::ZERO && l.tercero_id.is_some())
+            .and_then(|l| l.tercero_id.clone());
+        out.push(CesOut {
+            id: c.id.clone(),
+            consecutivo: c.consecutivo,
+            fecha: c.fecha.clone(),
+            referencia: c.referencia.clone(),
+            total_debito: c.total_debito,
+            tercero_id,
+        });
+    }
+    out.sort_by(|a, b| a.consecutivo.cmp(&b.consecutivo));
+    out
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EjecucionFilaOut {
+    pub rubro: FrontendRubro,
+    pub presupuesto_anual: Decimal,
+    pub presupuesto: Decimal,
+    pub ejecutado: Decimal,
+    pub disponible: Decimal,
+    pub pct: Decimal,
+    pub esperado_pct: Decimal,
+    pub estado: String,
+}
+
+/// Réplica de `ejecucionPresupuestal` del motor (anual/acumulado/mensual).
+pub fn compute_ejecucion(
+    entries: &[FrontendComprobante],
+    company: &FrontendCopropiedad,
+    rubros: &[FrontendRubro],
+    accounts: &[LedgerAccount],
+    period: &str,
+    alcance: &str,
+) -> Vec<EjecucionFilaOut> {
+    let puc: std::collections::HashMap<&str, &LedgerAccount> =
+        accounts.iter().map(|a| (a.code.as_str(), a)).collect();
+    let anio = period.split('-').next().unwrap_or("");
+    let mes: i64 = period
+        .split('-')
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(1)
+        .clamp(1, 12);
+    let esperado_pct: Decimal = if alcance == "anual" {
+        Decimal::from(mes) * Decimal::from(100) / Decimal::from(12)
+    } else {
+        Decimal::from(100)
+    };
+
+    let mut out: Vec<EjecucionFilaOut> = Vec::new();
+    for rubro in rubros {
+        let mut ejecutado = Decimal::ZERO;
+        for c in entries {
+            if c.estado == "ANULADO" || c.empresa_id != company.id {
+                continue;
+            }
+            if alcance == "mensual" {
+                if c.periodo != period {
+                    continue;
+                }
+            } else if !(c.periodo.starts_with(anio) && c.periodo.as_str() <= period) {
+                continue;
+            }
+            for l in &c.lineas {
+                let Some(cuenta) = puc.get(l.cuenta.as_str()) else {
+                    continue;
+                };
+                if cuenta.account_type != "GASTO" {
+                    continue;
+                }
+                let aplica = if let Some(rid) = &l.rubro_id {
+                    rid == &rubro.id
+                } else if let Some(rk) = &cuenta.rubric_key {
+                    rubros.iter().any(|r| &r.key == rk) && rk == &rubro.key
+                } else {
+                    let candidatos: Vec<&FrontendRubro> =
+                        rubros.iter().filter(|r| r.cuenta == l.cuenta).collect();
+                    if candidatos.len() == 1 {
+                        candidatos[0].id == rubro.id
+                    } else if candidatos.len() > 1 {
+                        let por_prov = l.tercero_id.as_ref().and_then(|tid| {
+                            candidatos
+                                .iter()
+                                .find(|r| r.proveedor_id.as_deref() == Some(tid.as_str()))
+                        });
+                        por_prov.copied().unwrap_or(candidatos[0]).id == rubro.id
+                    } else {
+                        false
+                    }
+                };
+                if aplica {
+                    ejecutado += l.debito - l.credito;
+                }
+            }
+        }
+        let presupuesto = if alcance == "mensual" {
+            ledger::round_cop(rubro.presupuesto_anual / Decimal::from(12))
+        } else if alcance == "acumulado" {
+            ledger::round_cop(rubro.presupuesto_anual / Decimal::from(12) * Decimal::from(mes))
+        } else {
+            rubro.presupuesto_anual
+        };
+        let pct = if presupuesto > Decimal::ZERO {
+            (ejecutado / presupuesto * Decimal::from(100) * Decimal::from(10)).round_dp(0)
+                / Decimal::from(10)
+        } else {
+            Decimal::ZERO
+        };
+        let estado = if alcance == "anual" {
+            if pct >= Decimal::from(100) {
+                "critico"
+            } else if pct >= Decimal::from(90) || pct > esperado_pct + Decimal::from(15) {
+                "alerta"
+            } else {
+                "normal"
+            }
+        } else if pct > Decimal::from(100) {
+            "critico"
+        } else if pct >= Decimal::from(90) {
+            "alerta"
+        } else {
+            "normal"
+        };
+        out.push(EjecucionFilaOut {
+            rubro: rubro.clone(),
+            presupuesto_anual: rubro.presupuesto_anual,
+            presupuesto,
+            ejecutado: ledger::round_cop(ejecutado),
+            disponible: ledger::round_cop(presupuesto - ejecutado),
+            pct,
+            esperado_pct,
+            estado: estado.to_string(),
+        });
+    }
+    out.sort_by(|a, b| b.pct.cmp(&a.pct));
+    out
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResumenPeriodoOut {
+    pub facturado: Decimal,
+    pub recaudado: Decimal,
+    pub descuentos: Decimal,
+    pub gastos: Decimal,
+    pub causado: Decimal,
+    pub cartera: Decimal,
+    pub unidades_al_dia: i64,
+    pub unidades_en_mora: i64,
+}
+
+/// Réplica de `resumenPeriodo` del motor (sobre filas de cartera ya calculadas).
+pub fn compute_resumen_periodo(
+    entries: &[FrontendComprobante],
+    company: &FrontendCopropiedad,
+    accounts: &[LedgerAccount],
+    period: &str,
+    cartera_rows: &[CarteraFilaOut],
+) -> ResumenPeriodoOut {
+    let gasto_codes: std::collections::HashSet<&str> = accounts
+        .iter()
+        .filter(|a| a.account_type == "GASTO")
+        .map(|a| a.code.as_str())
+        .collect();
+    let (mut facturado, mut recaudado, mut descuentos, mut gastos) = (
+        Decimal::ZERO,
+        Decimal::ZERO,
+        Decimal::ZERO,
+        Decimal::ZERO,
+    );
+    for c in entries {
+        if c.estado == "ANULADO" || c.empresa_id != company.id || c.periodo != period {
+            continue;
+        }
+        if es_apertura_referencia(c.referencia.as_deref()) {
+            continue;
+        }
+        for l in &c.lineas {
+            if (l.cuenta == "417005" || l.cuenta == "281510") && l.credito > Decimal::ZERO {
+                facturado += l.credito;
+            }
+            if c.tipo == "RC" && l.cuenta == "111005" && l.debito > Decimal::ZERO {
+                recaudado += l.debito;
+            }
+            if l.cuenta == "417035" && l.debito > Decimal::ZERO {
+                descuentos += l.debito;
+            }
+            if gasto_codes.contains(l.cuenta.as_str()) && l.debito > Decimal::ZERO {
+                gastos += l.debito;
+            }
+        }
+    }
+    let threshold = Decimal::new(1, 2);
+    ResumenPeriodoOut {
+        facturado: ledger::round_cop(facturado),
+        recaudado: ledger::round_cop(recaudado),
+        descuentos: ledger::round_cop(descuentos),
+        gastos: ledger::round_cop(gastos),
+        causado: ledger::round_cop(gastos),
+        cartera: ledger::round_cop(
+            cartera_rows.iter().map(|r| r.saldo).sum::<Decimal>(),
+        ),
+        unidades_al_dia: cartera_rows.iter().filter(|r| r.saldo <= threshold).count() as i64,
+        unidades_en_mora: cartera_rows.iter().filter(|r| r.saldo > threshold).count() as i64,
+    }
+}
+
+pub fn es_apertura_referencia(referencia: Option<&str>) -> bool {
+    referencia
+        .unwrap_or("")
+        .trim()
+        .to_uppercase()
+        .starts_with("APERTURA")
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TopMorosoOut {
+    pub unidad_id: String,
+    pub etiqueta: String,
+    pub torre: String,
+    pub numero: String,
+    pub propietario: String,
+    pub saldo: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TopProveedorOut {
+    pub tercero_id: String,
+    pub nombre: String,
+    pub documento: String,
+    pub saldo: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResumenOperativoOut {
+    pub cartera_total: Decimal,
+    pub cartera_vencida: Decimal,
+    pub unidades_al_dia: i64,
+    pub unidades_en_mora: i64,
+    pub bancos_disponible: Decimal,
+    pub fondo_imprevistos: Decimal,
+    pub cxp_total: Decimal,
+    pub cxp_proveedores: i64,
+    pub ejecucion_presupuesto: Decimal,
+    pub ejecucion_ejecutado: Decimal,
+    pub ejecucion_pct: Decimal,
+    pub top_morosos: Vec<TopMorosoOut>,
+    pub top_proveedores: Vec<TopProveedorOut>,
+}
+
+/// KPIs operativos del Inicio (réplica de los cálculos del dashboard).
+pub fn compute_resumen_operativo(
+    entries: &[FrontendComprobante],
+    company: &FrontendCopropiedad,
+    units: &[FrontendUnidad],
+    terceros: &[FrontendTercero],
+    rubros: &[FrontendRubro],
+    accounts: &[LedgerAccount],
+    period: &str,
+) -> ResumenOperativoOut {
+    let rows = compute_cartera_rows(entries, company, units, terceros, period);
+    let cartera_total: Decimal = rows.iter().map(|r| r.saldo.max(Decimal::ZERO)).sum();
+    let cartera_vencida: Decimal = rows
+        .iter()
+        .filter(|r| r.estado == "EN_MORA")
+        .map(|r| r.saldo.max(Decimal::ZERO))
+        .sum();
+    let mut top_morosos: Vec<TopMorosoOut> = rows
+        .iter()
+        .filter(|r| r.saldo > Decimal::ZERO)
+        .map(|r| TopMorosoOut {
+            unidad_id: r.unidad.id.clone(),
+            etiqueta: format!("{} {}", r.unidad.torre, r.unidad.numero),
+            torre: r.unidad.torre.clone(),
+            numero: r.unidad.numero.clone(),
+            propietario: r
+                .propietario
+                .as_ref()
+                .map(|t| t.nombre.clone())
+                .unwrap_or_default(),
+            saldo: r.saldo,
+        })
+        .collect();
+    top_morosos.sort_by(|a, b| b.saldo.cmp(&a.saldo));
+    top_morosos.truncate(5);
+
+    let cxp = compute_cuentas_por_pagar(entries, &company.id, terceros, period);
+    let cxp_total: Decimal = cxp.iter().map(|p| p.saldo.max(Decimal::ZERO)).sum();
+    let cxp_proveedores = cxp.iter().filter(|p| p.saldo > Decimal::ZERO).count() as i64;
+    let top_proveedores: Vec<TopProveedorOut> = cxp
+        .iter()
+        .filter(|p| p.saldo > Decimal::ZERO)
+        .take(5)
+        .map(|p| TopProveedorOut {
+            tercero_id: p.tercero_id.clone(),
+            nombre: p.nombre.clone(),
+            documento: p.documento.clone(),
+            saldo: p.saldo,
+        })
+        .collect();
+
+    let bancos_disponible = saldo_cuentas_backend(
+        entries,
+        company,
+        &["111005", "110505"],
+        false,
+        None,
+    );
+    let fondo_imprevistos = saldo_cuentas_backend(
+        entries,
+        company,
+        &["281510", "281005"],
+        true,
+        Some(period),
+    );
+
+    let ejec = compute_ejecucion(entries, company, rubros, accounts, period, "anual");
+    let ejecucion_presupuesto: Decimal = ejec.iter().map(|f| f.presupuesto).sum();
+    let ejecucion_ejecutado: Decimal = ejec.iter().map(|f| f.ejecutado).sum();
+    let ejecucion_pct = if ejecucion_presupuesto > Decimal::ZERO {
+        (ejecucion_ejecutado / ejecucion_presupuesto * Decimal::from(100))
+            .round_dp(0)
+    } else {
+        Decimal::ZERO
+    };
+
+    ResumenOperativoOut {
+        cartera_total,
+        cartera_vencida,
+        unidades_al_dia: rows.iter().filter(|r| r.estado == "AL_DIA").count() as i64,
+        unidades_en_mora: rows.iter().filter(|r| r.estado == "EN_MORA").count() as i64,
+        bancos_disponible,
+        fondo_imprevistos,
+        cxp_total,
+        cxp_proveedores,
+        ejecucion_presupuesto,
+        ejecucion_ejecutado,
+        ejecucion_pct,
+        top_morosos,
+        top_proveedores,
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProveedoresReportOut {
+    pub proveedores: Vec<ProveedorFilaOut>,
+    pub ces: Vec<CesOut>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EjecucionReportOut {
+    pub filas: Vec<EjecucionFilaOut>,
+    pub resumen: ResumenPeriodoOut,
 }
 
 pub fn compute_unit_overdue_balances(

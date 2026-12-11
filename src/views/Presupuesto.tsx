@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { apiEnabled, type EjecucionFilaApi, type ResumenPeriodoApi } from '../api';
 import { fmtMoney, fmtPct, fmtPeriodo } from '../domain/format';
 import { ejecucionPresupuestal, resumenPeriodo, type AlcancePresupuesto } from '../domain/engine';
 import { descargarArchivo, generarEjecucionPresupuestalCSV } from '../domain/reports';
@@ -27,6 +28,12 @@ export function Presupuesto(props: VistaProps) {
   const puedeSolicitarAprobacion =
     auth.user.rol === 'CONTADOR' || auth.user.rol === 'SUPER_ADMIN' || auth.user.isSuperAdmin === true;
   const puedeVerLibros = puedeFuncion(auth.user.rol, 'ver_libros', empresa.id);
+  // M6: sin ver_libros no hay ledger local; la ejecución viene del servidor.
+  const sinLibros = apiEnabled && !puedeVerLibros;
+  const [ejecucionApi, setEjecucionApi] = useState<{
+    filas: EjecucionFilaApi[];
+    resumen: ResumenPeriodoApi;
+  } | null>(null);
 
   const [alcance, setAlcance] = useState<AlcancePresupuesto>('acumulado');
   const [periodoSel, setPeriodoSel] = useState<string>('');
@@ -67,13 +74,41 @@ export function Presupuesto(props: VistaProps) {
     periodoSel && periodosDisponibles.includes(periodoSel) ? periodoSel : estado.periodo;
 
   const rubros = useMemo(() => rubrosDe(estado), [estado]);
+  useEffect(() => {
+    if (!sinLibros) return;
+    let cancelled = false;
+    void acciones.cargarEjecucionReporte(periodoActivo, alcance).then((res) => {
+      if (!cancelled && res.ok && res.filas && res.resumen) {
+        setEjecucionApi({ filas: res.filas, resumen: res.resumen });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [sinLibros, empresa.id, periodoActivo, alcance]);
+
   const filas = useMemo(
-    () => ejecucionPresupuestal(estado.comprobantes, empresa, rubros, periodoActivo, alcance),
-    [estado.comprobantes, empresa, rubros, periodoActivo, alcance],
+    () =>
+      sinLibros
+        ? (ejecucionApi?.filas ?? [])
+        : ejecucionPresupuestal(estado.comprobantes, empresa, rubros, periodoActivo, alcance),
+    [sinLibros, ejecucionApi, estado.comprobantes, empresa, rubros, periodoActivo, alcance],
   );
   const resumen = useMemo(
-    () => resumenPeriodo(estado.comprobantes, empresa, unidadesDe(estado), DATOS.terceros, periodoActivo),
-    [estado, empresa, periodoActivo],
+    () =>
+      sinLibros
+        ? (ejecucionApi?.resumen ?? {
+            facturado: 0,
+            recaudado: 0,
+            descuentos: 0,
+            gastos: 0,
+            causado: 0,
+            cartera: 0,
+            unidadesAlDia: 0,
+            unidadesEnMora: 0,
+          })
+        : resumenPeriodo(estado.comprobantes, empresa, unidadesDe(estado), DATOS.terceros, periodoActivo),
+    [sinLibros, ejecucionApi, estado, empresa, periodoActivo],
   );
 
   const centrosCosto = useMemo(

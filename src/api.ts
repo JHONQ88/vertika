@@ -950,6 +950,144 @@ export async function previewCloseApi(
   );
 }
 
+export interface EdadesSaldoApi {
+  d0_30: number;
+  d31_60: number;
+  d61_90: number;
+  d90Mas: number;
+  diasMax: number;
+}
+
+export interface CarteraFilaApi {
+  unidad: Unidad;
+  propietario?: Tercero | null;
+  arrendatario?: Tercero | null;
+  coeficiente: number;
+  cuota: number;
+  cargado: number;
+  pagado: number;
+  saldo: number;
+  mesesMora: number;
+  diasVencido: number;
+  periodoMasAntiguo: string | null;
+  estado: string;
+  edades: EdadesSaldoApi;
+}
+
+export interface ProveedorFilaApi {
+  terceroId: string;
+  nombre: string;
+  documento: string;
+  facturado: number;
+  pagado: number;
+  saldo: number;
+  edades: EdadesSaldoApi;
+}
+
+export interface CesApi {
+  id: string;
+  consecutivo: number;
+  fecha: string;
+  referencia?: string | null;
+  totalDebito: number;
+  terceroId?: string | null;
+}
+
+export interface EjecucionFilaApi {
+  rubro: Rubro;
+  presupuestoAnual: number;
+  presupuesto: number;
+  ejecutado: number;
+  disponible: number;
+  pct: number;
+  esperadoPct: number;
+  estado: 'critico' | 'alerta' | 'normal';
+}
+
+export interface ResumenPeriodoApi {
+  facturado: number;
+  recaudado: number;
+  descuentos: number;
+  gastos: number;
+  causado: number;
+  cartera: number;
+  unidadesAlDia: number;
+  unidadesEnMora: number;
+}
+
+export interface ResumenOperativoApi {
+  carteraTotal: number;
+  carteraVencida: number;
+  unidadesAlDia: number;
+  unidadesEnMora: number;
+  bancosDisponible: number;
+  fondoImprevistos: number;
+  cxpTotal: number;
+  cxpProveedores: number;
+  ejecucionPresupuesto: number;
+  ejecucionEjecutado: number;
+  ejecucionPct: number;
+  topMorosos: Array<{
+    unidadId: string;
+    etiqueta: string;
+    torre: string;
+    numero: string;
+    propietario: string;
+    saldo: number;
+  }>;
+  topProveedores: Array<{
+    terceroId: string;
+    nombre: string;
+    documento: string;
+    saldo: number;
+  }>;
+}
+
+const qsReporte = (params: Record<string, string | undefined>) => {
+  const s = Object.entries(params)
+    .filter(([, v]) => !!v)
+    .map(([k, v]) => `${k}=${encodeURIComponent(v as string)}`)
+    .join('&');
+  return s ? `?${s}` : '';
+};
+
+export async function fetchCarteraReporteApi(
+  companyId: string,
+  period?: string,
+): Promise<{ filas: CarteraFilaApi[] }> {
+  return request<{ filas: CarteraFilaApi[] }>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/reports/cartera${qsReporte({ period })}`,
+  );
+}
+
+export async function fetchProveedoresReporteApi(
+  companyId: string,
+  period?: string,
+): Promise<{ proveedores: ProveedorFilaApi[]; ces: CesApi[] }> {
+  return request<{ proveedores: ProveedorFilaApi[]; ces: CesApi[] }>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/reports/proveedores${qsReporte({ period })}`,
+  );
+}
+
+export async function fetchEjecucionReporteApi(
+  companyId: string,
+  period?: string,
+  alcance?: string,
+): Promise<{ filas: EjecucionFilaApi[]; resumen: ResumenPeriodoApi }> {
+  return request<{ filas: EjecucionFilaApi[]; resumen: ResumenPeriodoApi }>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/reports/ejecucion${qsReporte({ period, alcance })}`,
+  );
+}
+
+export async function fetchResumenOperativoApi(
+  companyId: string,
+  period?: string,
+): Promise<ResumenOperativoApi> {
+  return request<ResumenOperativoApi>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/reports/resumen-operativo${qsReporte({ period })}`,
+  );
+}
+
 export async function billPeriodApi(
   companyId: string,
   period: string,

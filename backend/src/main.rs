@@ -253,6 +253,22 @@ fn build_router(state: Arc<AppState>) -> Router {
             "/api/v1/companies/:company_id/reports/balance",
             get(routes::accounting::company_trial_balance),
         )
+        .route(
+            "/api/v1/companies/:company_id/reports/cartera",
+            get(routes::accounting::company_cartera_report),
+        )
+        .route(
+            "/api/v1/companies/:company_id/reports/proveedores",
+            get(routes::accounting::company_proveedores_report),
+        )
+        .route(
+            "/api/v1/companies/:company_id/reports/ejecucion",
+            get(routes::accounting::company_ejecucion_report),
+        )
+        .route(
+            "/api/v1/companies/:company_id/reports/resumen-operativo",
+            get(routes::accounting::company_resumen_operativo),
+        )
         .route("/api/v1/companies/:company_id/audit", get(routes::accounting::company_audit))
         .route(
             "/api/v1/companies/:company_id/audit-notes",
@@ -2455,6 +2471,12 @@ mod tests {
             0,
             "el admin no debe recibir la bandeja de pre-asientos"
         );
+        // M6: tampoco recibe el ledger completo (lo consume por reportes).
+        assert_eq!(
+            boot_admin_json["estado"]["comprobantes"].as_array().unwrap().len(),
+            0,
+            "el admin no debe recibir comprobantes en el bootstrap"
+        );
 
         // El CONTADOR sí recibe pre-asientos en su bootstrap.
         let boot_cont = router
@@ -2475,6 +2497,13 @@ mod tests {
                 .unwrap()
                 .is_empty(),
             "el contador sí conserva su bandeja"
+        );
+        assert!(
+            !boot_cont_json["estado"]["comprobantes"]
+                .as_array()
+                .unwrap()
+                .is_empty(),
+            "el contador sí conserva el ledger en su bootstrap"
         );
 
         // Libros por API: el Administrador ya no los recibe (UI y API alineadas).
@@ -2525,6 +2554,89 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(cont_entries.status(), StatusCode::OK);
+
+        // Reportes server-side del Administrador (sustituyen al ledger local).
+        let adm_cartera = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/companies/altavista/reports/cartera?period=2026-11")
+                    .header("authorization", format!("Bearer {tok_admin}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(adm_cartera.status(), StatusCode::OK);
+        let cartera_json = json_body(adm_cartera).await;
+        let filas = cartera_json["filas"].as_array().unwrap();
+        assert!(!filas.is_empty(), "la cartera server-side debe traer filas");
+        let suma_saldos: f64 = filas
+            .iter()
+            .map(|f| f["saldo"].as_f64().unwrap_or(0.0))
+            .sum();
+
+        // Paridad con el mayor: la suma de saldos = 130505+130510+130515+130520 del balance.
+        let bal_cont = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/companies/altavista/reports/balance?period=2026-11")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bal_cont.status(), StatusCode::OK);
+        let bal_json = json_body(bal_cont).await;
+        let cuentas = bal_json["rows"].as_array().expect("el balance debe traer rows");
+        // Movimientos netos (sin opening parametrizado, igual que cartera()).
+        let suma_mayor: f64 = cuentas
+            .iter()
+            .filter(|c| {
+                matches!(
+                    c["account"].as_str().unwrap_or(""),
+                    "130505" | "130510" | "130515" | "130520"
+                )
+            })
+            .map(|c| {
+                c["debit"].as_f64().unwrap_or(0.0) - c["credit"].as_f64().unwrap_or(0.0)
+            })
+            .sum();
+        assert!(
+            (suma_saldos - suma_mayor).abs() < 1.0,
+            "cartera server-side ({suma_saldos}) debe conciliar con el mayor ({suma_mayor})"
+        );
+
+        for path in [
+            "/api/v1/companies/altavista/reports/proveedores?period=2026-11",
+            "/api/v1/companies/altavista/reports/ejecucion?period=2026-11&alcance=acumulado",
+            "/api/v1/companies/altavista/reports/resumen-operativo?period=2026-11",
+        ] {
+            let res = router
+                .clone()
+                .oneshot(
+                    Request::get(path)
+                        .header("authorization", format!("Bearer {tok_admin}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK, "admin debe poder usar {path}");
+        }
+
+        // El Revisor no usa el reporte operativo del Administrador.
+        let rev_ops = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/companies/altavista/reports/resumen-operativo?period=2026-11")
+                    .header("authorization", format!("Bearer {tok_revisor}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rev_ops.status(), StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]

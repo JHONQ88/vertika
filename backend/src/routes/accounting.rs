@@ -103,6 +103,10 @@ fn filter_bootstrap_by_role(val: &mut Value, ctx: &auth::AuthContext) {
         if !has_contador {
             if let Some(estado) = val.get_mut("estado").and_then(|v| v.as_object_mut()) {
                 estado.insert("preAsientos".into(), Value::Array(Vec::new()));
+                // M6: el Administrador opera con reportes server-side
+                // (cartera/proveedores/ejecución/resumen); el ledger completo
+                // ya no viaja en su bootstrap.
+                estado.insert("comprobantes".into(), Value::Array(Vec::new()));
             }
             if let Some(datos) = val.get_mut("datos").and_then(|v| v.as_object_mut()) {
                 datos.insert("preAsientos".into(), Value::Array(Vec::new()));
@@ -531,6 +535,85 @@ pub async fn company_trial_balance(
     let period = q.period.unwrap_or_else(|| "todos".into());
     let report = state.store.trial_balance(&company_id, &period).await?;
     Ok(Json(report))
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EjecucionQuery {
+    #[serde(default, alias = "period")]
+    pub period: Option<String>,
+    #[serde(default)]
+    pub alcance: Option<String>,
+}
+
+/// M6: cartera calculada en el servidor (el Administrador ya no recibe el
+/// ledger completo en su bootstrap; su Cartera consume este reporte).
+pub async fn company_cartera_report(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Query(q): Query<PeriodQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    require_funcion(&state.store, &ctx, &company_id, "ver_cartera").await?;
+    let rows = state
+        .store
+        .cartera_report(&company_id, q.period.as_deref().unwrap_or(""))
+        .await?;
+    Ok(Json(json!({ "filas": rows })))
+}
+
+pub async fn company_proveedores_report(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Query(q): Query<PeriodQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let report = state
+        .store
+        .proveedores_report(&company_id, q.period.as_deref().unwrap_or(""))
+        .await?;
+    Ok(Json(serde_json::to_value(report).unwrap_or_else(|_| json!({}))))
+}
+
+pub async fn company_ejecucion_report(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Query(q): Query<EjecucionQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(
+        &company_id,
+        &[Role::Contador, Role::Administrador, Role::RevisorFiscal, Role::Consejo],
+    )?;
+    let report = state
+        .store
+        .ejecucion_report(
+            &company_id,
+            q.period.as_deref().unwrap_or(""),
+            q.alcance.as_deref().unwrap_or("anual"),
+        )
+        .await?;
+    Ok(Json(serde_json::to_value(report).unwrap_or_else(|_| json!({}))))
+}
+
+pub async fn company_resumen_operativo(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Query(q): Query<PeriodQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let resumen = state
+        .store
+        .resumen_operativo(&company_id, q.period.as_deref().unwrap_or(""))
+        .await?;
+    Ok(Json(serde_json::to_value(resumen).unwrap_or_else(|_| json!({}))))
 }
 
 pub async fn company_audit(

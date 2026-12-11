@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   apiEnabled,
   fetchPortalDispatchesApi,
@@ -8,7 +8,7 @@ import {
   type PortalUnitLinkItem,
   type SendPortalEmailsResult,
 } from '../api';
-import { cartera, esComprobanteApertura } from '../domain/engine';
+import { cartera, esComprobanteApertura, type FilaCartera } from '../domain/engine';
 import { cuotaMensual } from '../domain/seed';
 import {
   descargarArchivo,
@@ -63,6 +63,21 @@ export function Cartera(props: VistaProps) {
       (c) => c.empresaId === empresa.id && esComprobanteApertura(c),
     ) ||
     Object.values(empresa.saldosIniciales ?? {}).reduce((s, v) => s + Math.abs(v), 0) > 0;
+  // M6: sin ver_libros el ledger no viaja en el bootstrap; la cartera se
+  // consume calculada en el servidor (reports/cartera).
+  const sinLibros = apiEnabled && !puedeFuncion(auth.user.rol, 'ver_libros', empresa.id);
+  const [filasApi, setFilasApi] = useState<FilaCartera[] | null>(null);
+
+  useEffect(() => {
+    if (!sinLibros) return;
+    let cancelled = false;
+    void acciones.cargarCarteraReporte(estado.periodo).then((res) => {
+      if (!cancelled && res.ok) setFilasApi(res.filas ?? []);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [sinLibros, empresa.id, estado.periodo]);
 
   // Registro rápido de Recibo de Caja (RC)
   const [rcFila, setRcFila] = useState<(typeof filas)[number] | null>(null);
@@ -99,9 +114,13 @@ export function Cartera(props: VistaProps) {
   const [historialEnvios, setHistorialEnvios] = useState<PortalEmailDispatchItem[]>([]);
   const [cargandoHistorial, setCargandoHistorial] = useState(false);
 
-  const filas = useMemo(
+  const filasLocales = useMemo(
     () => cartera(estado.comprobantes, empresa, DATOS.units.filter((u) => u.empresaId === empresa.id), DATOS.terceros, estado.periodo),
     [estado.comprobantes, empresa, estado.periodo],
+  );
+  const filas: FilaCartera[] = useMemo(
+    () => (sinLibros ? (filasApi ?? []) : filasLocales),
+    [sinLibros, filasApi, filasLocales],
   );
 
   const filtradasBase = useMemo(() => {

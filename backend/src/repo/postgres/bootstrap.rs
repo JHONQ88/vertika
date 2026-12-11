@@ -5,7 +5,7 @@ impl PostgresRepo {
         self.load_bundle_inner(None, None, false).await
     }
 
-    async fn load_bundle_inner(
+    pub(super) async fn load_bundle_inner(
         &self,
         allowed_companies: Option<&[String]>,
         requested_company_id: Option<&str>,
