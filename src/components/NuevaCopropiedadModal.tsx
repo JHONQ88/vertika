@@ -23,7 +23,8 @@ export function NuevaCopropiedadModal({
   const [presupuestoAnual, setPresupuestoAnual] = useState('180.000.000');
   const [fondoPct, setFondoPct] = useState('1');
   const [moraPct, setMoraPct] = useState('1.5');
-  const [depreciacionMensual, setDepreciacionMensual] = useState('2.500.000');
+  // P3: sin depreciación por defecto (antes $2.5M ajenos a los activos reales).
+  const [depreciacionMensual, setDepreciacionMensual] = useState('0');
   const [grupoNiif, setGrupoNiif] = useState('3');
   const [periodoActual, setPeriodoActual] = useState(() => {
     const now = new Date();

@@ -249,8 +249,26 @@ export function ImportarCsvModal({
     if (!parsed || parsed.kind !== 'saldos') return null;
     const debito = parsed.rows.reduce((s, r) => s + r.debito, 0);
     const credito = parsed.rows.reduce((s, r) => s + r.credito, 0);
-    return { debito, credito, cuadra: debito > 0 && debito === credito };
-  }, [parsed]);
+    // P1-A: el cuadre se exige por tramo (periodo de origen), no solo global.
+    const porPeriodoMap = new Map<string, { debito: number; credito: number; filas: number }>();
+    for (const r of parsed.rows) {
+      const p = r.periodoOrigen ?? estado.periodo;
+      const g = porPeriodoMap.get(p) ?? { debito: 0, credito: 0, filas: 0 };
+      g.debito += r.debito;
+      g.credito += r.credito;
+      g.filas += 1;
+      porPeriodoMap.set(p, g);
+    }
+    const porPeriodo = [...porPeriodoMap.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([periodo, g]) => ({ periodo, ...g, cuadra: g.debito > 0 && g.debito === g.credito }));
+    return {
+      debito,
+      credito,
+      cuadra: porPeriodo.length > 0 && porPeriodo.every((g) => g.cuadra),
+      porPeriodo,
+    };
+  }, [parsed, estado.periodo]);
 
   const coefTotal = useMemo(() => {
     if (!censoParsed) return 0;
@@ -284,7 +302,20 @@ export function ImportarCsvModal({
           setRawText(`[Excel cargado: ${file.name}]\nHojas detectadas: ${summary}`);
           return;
         }
-        const firstRows = sheets[0]?.data ?? [];
+        // Saldos: en libros mult-hoja (p. ej. paquete contable) la hoja del
+        // balance no suele ser la primera (guía/índice); se busca por encabezados.
+        let chosenSheet = sheets[0];
+        if (kind === 'saldos') {
+          const esHojaBalance = (data: unknown[][]) =>
+            data.slice(0, 8).some((row) =>
+              row.some((c) => {
+                const h = String(c ?? '').toLowerCase();
+                return h.includes('código puc') || h.includes('codigopuc') || h.includes('saldo débito') || h.includes('saldo debito');
+              }),
+            );
+          chosenSheet = sheets.find((s) => esHojaBalance(s.data)) ?? sheets[0];
+        }
+        const firstRows = chosenSheet?.data ?? [];
         const lines = firstRows.map((row) =>
           row
             .map((cell) => {
@@ -671,59 +702,101 @@ export function ImportarCsvModal({
 
       if (parsed.kind === 'saldos') {
         if (!saldosTotales?.cuadra) {
+          const descuadrados = (saldosTotales?.porPeriodo ?? [])
+            .filter((g) => !g.cuadra)
+            .map(
+              (g) =>
+                `${g.periodo}: debe ${fmtMoney(g.debito)} vs haber ${fmtMoney(g.credito)} (dif. ${fmtMoney(Math.abs(g.debito - g.credito))})`,
+            );
           toast({
             tone: 'error',
-            title: 'Balance descuadrado',
-            msg: 'La suma de débitos debe ser exactamente igual a la suma de créditos.',
+            title: 'Balance descuadrado por periodo',
+            msg: 'Cada tramo (periodo_origen) debe cuadrar por separado. Revisa las diferencias.',
+          });
+          setErrorImportacion({
+            titulo: 'Balance descuadrado por periodo',
+            mensaje: 'Cada periodo de origen debe tener débitos = créditos.',
+            detalles: descuadrados,
           });
           return;
         }
-        setProgreso('Asentando comprobante de apertura…');
+        // P1-A: un comprobante de apertura por periodo de origen (tramos de
+        // antigüedad); sin periodo_origen van al periodo actual.
         const ters = tercerosDe(estado);
         const unis = unidadesDe(estado);
-        const lines = parsed.rows.map((r, idx) => {
-          const ter = r.terceroDocumento
-            ? ters.find((t) => t.documento.replace(/[^0-9A-Za-z]/g, '') === r.terceroDocumento)
-            : undefined;
-          const uni = r.unidadCodigo ? matchUnidadCodigo(unis, r.unidadCodigo) : undefined;
-          return {
-            id: `ini-${idx + 1}`,
-            cuenta: r.cuenta,
-            descripcion: r.descripcion,
-            debito: r.debito,
-            credito: r.credito,
-            ...(ter ? { terceroId: ter.id } : {}),
-            ...(uni ? { unidadId: uni.id } : {}),
-          };
-        });
-
-        const res = await acciones.crearComprobanteManual({
-          companyId: empresa.id,
-          period: estado.periodo,
-          entryType: 'CC',
-          date: fechaApertura || `${estado.periodo}-01`,
-          description: `Asiento de apertura / Saldos iniciales (${empresa.nombreCorto})`,
-          reference: `APERTURA-${estado.periodo}`,
-          origin: 'IMPORTACION_CSV',
-          lines,
-        });
-        if (res.ok) {
+        const grupos = new Map<string, typeof parsed.rows>();
+        for (const r of parsed.rows) {
+          const p = r.periodoOrigen ?? estado.periodo;
+          const arr = grupos.get(p) ?? [];
+          arr.push(r);
+          grupos.set(p, arr);
+        }
+        const periodos = [...grupos.keys()].sort();
+        const resumenLineas: Array<{ label: string; valor: string }> = [];
+        let errorDetenido: string | null = null;
+        let totalLineas = 0;
+        for (let gi = 0; gi < periodos.length; gi++) {
+          const periodo = periodos[gi]!;
+          const filasGrupo = grupos.get(periodo)!;
+          setProgreso(
+            `Asentando apertura ${periodo} (${gi + 1} de ${periodos.length})…`,
+          );
+          setProgresoPct(Math.round(((gi + 1) / periodos.length) * 100));
+          const lines = filasGrupo.map((r, idx) => {
+            const ter = r.terceroDocumento
+              ? ters.find((t) => t.documento.replace(/[^0-9A-Za-z]/g, '') === r.terceroDocumento)
+              : undefined;
+            const uni = r.unidadCodigo ? matchUnidadCodigo(unis, r.unidadCodigo) : undefined;
+            return {
+              id: `ini-${periodo}-${idx + 1}`,
+              cuenta: r.cuenta,
+              descripcion: r.descripcion,
+              debito: r.debito,
+              credito: r.credito,
+              ...(ter ? { terceroId: ter.id } : {}),
+              ...(uni ? { unidadId: uni.id } : {}),
+            };
+          });
+          const res = await acciones.crearComprobanteManual({
+            companyId: empresa.id,
+            period: periodo,
+            entryType: 'CC',
+            date: periodo === estado.periodo ? fechaApertura || `${periodo}-01` : `${periodo}-01`,
+            description: `Asiento de apertura / Saldos iniciales (${empresa.nombreCorto})`,
+            reference: `APERTURA-${periodo}`,
+            origin: 'IMPORTACION_CSV',
+            lines,
+          });
+          if (!res.ok) {
+            errorDetenido = `${periodo}: ${res.error ?? 'La API rechazó el comprobante.'}`;
+            break;
+          }
+          totalLineas += lines.length;
+          resumenLineas.push({
+            label: `Apertura ${periodo}`,
+            valor: `${res.detalle ?? 'CC creado'} · ${lines.length} líneas`,
+          });
+        }
+        if (errorDetenido) {
+          setErrorImportacion({
+            titulo: 'No se pudo asentar un tramo de apertura',
+            mensaje: 'Se detuvo la importación; los tramos ya asentados quedan registrados.',
+            detalles: [errorDetenido],
+          });
+          toast({ tone: 'error', title: 'Importación detenida', msg: errorDetenido });
+          if (resumenLineas.length > 0) {
+            mostrarResumen('Apertura parcial', resumenLineas);
+          }
+        } else {
           toast({
             tone: 'ok',
             title: 'Saldos iniciales asentados',
-            msg: `${res.detalle} · ${lines.length} líneas cuadradas`,
+            msg: `${periodos.length} comprobante(s) de apertura · ${totalLineas} líneas cuadradas por periodo`,
           });
           mostrarResumen('Saldos iniciales asentados', [
-            { label: 'Comprobante', valor: res.detalle ?? 'CC creado' },
-            { label: 'Líneas', valor: `${lines.length} cuadradas al peso` },
+            ...resumenLineas,
+            { label: 'Total líneas', valor: `${totalLineas} cuadradas al peso` },
           ]);
-        } else {
-          setErrorImportacion({
-            titulo: 'No se pudo asentar el comprobante de apertura',
-            mensaje: res.error ?? 'La API rechazó el comprobante.',
-            detalles: res.errores ?? [],
-          });
-          toast({ tone: 'error', title: 'No se pudo asentar', msg: res.error });
         }
       }
     } finally {
@@ -1461,6 +1534,12 @@ export function ImportarCsvModal({
                       Diferencia: {fmtMoney(Math.abs(saldosTotales.debito - saldosTotales.credito))}
                     </Badge>
                   )}
+                  {saldosTotales.porPeriodo.length > 1 &&
+                    saldosTotales.porPeriodo.map((g) => (
+                      <Badge key={g.periodo} tone={g.cuadra ? 'ok' : 'error'}>
+                        {g.periodo}: {g.filas} f · {fmtMoney(g.debito)}
+                      </Badge>
+                    ))}
                 </>
               )}
               {parsed.errors.length > 0 && (

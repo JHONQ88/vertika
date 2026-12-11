@@ -4607,8 +4607,31 @@ mod tests {
         };
         check_forbidden(tok_revisor, router.clone(), uid.clone(), cobro_payload.clone()).await;
         check_forbidden(tok_consejo, router.clone(), uid.clone(), cobro_payload.clone()).await;
-        // El contador tiene rol permitido pero su matriz por defecto no incluye estas funciones.
-        check_forbidden(tok_contador, router.clone(), uid.clone(), cobro_payload.clone()).await;
+        // P1-C (E2E Senderos): el Contador por defecto SÍ envía cobros (enlaces
+        // del portal), pero sigue sin gestionar cobro (etapas/notas).
+        let links_cont = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/companies/altavista/portal-links")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(links_cont.status(), StatusCode::OK, "el contador debe poder generar enlaces del portal");
+        let cobro_cont = router
+            .clone()
+            .oneshot(
+                Request::put(format!("/api/v1/companies/altavista/units/{uid}/cobro"))
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(cobro_payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cobro_cont.status(), StatusCode::FORBIDDEN, "el contador no gestiona etapas de cobro");
 
         // El administrador sí puede.
         let links_admin = router

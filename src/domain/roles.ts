@@ -150,7 +150,8 @@ export function matrizRolesPorDefecto(): MatrizRoles {
     CONTADOR: {
       ver_cartera: true,
       cobrar_cuotas: true,
-      enviar_cobros: false,
+      // P1-C (E2E Senderos): la Firma cobra; sin esto portal-links daba 403.
+      enviar_cobros: true,
       gestionar_cobro: false,
       emitir_paz_y_salvo: false,
       gestionar_unidades: false,

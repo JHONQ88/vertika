@@ -171,7 +171,7 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
 
   const [modalTercero, setModalTercero] = useState(false);
   const [modalCopiarTerceros, setModalCopiarTerceros] = useState(false);
-  const [importCsvKind, setImportCsvKind] = useState<'unidades' | 'terceros' | 'puc' | null>(null);
+  const [importCsvKind, setImportCsvKind] = useState<'unidades' | 'terceros' | 'puc' | 'saldos' | null>(null);
   const [origenCopiaId, setOrigenCopiaId] = useState('');
   const [copiandoTerceros, setCopiandoTerceros] = useState(false);
   const otrasCopropiedades = DATOS.companies.filter((c) => c.id !== empresa.id);
@@ -713,6 +713,15 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <Btn variant="outline" size="sm" icon="download" onClick={() => setImportCsvKind('puc')}>
                   Importar PUC Excel/CSV
+                </Btn>
+                <Btn
+                  variant="outline"
+                  size="sm"
+                  icon="download"
+                  onClick={() => setImportCsvKind('saldos')}
+                  title="Balance de apertura y cartera inicial por tramos (periodo_origen)"
+                >
+                  Saldos iniciales Excel/CSV
                 </Btn>
                 <Btn variant="primary" size="sm" icon="plus" onClick={abrirNuevaCuenta}>
                   Nueva cuenta

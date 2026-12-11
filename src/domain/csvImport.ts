@@ -222,6 +222,8 @@ export interface SaldoInicialCsvRow {
   descripcion: string;
   debito: number;
   credito: number;
+  /** P1-A: periodo contable de origen de la deuda (AAAA-MM). Vacío = periodo actual. */
+  periodoOrigen?: string;
 }
 
 export const PLANTILLA_UNIDADES_CSV = [
@@ -239,13 +241,15 @@ export const PLANTILLA_TERCEROS_CSV = [
 ].join('\r\n');
 
 export const PLANTILLA_SALDOS_CSV = [
-  'cuenta;tercero_documento;unidad;descripcion;debito;credito',
-  '111005;;;Saldo inicial cuenta bancaria recaudadora;45000000;0',
-  '111010;;;Saldo inicial banco Fondo de Imprevistos Ley 675;12000000;0',
-  '130505;52123456;T1-101;Cartera inicial expensas T1-101;850000;0',
-  '220505;900112233;;Saldo inicial proveedor Vigilancia;0;4850000',
-  '281510;;;Fondo de Imprevistos acumulado Ley 675;0;12000000',
-  '310505;;;Fondo social / Excedentes acumulados iniciales;0;41000000',
+  'cuenta;tercero_documento;unidad;descripcion;debito;credito;periodo_origen',
+  '111005;;;Saldo inicial cuenta bancaria recaudadora;45000000;0;',
+  '111010;;;Saldo inicial banco Fondo de Imprevistos Ley 675;12000000;0;',
+  '130505;52123456;T1-101;Cartera inicial expensas T1-101;850000;0;',
+  '220505;900112233;;Saldo inicial proveedor Vigilancia;0;4850000;',
+  '281510;;;Fondo de Imprevistos acumulado Ley 675;0;12000000;',
+  '310505;;;Fondo social / Excedentes acumulados iniciales;0;41000000;',
+  '130505;52123456;T1-101;Cartera T1-101 tramo sep (antigüedad);280000;0;2026-09',
+  '370505;;;Resultados anteriores (contrapartida tramo sep);0;280000;2026-09',
 ].join('\r\n');
 
 export const PLANTILLA_PUC_CSV = [
@@ -1733,12 +1737,23 @@ export function parseSaldosInicialesCsv(raw: string): { rows: SaldoInicialCsvRow
 
   objs.forEach((r, idx) => {
     const line = idx + 2;
-    const cuentaRaw = pick(r, ['cuenta', 'codigo', 'codigocuenta', 'puc']).replace(/[^0-9]/g, '');
+    const cuentaRaw = pick(r, [
+      'cuenta',
+      'codigo',
+      'codigocuenta',
+      'codigopuc',
+      'codigo_puc',
+      'puc',
+    ]).replace(/[^0-9]/g, '');
     const descripcion =
       pick(r, ['descripcion', 'concepto', 'detalle']) || `Saldo inicial cuenta ${cuentaRaw}`;
     const { cuenta, alias } = mapearAliasFondo(cuentaRaw, descripcion);
-    const debito = Math.round(parseColombianMoney(pick(r, ['debito', 'debe', 'db'])));
-    const credito = Math.round(parseColombianMoney(pick(r, ['credito', 'haber', 'cr'])));
+    const debito = Math.round(
+      parseColombianMoney(pick(r, ['debito', 'debe', 'db', 'saldodebito'])),
+    );
+    const credito = Math.round(
+      parseColombianMoney(pick(r, ['credito', 'haber', 'cr', 'saldocredito'])),
+    );
     if (!cuenta) {
       errors.push(`Fila ${line}: falta el código de cuenta PUC.`);
       return;
@@ -1751,6 +1766,27 @@ export function parseSaldosInicialesCsv(raw: string): { rows: SaldoInicialCsvRow
       errors.push(`Fila ${line} (cuenta ${cuenta}): una línea no puede tener débito y crédito al mismo tiempo.`);
       return;
     }
+    // P1-A: periodo de origen de la deuda (tramos de antigüedad). Acepta
+    // AAAA-MM o fechas AAAA-MM-DD; vacío = periodo actual al importar.
+    const periodoRaw = pick(r, [
+      'periodoorigen',
+      'periodo_origen',
+      'periodo',
+      'mesorigen',
+      'mes_origen',
+    ]).trim();
+    let periodoOrigen: string | undefined;
+    if (periodoRaw) {
+      const m = periodoRaw.match(/^(\d{4})-(\d{2})(?:-\d{2})?/);
+      if (m && Number(m[2]) >= 1 && Number(m[2]) <= 12) {
+        periodoOrigen = `${m[1]}-${m[2]}`;
+      } else {
+        errors.push(
+          `Fila ${line} (cuenta ${cuenta}): periodo_origen "${periodoRaw}" no tiene formato AAAA-MM.`,
+        );
+        return;
+      }
+    }
     rows.push({
       cuenta,
       terceroDocumento: pick(r, ['tercerodocumento', 'documento', 'nit', 'cedula', 'tercero']).replace(/[^0-9A-Za-z]/g, ''),
@@ -1758,6 +1794,7 @@ export function parseSaldosInicialesCsv(raw: string): { rows: SaldoInicialCsvRow
       descripcion: alias ? `${descripcion} (${alias})` : descripcion,
       debito,
       credito,
+      ...(periodoOrigen ? { periodoOrigen } : {}),
     });
   });
 

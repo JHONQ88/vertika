@@ -37,6 +37,7 @@ export function PortalResidente({
   const [cargando, setCargando] = useState(Boolean(initialToken));
   const [error, setError] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
+  const [verificandoPago, setVerificandoPago] = useState(false);
 
   // Lookup form
   const [unidadInput, setUnidadInput] = useState('');
@@ -141,6 +142,7 @@ export function PortalResidente({
   useEffect(() => {
     if (!token) return;
     let active = true;
+    const timerHolder: { id: number | undefined } = { id: undefined };
     const params = new URLSearchParams(window.location.search);
     const p2pRef = params.get('p2p_ref')?.trim();
 
@@ -175,6 +177,50 @@ export function PortalResidente({
         if (!active) return;
         setStmt(data);
         setError(null);
+
+        // P2: retorno de la pasarela (Wompi agrega ?id=…; nosotros ?pago=verificando).
+        // El webhook es la fuente de verdad: se consulta el estado hasta que el
+        // recaudo se refleja, mostrando «verificando» en vez de «pendiente» mudo.
+        const volviendoDePago = params.get('pago') === 'verificando' || params.has('id');
+        if (volviendoDePago) {
+          setVerificandoPago(true);
+          const saldoInicial = data.saldoActual;
+          const intentosHolder = { n: 0 };
+          timerHolder.id = window.setInterval(() => {
+            void (async () => {
+              intentosHolder.n += 1;
+              try {
+                const fresco = await fetchPortalStatementApi(token);
+                if (!active) return;
+                setStmt(fresco);
+                if (fresco.saldoActual < saldoInicial) {
+                  if (timerHolder.id) window.clearInterval(timerHolder.id);
+                  setVerificandoPago(false);
+                  setAviso(
+                    'Pago confirmado con tu banco. El Recibo de Caja quedó registrado en la contabilidad del conjunto.',
+                  );
+                } else if (intentosHolder.n >= 12) {
+                  if (timerHolder.id) window.clearInterval(timerHolder.id);
+                  setVerificandoPago(false);
+                  setAviso(
+                    'Tu pago aún está en verificación con tu banco (puede tardar unos minutos). Si el dinero ya salió de tu cuenta, actualiza esta página en unos minutos: verás la factura pagada y podrás descargar tu paz y salvo.',
+                  );
+                }
+              } catch {
+                // Reintenta en el siguiente ciclo.
+              }
+            })();
+          }, 3000);
+          params.delete('pago');
+          params.delete('id');
+          params.delete('env');
+          const qs = params.toString();
+          window.history.replaceState(
+            null,
+            '',
+            `${window.location.pathname}${qs ? `?${qs}` : ''}`,
+          );
+        }
       } catch (e: unknown) {
         if (!active) return;
         setError(e instanceof Error ? e.message : 'No se pudo cargar el estado de cuenta.');
@@ -186,6 +232,7 @@ export function PortalResidente({
     void loadAll();
     return () => {
       active = false;
+      if (timerHolder.id) window.clearInterval(timerHolder.id);
     };
   }, [token]);
 
@@ -439,10 +486,11 @@ export function PortalResidente({
           : !todasPendientesSeleccionadas && totalSeleccionado > 0
             ? Math.round(totalSeleccionado)
             : undefined;
+      const retorno = `${window.location.href}${window.location.href.includes('?') ? '&' : '?'}pago=verificando`;
       const checkout = await portalCreateCheckoutApi(token, {
         monto: montoReq,
         aplicarDescuento: descuentoAplicable,
-        redirectUrl: window.location.href,
+        redirectUrl: retorno,
       });
 
       if (checkout.checkoutUrl) {
@@ -1050,6 +1098,23 @@ export function PortalResidente({
             }}
           >
             {error}
+          </div>
+        )}
+
+        {verificandoPago && (
+          <div
+            role="status"
+            style={{
+              background: '#FFFBEB',
+              border: '1px solid #D97706',
+              color: '#92400E',
+              borderRadius: 8,
+              padding: '12px 14px',
+              fontSize: 13.5,
+            }}
+          >
+            Verificando tu pago con el banco… Mantén esta página abierta: en cuanto tu banco
+            confirme, tu factura aparecerá pagada sin recargar.
           </div>
         )}
 

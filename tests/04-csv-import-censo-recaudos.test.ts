@@ -112,7 +112,8 @@ describe('Módulo 04 · Importación CSV/Excel: Censo, Recaudos, Terceros, Saldo
 
     const sal = parseSaldosInicialesCsv(PLANTILLA_SALDOS_CSV);
     assert.equal(sal.errors.length, 0);
-    assert.equal(sal.rows.length, 6);
+    // P1-A: la plantilla suma el par de tramo 2026-09 (130505/370505).
+    assert.equal(sal.rows.length, 8);
     const sumD = sal.rows.reduce((s, r) => s + r.debito, 0);
     const sumC = sal.rows.reduce((s, r) => s + r.credito, 0);
     assert.equal(sumD, sumC);

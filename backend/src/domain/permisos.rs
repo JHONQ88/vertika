@@ -23,9 +23,10 @@ pub const PERMISOS_FUNCION: [&str; 15] = [
     "configurar_conjunto",
 ];
 
-const CONTADOR: [&str; 9] = [
+const CONTADOR: [&str; 10] = [
     "ver_cartera",
     "cobrar_cuotas",
+    "enviar_cobros",
     "ver_contratos_arl",
     "pagar_proveedores",
     "contabilizar_facturas",
@@ -87,7 +88,8 @@ mod tests {
         assert!(permiso_por_defecto("ADMINISTRADOR", "gestionar_cobro"));
         assert!(permiso_por_defecto("ADMINISTRADOR", "emitir_paz_y_salvo"));
         assert!(permiso_por_defecto("ADMINISTRADOR", "enviar_cobros"));
-        assert!(!permiso_por_defecto("CONTADOR", "enviar_cobros"));
+        // P1-C (E2E Senderos): la Firma cobra y debe poder generar enlaces del portal.
+        assert!(permiso_por_defecto("CONTADOR", "enviar_cobros"));
         assert!(!permiso_por_defecto("CONTADOR", "gestionar_cobro"));
         assert!(!permiso_por_defecto("REVISOR_FISCAL", "enviar_cobros"));
         assert!(!permiso_por_defecto("CONSEJO", "emitir_paz_y_salvo"));

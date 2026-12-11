@@ -239,3 +239,19 @@ Pedido del propietario: cerrar los 4 pendientes estructurales y **solo después*
 ### Conclusión de la prueba
 
 Los 4 puntos funcionan de punta a punta en vivo (registro → pago de suscripción → cupo → importación → cartera/recaudos → portal con webhook firmado → reflejo en Contador/Administrador). El flujo de recaudo simulado con datos realistas (PSE, referencia `VTK-…`, RC automático a 111005, idempotencia) cierra el circuito sin pasarela real. Quedan **3 correcciones de migración (P1)** por hacer antes de migrar un conjunto real: antigüedad de la cartera de apertura, importador de saldos iniciales por cuenta y el permiso de cobro del Contador por defecto — además del P1 del Consejo ya corregido. Producción quedó en ceros: la siembra de Senderos fue solo local (memoria) y se descartó al detener el stack.
+
+---
+
+## 13. Plan de mejoramiento: los 3 P1 de migración + P2 rápidos (plan, 11-12-2026)
+
+Pedido del propietario: ejecutar las correcciones. Matiz honesto tras revisar el código: el importador de saldos **ya existe** (`ImportarCsvModal` kind `saldos`, lanzado desde Comprobantes), pero asienta todo en el periodo actual (pierde la antigüedad) y está escondido; el trabajo es extenderlo, no crearlo.
+
+1. **P1-A Antigüedad por tramos:** el CSV de saldos acepta columna `periodo_origen` (AAAA-MM); el importador agrupa por periodo y asienta un CC de apertura por tramo (`APERTURA-AAAA-MM`), validando cuadre **por grupo**. Con tramos jun→nov, la cartera de diciembre muestra edades reales (61–90 y +90 días) en vez de «31–60» para todo.
+2. **P1-B Saldos por cuenta utilizables:** alias de encabezados del paquete contable (`Código PUC`, `Saldo Débito/Crédito`) en el parser; en `.xlsx` mult-hoja el importador elige la hoja del balance (no la primera); botón «Saldos iniciales» visible en **Maestros** (flujo de migración) además del de Comprobantes. El balance 05 de Senderos (bancos $29,3M conciliados, fondo $18,65M, equipos y pasivos) debe entrar cuadrado con su contrapartida 370505.
+3. **P1-C `enviar_cobros` del Contador por defecto:** `true` en la matriz por defecto (backend `permisos.rs` + frontend `roles.ts` espejo) para que la Firma pueda generar enlaces del portal sin tocar Ajustes; Revisor/Consejo siguen sin el permiso.
+4. **P2 · Planes de la landing desde el catálogo:** la landing consume `GET /subscription/plans` (con respaldo estático si la API no responde) para que tarifas y topes nunca diverjan de `planes_saas`.
+5. **P2 · Portal «verificando pago»:** al volver de la pasarela (`?pago=verificando`), el portal consulta el estado cada 3 s (máx. ~36 s) mostrando «Verificando tu pago con el banco…» hasta que el RC se refleja, en vez de dejar la factura en «Pendiente» sin explicación.
+6. **P3 · Defaults del alta:** depreciación mensual precargada en **0** (antes $2.500.000 ajenos a los activos del conjunto).
+
+- **Pruebas:** parser de saldos con `periodo_origen` y encabezados estilo paquete (frontend), matriz por defecto del Contador (frontend + backend `permisos`), suites completas.
+- **Verificación:** commit + push + CI/producción; **re-prueba E2E con Senderos** usando los importadores nuevos por la UI (saldos por cuenta + tramos sintetizados desde `Meses Mora`), portal-links del Contador en 200, edades +90 pobladas en diciembre y pago de la propietaria con banner de verificación. Cierre en §14.

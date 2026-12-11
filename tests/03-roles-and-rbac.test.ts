@@ -82,7 +82,9 @@ describe('Módulo 03 · Segregación estricta de roles y RBAC (Ley 675)', () => 
       'auditoria',
       'ajustes',
     ];
-    const contadorBlocked: ViewKey[] = ['mantenimiento', 'reservas', 'pqrs', 'portal-cobros', 'unidades', 'admin'];
+    // P1-C: el Contador por defecto sí envía cobros (portal-cobros permitido).
+    contadorAllowed.push('portal-cobros');
+    const contadorBlocked: ViewKey[] = ['mantenimiento', 'reservas', 'pqrs', 'unidades', 'admin'];
     for (const v of contadorAllowed) assert.equal(vistaPermitidaParaRol(v, 'CONTADOR', cid), true, `CONTADOR ${v}`);
     for (const v of contadorBlocked) assert.equal(vistaPermitidaParaRol(v, 'CONTADOR', cid), false, `CONTADOR block ${v}`);
 

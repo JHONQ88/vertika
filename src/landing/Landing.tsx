@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { apiEnabled, fetchSubscriptionPlansApi } from '../api';
 import '@fontsource-variable/archivo/wdth.css';
 import './landing.css';
 
@@ -155,9 +156,47 @@ function Contacto() {
   );
 }
 
+interface PlanVista {
+  codigo: string;
+  nombre: string;
+  precio: string;
+  uds: number;
+  copro: string;
+}
+
+const coproTexto = (n: number) =>
+  n <= 1 ? '1 copropiedad' : `Hasta ${n} copropiedades`;
+
 function Planes() {
   const [uds, setUds] = useState(120);
-  const sugerido = PLANES.find((p) => uds <= p.uds);
+  // P2: la landing consume el catálogo real (planes_saas); si la API no
+  // responde se usa la lista estática de respaldo.
+  const [planesApi, setPlanesApi] = useState<PlanVista[] | null>(null);
+  useEffect(() => {
+    if (!apiEnabled) return;
+    let activo = true;
+    void fetchSubscriptionPlansApi()
+      .then((ps) => {
+        if (!activo || ps.length === 0) return;
+        setPlanesApi(
+          ps
+            .filter((p) => p.codigo !== 'PRUEBA')
+            .map((p) => ({
+              codigo: p.codigo,
+              nombre: p.nombre,
+              precio: Math.round(p.precioMensualCop).toLocaleString('es-CO'),
+              uds: p.maxUnidadesSugerido,
+              copro: coproTexto(p.maxCopropiedadesSugerido),
+            })),
+        );
+      })
+      .catch(() => undefined);
+    return () => {
+      activo = false;
+    };
+  }, []);
+  const lista = planesApi && planesApi.length > 0 ? planesApi : PLANES;
+  const sugerido = lista.find((p) => uds <= p.uds) ?? lista[lista.length - 1];
   return (
     <section className="vl-seccion" id="precios">
       <h2>Precios según el número de unidades</h2>
@@ -168,7 +207,7 @@ function Planes() {
         <input type="range" min={10} max={1000} step={10} value={uds} onChange={(e) => setUds(Number(e.target.value))} />
       </label>
       <ul className="vl-planes">
-        {PLANES.map((p) => (
+        {lista.map((p) => (
           <li key={p.nombre} className={p === sugerido ? 'vl-sugerido' : undefined}>
             <h3>{p.nombre}</h3>
             <p className="vl-precio">
