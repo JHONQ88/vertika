@@ -143,3 +143,19 @@ Alcance ejecutado (sin rediseño del cálculo de cartera, que hoy ocurre en el c
 - **Pendiente consciente (siguiente paso arquitectónico):** un endpoint server-side de cartera permitiría dejar de enviar `comprobantes` completos en el bootstrap a roles operativos. Hoy el ledger viaja al Administrador porque su Cartera se calcula en el cliente; se documenta como deuda aceptada con plan, no como cierre de M6.
 
 **Pruebas:** `p4_admin_books_minimization_work` (bootstrap del admin sin pre-asientos y del contador con ellos; balance/entries 403 para admin, 200 para revisor/contador). **Suite: 41/41 frontend (sin cambios de UI en esta tanda) · 70/70 backend**, con la gated contra PostgreSQL real en CI.
+
+---
+
+## 9. Ítem 5 · Roadmap: Payouts implementado; RADIAN y OCR bloqueados por credenciales (11-12-2026)
+
+### Payouts — implementado (archivo de dispersión)
+- **Datos bancarios del tercero:** migración 022 (`banco`, `tipo_cuenta`, `cuenta_bancaria` en `terceros`), campos en `FrontendTercero`/`UpsertThirdPartyRequest` con defaults (seed y payloads viejos no se rompen), plumbing completo en memoria y Postgres (crear, actualizar —conserva si no se envía—, copiar entre conjuntos, bootstrap y portal con defaults seguros), formulario en Maestros → Terceros y columnas opcionales en la importación CSV de terceros.
+- **Archivo de dispersión:** botón en Proveedores por Pagar que genera el CSV plano desde los CE del periodo cuyos beneficiarios tengan banco+cuenta cargados (omite con aviso los que no): fecha, comprobante, beneficiario, documento, banco, tipo de cuenta, cuenta, valor y referencia; BOM UTF-8 para Excel. Generador puro en `reports.ts` (`generarArchivoDispersionCsv`) con prueba de escape/BOM.
+- **Alcance honesto:** es el insumo que el tesorero carga en su banco (layout genérico auditable). La orden de dispersión persistente, el acuse/recibo bancario y la conciliación automática quedan para cuando exista un banco/proveedor real integrado — construirlos contra un layout inventado sería teatro.
+- **Pruebas:** `p4_tercero_bank_fields_roundtrip` (alta con datos bancarios → bootstrap → update conservando banco) + unitaria del CSV de dispersión. **Suite: 42/42 frontend · 71/71 backend.**
+
+### RADIAN (factura electrónica) — no implementado: bloqueado por credenciales
+El código actual **recibe** UBL 2.1 DIAN (Bandeja/pre-asientos) y contabiliza DS/CE internamente; no emite. La emisión real exige por cada emisor: (1) proveedor tecnológico autorizado o software propio validado por la DIAN, (2) certificado de firma digital (.p12) del representante, (3) clave técnica y resolución de facturación asignadas por la DIAN, (4) software de firma XMLDSig + CUFE (SHA-384 encadenado) y canal de recepción. Sin esos insumos cualquier «emisor» sería decorativo e inválido fiscalmente. **Plan listo para ejecutar cuando haya proveedor:** abstracción de proveedor (como el mailer: configurado/simulado) + generación UBL 2.1 de venta reutilizando `ubl.ts` (hoy solo parsea) + máquina de estados (borrador/enviada/aceptada/rechazada) enlazada a un comprobante de venta. Nota de alcance: las cuotas de administración PH no son venta gravada; los casos reales serían arriendos de zonas comunes/locales y venta de parqueaderos.
+
+### OCR — no implementado: decisión de proveedor
+Tesseract.js en el navegador implica assets WASM pesados y precisión pobre en documentos contables locales (facturas escaneadas con sellos); un proveedor de visión documental daría mejor resultado pero es una integración paga externa. La vía estructurada principal en Colombia (XML DIAN por correo/drag&drop) ya está cubierta. Se deja como decisión de proveedor cuando exista volumen de documentos en papel.
