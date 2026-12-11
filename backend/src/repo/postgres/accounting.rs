@@ -2097,7 +2097,7 @@ impl PostgresRepo {
         .execute(&mut *tx)
         .await?;
 
-        let roles = if is_super_admin {
+        let roles: Vec<CompanyRole> = if is_super_admin {
             let rows = sqlx::query("SELECT COALESCE(slug, id::text) AS slug FROM copropiedades ORDER BY created_at, slug")
                 .fetch_all(&mut *tx)
                 .await?;
@@ -2127,11 +2127,20 @@ impl PostgresRepo {
 
         tx.commit().await?;
 
+        let rol_primario = if is_super_admin {
+            Role::SuperAdmin
+        } else if let Some(primero) = roles.first() {
+            primero.role
+        } else if rol_registro.trim().eq_ignore_ascii_case("ADMINISTRADOR") {
+            Role::Administrador
+        } else {
+            Role::Contador
+        };
         let updated_user = AuthUser {
             id: owner_uuid.to_string(),
             email: user_row.try_get("email")?,
             nombre: user_row.try_get("nombre")?,
-            rol: if is_super_admin { Role::SuperAdmin } else { Role::Contador },
+            rol: rol_primario,
             roles,
             is_super_admin,
             max_copropiedades,
