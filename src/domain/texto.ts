@@ -61,6 +61,59 @@ export function nombreParaSaludo(nombre: string | null | undefined): string {
   return `Firma ${sinMarcas || limpio.split(' ')[0]}`;
 }
 
+const NOMBRES_GENERICOS = new Set([
+  'administrador',
+  'administracion',
+  'contador',
+  'revisor',
+  'revisor fiscal',
+  'revisoria fiscal',
+  'consejo',
+  'consejo de administracion',
+  'propietario',
+  'equipo',
+  'usuario',
+  'super admin',
+  'superadmin',
+  'owner',
+  'admin',
+]);
+
+function sinTildes(s: string): string {
+  return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim().replace(/\s+/g, ' ');
+}
+
+/**
+ * B3: saludo del Inicio según el rol cuando la cuenta tiene un nombre genérico
+ * (p. ej. la cuenta se llama literalmente «Administrador»). Con nombre de
+ * persona/firma se conserva `nombreParaSaludo`.
+ */
+export function saludoPorRol(
+  rol: string | null | undefined,
+  nombre: string | null | undefined,
+  empresaNombre?: string | null,
+): string {
+  const limpio = sinTildes(nombre ?? '');
+  if (rol === 'SUPER_ADMIN' || limpio === 'propietario') {
+    return empresaNombre ? `Resumen · ${empresaNombre}` : 'Resumen';
+  }
+  if (limpio && !NOMBRES_GENERICOS.has(limpio)) {
+    return `Hola, ${nombreParaSaludo(nombre)}`;
+  }
+  switch ((rol ?? '').toUpperCase()) {
+    case 'ADMINISTRADOR':
+      return 'Hola, equipo de administración';
+    case 'CONTADOR':
+      return 'Hola, equipo contable';
+    case 'REVISOR_FISCAL':
+      return 'Hola, revisoría fiscal';
+    case 'CONSEJO':
+      return 'Hola, consejo de administración';
+    default:
+      return 'Hola';
+  }
+}
+
 /** Aplica la reparación a todos los campos de texto de un objeto plano. */
 export function normalizarCamposTexto<T extends Record<string, unknown>>(obj: T, campos: Array<keyof T>): T {
   const copia: Record<string, unknown> = { ...obj };

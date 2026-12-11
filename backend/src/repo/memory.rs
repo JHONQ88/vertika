@@ -125,6 +125,17 @@ impl MemoryTenantSubscription {
     }
 }
 
+#[derive(Clone)]
+struct MemorySubscriptionTx {
+    usuario_id: String,
+    plan_codigo: String,
+    monto_cop: Decimal,
+    metodo: String,
+    referencia: String,
+    estado: String,
+    updated_at: String,
+}
+
 struct MemoryData {
     datos: BootstrapDatos,
     estado: FrontendEstadoApp,
@@ -143,6 +154,7 @@ struct MemoryData {
     tenant_subscriptions: HashMap<String, MemoryTenantSubscription>,
     platform_audit: Vec<AdminPlatformAuditItem>,
     aprobaciones: Vec<FrontendAprobacion>,
+    subscription_txs: Vec<MemorySubscriptionTx>,
     legacy_override: Option<Value>,
 }
 
@@ -329,6 +341,7 @@ impl MemoryRepo {
             tenant_subscriptions: HashMap::new(),
             platform_audit: Vec::new(),
             aprobaciones: Vec::new(),
+            subscription_txs: Vec::new(),
             legacy_override: None,
         })
     }
@@ -443,6 +456,54 @@ impl MemoryRepo {
             return Err(ApiError::Conflict(
                 "Ya existe un usuario con ese correo.".into(),
             ));
+        }
+
+        // P3: segundo SUPER_ADMIN (solo lo crea un SUPER_ADMIN actual; la ruta
+        // ya exigió require_super_admin). Ve todas las copropiedades.
+        if req.rol == Role::SuperAdmin {
+            let roles: Vec<CompanyRole> = g
+                .datos
+                .companies
+                .iter()
+                .map(|c| CompanyRole {
+                    company_id: c.id.clone(),
+                    role: Role::SuperAdmin,
+                })
+                .collect();
+            let user = AuthUser {
+                id: format!("usr-{}", Uuid::new_v4().simple()),
+                email: email.clone(),
+                nombre: nombre.clone(),
+                rol: Role::SuperAdmin,
+                roles,
+                is_super_admin: true,
+                max_copropiedades: 999,
+                plan_nombre: "OWNER".into(),
+                expires_at: None,
+                token_version: 1,
+            };
+            let salt = format!("salt-{}", Uuid::new_v4().simple());
+            g.platform_audit.insert(
+                0,
+                AdminPlatformAuditItem {
+                    id: format!("plat-{}", Uuid::new_v4().simple()),
+                    ts: Utc::now().to_rfc3339(),
+                    actor: created_by.unwrap_or("super-admin").to_string(),
+                    accion: "CREO_SUPER_ADMIN".into(),
+                    detalle: format!("{nombre} ({email})"),
+                    empresa_id: None,
+                },
+            );
+            g.platform_audit.truncate(200);
+            g.users.push(StoredUser {
+                user: user.clone(),
+                password_hash: auth::hash_password(password, &salt),
+                activo: true,
+                created_by: created_by.map(str::to_string),
+                created_at: Utc::now().to_rfc3339(),
+                precio_mensual_override: None,
+            });
+            return Ok(user);
         }
 
         let requested = normalize_requested_companies(req.company_ids.as_deref());
@@ -1726,6 +1787,212 @@ impl MemoryRepo {
         Ok(())
     }
 
+    /// B5: consumo atómico del enlace. Bajo el mismo lock de escritura se
+    /// verifica la versión y se rota la clave: solo la primera llamada gana.
+    pub async fn reset_password_if_version(
+        &self,
+        user_id: &str,
+        expected_ver: i32,
+        new_password: &str,
+    ) -> Result<bool, ApiError> {
+        let next = new_password.trim();
+        if next.len() < 8 {
+            return Err(ApiError::unprocessable(
+                "La nueva contraseña debe tener al menos 8 caracteres.",
+            ));
+        }
+        let mut g = self.inner.write().await;
+        let Some(found) = g
+            .users
+            .iter_mut()
+            .find(|u| u.user.id == user_id && u.activo)
+        else {
+            return Ok(false);
+        };
+        if found.user.token_version != expected_ver {
+            return Ok(false);
+        }
+        let salt = format!("salt-{}", Uuid::new_v4().simple());
+        found.password_hash = auth::hash_password(next, &salt);
+        found.user.token_version += 1;
+        Ok(true)
+    }
+
+    pub async fn saas_plans_snapshot(&self) -> Vec<AdminPlanItem> {
+        self.inner.read().await.saas_plans.clone()
+    }
+
+    /// P2 (memoria): checkout de suscripción en PENDIENTE con referencia única.
+    pub async fn create_subscription_checkout(
+        &self,
+        user_id: &str,
+        plan_codigo: &str,
+        metodo: &str,
+    ) -> Result<Value, ApiError> {
+        let mut g = self.inner.write().await;
+        let Some(stored) = g.users.iter().find(|u| u.user.id == user_id) else {
+            return Err(ApiError::Unauthorized("Usuario no encontrado.".into()));
+        };
+        let _ = stored;
+        let plan = g
+            .saas_plans
+            .iter()
+            .find(|p| p.codigo.eq_ignore_ascii_case(plan_codigo.trim()))
+            .cloned()
+            .ok_or_else(|| ApiError::unprocessable("Plan de suscripción no válido."))?;
+        let referencia = format!("VTK-SUB-{}", Uuid::new_v4().simple().to_string()[..10].to_uppercase());
+        let now = Utc::now().to_rfc3339();
+        let tx = MemorySubscriptionTx {
+            usuario_id: user_id.to_string(),
+            plan_codigo: plan.codigo.clone(),
+            monto_cop: plan.precio_mensual_cop,
+            metodo: metodo.trim().to_uppercase(),
+            referencia: referencia.clone(),
+            estado: "PENDIENTE".into(),
+            updated_at: now,
+        };
+        g.subscription_txs.push(tx);
+        Ok(json!({
+            "referencia": referencia,
+            "planCodigo": plan.codigo,
+            "planNombre": plan.nombre,
+            "montoCop": plan.precio_mensual_cop,
+            "metodo": metodo.trim().to_uppercase(),
+            "estado": "PENDIENTE",
+            "pasarela": "SIMULADA",
+            "checkoutUrl": format!("#pago-simulado?ref={referencia}"),
+        }))
+    }
+
+    /// P2 (memoria): resultado idempotente de la pasarela; al aprobar activa el plan.
+    pub async fn apply_subscription_result(
+        &self,
+        referencia: &str,
+        aprobada: bool,
+        metodo: Option<&str>,
+        owner_user_id: Option<&str>,
+    ) -> Result<Value, ApiError> {
+        let mut g = self.inner.write().await;
+        let idx = g
+            .subscription_txs
+            .iter()
+            .position(|t| t.referencia.eq_ignore_ascii_case(referencia.trim()))
+            .ok_or_else(|| ApiError::NotFound("Transacción de suscripción no encontrada.".into()))?;
+        if let Some(owner) = owner_user_id {
+            if g.subscription_txs[idx].usuario_id != owner {
+                return Err(ApiError::Forbidden(
+                    "Esta transacción pertenece a otra cuenta.".into(),
+                ));
+            }
+        }
+        let nuevo_estado = if aprobada { "APROBADA" } else { "RECHAZADA" };
+        if g.subscription_txs[idx].estado == "APROBADA" {
+            // Idempotente: una aprobada no se degrada ni se reprocesa.
+            let t = &g.subscription_txs[idx];
+            return Ok(json!({
+                "referencia": t.referencia, "estado": t.estado,
+                "planCodigo": t.plan_codigo, "montoCop": t.monto_cop,
+                "metodo": t.metodo, "idempotente": true,
+            }));
+        }
+        g.subscription_txs[idx].estado = nuevo_estado.into();
+        if let Some(m) = metodo.filter(|s| !s.trim().is_empty()) {
+            g.subscription_txs[idx].metodo = m.trim().to_uppercase();
+        }
+        g.subscription_txs[idx].updated_at = Utc::now().to_rfc3339();
+        let (usuario_id, plan_codigo, monto, metodo_tx, referencia_tx) = {
+            let t = &g.subscription_txs[idx];
+            (
+                t.usuario_id.clone(),
+                t.plan_codigo.clone(),
+                t.monto_cop,
+                t.metodo.clone(),
+                t.referencia.clone(),
+            )
+        };
+        if aprobada {
+            let plan = g
+                .saas_plans
+                .iter()
+                .find(|p| p.codigo.eq_ignore_ascii_case(&plan_codigo))
+                .cloned();
+            if let (Some(plan), Some(stored)) = (
+                plan,
+                g.users.iter_mut().find(|u| u.user.id == usuario_id),
+            ) {
+                let base = stored
+                    .user
+                    .expires_at
+                    .as_deref()
+                    .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                    .map(|d| d.with_timezone(&Utc))
+                    .filter(|d| *d > Utc::now())
+                    .unwrap_or_else(Utc::now);
+                stored.user.plan_nombre = plan.codigo.clone();
+                stored.user.max_copropiedades = plan.max_copropiedades_sugerido.max(1);
+                stored.user.expires_at =
+                    Some((base + Duration::days(30)).to_rfc3339());
+                // Subir de plan levanta el tope de unidades de sus copropiedades.
+                let owned: Vec<String> = g
+                    .company_owners
+                    .iter()
+                    .filter(|(_, owner)| owner.as_str() == &usuario_id)
+                    .map(|(slug, _)| slug.clone())
+                    .collect();
+                for slug in owned {
+                    if let Some(sub) = g.tenant_subscriptions.get_mut(&slug) {
+                        if plan.max_unidades_sugerido.max(1) > sub.max_unidades_plan {
+                            sub.plan_codigo = plan.codigo.clone();
+                            sub.max_unidades_plan = plan.max_unidades_sugerido.max(1);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(json!({
+            "referencia": referencia_tx,
+            "estado": nuevo_estado,
+            "planCodigo": plan_codigo,
+            "montoCop": monto,
+            "metodo": metodo_tx,
+            "pasarela": "SIMULADA",
+            "idempotente": false,
+        }))
+    }
+
+    /// Cupo por unidades (P4c, memoria): conteo actual, tope del plan y llaves.
+    pub async fn company_unit_quota(
+        &self,
+        company_id: &str,
+    ) -> Result<(usize, i32, Vec<String>), ApiError> {
+        let g = self.inner.read().await;
+        if !g.datos.companies.iter().any(|c| c.id == company_id) {
+            return Err(ApiError::NotFound("Copropiedad no encontrada.".into()));
+        }
+        // Sin registro de suscripción (empresas semilla/legadas) no hay tope;
+        // las creadas por la API heredan el del plan del creador al nacer.
+        let max_plan = g
+            .tenant_subscriptions
+            .get(company_id)
+            .map(|s| s.max_unidades_plan.max(1))
+            .unwrap_or(i32::MAX);
+        let units: Vec<String> = g
+            .datos
+            .units
+            .iter()
+            .filter(|u| u.empresa_id == company_id)
+            .map(|u| {
+                format!(
+                    "{}|{}",
+                    u.torre.trim().to_uppercase(),
+                    u.numero.trim()
+                )
+            })
+            .collect();
+        let total = units.len();
+        Ok((total, max_plan, units))
+    }
+
     pub async fn revoke_user_sessions(&self, user_id: &str) -> Result<(), ApiError> {
         let mut g = self.inner.write().await;
         if let Some(found) = g.users.iter_mut().find(|u| u.user.id == user_id) {
@@ -1946,6 +2213,23 @@ impl MemoryRepo {
             .extend(default_rubros_for_company(&slug, presupuesto));
         g.company_owners
             .insert(slug.clone(), owner_user_id.to_string());
+
+        // P4c: la copropiedad hereda el plan y el tope de unidades del plan del
+        // Contador creador (los importadores lo hacen cumplir con 422).
+        {
+            let plan_nombre = g.users[user_idx].user.plan_nombre.trim().to_uppercase();
+            let mut sub = MemoryTenantSubscription::default_for(&nombre_corto);
+            if let Some(plan) = g
+                .saas_plans
+                .iter()
+                .find(|p| p.codigo.eq_ignore_ascii_case(&plan_nombre))
+            {
+                sub.plan_codigo = plan.codigo.clone();
+                sub.max_unidades_plan = plan.max_unidades_sugerido.max(1);
+                sub.precio_mensual_cop = plan.precio_mensual_cop;
+            }
+            g.tenant_subscriptions.insert(slug.clone(), sub);
+        }
 
         let role_for_owner = if is_super_admin {
             Role::SuperAdmin

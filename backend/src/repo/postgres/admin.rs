@@ -1,7 +1,7 @@
 use super::*;
 
 impl PostgresRepo {
-    async fn load_saas_plans(&self) -> Result<Vec<AdminPlanItem>, ApiError> {
+    pub(super) async fn load_saas_plans(&self) -> Result<Vec<AdminPlanItem>, ApiError> {
         let rows = sqlx::query(
             "SELECT codigo, nombre, precio_mensual_cop, max_copropiedades_sugerido,
                     COALESCE(max_unidades_sugerido, 60) AS max_unidades_sugerido, descripcion

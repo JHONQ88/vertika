@@ -10,7 +10,8 @@ import { cuotaMensual } from '../domain/seed';
 import { descargarArchivo, generarInformeConsejoMensualHTML } from '../domain/reports';
 import { fmtMoney, fmtNum, fmtPeriodo, hoyISO } from '../domain/format';
 import { puedeFuncion, useMatrizRoles, type PermisoFuncion } from '../domain/roles';
-import { nombreParaSaludo } from '../domain/texto';
+import { PagoSuscripcionModal } from '../components/PagoSuscripcionModal';
+import { saludoPorRol } from '../domain/texto';
 import {
   acciones,
   contratosDe,
@@ -55,7 +56,6 @@ export function Inicio(props: VistaProps) {
       cancelled = true;
     };
   }, [sinLibros, empresa.id, estado.periodo]);
-  const primerNombre = auth.user.nombre.trim().split(/\s+/)[0] || auth.user.nombre;
 
   const unidadesEmpresa = useMemo(
     () => DATOS.units.filter((u) => u.empresaId === empresa.id),
@@ -398,10 +398,18 @@ export function Inicio(props: VistaProps) {
       : esRevisor
         ? 'Revisoría fiscal · Auditoría de solo lectura'
         : 'Consejo de administración · Seguimiento ejecutivo';
-  const tituloSaludo =
-    isSuperAdmin || primerNombre.toLowerCase() === 'propietario'
-      ? `Resumen · ${empresa.nombreCorto}`
-      : `Hola, ${nombreParaSaludo(auth.user.nombre)}`;
+  // B3: saludo por rol cuando la cuenta tiene nombre genérico.
+  const tituloSaludo = saludoPorRol(rol, auth.user.nombre, empresa.nombreCorto);
+
+  // P2: aviso de vencimiento de la prueba/suscripción y pago en un clic.
+  const [pagoSuscripcionAbierto, setPagoSuscripcionAbierto] = useState(false);
+  const diasParaVencer = useMemo(() => {
+    const exp = auth.user.expiresAt;
+    if (!exp || isSuperAdmin) return null;
+    const ms = new Date(exp).getTime() - new Date(`${hoyISO()}T00:00:00`).getTime();
+    if (!Number.isFinite(ms)) return null;
+    return Math.ceil(ms / 86400000);
+  }, [auth.user.expiresAt, isSuperAdmin]);
 
   return (
     <div className="vista">
@@ -426,6 +434,38 @@ export function Inicio(props: VistaProps) {
             </Badge>
           </div>
         }
+      />
+
+      {diasParaVencer !== null && diasParaVencer <= 15 && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            flexWrap: 'wrap',
+            padding: '10px 14px',
+            borderRadius: 10,
+            border: '1px solid #FDE68A',
+            background: '#FFFBEB',
+            color: '#92400E',
+            fontSize: 13,
+            marginBottom: 14,
+          }}
+        >
+          <span>
+            Tu {diasParaVencer <= 0 ? 'periodo de prueba venció' : `periodo vence en ${diasParaVencer} día(s)`}{' '}
+            ({auth.user.planNombre ?? 'PRUEBA'}). Paga tu suscripción para seguir sin interrupciones.
+          </span>
+          <Btn size="sm" variant="primary" icon="coins" onClick={() => setPagoSuscripcionAbierto(true)}>
+            Pagar suscripción
+          </Btn>
+        </div>
+      )}
+      <PagoSuscripcionModal
+        open={pagoSuscripcionAbierto}
+        onClose={() => setPagoSuscripcionAbierto(false)}
+        toast={toast}
       />
 
       <div className="stat-grid">

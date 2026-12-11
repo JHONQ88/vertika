@@ -238,6 +238,62 @@ impl PostgresRepo {
             ));
         }
 
+        // P3: segundo SUPER_ADMIN (solo lo crea un SUPER_ADMIN actual; la ruta
+        // ya exigió require_super_admin). Queda auditado en plataforma.
+        if req.rol == Role::SuperAdmin {
+            let uid = Uuid::new_v4();
+            let salt = format!("salt-{}", Uuid::new_v4().simple());
+            let pwd_hash = auth::hash_password(password, &salt);
+            let creator_uuid = created_by.and_then(|s| Uuid::parse_str(s).ok());
+            sqlx::query(
+                "INSERT INTO usuarios (
+                    id, email, nombre, password_hash, activo,
+                    is_super_admin, max_copropiedades, plan_nombre, created_by
+                ) VALUES ($1, $2, $3, $4, TRUE, TRUE, 999, 'OWNER', $5)",
+            )
+            .bind(uid)
+            .bind(&email)
+            .bind(&nombre)
+            .bind(pwd_hash)
+            .bind(creator_uuid)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "INSERT INTO auditoria_plataforma (actor, accion, detalle)
+                 VALUES ($1, 'CREO_SUPER_ADMIN', $2)",
+            )
+            .bind(created_by.unwrap_or("super-admin"))
+            .bind(format!("{nombre} ({email})"))
+            .execute(&mut *tx)
+            .await?;
+            let comp_rows = sqlx::query(
+                "SELECT COALESCE(slug, id::text) AS slug FROM copropiedades ORDER BY created_at, slug",
+            )
+            .fetch_all(&mut *tx)
+            .await?;
+            let mut roles = Vec::with_capacity(comp_rows.len());
+            for cr in &comp_rows {
+                let slug: String = cr.try_get("slug")?;
+                roles.push(CompanyRole {
+                    company_id: slug,
+                    role: Role::SuperAdmin,
+                });
+            }
+            tx.commit().await?;
+            return Ok(AuthUser {
+                id: uid.to_string(),
+                email,
+                nombre,
+                rol: Role::SuperAdmin,
+                roles,
+                is_super_admin: true,
+                max_copropiedades: 999,
+                plan_nombre: "OWNER".into(),
+                expires_at: None,
+                token_version: 1,
+            });
+        }
+
         // B1: un CONTADOR creado por esta ruta no puede recibir más empresas
         // que su cupo fijo (1) — misma guarda que en create_contador.
         if req.rol == Role::Contador {
@@ -747,6 +803,251 @@ impl PostgresRepo {
             return Err(ApiError::NotFound("Usuario no encontrado.".into()));
         }
         Ok(())
+    }
+
+    /// B5: UPDATE condicional por `token_version` — atómico en un solo enunciado.
+    /// Bajo concurrencia solo un consumo puede afectar la fila (rows_affected=1);
+    /// el resto recibe `false` porque la versión ya avanzó.
+    pub async fn reset_password_if_version(
+        &self,
+        user_id: &str,
+        expected_ver: i32,
+        new_password: &str,
+    ) -> Result<bool, ApiError> {
+        let next = new_password.trim();
+        if next.len() < 8 {
+            return Err(ApiError::unprocessable(
+                "La nueva contraseña debe tener al menos 8 caracteres.",
+            ));
+        }
+        let salt = format!("salt-{}", Uuid::new_v4().simple());
+        let pwd_hash = auth::hash_password(next, &salt);
+        let res = sqlx::query(
+            "UPDATE usuarios
+                SET password_hash = $2,
+                    token_version = token_version + 1
+              WHERE id::text = $1
+                AND activo = TRUE
+                AND COALESCE(token_version, 1) = $3",
+        )
+        .bind(user_id.trim())
+        .bind(pwd_hash)
+        .bind(expected_ver)
+        .execute(&self.db.pool)
+        .await?;
+        Ok(res.rows_affected() == 1)
+    }
+
+    /// Planes SaaS (P1/P2): catálogo público para registro y checkout.
+    pub async fn saas_plans(&self) -> Result<Vec<AdminPlanItem>, ApiError> {
+        self.load_saas_plans().await
+    }
+
+    /// P2: checkout de suscripción — crea la transacción PENDIENTE.
+    pub async fn create_subscription_checkout(
+        &self,
+        user_id: &str,
+        plan_codigo: &str,
+        metodo: &str,
+    ) -> Result<Value, ApiError> {
+        let plan = self
+            .load_saas_plans()
+            .await?
+            .into_iter()
+            .find(|p| p.codigo.eq_ignore_ascii_case(plan_codigo.trim()))
+            .ok_or_else(|| ApiError::unprocessable("Plan de suscripción no válido."))?;
+        let uid = Uuid::parse_str(user_id.trim())
+            .map_err(|_| ApiError::Unauthorized("Usuario no encontrado.".into()))?;
+        let referencia = format!(
+            "VTK-SUB-{}",
+            Uuid::new_v4().simple().to_string()[..10].to_uppercase()
+        );
+        let metodo_norm = metodo.trim().to_uppercase();
+        sqlx::query(
+            "INSERT INTO suscripcion_transacciones (usuario_id, plan_codigo, monto_cop, metodo, referencia)
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(uid)
+        .bind(&plan.codigo)
+        .bind(plan.precio_mensual_cop)
+        .bind(&metodo_norm)
+        .bind(&referencia)
+        .execute(&self.db.pool)
+        .await?;
+        Ok(json!({
+            "referencia": referencia,
+            "planCodigo": plan.codigo,
+            "planNombre": plan.nombre,
+            "montoCop": plan.precio_mensual_cop,
+            "metodo": metodo_norm,
+            "estado": "PENDIENTE",
+            "pasarela": "SIMULADA",
+            "checkoutUrl": format!("#pago-simulado?ref={referencia}"),
+        }))
+    }
+
+    /// P2: resultado de la pasarela (webhook). Idempotente por referencia:
+    /// una transacción APROBADA no se reprocesa ni se degrada; al aprobarse
+    /// se activa el plan del usuario con +30 días de vigencia.
+    pub async fn apply_subscription_result(
+        &self,
+        referencia: &str,
+        aprobada: bool,
+        metodo: Option<&str>,
+        owner_user_id: Option<&str>,
+    ) -> Result<Value, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let row = sqlx::query(
+            "SELECT id, usuario_id, plan_codigo, monto_cop, metodo, estado
+               FROM suscripcion_transacciones
+              WHERE referencia = $1
+              FOR UPDATE",
+        )
+        .bind(referencia.trim())
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| {
+            ApiError::NotFound("Transacción de suscripción no encontrada.".into())
+        })?;
+        if let Some(owner) = owner_user_id {
+            let dueno: Uuid = row.try_get("usuario_id")?;
+            if dueno.to_string() != owner {
+                return Err(ApiError::Forbidden(
+                    "Esta transacción pertenece a otra cuenta.".into(),
+                ));
+            }
+        }
+        let estado: String = row.try_get("estado")?;
+        let plan_codigo: String = row.try_get("plan_codigo")?;
+        let monto: Decimal = row.try_get("monto_cop")?;
+        let metodo_actual: String = row.try_get("metodo")?;
+        if estado == "APROBADA" {
+            tx.commit().await?;
+            return Ok(json!({
+                "referencia": referencia.trim(),
+                "estado": estado,
+                "planCodigo": plan_codigo,
+                "montoCop": monto,
+                "metodo": metodo_actual,
+                "pasarela": "SIMULADA",
+                "idempotente": true,
+            }));
+        }
+        let nuevo_estado = if aprobada { "APROBADA" } else { "RECHAZADA" };
+        let metodo_final = metodo
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| s.trim().to_uppercase())
+            .unwrap_or(metodo_actual);
+        let payload = json!({
+            "referencia": referencia.trim(),
+            "estado": nuevo_estado,
+            "planCodigo": plan_codigo,
+            "montoCop": monto,
+            "metodo": metodo_final,
+            "pasarela": "SIMULADA",
+            "fechaConfirmacion": Utc::now().to_rfc3339(),
+        });
+        sqlx::query(
+            "UPDATE suscripcion_transacciones
+                SET estado = $2, metodo = $3, payload = $4::jsonb, updated_at = NOW()
+              WHERE id = $1",
+        )
+        .bind(row.try_get::<Uuid, _>("id")?)
+        .bind(nuevo_estado)
+        .bind(&metodo_final)
+        .bind(payload.to_string())
+        .execute(&mut *tx)
+        .await?;
+        if aprobada {
+            let plan_row = sqlx::query(
+                "SELECT max_copropiedades_sugerido, COALESCE(max_unidades_sugerido, 50) AS maxu
+                   FROM planes_saas
+                  WHERE UPPER(codigo) = UPPER($1)",
+            )
+            .bind(&plan_codigo)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let (max_coop, max_uds): (i32, i32) = match &plan_row {
+                Some(pr) => (
+                    pr.try_get::<i32, _>("max_copropiedades_sugerido")?.max(1),
+                    pr.try_get::<i32, _>("maxu")?.max(1),
+                ),
+                None => (1, 50),
+            };
+            let usuario_uuid: Uuid = row.try_get("usuario_id")?;
+            sqlx::query(
+                "UPDATE usuarios
+                    SET plan_nombre = $2,
+                        max_copropiedades = $3,
+                        expires_at = GREATEST(COALESCE(expires_at, NOW()), NOW()) + INTERVAL '30 days'
+                  WHERE id = $1",
+            )
+            .bind(usuario_uuid)
+            .bind(&plan_codigo)
+            .bind(max_coop)
+            .execute(&mut *tx)
+            .await?;
+            // Subir de plan levanta el tope de unidades de sus copropiedades.
+            sqlx::query(
+                "UPDATE copropiedades
+                    SET plan_codigo = $2, max_unidades_plan = $3
+                  WHERE owner_user_id = $1 AND COALESCE(max_unidades_plan, 0) < $3",
+            )
+            .bind(usuario_uuid)
+            .bind(&plan_codigo)
+            .bind(max_uds)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(json!({
+            "referencia": referencia.trim(),
+            "estado": nuevo_estado,
+            "planCodigo": plan_codigo,
+            "montoCop": monto,
+            "metodo": metodo_final,
+            "pasarela": "SIMULADA",
+            "idempotente": false,
+        }))
+    }
+
+    /// Cupo por unidades (P4c, Postgres): conteo actual, tope del plan y llaves.
+    pub async fn company_unit_quota(
+        &self,
+        company_id: &str,
+    ) -> Result<(usize, i32, Vec<String>), ApiError> {
+        let row = sqlx::query(
+            "SELECT id, COALESCE(max_unidades_plan, 50) AS maxu, owner_user_id
+               FROM copropiedades
+              WHERE slug = $1 OR id::text = $1",
+        )
+        .bind(company_id.trim())
+        .fetch_optional(&self.db.pool)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("Copropiedad no encontrada.".into()))?;
+        let cid: Uuid = row.try_get("id")?;
+        // Empresas legadas/semilla sin dueño asignado no tienen tope enforced;
+        // las creadas por la API siempre traen owner y heredan el plan.
+        let owner: Option<Uuid> = row.try_get("owner_user_id")?;
+        let max_plan: i32 = if owner.is_some() {
+            row.try_get::<i32, _>("maxu")?.max(1)
+        } else {
+            i32::MAX
+        };
+        let rows = sqlx::query(
+            "SELECT UPPER(TRIM(grupo_torre)) || '|' || TRIM(numero_unidad) AS k
+               FROM unidades_inmobiliarias
+              WHERE copropiedad_id = $1",
+        )
+        .bind(cid)
+        .fetch_all(&self.db.pool)
+        .await?;
+        let mut keys = Vec::with_capacity(rows.len());
+        for r in &rows {
+            keys.push(r.try_get::<String, _>("k")?);
+        }
+        let total = keys.len();
+        Ok((total, max_plan.max(1), keys))
     }
 
     pub async fn revoke_user_sessions(&self, user_id: &str) -> Result<(), ApiError> {

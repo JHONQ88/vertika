@@ -167,6 +167,44 @@ pub struct CreateContadorRequest {
     pub company_ids: Option<Vec<String>>,
 }
 
+/// Registro público self-service (P1): la firma/contador se autoregistra desde la
+/// landing con un plan; queda en prueba de 30 días y puede pagar la suscripción
+/// (P2) sin intervención del SUPER_ADMIN.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterRequest {
+    pub nombre: String,
+    pub email: String,
+    pub password: String,
+    #[serde(default, alias = "plan_codigo")]
+    pub plan_codigo: Option<String>,
+    #[serde(default)]
+    pub unidades: Option<i32>,
+}
+
+/// Checkout de suscripción (P2): crea la transacción PENDIENTE y devuelve los
+/// datos de la pasarela (referencia, monto, medio) para la página de pago.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscriptionCheckoutRequest {
+    #[serde(alias = "plan_codigo")]
+    pub plan_codigo: String,
+    #[serde(default)]
+    pub metodo: Option<String>,
+}
+
+/// Confirmación tipo webhook de la pasarela (P2). Solo se acepta con
+/// `PAGOS_SIMULADOS=true` (modo simulado) o firma válida del proveedor real.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscriptionSimulateRequest {
+    pub referencia: String,
+    /// "APROBADA" | "RECHAZADA"
+    pub resultado: String,
+    #[serde(default)]
+    pub metodo: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateAdminUserRequest {

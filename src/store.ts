@@ -110,6 +110,8 @@ import {
   inviteContadorApi,
   loginApi,
   logoutApi,
+  meApi,
+  registerApi,
   openNextPeriodApi,
   reopenPeriodApi,
   rejectPreEntryApi,
@@ -657,6 +659,46 @@ export const acciones = {
       null,
     );
     return { ok: true, detalle: `${perfil.nombre} · ${perfil.rol}` };
+  },
+
+  /// P1: registro público self-service; deja la sesión iniciada (prueba 30 días).
+  async registrar(payload: {
+    nombre: string;
+    email: string;
+    password: string;
+    planCodigo?: string;
+    unidades?: number;
+  }): Promise<Resultado> {
+    if (!apiEnabled) {
+      return { ok: false, error: 'El registro requiere el backend (VITE_API_URL).' };
+    }
+    setSyncStatus({ syncing: true, lastError: null });
+    try {
+      const res = await registerApi(payload);
+      setAuthSession(res.user, res.token);
+      await bootstrapFromApi();
+      setSyncStatus({ syncing: false, lastError: null });
+      return { ok: true, detalle: `${res.user.nombre} · ${res.user.rol} · Plan ${res.user.planNombre ?? ''}` };
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : 'No se pudo crear la cuenta.';
+      setSyncStatus({ syncing: false, lastError: msg });
+      return { ok: false, error: msg };
+    }
+  },
+
+  /// Refresca el usuario en sesión (p. ej. tras pagar la suscripción).
+  async refrescarSesion(): Promise<Resultado> {
+    if (!apiEnabled) return { ok: false, error: 'Sin backend.' };
+    try {
+      const res = await meApi();
+      setAuthSession(res.user, getAuthToken());
+      return { ok: true };
+    } catch (e: unknown) {
+      return {
+        ok: false,
+        error: e instanceof Error ? e.message : 'No se pudo refrescar la sesión.',
+      };
+    }
   },
 
   async cambiarRolDemo(rol: UserRole): Promise<Resultado> {

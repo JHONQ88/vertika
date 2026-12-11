@@ -1,7 +1,9 @@
 use crate::{
     auth::{
-        self, ChangePasswordRequest, CreateUserRequest, ForgotPasswordRequest,
-        InviteContadorRequest, LoginRequest, LoginResponse, ResetPasswordRequest, Role,
+        self, ChangePasswordRequest, CreateContadorRequest, CreateUserRequest,
+        ForgotPasswordRequest, InviteContadorRequest, LoginRequest, LoginResponse,
+        RegisterRequest, ResetPasswordRequest, Role, SubscriptionCheckoutRequest,
+        SubscriptionSimulateRequest,
     },
     error::ApiError,
     extract_verified_auth, mailer, repo,
@@ -35,6 +37,178 @@ pub async fn auth_login(
     };
     let token = auth::issue_token(&user)?;
     Ok(Json(LoginResponse { token, user }))
+}
+
+/// P1: registro público self-service. Crea la cuenta CONTADOR con el plan
+/// elegido (o el sugerido por nº de unidades) en prueba de 30 días y devuelve
+/// la sesión iniciada. Rate-limit igual que el login.
+/// P2: ¿está habilitada la confirmación simulada de pagos de suscripción?
+fn pagos_simulados_habilitados() -> bool {
+    matches!(
+        std::env::var("PAGOS_SIMULADOS").unwrap_or_default().trim(),
+        "1" | "true" | "TRUE" | "simulado" | "SIMULADO"
+    )
+}
+
+pub async fn auth_register(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<RegisterRequest>,
+) -> Result<Json<LoginResponse>, ApiError> {
+    let email = req.email.trim().to_lowercase();
+    if !email.contains('@') {
+        return Err(ApiError::unprocessable(
+            "Ingresa un correo electrónico válido.",
+        ));
+    }
+    if req.password.trim().len() < 8 {
+        return Err(ApiError::unprocessable(
+            "La contraseña debe tener al menos 8 caracteres.",
+        ));
+    }
+    if req.nombre.trim().is_empty() {
+        return Err(ApiError::unprocessable("El nombre es obligatorio."));
+    }
+    let (ip_key, email_key) = auth::login_rate_keys(&headers, &format!("register:{email}"));
+    state.login_limiter.check(&ip_key, &email_key)?;
+
+    let planes = state.store.saas_plans().await?;
+    let plan = req
+        .plan_codigo
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|codigo| {
+            planes
+                .iter()
+                .find(|p| p.codigo.eq_ignore_ascii_case(codigo))
+        })
+        .cloned()
+        .or_else(|| {
+            let uds = req.unidades.unwrap_or(0).max(0);
+            if uds > 0 {
+                planes
+                    .iter()
+                    .filter(|p| p.max_unidades_sugerido >= uds)
+                    .min_by_key(|p| p.precio_mensual_cop)
+                    .cloned()
+            } else {
+                None
+            }
+        })
+        .unwrap_or_else(|| {
+            planes
+                .iter()
+                .find(|p| p.codigo.eq_ignore_ascii_case("PRUEBA"))
+                .cloned()
+                .unwrap_or_else(|| crate::repo::default_saas_plans()[0].clone())
+        });
+
+    let creada = state
+        .store
+        .create_contador(
+            CreateContadorRequest {
+                email: email.clone(),
+                nombre: req.nombre.trim().to_string(),
+                password: req.password.clone(),
+                plan_nombre: Some(plan.codigo.clone()),
+                max_copropiedades: Some(plan.max_copropiedades_sugerido.max(1)),
+                dias_prueba: Some(30),
+                company_ids: None,
+            },
+            "registro-publico",
+        )
+        .await;
+    let user = match creada {
+        Ok(u) => {
+            state.login_limiter.clear(&ip_key, &email_key);
+            u
+        }
+        Err(e) => {
+            state.login_limiter.record_failure(&ip_key, &email_key);
+            return Err(e);
+        }
+    };
+    let token = auth::issue_token(&user)?;
+    Ok(Json(LoginResponse { token, user }))
+}
+
+/// Catálogo público de planes (para la landing y el checkout).
+pub async fn subscription_plans(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Value>, ApiError> {
+    let planes = state.store.saas_plans().await?;
+    Ok(Json(json!({ "planes": planes })))
+}
+
+/// P2: inicia el pago de la suscripción (checkout). Requiere sesión de
+/// Contador o SUPER_ADMIN; crea la transacción PENDIENTE.
+pub async fn subscription_checkout(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<SubscriptionCheckoutRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_any_role(&[Role::Contador])?;
+    let metodo = req
+        .metodo
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("PSE")
+        .to_uppercase();
+    if !matches!(metodo.as_str(), "PSE" | "TARJETA" | "NEQUI" | "CORRESPONSAL") {
+        return Err(ApiError::unprocessable(
+            "Medio de pago no válido. Usa PSE, TARJETA, NEQUI o CORRESPONSAL.",
+        ));
+    }
+    let tx = state
+        .store
+        .create_subscription_checkout(&ctx.user.id, &req.plan_codigo, &metodo)
+        .await?;
+    Ok(Json(tx))
+}
+
+/// P2: confirmación tipo webhook de la pasarela en modo simulado. Solo se
+/// acepta con `PAGOS_SIMULADOS=true` y sobre transacciones de la propia cuenta;
+/// al aprobarse activa el plan (+30 días). Sin el interruptor, 422 honesto:
+/// la activación real exige credenciales del proveedor.
+pub async fn subscription_simulate(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<SubscriptionSimulateRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_any_role(&[Role::Contador])?;
+    if !pagos_simulados_habilitados() {
+        return Err(ApiError::unprocessable(
+            "La pasarela de suscripciones no está configurada en este servidor (modo simulado desactivado: define PAGOS_SIMULADOS=true).",
+        ));
+    }
+    let aprobada = match req.resultado.trim().to_uppercase().as_str() {
+        "APROBADA" | "APPROVED" | "OK" => true,
+        "RECHAZADA" | "REJECTED" | "DECLINED" | "ERROR" => false,
+        _ => {
+            return Err(ApiError::unprocessable(
+                "Resultado no válido. Usa APROBADA o RECHAZADA.",
+            ))
+        }
+    };
+    let owner = if ctx.is_super_admin() {
+        None
+    } else {
+        Some(ctx.user.id.as_str())
+    };
+    let res = state
+        .store
+        .apply_subscription_result(
+            &req.referencia,
+            aprobada,
+            req.metodo.as_deref(),
+            owner,
+        )
+        .await?;
+    Ok(Json(res))
 }
 
 pub async fn auth_me(
@@ -167,26 +341,18 @@ pub async fn auth_reset_password(
     Json(req): Json<ResetPasswordRequest>,
 ) -> Result<Json<Value>, ApiError> {
     let claims = auth::verify_password_reset_token(&req.token)?;
-    // T21: enlace de un solo uso. Si la contraseña ya cambió, token_version
-    // avanzó y el mismo enlace deja de ser válido.
-    let Some((_, _, _, current_ver)) = state
+    // T21 + B5: enlace de un solo uso con consumo atómico. El UPDATE condicional
+    // por token_version garantiza que, bajo concurrencia, solo el primer uso
+    // del enlace rota la clave; los demás reciben "ya fue utilizado".
+    let consumido = state
         .store
-        .find_user_for_password_reset_by_id(&claims.sub)
-        .await?
-    else {
-        return Err(ApiError::Unauthorized(
-            "El enlace ya no es válido. Solicita uno nuevo.".into(),
-        ));
-    };
-    if claims.ver != current_ver {
+        .reset_password_if_version(&claims.sub, claims.ver, &req.new_password)
+        .await?;
+    if !consumido {
         return Err(ApiError::Unauthorized(
             "Este enlace ya fue utilizado o fue revocado. Solicita uno nuevo.".into(),
         ));
     }
-    state
-        .store
-        .reset_password_by_id(&claims.sub, &req.new_password)
-        .await?;
     let (ip_key, email_key) = auth::login_rate_keys(&headers, &claims.email);
     state.login_limiter.clear(&ip_key, &email_key);
     Ok(Json(json!({
@@ -201,10 +367,10 @@ pub async fn auth_create_user(
     Json(mut req): Json<CreateUserRequest>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let ctx = extract_verified_auth(&state, &headers, false).await?;
+    // P3: un segundo SUPER_ADMIN solo puede crearlo un SUPER_ADMIN actual
+    // (antes la API lo prohibía del todo). La creación queda auditada.
     if req.rol == Role::SuperAdmin {
-        return Err(ApiError::Forbidden(
-            "No se pueden crear cuentas SUPER_ADMIN desde la API.".into(),
-        ));
+        ctx.require_super_admin()?;
     }
     if req.rol == Role::Contador {
         ctx.require_super_admin()?;

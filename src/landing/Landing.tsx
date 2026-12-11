@@ -14,10 +14,10 @@ const PISOS = [6, 5, 4, 3, 2, 1];
 const estadoDe = (u: string): Estado => (MORA.includes(u) ? 'mora' : VENCE.includes(u) ? 'vence' : 'dia');
 
 const PLANES = [
-  { nombre: 'Básico', precio: '149.000', uds: 60, copro: '1 copropiedad' },
-  { nombre: 'Estándar', precio: '249.000', uds: 150, copro: '1 copropiedad' },
-  { nombre: 'Firma Contable', precio: '390.000', uds: 300, copro: 'Hasta 5 copropiedades' },
-  { nombre: 'Enterprise', precio: '790.000', uds: 1000, copro: 'Hasta 20 copropiedades' },
+  { codigo: 'BASICO', nombre: 'Básico', precio: '149.000', uds: 60, copro: '1 copropiedad' },
+  { codigo: 'ESTANDAR', nombre: 'Estándar', precio: '249.000', uds: 150, copro: '1 copropiedad' },
+  { codigo: 'FIRMA', nombre: 'Firma Contable', precio: '390.000', uds: 300, copro: 'Hasta 5 copropiedades' },
+  { codigo: 'ENTERPRISE', nombre: 'Enterprise', precio: '790.000', uds: 1000, copro: 'Hasta 20 copropiedades' },
 ];
 
 function Fachada() {
@@ -176,13 +176,14 @@ function Planes() {
             </p>
             <p>Hasta {p.uds.toLocaleString('es-CO')} unidades</p>
             <p>{p.copro}</p>
+            <a href={`/?ingresar&registro=${p.codigo}`}>Empezar prueba de 30 días</a>
             <a href={wa(`Hola, me interesa el plan ${p.nombre} de Vértika. Administro ${uds} unidades.`)}>
-              Preguntar por este plan
+              Preguntar por WhatsApp
             </a>
           </li>
         ))}
       </ul>
-      <p className="vl-nota">Valores en pesos colombianos. Puedes empezar con una prueba de 14 días, hasta 50 unidades.</p>
+      <p className="vl-nota">Valores en pesos colombianos. Puedes empezar con una prueba gratuita de 30 días, hasta 50 unidades, sin tarjeta.</p>
     </section>
   );
 }

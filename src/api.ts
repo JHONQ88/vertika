@@ -339,6 +339,72 @@ export async function loginApi(email: string, password: string): Promise<LoginRe
   };
 }
 
+export interface RegisterPayload {
+  nombre: string;
+  email: string;
+  password: string;
+  planCodigo?: string;
+  unidades?: number;
+}
+
+export async function registerApi(payload: RegisterPayload): Promise<LoginResponse> {
+  const res = await request<LoginResponse>('/api/v1/auth/register', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  return {
+    ...res,
+    user: { ...res.user, nombre: repararMojibake(res.user.nombre) },
+  };
+}
+
+export interface SubscriptionPlanApi {
+  codigo: string;
+  nombre: string;
+  precioMensualCop: number;
+  maxCopropiedadesSugerido: number;
+  maxUnidadesSugerido: number;
+  descripcion: string;
+}
+
+export async function fetchSubscriptionPlansApi(): Promise<SubscriptionPlanApi[]> {
+  const res = await request<{ planes: SubscriptionPlanApi[] }>('/api/v1/subscription/plans');
+  return res.planes;
+}
+
+export interface SubscriptionTxApi {
+  referencia: string;
+  planCodigo: string;
+  planNombre?: string;
+  montoCop: number;
+  metodo: string;
+  estado: string;
+  pasarela?: string;
+  checkoutUrl?: string;
+  idempotente?: boolean;
+}
+
+export async function createSubscriptionCheckoutApi(
+  planCodigo: string,
+  metodo: string,
+): Promise<SubscriptionTxApi> {
+  return request<SubscriptionTxApi>('/api/v1/subscription/checkout', {
+    method: 'POST',
+    body: JSON.stringify({ planCodigo, metodo }),
+  });
+}
+
+export async function simulateSubscriptionApi(
+  referencia: string,
+  resultado: 'APROBADA' | 'RECHAZADA',
+  metodo?: string,
+): Promise<SubscriptionTxApi> {
+  return request<SubscriptionTxApi>('/api/v1/subscription/simulate', {
+    method: 'POST',
+    body: JSON.stringify({ referencia, resultado, metodo }),
+  });
+}
+
 export async function logoutApi(): Promise<void> {
   if (!apiEnabled) return;
   const token = getAuthToken();

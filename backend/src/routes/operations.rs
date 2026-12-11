@@ -19,7 +19,37 @@ use axum::{
     Json,
 };
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::sync::Arc;
+
+/// P4c: cupo por unidades del plan de la copropiedad. El SUPER_ADMIN no tiene
+/// tope. `claves_nuevas` cuenta solo unidades que no existen aún.
+async fn exigir_cupo_unidades(
+    state: &AppState,
+    ctx: &crate::auth::AuthContext,
+    company_id: &str,
+    claves_entrantes: &[String],
+) -> Result<(), ApiError> {
+    if ctx.is_super_admin() {
+        return Ok(());
+    }
+    let (actuales, maximo, existentes) = state.store.company_unit_quota(company_id).await?;
+    let set: HashSet<&str> = existentes.iter().map(String::as_str).collect();
+    let mut nuevas: Vec<&String> = claves_entrantes.iter().collect();
+    nuevas.sort();
+    nuevas.dedup();
+    let nuevas = nuevas.iter().filter(|k| !set.contains(k.as_str())).count();
+    if actuales + nuevas > maximo.max(1) as usize {
+        return Err(ApiError::unprocessable(format!(
+            "El cupo de tu plan permite hasta {maximo} unidades por copropiedad (actuales: {actuales}); esta operación agregaría {nuevas} nuevas. Amplía tu plan o agrega menos unidades."
+        )));
+    }
+    Ok(())
+}
+
+fn clave_unidad(torre: &str, numero: &str) -> String {
+    format!("{}|{}", torre.trim().to_uppercase(), numero.trim())
+}
 
 pub async fn create_unit(
     State(state): State<Arc<AppState>>,
@@ -29,6 +59,13 @@ pub async fn create_unit(
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    exigir_cupo_unidades(
+        &state,
+        &ctx,
+        &company_id,
+        &[clave_unidad(&req.torre, &req.numero)],
+    )
+    .await?;
     let unit = state
         .store
         .create_unit(&company_id, req, &ctx.actor_label())
@@ -222,6 +259,12 @@ pub async fn bulk_import_units(
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let claves: Vec<String> = req
+        .rows
+        .iter()
+        .map(|r| clave_unidad(&r.torre, &r.numero))
+        .collect();
+    exigir_cupo_unidades(&state, &ctx, &company_id, &claves).await?;
     let res = state
         .store
         .bulk_import_units(&company_id, req, &ctx.actor_label())
@@ -240,6 +283,12 @@ pub async fn bulk_import_censo(
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let claves: Vec<String> = req
+        .units
+        .iter()
+        .map(|r| clave_unidad(&r.torre, &r.numero))
+        .collect();
+    exigir_cupo_unidades(&state, &ctx, &company_id, &claves).await?;
     let res = state
         .store
         .bulk_import_censo(&company_id, req, &ctx.actor_label())

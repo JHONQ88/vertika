@@ -15,12 +15,20 @@ export function AuthScreen({
     if (typeof window === 'undefined') return '';
     return new URLSearchParams(window.location.search).get('reset_token') ?? '';
   });
-  const [modo, setModo] = useState<'login' | 'forgot' | 'reset'>(() => {
-    if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('reset_token')) {
-      return 'reset';
+  const [modo, setModo] = useState<'login' | 'forgot' | 'reset' | 'register'>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('reset_token')) return 'reset';
+      if (params.get('registro')) return 'register';
     }
     return 'login';
   });
+  const [regNombre, setRegNombre] = useState('');
+  const [regPlan, setRegPlan] = useState<string>(() => {
+    if (typeof window === 'undefined') return 'PRUEBA';
+    return new URLSearchParams(window.location.search).get('registro') ?? 'PRUEBA';
+  });
+  const [regUnidades, setRegUnidades] = useState('');
   const [email, setEmail] = useState(DEMO_MODE_ENABLED ? user.email : '');
   const [password, setPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -103,6 +111,40 @@ export function AuthScreen({
       window.history.replaceState(null, '', window.location.pathname);
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'No se pudo actualizar la contraseña.');
+    } finally {
+      setCargando(false);
+    }
+  };
+
+  const handleRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setInfoMsg(null);
+    if (password.trim().length < 8) {
+      setErrorMsg('La contraseña debe tener al menos 8 caracteres.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setErrorMsg('Las contraseñas no coinciden.');
+      return;
+    }
+    setCargando(true);
+    try {
+      const uds = parseInt(regUnidades.replace(/\D/g, ''), 10);
+      const res = await acciones.registrar({
+        nombre: regNombre.trim(),
+        email: email.trim(),
+        password,
+        planCodigo: regPlan || undefined,
+        unidades: Number.isFinite(uds) && uds > 0 ? uds : undefined,
+      });
+      if (res.ok) {
+        setPassword('');
+        setConfirmPassword('');
+        onAuthenticated?.();
+      } else {
+        setErrorMsg(res.error ?? 'No se pudo crear la cuenta.');
+      }
     } finally {
       setCargando(false);
     }
@@ -357,7 +399,9 @@ export function AuthScreen({
               ? 'Te enviaremos un enlace seguro a tu correo (válido por 30 minutos).'
               : modo === 'reset'
                 ? 'Ingresa una nueva contraseña de al menos 8 caracteres para tu cuenta.'
-                : 'Accede a la administración, recaudo y contabilidad de tus copropiedades.'}
+                : modo === 'register'
+                  ? 'Crea tu cuenta de contador o firma: 30 días de prueba, sin tarjeta.'
+                  : 'Accede a la administración, recaudo y contabilidad de tus copropiedades.'}
           </p>
         </header>
 
@@ -395,7 +439,100 @@ export function AuthScreen({
           </div>
         )}
 
-        {modo === 'forgot' ? (
+        {modo === 'register' ? (
+          <form className="auth-form" onSubmit={(e) => void handleRegister(e)}>
+            <div className="auth-field">
+              <label htmlFor="auth-reg-nombre">Nombre del contador o la firma</label>
+              <input
+                id="auth-reg-nombre"
+                type="text"
+                placeholder="Firma Ejemplo S.A.S."
+                autoComplete="organization"
+                required
+                value={regNombre}
+                onChange={(e) => setRegNombre(e.target.value)}
+              />
+            </div>
+            <div className="auth-field">
+              <label htmlFor="auth-reg-email">Correo electrónico</label>
+              <input
+                id="auth-reg-email"
+                type="email"
+                placeholder="contador@firma.co"
+                autoComplete="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </div>
+            <div className="auth-field">
+              <label htmlFor="auth-reg-plan">Plan (prueba de 30 días con estos cupos)</label>
+              <select
+                id="auth-reg-plan"
+                value={regPlan}
+                onChange={(e) => setRegPlan(e.target.value)}
+              >
+                <option value="PRUEBA">Prueba gratuita · hasta 50 unidades</option>
+                <option value="BASICO">Básico · $149.000/mes · hasta 60 unidades</option>
+                <option value="ESTANDAR">Estándar · $249.000/mes · hasta 150 unidades</option>
+                <option value="FIRMA">Firma Contable · $390.000/mes · hasta 300 uds · 5 copropiedades</option>
+                <option value="ENTERPRISE">Enterprise · $790.000/mes · hasta 1.000 uds · 20 copropiedades</option>
+              </select>
+            </div>
+            <div className="auth-field">
+              <label htmlFor="auth-reg-uds">Unidades que administras (opcional, sugiere el plan)</label>
+              <input
+                id="auth-reg-uds"
+                type="text"
+                inputMode="numeric"
+                placeholder="Ej: 160"
+                value={regUnidades}
+                onChange={(e) => setRegUnidades(e.target.value)}
+              />
+            </div>
+            <div className="auth-field">
+              <label htmlFor="auth-reg-pw">Contraseña</label>
+              <input
+                id="auth-reg-pw"
+                type={verClave ? 'text' : 'password'}
+                placeholder="Mínimo 8 caracteres"
+                autoComplete="new-password"
+                minLength={8}
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </div>
+            <div className="auth-field">
+              <label htmlFor="auth-reg-pw2">Confirmar contraseña</label>
+              <input
+                id="auth-reg-pw2"
+                type="password"
+                placeholder="••••••••"
+                autoComplete="new-password"
+                minLength={8}
+                required
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+              />
+            </div>
+            <button type="submit" className="auth-btn-primary" disabled={cargando}>
+              {cargando ? 'Creando tu cuenta…' : 'Crear cuenta y empezar'}
+            </button>
+            <button
+              type="button"
+              className="auth-link-subtle"
+              style={{ alignSelf: 'center', marginTop: 4 }}
+              onClick={() => {
+                setErrorMsg(null);
+                setInfoMsg(null);
+                setModo('login');
+              }}
+            >
+              ← Ya tengo cuenta, iniciar sesión
+            </button>
+          </form>
+        ) : modo === 'forgot' ? (
           <form className="auth-form" onSubmit={(e) => void handleForgot(e)}>
             <div className="auth-field">
               <label htmlFor="auth-forgot-email">Correo electrónico registrado</label>
@@ -521,6 +658,18 @@ export function AuthScreen({
 
             <button type="submit" className="auth-btn-primary" disabled={cargando}>
               {cargando ? 'Iniciando sesión…' : 'Iniciar sesión'}
+            </button>
+            <button
+              type="button"
+              className="auth-link-subtle"
+              style={{ alignSelf: 'center', marginTop: 2 }}
+              onClick={() => {
+                setErrorMsg(null);
+                setInfoMsg(null);
+                setModo('register');
+              }}
+            >
+              ¿Eres contador o firma? Crea tu cuenta gratis (30 días)
             </button>
           </form>
         )}

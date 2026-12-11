@@ -112,6 +112,27 @@ impl Store {
         }
     }
 
+    /// B5: consumo atómico del enlace de activación/recuperación. Solo gana la
+    /// primera llamada cuya `expected_ver` coincide con la actual (UPDATE
+    /// condicional / lock); las demás reciben `false` (enlace ya utilizado).
+    pub async fn reset_password_if_version(
+        &self,
+        user_id: &str,
+        expected_ver: i32,
+        new_password: &str,
+    ) -> Result<bool, ApiError> {
+        match self {
+            Store::Memory(r) => {
+                r.reset_password_if_version(user_id, expected_ver, new_password)
+                    .await
+            }
+            Store::Postgres(r) => {
+                r.reset_password_if_version(user_id, expected_ver, new_password)
+                    .await
+            }
+        }
+    }
+
     pub async fn revoke_user_sessions(&self, user_id: &str) -> Result<(), ApiError> {
         match self {
             Store::Memory(r) => r.revoke_user_sessions(user_id).await,
@@ -161,6 +182,65 @@ impl Store {
         match self {
             Store::Memory(r) => r.invite_contador(req, created_by, actor).await,
             Store::Postgres(r) => r.invite_contador(req, created_by, actor).await,
+        }
+    }
+
+    pub async fn saas_plans(&self) -> Result<Vec<AdminPlanItem>, ApiError> {
+        match self {
+            Store::Memory(r) => Ok(r.saas_plans_snapshot().await),
+            Store::Postgres(r) => r.saas_plans().await,
+        }
+    }
+
+    /// P2: crea la transacción de suscripción en PENDIENTE con referencia única.
+    pub async fn create_subscription_checkout(
+        &self,
+        user_id: &str,
+        plan_codigo: &str,
+        metodo: &str,
+    ) -> Result<Value, ApiError> {
+        match self {
+            Store::Memory(r) => {
+                r.create_subscription_checkout(user_id, plan_codigo, metodo)
+                    .await
+            }
+            Store::Postgres(r) => {
+                r.create_subscription_checkout(user_id, plan_codigo, metodo)
+                    .await
+            }
+        }
+    }
+
+    /// P2: aplica el resultado de la pasarela (webhook simulado o real) de forma
+    /// idempotente; al aprobarse activa el plan del usuario (+30 días).
+    pub async fn apply_subscription_result(
+        &self,
+        referencia: &str,
+        aprobada: bool,
+        metodo: Option<&str>,
+        owner_user_id: Option<&str>,
+    ) -> Result<Value, ApiError> {
+        match self {
+            Store::Memory(r) => {
+                r.apply_subscription_result(referencia, aprobada, metodo, owner_user_id)
+                    .await
+            }
+            Store::Postgres(r) => {
+                r.apply_subscription_result(referencia, aprobada, metodo, owner_user_id)
+                    .await
+            }
+        }
+    }
+
+    /// Cupo por unidades (P4c): unidades actuales, tope del plan de la copropiedad
+    /// y llaves existentes `TORRE|NUMERO` normalizadas.
+    pub async fn company_unit_quota(
+        &self,
+        company_id: &str,
+    ) -> Result<(usize, i32, Vec<String>), ApiError> {
+        match self {
+            Store::Memory(r) => r.company_unit_quota(company_id).await,
+            Store::Postgres(r) => r.company_unit_quota(company_id).await,
         }
     }
 

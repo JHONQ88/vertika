@@ -198,6 +198,16 @@ fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/v1/auth/change-password", post(routes::auth::auth_change_password))
         .route("/api/v1/auth/users", post(routes::auth::auth_create_user))
         .route("/api/v1/auth/invite-contador", post(routes::auth::auth_invite_contador))
+        .route("/api/v1/auth/register", post(routes::auth::auth_register))
+        .route("/api/v1/subscription/plans", get(routes::auth::subscription_plans))
+        .route(
+            "/api/v1/subscription/checkout",
+            post(routes::auth::subscription_checkout),
+        )
+        .route(
+            "/api/v1/subscription/simulate",
+            post(routes::auth::subscription_simulate),
+        )
         .route("/api/v1/companies", post(routes::accounting::create_company))
         .route("/api/v1/admin/overview", get(routes::admin::admin_overview))
         .route("/api/v1/admin/contadores", post(routes::admin::admin_create_contador))
@@ -1563,6 +1573,347 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(good_login.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn p5_register_subscription_superadmin_quota_and_token_work() {
+        std::env::set_var("PAGOS_SIMULADOS", "true");
+        let router = app();
+
+        // P1: registro público self-service con plan BASICO (60 uds, 1 copropiedad).
+        let reg = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/register")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "nombre": "Firma P5",
+                            "email": "firma.p5@vertika.co",
+                            "password": "claveSegura2026",
+                            "planCodigo": "BASICO"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(reg.status(), StatusCode::OK);
+        let reg_json = json_body(reg).await;
+        assert_eq!(reg_json["user"]["rol"], "CONTADOR");
+        assert_eq!(reg_json["user"]["planNombre"], "BASICO");
+        let tok_firma = reg_json["token"].as_str().unwrap().to_string();
+
+        // Registro duplicado del mismo correo → 409.
+        let dup = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/register")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "nombre": "Firma P5 Otra",
+                            "email": "firma.p5@vertika.co",
+                            "password": "claveSegura2026"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(dup.status(), StatusCode::CONFLICT);
+
+        // P2: checkout con token inválido → 401; con sesión crea la transacción.
+        // (Sin header, el modo demo de pruebas usa el usuario de demostración.)
+        let co_sin = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/subscription/checkout")
+                    .header("authorization", "Bearer token-invalido-p5")
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "planCodigo": "BASICO" }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(co_sin.status(), StatusCode::UNAUTHORIZED);
+
+        let co = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/subscription/checkout")
+                    .header("authorization", format!("Bearer {tok_firma}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "planCodigo": "BASICO", "metodo": "PSE" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(co.status(), StatusCode::OK);
+        let co_json = json_body(co).await;
+        let referencia = co_json["referencia"].as_str().unwrap().to_string();
+        assert!(referencia.starts_with("VTK-SUB-"));
+        assert_eq!(co_json["estado"], "PENDIENTE");
+
+        // Otra cuenta no puede confirmar la transacción ajena → 403.
+        let tok_contador = login_as(&router, "contador@vertika.co").await;
+        let ajena = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/subscription/simulate")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "referencia": referencia, "resultado": "APROBADA" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ajena.status(), StatusCode::FORBIDDEN);
+
+        // Confirmación aprobada (webhook simulado) + idempotencia.
+        for vez in 0..2 {
+            let sim = router
+                .clone()
+                .oneshot(
+                    Request::post("/api/v1/subscription/simulate")
+                        .header("authorization", format!("Bearer {tok_firma}"))
+                        .header("content-type", "application/json")
+                        .body(Body::from(
+                            json!({ "referencia": referencia, "resultado": "APROBADA", "metodo": "PSE" })
+                                .to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(sim.status(), StatusCode::OK);
+            let sim_json = json_body(sim).await;
+            assert_eq!(sim_json["estado"], "APROBADA");
+            assert_eq!(sim_json["idempotente"], vez == 1);
+        }
+
+        // La firma entra con el plan activo y vigencia prorrogada.
+        let relogin = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/login")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "email": "firma.p5@vertika.co", "password": "claveSegura2026" })
+                            .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(relogin.status(), StatusCode::OK);
+        let relogin_json = json_body(relogin).await;
+        assert_eq!(relogin_json["user"]["planNombre"], "BASICO");
+        assert!(relogin_json["user"]["expiresAt"].is_string());
+
+        // P3: el Contador NO puede crear un SUPER_ADMIN (403); el SA sí (201).
+        let intento_sa = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/users")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "email": "sa2.p5@vertika.co",
+                            "nombre": "Segundo SA",
+                            "password": "claveSegura2026",
+                            "rol": "SUPER_ADMIN"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(intento_sa.status(), StatusCode::FORBIDDEN);
+
+        let tok_sa = login_as(&router, "superadmin@vertika.co").await;
+        let creado_sa = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/users")
+                    .header("authorization", format!("Bearer {tok_sa}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "email": "sa2.p5@vertika.co",
+                            "nombre": "Segundo SA",
+                            "password": "claveSegura2026",
+                            "rol": "SUPER_ADMIN"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(creado_sa.status(), StatusCode::CREATED);
+        let sa_json = json_body(creado_sa).await;
+        assert_eq!(sa_json["user"]["isSuperAdmin"], true);
+        assert_eq!(sa_json["user"]["rol"], "SUPER_ADMIN");
+
+        // El segundo SA puede iniciar sesión como propietario.
+        let login_sa2 = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/login")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "email": "sa2.p5@vertika.co", "password": "claveSegura2026" })
+                            .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(login_sa2.status(), StatusCode::OK);
+
+        // P4c: cupo por unidades — BASICO permite 60; importar 61 → 422.
+        let co_res = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies")
+                    .header("authorization", format!("Bearer {tok_firma}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "nit": "901999888-1",
+                            "razonSocial": "Senderos P5 PH",
+                            "nombreCorto": "Senderos P5",
+                            "presupuestoAnual": 190000000
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(co_res.status(), StatusCode::CREATED);
+        let co_json2 = json_body(co_res).await;
+        let slug = co_json2["copropiedad"]["id"].as_str().unwrap().to_string();
+
+        // El JWT del registro aún no trae el rol en la empresa nueva: re-login.
+        let tok_firma = {
+            let relog = router
+                .clone()
+                .oneshot(
+                    Request::post("/api/v1/auth/login")
+                        .header("content-type", "application/json")
+                        .body(Body::from(
+                            json!({ "email": "firma.p5@vertika.co", "password": "claveSegura2026" })
+                                .to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(relog.status(), StatusCode::OK);
+            json_body(relog).await["token"].as_str().unwrap().to_string()
+        };
+
+        let filas = |n: u32| -> Vec<Value> {
+            (1..=n)
+                .map(|i| {
+                    json!({
+                        "torre": "Torre 1",
+                        "numero": format!("{}", 100 + i),
+                        "tipo": "APARTAMENTO",
+                        "area": 67,
+                        "coeficiente": 0.0058,
+                        "matricula": format!("50N-99{:04}", i),
+                        "propietarioNombre": format!("Propietario P5 {i}"),
+                        "propietarioDocumento": format!("800100{:04}", i),
+                        "propietarioEmail": format!("prop.p5.{i}@ejemplo.co"),
+                        "propietarioTelefono": "3001112233"
+                    })
+                })
+                .collect()
+        };
+
+        let sobre_cupo = router
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/v1/companies/{slug}/units/import-batch"))
+                    .header("authorization", format!("Bearer {tok_firma}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "rows": filas(61) }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(sobre_cupo.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        let dentro_cupo = router
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/v1/companies/{slug}/units/import-batch"))
+                    .header("authorization", format!("Bearer {tok_firma}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "rows": filas(60) }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(dentro_cupo.status(), StatusCode::CREATED);
+        let dentro_json = json_body(dentro_cupo).await;
+        assert_eq!(dentro_json["creadas"].as_u64().unwrap(), 60);
+
+        // B5: el enlace de activación se consume una sola vez (atómico).
+        let creado = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/users")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "email": "token.p5@vertika.co",
+                            "nombre": "Token P5",
+                            "rol": "ADMINISTRADOR"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(creado.status(), StatusCode::CREATED);
+        let creado_json = json_body(creado).await;
+        let invite_url = creado_json["inviteUrl"].as_str().unwrap();
+        let link_token = invite_url.split("reset_token=").nth(1).unwrap().to_string();
+
+        for vez in 0..2 {
+            let reset = router
+                .clone()
+                .oneshot(
+                    Request::post("/api/v1/auth/reset-password")
+                        .header("content-type", "application/json")
+                        .body(Body::from(
+                            json!({ "token": link_token, "newPassword": "nuevaClave2026!" })
+                                .to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            if vez == 0 {
+                assert_eq!(reset.status(), StatusCode::OK);
+            } else {
+                assert_eq!(reset.status(), StatusCode::UNAUTHORIZED);
+            }
+        }
     }
 
     #[tokio::test]

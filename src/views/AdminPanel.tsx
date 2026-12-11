@@ -288,7 +288,7 @@ export function AdminPanel({
   const [uEmail, setUEmail] = useState('');
   const [uPassword, setUPassword] = useState('');
   const [uInvitacion, setUInvitacion] = useState<string | null>(null);
-  const [uRol, setURol] = useState<'ADMINISTRADOR' | 'REVISOR_FISCAL' | 'CONSEJO'>('ADMINISTRADOR');
+  const [uRol, setURol] = useState<'ADMINISTRADOR' | 'REVISOR_FISCAL' | 'CONSEJO' | 'SUPER_ADMIN'>('ADMINISTRADOR');
   const [uCompanyIds, setUCompanyIds] = useState<string[]>([]);
   const [uCrearConjunto, setUCrearConjunto] = useState(false);
   const [uConjuntoNombre, setUConjuntoNombre] = useState('');
@@ -694,7 +694,7 @@ export function AdminPanel({
       });
       return;
     }
-    if (!uCrearConjunto && uCompanyIds.length === 0) {
+    if (uRol !== 'SUPER_ADMIN' && !uCrearConjunto && uCompanyIds.length === 0) {
       toast({
         tone: 'error',
         title: 'Selecciona copropiedad',
@@ -2190,13 +2190,20 @@ export function AdminPanel({
               <small>Rol</small>
               <select
                 value={uRol}
-                onChange={(e) => setURol(e.target.value as 'ADMINISTRADOR' | 'REVISOR_FISCAL' | 'CONSEJO')}
+                onChange={(e) => setURol(e.target.value as 'ADMINISTRADOR' | 'REVISOR_FISCAL' | 'CONSEJO' | 'SUPER_ADMIN')}
                 style={{ width: '100%', marginTop: 4 }}
               >
                 <option value="ADMINISTRADOR">Administrador PH</option>
                 <option value="REVISOR_FISCAL">Revisor fiscal</option>
                 <option value="CONSEJO">Consejo de administración</option>
+                <option value="SUPER_ADMIN">Super Admin (propietario de la plataforma)</option>
               </select>
+              {uRol === 'SUPER_ADMIN' && (
+                <small style={{ color: '#991B1B', display: 'block', marginTop: 4 }}>
+                  Acceso total a todas las copropiedades y al panel de plataforma. La creación
+                  queda registrada en auditoría.
+                </small>
+              )}
             </label>
           </div>
           <label className="campo">

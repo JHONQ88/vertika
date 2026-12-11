@@ -1734,6 +1734,26 @@ impl PostgresRepo {
             .unwrap_or("11001")
             .to_string();
 
+        // P4c: la copropiedad hereda el plan y el tope de unidades del plan del
+        // creador (si es SUPER_ADMIN sin plan definido, queda PRUEBA/50).
+        let (plan_codigo_calc, max_unidades_calc): (String, i32) = {
+            let plan_row = sqlx::query(
+                "SELECT codigo, COALESCE(max_unidades_sugerido, 50) AS maxu
+                   FROM planes_saas
+                  WHERE UPPER(codigo) = UPPER($1)",
+            )
+            .bind(&plan_nombre)
+            .fetch_optional(&mut *tx)
+            .await?;
+            match plan_row {
+                Some(pr) => (
+                    pr.try_get::<String, _>("codigo")?,
+                    pr.try_get::<i32, _>("maxu")?.max(1),
+                ),
+                None => ("PRUEBA".to_string(), 50),
+            }
+        };
+
         let org_id = Uuid::new_v4();
         sqlx::query(
             "INSERT INTO organizaciones (id, nombre, tipo, nit)
@@ -1757,8 +1777,8 @@ impl PostgresRepo {
                 portal_mensaje_bienvenida, portal_whatsapp_soporte,
                 representante_legal, contador_nombre, contador_tp,
                 revisor_fiscal_nombre, revisor_fiscal_tp, codigo_dane_mpio,
-                depreciacion_mensual_cop
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,10,0,'',$12,$13,'{}'::jsonb,1,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)",
+                depreciacion_mensual_cop, plan_codigo, max_unidades_plan
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,10,0,'',$12,$13,'{}'::jsonb,1,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30)",
         )
         .bind(cid)
         .bind(&slug)
@@ -1788,6 +1808,8 @@ impl PostgresRepo {
         .bind(&revisor_fiscal_tp)
         .bind(&codigo_dane_mpio)
         .bind(depreciacion_mensual)
+        .bind(&plan_codigo_calc)
+        .bind(max_unidades_calc)
         .execute(&mut *tx)
         .await?;
 
