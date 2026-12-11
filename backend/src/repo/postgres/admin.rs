@@ -817,6 +817,140 @@ impl PostgresRepo {
         })
     }
 
+    /// Purga completa de copropiedades por UUID con el mismo orden FK-seguro
+    /// que `admin_delete_user` (periodos_cerrados antes que comprobantes).
+    async fn purge_companies_tx(
+        tx: &mut Transaction<'_, Postgres>,
+        company_ids: &[Uuid],
+    ) -> Result<usize, ApiError> {
+        if company_ids.is_empty() {
+            return Ok(0);
+        }
+        sqlx::query("DELETE FROM movimientos_ledger WHERE copropiedad_id = ANY($1)")
+            .bind(company_ids)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query(
+            "UPDATE comprobantes_contables SET anulado_por_id = NULL WHERE copropiedad_id = ANY($1)",
+        )
+        .bind(company_ids)
+        .execute(&mut **tx)
+        .await?;
+        sqlx::query("DELETE FROM intenciones_pago WHERE copropiedad_id = ANY($1)")
+            .bind(company_ids)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("DELETE FROM facturas_correo_recibidas WHERE copropiedad_id = ANY($1)")
+            .bind(company_ids)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("DELETE FROM periodos_cerrados WHERE copropiedad_id = ANY($1)")
+            .bind(company_ids)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("DELETE FROM comprobantes_contables WHERE copropiedad_id = ANY($1)")
+            .bind(company_ids)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("DELETE FROM pre_asientos WHERE copropiedad_id = ANY($1)")
+            .bind(company_ids)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("DELETE FROM envios_cobro WHERE copropiedad_id = ANY($1)")
+            .bind(company_ids)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("DELETE FROM auditoria_eventos WHERE copropiedad_id = ANY($1)")
+            .bind(company_ids)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("DELETE FROM contratos_polizas_ph WHERE copropiedad_id = ANY($1)")
+            .bind(company_ids)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("DELETE FROM personal_operativo_ph WHERE copropiedad_id = ANY($1)")
+            .bind(company_ids)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("DELETE FROM mantenimientos_ph WHERE copropiedad_id = ANY($1)")
+            .bind(company_ids)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("DELETE FROM reservas_zona_ph WHERE copropiedad_id = ANY($1)")
+            .bind(company_ids)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("DELETE FROM pqrs_ph WHERE copropiedad_id = ANY($1)")
+            .bind(company_ids)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("DELETE FROM vehiculos_unidad WHERE copropiedad_id = ANY($1)")
+            .bind(company_ids)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("DELETE FROM mascotas_unidad WHERE copropiedad_id = ANY($1)")
+            .bind(company_ids)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query(
+            "DELETE FROM tags_nfc WHERE unidad_id IN (SELECT id FROM unidades_inmobiliarias WHERE copropiedad_id = ANY($1))",
+        )
+        .bind(company_ids)
+        .execute(&mut **tx)
+        .await?;
+        sqlx::query(
+            "DELETE FROM vinculos_unidad_tercero WHERE unidad_id IN (SELECT id FROM unidades_inmobiliarias WHERE copropiedad_id = ANY($1))",
+        )
+        .bind(company_ids)
+        .execute(&mut **tx)
+        .await?;
+        sqlx::query("DELETE FROM rubros_presupuestales WHERE copropiedad_id = ANY($1)")
+            .bind(company_ids)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("DELETE FROM puc_esal_cuentas WHERE copropiedad_id = ANY($1)")
+            .bind(company_ids)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("DELETE FROM unidades_inmobiliarias WHERE copropiedad_id = ANY($1)")
+            .bind(company_ids)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("DELETE FROM terceros WHERE copropiedad_id = ANY($1)")
+            .bind(company_ids)
+            .execute(&mut **tx)
+            .await?;
+        let del_co = sqlx::query("DELETE FROM copropiedades WHERE id = ANY($1)")
+            .bind(company_ids)
+            .execute(&mut **tx)
+            .await?;
+        Ok(del_co.rows_affected() as usize)
+    }
+
+    /// Borrado directo de una copropiedad (solo SUPER_ADMIN desde la ruta).
+    pub async fn admin_delete_company(
+        &self,
+        company_id: &str,
+    ) -> Result<AdminDeleteCompanyResponse, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
+        sqlx::query("SELECT set_config('vertika.allow_reset', 'on', true)")
+            .execute(&mut *tx)
+            .await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let deleted = Self::purge_companies_tx(&mut tx, &[company.uuid]).await?;
+        tx.commit().await?;
+        Ok(AdminDeleteCompanyResponse {
+            ok: true,
+            company_id: company.slug.clone(),
+            nombre_corto: company.nombre_corto.clone(),
+            message: format!(
+                "Copropiedad {} ({}) eliminada ({deleted} copropiedad(es)).",
+                company.nombre_corto, company.slug
+            ),
+        })
+    }
+
     pub async fn admin_update_plan(
         &self,
         codigo: &str,

@@ -14,7 +14,7 @@ use axum::{
     http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     middleware::{self, Next},
     response::Response,
-    routing::{get, patch, post, put},
+    routing::{delete, get, patch, post, put},
     Json, Router,
 };
 use db::Db;
@@ -208,6 +208,10 @@ fn build_router(state: Arc<AppState>) -> Router {
         .route(
             "/api/v1/admin/users/:id/reset-link",
             post(routes::admin::admin_generate_reset_link),
+        )
+        .route(
+            "/api/v1/admin/companies/:company_id",
+            delete(routes::admin::admin_delete_company),
         )
         .route("/api/v1/admin/plans/:codigo", put(routes::admin::admin_update_plan))
         .route(
@@ -2262,6 +2266,70 @@ mod tests {
         let roles = login_json["user"]["roles"].as_array().unwrap();
         assert_eq!(roles.len(), 1, "solo la copropiedad activa queda en roles");
         assert_eq!(roles[0]["company_id"], company_ids[0]);
+    }
+
+    #[tokio::test]
+    async fn p4_superadmin_can_delete_company() {
+        let router = app();
+        let tok_sa = login_as(&router, "superadmin@vertika.co").await;
+        let tok_contador = login_as(&router, "contador@vertika.co").await;
+
+        // Un contador no puede borrar copropiedades.
+        let denied = router
+            .clone()
+            .oneshot(
+                Request::delete("/api/v1/admin/companies/altavista")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+
+        // El SUPER_ADMIN sí: borra la empresa en cascada.
+        let deleted = router
+            .clone()
+            .oneshot(
+                Request::delete("/api/v1/admin/companies/altavista")
+                    .header("authorization", format!("Bearer {tok_sa}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(deleted.status(), StatusCode::OK);
+        let deleted_json = json_body(deleted).await;
+        assert_eq!(deleted_json["ok"], true);
+        assert_eq!(deleted_json["companyId"], "altavista");
+
+        // Ya no aparece en el bootstrap (quedan 2 de las 3 demo).
+        let boot_res = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/bootstrap")
+                    .header("authorization", format!("Bearer {tok_sa}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(boot_res.status(), StatusCode::OK);
+        let boot = json_body(boot_res).await;
+        assert_eq!(boot["datos"]["companies"].as_array().unwrap().len(), 2);
+
+        // Segunda vez: 404.
+        let again = router
+            .clone()
+            .oneshot(
+                Request::delete("/api/v1/admin/companies/altavista")
+                    .header("authorization", format!("Bearer {tok_sa}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(again.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]

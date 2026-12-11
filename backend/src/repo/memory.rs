@@ -1,5 +1,5 @@
 use crate::auth::{
-    self, AdminActivityMetrics, AdminCompanyBrief, AdminContadorItem, AdminDeleteUserResponse,
+    self, AdminActivityMetrics, AdminCompanyBrief, AdminContadorItem, AdminDeleteCompanyResponse, AdminDeleteUserResponse,
     AdminMonthlyPoint, AdminOverviewResponse, AdminPlanItem, AdminPlatformAuditItem,
     AdminSupportSessionResponse, AdminTenantHealthItem, AdminUserDirectoryItem, AuthUser,
     CompanyRole, CreateContadorRequest, CreateUserRequest, InviteContadorOutcome,
@@ -1178,6 +1178,51 @@ impl MemoryRepo {
         Ok(item)
     }
 
+    /// Purga completa de copropiedades (datos, estados, secretos y roles).
+    /// Compartido por la purga de usuario y el borrado directo de empresa.
+    fn purge_company_ids(g: &mut MemoryData, owned_ids: &[String]) -> usize {
+        if owned_ids.is_empty() {
+            return 0;
+        }
+        let before = g.datos.companies.len();
+        g.datos.companies.retain(|c| !owned_ids.contains(&c.id));
+        let deleted = before.saturating_sub(g.datos.companies.len());
+
+        for cid in owned_ids {
+            g.company_owners.remove(cid);
+            g.wompi_secrets.remove(cid);
+            g.placetopay_secrets.remove(cid);
+            g.inbound_senders.remove(cid);
+            g.inbound_emails.remove(cid);
+            g.estado.periodos_cerrados.remove(cid);
+        }
+        g.datos.units.retain(|u| !owned_ids.contains(&u.empresa_id));
+        g.datos.vehiculos.retain(|v| !owned_ids.contains(&v.empresa_id));
+        g.datos.mascotas.retain(|m| !owned_ids.contains(&m.empresa_id));
+        g.datos.mantenimientos.retain(|m| !owned_ids.contains(&m.empresa_id));
+        g.datos.reservas.retain(|r| !owned_ids.contains(&r.empresa_id));
+        g.datos.pqrs.retain(|p| !owned_ids.contains(&p.empresa_id));
+        g.datos.contratos.retain(|c| !owned_ids.contains(&c.empresa_id));
+        g.datos.personal_operativo.retain(|p| !owned_ids.contains(&p.empresa_id));
+        g.datos.rubros.retain(|r| !owned_ids.contains(&r.empresa_id));
+        g.datos.terceros.retain(|t| {
+            t.empresa_id
+                .as_deref()
+                .map(|eid| !owned_ids.contains(&eid.to_string()))
+                .unwrap_or(true)
+        });
+        g.estado.comprobantes.retain(|c| !owned_ids.contains(&c.empresa_id));
+        g.estado.pre_asientos.retain(|p| !owned_ids.contains(&p.empresa_id));
+        g.estado.auditoria.retain(|a| !owned_ids.contains(&a.empresa_id));
+        g.payment_intents.retain(|pi| !owned_ids.contains(&pi.company_id));
+        g.email_dispatches.retain(|(cid, _)| !owned_ids.contains(cid));
+
+        for u in &mut g.users {
+            u.user.roles.retain(|r| !owned_ids.contains(&r.company_id));
+        }
+        deleted
+    }
+
     pub async fn admin_delete_user(
         &self,
         target_user_id: &str,
@@ -1207,45 +1252,11 @@ impl MemoryRepo {
             .filter_map(|(cid, owner)| if owner == &uid { Some(cid.clone()) } else { None })
             .collect();
 
-        let mut companies_deleted = 0usize;
-        if delete_companies && !owned_ids.is_empty() {
-            let before = g.datos.companies.len();
-            g.datos.companies.retain(|c| !owned_ids.contains(&c.id));
-            companies_deleted = before.saturating_sub(g.datos.companies.len());
-
-            for cid in &owned_ids {
-                g.company_owners.remove(cid);
-                g.wompi_secrets.remove(cid);
-                g.placetopay_secrets.remove(cid);
-                g.inbound_senders.remove(cid);
-                g.inbound_emails.remove(cid);
-                g.estado.periodos_cerrados.remove(cid);
-            }
-            g.datos.units.retain(|u| !owned_ids.contains(&u.empresa_id));
-            g.datos.vehiculos.retain(|v| !owned_ids.contains(&v.empresa_id));
-            g.datos.mascotas.retain(|m| !owned_ids.contains(&m.empresa_id));
-            g.datos.mantenimientos.retain(|m| !owned_ids.contains(&m.empresa_id));
-            g.datos.reservas.retain(|r| !owned_ids.contains(&r.empresa_id));
-            g.datos.pqrs.retain(|p| !owned_ids.contains(&p.empresa_id));
-            g.datos.contratos.retain(|c| !owned_ids.contains(&c.empresa_id));
-            g.datos.personal_operativo.retain(|p| !owned_ids.contains(&p.empresa_id));
-            g.datos.rubros.retain(|r| !owned_ids.contains(&r.empresa_id));
-            g.datos.terceros.retain(|t| {
-                t.empresa_id
-                    .as_deref()
-                    .map(|eid| !owned_ids.contains(&eid.to_string()))
-                    .unwrap_or(true)
-            });
-            g.estado.comprobantes.retain(|c| !owned_ids.contains(&c.empresa_id));
-            g.estado.pre_asientos.retain(|p| !owned_ids.contains(&p.empresa_id));
-            g.estado.auditoria.retain(|a| !owned_ids.contains(&a.empresa_id));
-            g.payment_intents.retain(|pi| !owned_ids.contains(&pi.company_id));
-            g.email_dispatches.retain(|(cid, _)| !owned_ids.contains(cid));
-
-            for u in &mut g.users {
-                u.user.roles.retain(|r| !owned_ids.contains(&r.company_id));
-            }
-        }
+        let companies_deleted = if delete_companies {
+            Self::purge_company_ids(&mut g, &owned_ids)
+        } else {
+            0
+        };
 
         let mut sub_users_deleted = 0usize;
         if delete_created_users {
@@ -1287,6 +1298,32 @@ impl MemoryRepo {
             companies_deleted,
             sub_users_deleted,
             message,
+        })
+    }
+
+    /// Borrado directo de una copropiedad (solo SUPER_ADMIN desde la ruta).
+    pub async fn admin_delete_company(
+        &self,
+        company_id: &str,
+    ) -> Result<AdminDeleteCompanyResponse, ApiError> {
+        let mut g = self.inner.write().await;
+        let company = g
+            .datos
+            .companies
+            .iter()
+            .find(|c| c.id == company_id)
+            .ok_or_else(|| {
+                ApiError::NotFound(format!("Copropiedad '{company_id}' no encontrada."))
+            })?;
+        let nombre_corto = company.nombre_corto.clone();
+        let deleted = Self::purge_company_ids(&mut g, &[company_id.to_string()]);
+        Ok(AdminDeleteCompanyResponse {
+            ok: true,
+            company_id: company_id.to_string(),
+            nombre_corto: nombre_corto.clone(),
+            message: format!(
+                "Copropiedad {nombre_corto} ({company_id}) eliminada ({deleted} copropiedad(es))."
+            ),
         })
     }
 

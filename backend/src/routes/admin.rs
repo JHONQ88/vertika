@@ -118,6 +118,29 @@ pub async fn admin_delete_user(
     Ok(Json(json!(res)))
 }
 
+/// Borrado directo de una copropiedad (solo SUPER_ADMIN, auditado en plataforma).
+/// Cubre el caso de copropiedades cuyo titular es el propio propietario,
+/// que no puede purgarse a sí mismo como usuario.
+pub async fn admin_delete_company(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, true).await?;
+    ctx.require_super_admin()?;
+    let res = state.store.admin_delete_company(&company_id).await?;
+    state
+        .store
+        .admin_log_platform_audit(
+            &ctx.actor_label(),
+            "ELIMINO_COPROPIEDAD",
+            &res.message,
+            Some(&company_id),
+        )
+        .await;
+    Ok(Json(json!(res)))
+}
+
 pub async fn admin_update_plan(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,

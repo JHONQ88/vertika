@@ -7,7 +7,7 @@ mod operations;
 mod portal;
 
 use crate::auth::{
-    self, AdminActivityMetrics, AdminCompanyBrief, AdminContadorItem, AdminDeleteUserResponse,
+    self, AdminActivityMetrics, AdminCompanyBrief, AdminContadorItem, AdminDeleteCompanyResponse, AdminDeleteUserResponse,
     AdminMonthlyPoint, AdminOverviewResponse, AdminPlanItem, AdminPlatformAuditItem,
     AdminSupportSessionResponse, AdminTenantHealthItem, AdminUserDirectoryItem, AuthUser,
     CompanyRole, CreateContadorRequest, CreateUserRequest, InviteContadorOutcome,

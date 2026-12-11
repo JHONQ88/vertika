@@ -2,7 +2,7 @@ pub mod memory;
 pub mod postgres;
 
 use crate::auth::{
-    self, AdminContadorItem, AdminDeleteUserResponse, AdminOverviewResponse, AdminPlanItem,
+    self, AdminContadorItem, AdminDeleteCompanyResponse, AdminDeleteUserResponse, AdminOverviewResponse, AdminPlanItem,
     AdminSupportSessionResponse, AdminTenantHealthItem, AuthUser, CreateContadorRequest,
     CreateUserRequest, InviteContadorOutcome, InviteContadorRequest, PortalTokenPayload,
     UpdateAdminPlanRequest, UpdateAdminTenantSubscriptionRequest, UpdateAdminUserRequest,
@@ -206,6 +206,16 @@ impl Store {
                 )
                 .await
             }
+        }
+    }
+
+    pub async fn admin_delete_company(
+        &self,
+        company_id: &str,
+    ) -> Result<AdminDeleteCompanyResponse, ApiError> {
+        match self {
+            Store::Memory(r) => r.admin_delete_company(company_id).await,
+            Store::Postgres(r) => r.admin_delete_company(company_id).await,
         }
     }
 
