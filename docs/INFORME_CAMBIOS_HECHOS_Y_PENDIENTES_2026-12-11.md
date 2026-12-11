@@ -94,6 +94,6 @@ Detalle completo en `AUDITORIA_IMPLEMENTACION_VERTIKA_2026-12-11.md`. Severidade
 | `npm run lint` (`oxlint`) | Sin hallazgos |
 | `cargo test` (backend) | 66 pruebas aprobadas, 0 fallidas |
 
-**Despliegue de esta tanda:** commit + push a `main` y verificación en producción (assets nuevos, `POST /reset` → 403, login real → 200, portal de Auditoría Limpia ya sin la etiqueta «En mora» para la factura del mes). El detalle del hash de commit consta en el historial de git (`git log -1`).
+**Despliegue de esta tanda:** commit `7368f6e` + push a `main`, verificado en producción el mismo día: frontend con assets nuevos (`index-Ny8L_bhg.js`); backend nuevo confirmado por el portal (la unidad Torre 1 101 de Auditoría Limpia pasó de «En mora» a «Saldo pendiente», M5); login del Contador sin destello de Altavista — se ve la pantalla «Cargando tu copropiedad…» hasta resolver la empresa (M1); botón «Cobrar administración del mes» del Contador con title «Periodo cerrado o sin abrir» (puedeCausar=true; deshabilitado solo por periodo cerrado, M3); consola sin errores.
 
 **Siguen pendientes (fuera de esta tanda, sin cambios):** M6 completo/B2 (minimización server-side y RLS real — requieren rediseño del bootstrap/cartera server-side), B3 (saludo por rol, cosmético), B5 (TOCTOU del token de activación), B6 (CI con Postgres efímero), saneamiento histórico U+FFFD, notificaciones al decisor y roadmap RADIAN/OCR/payouts.
