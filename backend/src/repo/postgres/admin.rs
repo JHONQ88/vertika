@@ -680,6 +680,13 @@ impl PostgresRepo {
                 .bind(&company_ids)
                 .execute(&mut *tx)
                 .await?;
+            // periodos_cerrados referencia al comprobante de cierre SIN cascade:
+            // debe borrarse antes que los comprobantes (si no, FK violation 422
+            // al purgar cualquier copropiedad con periodos cerrados).
+            sqlx::query("DELETE FROM periodos_cerrados WHERE copropiedad_id = ANY($1)")
+                .bind(&company_ids)
+                .execute(&mut *tx)
+                .await?;
             sqlx::query("DELETE FROM comprobantes_contables WHERE copropiedad_id = ANY($1)")
                 .bind(&company_ids)
                 .execute(&mut *tx)
@@ -689,10 +696,6 @@ impl PostgresRepo {
                 .execute(&mut *tx)
                 .await?;
             sqlx::query("DELETE FROM envios_cobro WHERE copropiedad_id = ANY($1)")
-                .bind(&company_ids)
-                .execute(&mut *tx)
-                .await?;
-            sqlx::query("DELETE FROM periodos_cerrados WHERE copropiedad_id = ANY($1)")
                 .bind(&company_ids)
                 .execute(&mut *tx)
                 .await?;
