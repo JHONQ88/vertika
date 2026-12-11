@@ -1279,6 +1279,12 @@ pub struct PortalMovimientoItem {
     pub descripcion: String,
     pub cargo: Decimal,
     pub abono: Decimal,
+    /// P2 (portal del moroso): porción del cargo que son intereses de mora (130510).
+    #[serde(default)]
+    pub cargo_intereses: Decimal,
+    /// Porción del cargo que es expensa ordinaria y demás cartera (130505/130515/130520).
+    #[serde(default)]
+    pub cargo_expensa: Decimal,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1299,6 +1305,57 @@ pub struct PortalIntencionPagoItem {
     pub pasarela_status: String,
     pub created_at: String,
     pub paid_at: Option<String>,
+}
+
+/// Orden de dispersión persistente (payouts): archivo generado para el banco
+/// con su acuse. Ver migración 024.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DispersionOrdenOut {
+    pub id: String,
+    pub periodo: String,
+    pub estado: String,
+    pub total: Decimal,
+    pub renglones: usize,
+    pub omitidos: usize,
+    pub creado_por: String,
+    #[serde(default)]
+    pub nota_acuse: String,
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DispersionRenglonOut {
+    pub id: String,
+    pub orden_id: String,
+    #[serde(default)]
+    pub fecha: String,
+    pub comprobante_ref: String,
+    pub beneficiario: String,
+    pub documento: String,
+    pub banco: String,
+    pub tipo_cuenta: String,
+    pub cuenta: String,
+    pub valor: Decimal,
+    pub referencia: String,
+    #[serde(default = "default_renglon_estado")]
+    pub estado: String,
+}
+
+fn default_renglon_estado() -> String {
+    "PENDIENTE".into()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GenerarDispersionResult {
+    pub orden: DispersionOrdenOut,
+    pub renglones: Vec<DispersionRenglonOut>,
+    pub omitidos: usize,
+    pub csv: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1347,6 +1404,10 @@ pub struct PortalUnitStatement {
     pub descuento_pronto_pago: Decimal,
     pub total_con_descuento: Decimal,
     pub estado_cartera: String,
+    /// Etapa de gestión de cobro de la unidad (SIN_NOVEDAD, ACUERDO_CONSEJO,
+    /// CARTA_PREJURIDICA, ABOGADO_EXTERNO…): el portal avisa acuerdos/jurídico.
+    #[serde(default)]
+    pub gestion_cobro: String,
     pub movimientos: Vec<PortalMovimientoItem>,
     pub intenciones: Vec<PortalIntencionPagoItem>,
 }

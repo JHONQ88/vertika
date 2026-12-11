@@ -268,3 +268,17 @@ Commits `d5a9aff` (plan §13) y `bb04498` (fix del importador, abajo), CI 99 en 
 - Suites al cierre: **72/72 backend · 51/51 frontend**, build/lint limpios. Producción sigue en ceros: la siembra v2 fue solo local (memoria) y se descartó al detener el stack.
 
 **Pendientes que no cambiaron** (siguen necesitando datos/credenciales del propietario): pasarela real de recaudo y de suscripciones en producción (hoy simulada tras interruptor), RADIAN/OCR (certificado y proveedor DIAN), y la decisión sobre el segundo SUPER_ADMIN en producción (el mecanismo ya existe). Los P2/P3 restantes de §12 (precios ya resueltos vía catálogo; detalle de intereses en el portal del moroso y la inconsistencia de la vista Unidades) quedan como backlog menor.
+
+---
+
+## 15. Backlog restante ejecutable: portal del moroso, vista Unidades, bootstrap del Consejo y dispersión persistente (plan, 11-12-2026)
+
+Pedido del propietario: «hazlos» sobre la lista de pendientes de §14. Lo bloqueado por credenciales/datos externos (pasarela real, RADIAN, OCR, segundo SUPER_ADMIN productivo y `APP_ENCRYPTION_KEY`) **no se finge**: queda como checklist accionable del propietario. Sí se ejecuta todo el código posible:
+
+1. **#8 Vista Unidades del Contador:** la UI la bloqueaba (`gestionar_unidades=false`) aunque la API de importación sí admite al Contador — la Firma no podía cargar el censo por la interfaz. Se activa `gestionar_unidades` por defecto para CONTADOR (backend `permisos.rs` + frontend `roles.ts` espejo) y se actualizan las pruebas de roles.
+2. **#7 Portal del moroso:** el estado de cuenta discrimina **intereses de mora** por comprobante (`cargo_intereses` en `PortalMovimientoItem`, cuenta 130510) y la unidad expone su `gestion_cobro`: el portal muestra aviso especial cuando hay **acuerdo de pago vigente** (`ACUERDO_CONSEJO`) o cobranza jurídica (`ABOGADO_EXTERNO`).
+3. **#9 Bootstrap mínimo también para el Consejo:** `filter_bootstrap_by_role` suprime `comprobantes` al Consejo (conserva PII filtrada); el front lo opera en modo `sinLibros` contra los reportes del servidor (ya autorizados desde `d9698a1`) y el **Informe Consejo (PDF)** se genera en ese modo trayendo los comprobantes por `GET /companies/:id/entries`. El Revisor conserva su ledger (su trabajo es leer libros).
+4. **#10 Dispersión persistente:** migración 024 (`ordenes_dispersion` + `dispersion_renglones`); `POST /companies/:id/dispersion/generar` reutiliza `compute_ces_dispersion`, persiste la orden con sus renglones y devuelve el CSV; `GET …/dispersion` lista órdenes y `POST …/dispersion/:id/acuse` registra el acuse del tesorero (procesada/rechazada + nota). En UI, «Archivo de dispersión» genera la orden persistente en modo API (respaldo local sin backend intacto). Sigue sin ser un payout bancario real — eso exige banco/proveedor — pero ya hay orden auditable con estado.
+5. **Checklist del propietario (sin código):** credenciales productivas de pasarela + pago mínimo supervisado; segundo SUPER_ADMIN en producción; `APP_ENCRYPTION_KEY` dedicada en Render; proveedor/certificado DIAN para RADIAN y proveedor de visión para OCR.
+
+- **Pruebas:** matriz por defecto (frontend `03` actualizada + backend `permisos`), bootstrap del Consejo sin ledger y reportes 200 (backend `p4` extendida), ciclo de dispersión generar→acuse (backend nueva), suites completas. Verificación E2E v3 local: Contador importa el censo por UI, Consejo sin ledger con KPIs correctos, orden de dispersión con acuse, y portal del moroso con intereses y aviso de acuerdo.

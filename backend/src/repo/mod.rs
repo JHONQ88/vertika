@@ -244,6 +244,50 @@ impl Store {
         }
     }
 
+    /// Órdenes de dispersión persistentes (payouts con acuse).
+    pub async fn generar_dispersion(
+        &self,
+        company_id: &str,
+        period: &str,
+        actor: &str,
+    ) -> Result<crate::domain::GenerarDispersionResult, ApiError> {
+        match self {
+            Store::Memory(r) => r.generar_dispersion(company_id, period, actor).await,
+            Store::Postgres(r) => r.generar_dispersion(company_id, period, actor).await,
+        }
+    }
+
+    pub async fn listar_dispersion(
+        &self,
+        company_id: &str,
+        period: &str,
+    ) -> Result<Vec<crate::domain::DispersionOrdenOut>, ApiError> {
+        match self {
+            Store::Memory(r) => r.listar_dispersion(company_id, period).await,
+            Store::Postgres(r) => r.listar_dispersion(company_id, period).await,
+        }
+    }
+
+    pub async fn confirmar_dispersion(
+        &self,
+        company_id: &str,
+        orden_id: &str,
+        resultado: &str,
+        nota: &str,
+        actor: &str,
+    ) -> Result<crate::domain::DispersionOrdenOut, ApiError> {
+        match self {
+            Store::Memory(r) => {
+                r.confirmar_dispersion(company_id, orden_id, resultado, nota, actor)
+                    .await
+            }
+            Store::Postgres(r) => {
+                r.confirmar_dispersion(company_id, orden_id, resultado, nota, actor)
+                    .await
+            }
+        }
+    }
+
     pub async fn admin_overview(&self) -> Result<AdminOverviewResponse, ApiError> {
         match self {
             Store::Memory(r) => r.admin_overview().await,
@@ -2157,6 +2201,77 @@ pub fn compute_ces_dispersion(
     out
 }
 
+/// Construye los renglones de dispersión desde los CE del periodo: solo los
+/// beneficiarios con banco y cuenta cargados entran; el resto se cuenta como omitido.
+pub fn dispersion_desde_ces(
+    ces: &[CesOut],
+    terceros: &HashMap<String, &FrontendTercero>,
+) -> (Vec<crate::domain::DispersionRenglonOut>, usize) {
+    let mut out = Vec::new();
+    let mut omitidos = 0usize;
+    for ce in ces {
+        let ter = ce
+            .tercero_id
+            .as_deref()
+            .and_then(|tid| terceros.get(tid).copied());
+        let Some(ter) = ter else {
+            omitidos += 1;
+            continue;
+        };
+        if ter.banco.trim().is_empty() || ter.cuenta_bancaria.trim().is_empty() {
+            omitidos += 1;
+            continue;
+        }
+        let comprobante = format!("CE-{}", ce.consecutivo);
+        out.push(crate::domain::DispersionRenglonOut {
+            id: String::new(),
+            orden_id: String::new(),
+            fecha: ce.fecha.clone(),
+            comprobante_ref: comprobante.clone(),
+            beneficiario: ter.nombre.clone(),
+            documento: ter.documento.clone(),
+            banco: ter.banco.clone(),
+            tipo_cuenta: ter.tipo_cuenta.clone(),
+            cuenta: ter.cuenta_bancaria.clone(),
+            valor: ledger::round_cop(ce.total_debito),
+            referencia: ce
+                .referencia
+                .clone()
+                .filter(|r| !r.trim().is_empty())
+                .unwrap_or(comprobante),
+            estado: "PENDIENTE".into(),
+        });
+    }
+    (out, omitidos)
+}
+
+/// CSV plano de dispersión (mismo formato que el generador del frontend).
+pub fn dispersion_csv(renglones: &[crate::domain::DispersionRenglonOut]) -> String {
+    let esc = |v: &str| format!("\"{}\"", v.replace('"', "\"\""));
+    let mut lines = vec![
+        "fecha,comprobante,beneficiario,documento,banco,tipo_cuenta,cuenta,valor,referencia"
+            .to_string(),
+    ];
+    for r in renglones {
+        let fila: Vec<String> = [
+            r.fecha.clone(),
+            r.comprobante_ref.clone(),
+            r.beneficiario.clone(),
+            r.documento.clone(),
+            r.banco.clone(),
+            r.tipo_cuenta.clone(),
+            r.cuenta.clone(),
+            ledger::round_cop(r.valor).to_string(),
+            r.referencia.clone(),
+        ]
+        .iter()
+        .map(|v| esc(v))
+        .collect();
+        lines.push(fila.join(","));
+    }
+    format!("\u{FEFF}{}", lines.join("\r\n"))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EjecucionFilaOut {
@@ -3163,6 +3278,7 @@ pub fn compute_unit_portal_figures(
         }
         let mut unit_debit = Decimal::ZERO;
         let mut unit_credit = Decimal::ZERO;
+        let mut cargo_intereses = Decimal::ZERO;
         let mut desc_list: Vec<&str> = Vec::new();
         for l in &c.lineas {
             if l.unidad_id.as_deref() != Some(unit.id.as_str()) {
@@ -3173,6 +3289,9 @@ pub fn compute_unit_portal_figures(
             }
             unit_debit += l.debito;
             unit_credit += l.credito;
+            if l.cuenta == "130510" {
+                cargo_intereses += l.debito;
+            }
             if !l.descripcion.trim().is_empty() {
                 desc_list.push(l.descripcion.trim());
             }
@@ -3197,6 +3316,8 @@ pub fn compute_unit_portal_figures(
                 },
                 cargo: ledger::round_cop(unit_debit),
                 abono: ledger::round_cop(unit_credit),
+                cargo_intereses: ledger::round_cop(cargo_intereses),
+                cargo_expensa: ledger::round_cop(unit_debit - cargo_intereses),
             });
         }
     }

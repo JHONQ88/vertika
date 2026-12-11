@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { apiEnabled, type ResumenOperativoApi } from '../api';
+import { apiEnabled, fetchCompanyEntriesApi, type ResumenOperativoApi } from '../api';
 import {
   cartera,
   ejecucionPresupuestal,
@@ -44,7 +44,9 @@ export function Inicio(props: VistaProps) {
   // M6: sin ver_libros el ledger no viaja en el bootstrap; los KPIs vienen
   // del resumen operativo calculado en el servidor.
   const sinLibros =
-    apiEnabled && rol === 'ADMINISTRADOR' && !puedeFuncion(rol, 'ver_libros', empresa.id);
+    apiEnabled &&
+    (rol === 'ADMINISTRADOR' || rol === 'CONSEJO') &&
+    !puedeFuncion(rol, 'ver_libros', empresa.id);
   const [resumenApi, setResumenApi] = useState<ResumenOperativoApi | null>(null);
 
   useEffect(() => {
@@ -317,16 +319,34 @@ export function Inicio(props: VistaProps) {
     return { presupuesto, ejecutado, pct, filas };
   }, [sinLibros, resumenApi, estado.comprobantes, empresa, estado.periodo]);
 
-  const descargarInformeConsejo = () => {
+  const descargarInformeConsejo = async () => {
+    // Sin ledger en el bootstrap (Consejo): los comprobantes se traen por API
+    // bajo demanda solo para componer el informe.
+    let comprobantesInforme = estado.comprobantes;
+    let filasInforme = filasCartera;
+    if (sinLibros) {
+      try {
+        const fetched = await fetchCompanyEntriesApi(empresa.id, estado.periodo);
+        comprobantesInforme = fetched;
+        filasInforme = cartera(fetched, empresa, unidadesEmpresa, DATOS.terceros, estado.periodo);
+      } catch (e: unknown) {
+        toast({
+          tone: 'error',
+          title: 'No se pudo generar el informe',
+          msg: e instanceof Error ? e.message : 'No se pudieron cargar los comprobantes del periodo.',
+        });
+        return;
+      }
+    }
     const html = generarInformeConsejoMensualHTML({
       empresa,
       periodo: estado.periodo,
       disponiblesBancos,
       saldoFondoImprevistos,
       proveedoresPorPagar: resumenProveedores.total,
-      filasCartera,
+      filasCartera: filasInforme,
       filasPresupuesto: resumenPresupuesto.filas,
-      comprobantes: estado.comprobantes,
+      comprobantes: comprobantesInforme,
       mantenimientos: mantenimientosDe(estado),
       reservas: reservasDe(estado),
       pqrs: pqrsDe(estado),
@@ -425,8 +445,8 @@ export function Inicio(props: VistaProps) {
         subtitle={`${empresa.nombreCorto} · ${fmtPeriodo(estado.periodo)} · ${etiquetaRol(rol)} · ${subtituloPerfil}`}
         actions={
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            {!sinLibros && (
-              <Btn size="sm" variant="outline" icon="file" onClick={descargarInformeConsejo}>
+            {(!sinLibros || rol === 'CONSEJO') && (
+              <Btn size="sm" variant="outline" icon="file" onClick={() => void descargarInformeConsejo()}>
                 Informe Consejo (PDF)
               </Btn>
             )}

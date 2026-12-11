@@ -30,7 +30,9 @@ export function Presupuesto(props: VistaProps) {
   const puedeVerLibros = puedeFuncion(auth.user.rol, 'ver_libros', empresa.id);
   // M6: sin ver_libros no hay ledger local; la ejecución viene del servidor.
   const sinLibros =
-    apiEnabled && auth.user.rol === 'ADMINISTRADOR' && !puedeVerLibros;
+    apiEnabled &&
+    (auth.user.rol === 'ADMINISTRADOR' || auth.user.rol === 'CONSEJO') &&
+    !puedeVerLibros;
   const [ejecucionApi, setEjecucionApi] = useState<{
     filas: EjecucionFilaApi[];
     resumen: ResumenPeriodoApi;

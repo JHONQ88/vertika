@@ -49,6 +49,7 @@ use crate::placetopay::{self, PlacetoPayConfig, PlacetoPaySessionInput};
 use crate::repo::{
     append_query_param, audit_note_detalle, CarteraFilaOut, compute_cartera_rows,
     compute_ces_dispersion, compute_cuentas_por_pagar, compute_ejecucion,
+    dispersion_csv, dispersion_desde_ces,
     compute_resumen_operativo, compute_resumen_periodo, EjecucionReportOut, ProveedoresReportOut,
     ResumenOperativoOut, normalize_approval_decision, validate_approval_input, build_billing_lines, build_portal_rc_lines, build_pre_entry_document,
     build_reversal_lines, build_wompi_checkout_url, closing_audit_detail,

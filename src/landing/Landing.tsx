@@ -66,6 +66,13 @@ const PANTALLAS = [
 
 function Producto() {
   const [activa, setActiva] = useState(PANTALLAS[0]);
+  // Precarga las demás capturas para que el cambio de pestaña no parpadee.
+  useEffect(() => {
+    for (const p of PANTALLAS) {
+      const img = new Image();
+      img.src = `/landing/${p.id}.jpg`;
+    }
+  }, []);
   return (
     <div className="vl-visor">
       <div className="vl-pestanas">
@@ -76,7 +83,7 @@ function Producto() {
         ))}
       </div>
       <figure className="vl-captura">
-        <img src={`/landing/${activa.id}.jpg`} alt={`${activa.titulo} en Vértika, con datos de demostración`} width={1920} height={1200} />
+        <img src={`/landing/${activa.id}.jpg`} alt={`${activa.titulo} en Vértika, con datos de demostración`} width={1920} height={1200} loading="lazy" decoding="async" />
         <figcaption aria-live="polite">{activa.texto} Pantalla real con datos de demostración.</figcaption>
       </figure>
     </div>
@@ -258,7 +265,7 @@ export default function Landing() {
             <ul className="vl-datos">
               <li>Pensado para la Ley 675 de 2001</li>
               <li>PUC para entidades sin ánimo de lucro</li>
-              <li>Prueba de 14 días</li>
+              <li>Prueba de 30 días</li>
             </ul>
           </div>
           <Fachada />

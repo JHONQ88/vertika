@@ -371,6 +371,18 @@ fn build_router(state: Arc<AppState>) -> Router {
             post(routes::operations::bulk_import_recaudos),
         )
         .route(
+            "/api/v1/companies/:company_id/dispersion/generar",
+            post(routes::operations::generar_dispersion),
+        )
+        .route(
+            "/api/v1/companies/:company_id/dispersion",
+            get(routes::operations::listar_dispersion),
+        )
+        .route(
+            "/api/v1/companies/:company_id/dispersion/:orden_id/acuse",
+            post(routes::operations::confirmar_dispersion),
+        )
+        .route(
             "/api/v1/companies/:company_id/third-parties",
             post(routes::operations::create_third_party),
         )
@@ -1573,6 +1585,161 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(good_login.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn p7_dispersion_persistente_con_acuse_work() {
+        let router = app();
+        let tok_contador = login_as(&router, "contador@vertika.co").await;
+        let tok_revisor = login_as(&router, "revisor@vertika.co").await;
+
+        // Proveedor con datos bancarios + CE de noviembre a su nombre.
+        let tp = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/third-parties")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "nombre": "Dispersion P7 S.A.S.",
+                            "tipo": "PROVEEDOR",
+                            "documento": "9017778887",
+                            "banco": "Bancolombia",
+                            "tipoCuenta": "AHORROS",
+                            "cuentaBancaria": "12345678901"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(tp.status(), StatusCode::CREATED);
+        let tp_json = json_body(tp).await;
+        let tp_id = tp_json["id"].as_str().unwrap().to_string();
+
+        let ce = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/entries")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "companyId": "altavista",
+                            "period": "2026-11",
+                            "entryType": "CE",
+                            "date": "2026-11-15",
+                            "description": "Pago proveedor dispersion P7",
+                            "lines": [
+                                { "cuenta": "220505", "descripcion": "CxP proveedor P7", "debito": 1500000, "credito": 0, "terceroId": tp_id },
+                                { "cuenta": "111005", "descripcion": "Banco", "debito": 0, "credito": 1500000 }
+                            ]
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ce.status(), StatusCode::CREATED);
+
+        // El Revisor no genera dispersiones.
+        let gen_rev = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/dispersion/generar")
+                    .header("authorization", format!("Bearer {tok_revisor}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "period": "2026-11" }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(gen_rev.status(), StatusCode::FORBIDDEN);
+
+        // Generar: orden persistida con el renglón del proveedor bancarizado.
+        let gen = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/dispersion/generar")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "period": "2026-11" }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(gen.status(), StatusCode::CREATED);
+        let gen_json = json_body(gen).await;
+        assert_eq!(gen_json["orden"]["estado"], "GENERADA");
+        assert_eq!(gen_json["orden"]["periodo"], "2026-11");
+        let orden_id = gen_json["orden"]["id"].as_str().unwrap().to_string();
+        let renglones = gen_json["renglones"].as_array().unwrap();
+        assert!(
+            renglones.iter().any(|r| r["beneficiario"] == "Dispersion P7 S.A.S."),
+            "el renglón del proveedor P7 debe estar en la orden"
+        );
+        assert!(gen_json["csv"].as_str().unwrap().contains("Dispersion P7"));
+
+        // Listado y acuse.
+        let lista = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/companies/altavista/dispersion?period=2026-11")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(lista.status(), StatusCode::OK);
+        let lista_json = json_body(lista).await;
+        assert!(
+            lista_json["ordenes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|o| o["id"] == orden_id)
+        );
+
+        let acuse = router
+            .clone()
+            .oneshot(
+                Request::post(format!(
+                    "/api/v1/companies/altavista/dispersion/{orden_id}/acuse"
+                ))
+                .header("authorization", format!("Bearer {tok_contador}"))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({ "resultado": "PROCESADA", "nota": "Banco confirmo el lote P7" })
+                        .to_string(),
+                ))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(acuse.status(), StatusCode::OK);
+        let acuse_json = json_body(acuse).await;
+        assert_eq!(acuse_json["estado"], "PROCESADA");
+        assert_eq!(acuse_json["notaAcuse"], "Banco confirmo el lote P7");
+
+        // Resultado inválido -> 422.
+        let malo = router
+            .clone()
+            .oneshot(
+                Request::post(format!(
+                    "/api/v1/companies/altavista/dispersion/{orden_id}/acuse"
+                ))
+                .header("authorization", format!("Bearer {tok_contador}"))
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "resultado": "QUIZAS" }).to_string()))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(malo.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 
     #[tokio::test]
@@ -2856,6 +3023,26 @@ mod tests {
                 .unwrap()
                 .is_empty(),
             "el contador sí conserva el ledger en su bootstrap"
+        );
+
+        // M6 resto (§15): el Consejo tampoco recibe el ledger; opera contra los
+        // reportes server-side (autorizados desde la corrección E2E §12).
+        let boot_consejo = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/bootstrap?scope=active")
+                    .header("authorization", format!("Bearer {tok_consejo}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(boot_consejo.status(), StatusCode::OK);
+        let boot_consejo_json = json_body(boot_consejo).await;
+        assert_eq!(
+            boot_consejo_json["estado"]["comprobantes"].as_array().unwrap().len(),
+            0,
+            "el consejo no debe recibir comprobantes en el bootstrap"
         );
 
         // Libros por API: el Administrador ya no los recibe (UI y API alineadas).

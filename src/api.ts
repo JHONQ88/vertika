@@ -405,6 +405,86 @@ export async function simulateSubscriptionApi(
   });
 }
 
+/// Comprobantes de una copropiedad para un periodo (p. ej. Informe Consejo sin
+/// ledger en el bootstrap: el Consejo los trae bajo demanda).
+export async function fetchCompanyEntriesApi(
+  companyId: string,
+  period?: string,
+): Promise<Comprobante[]> {
+  const qs = period ? `?period=${encodeURIComponent(period)}` : '';
+  return request<Comprobante[]>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/entries${qs}`,
+  );
+}
+
+export interface DispersionOrdenApi {
+  id: string;
+  periodo: string;
+  estado: string;
+  total: number;
+  renglones: number;
+  omitidos: number;
+  creadoPor: string;
+  notaAcuse?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface DispersionRenglonApi {
+  id: string;
+  ordenId: string;
+  fecha?: string;
+  comprobanteRef: string;
+  beneficiario: string;
+  documento: string;
+  banco: string;
+  tipoCuenta: string;
+  cuenta: string;
+  valor: number;
+  referencia: string;
+  estado?: string;
+}
+
+export interface GenerarDispersionApi {
+  orden: DispersionOrdenApi;
+  renglones: DispersionRenglonApi[];
+  omitidos: number;
+  csv: string;
+}
+
+export async function generarDispersionApi(
+  companyId: string,
+  period?: string,
+): Promise<GenerarDispersionApi> {
+  return request<GenerarDispersionApi>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/dispersion/generar`,
+    { method: 'POST', body: JSON.stringify({ period }) },
+  );
+}
+
+export async function listarDispersionApi(
+  companyId: string,
+  period?: string,
+): Promise<DispersionOrdenApi[]> {
+  const qs = period ? `?period=${encodeURIComponent(period)}` : '';
+  const res = await request<{ ordenes: DispersionOrdenApi[] }>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/dispersion${qs}`,
+  );
+  return res.ordenes;
+}
+
+export async function confirmarDispersionApi(
+  companyId: string,
+  ordenId: string,
+  resultado: 'PROCESADA' | 'RECHAZADA',
+  nota?: string,
+): Promise<DispersionOrdenApi> {
+  return request<DispersionOrdenApi>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/dispersion/${encodeURIComponent(ordenId)}/acuse`,
+    { method: 'POST', body: JSON.stringify({ resultado, nota }) },
+  );
+}
+
 export async function logoutApi(): Promise<void> {
   if (!apiEnabled) return;
   const token = getAuthToken();
@@ -1396,6 +1476,9 @@ export interface PortalMovimientoItem {
   descripcion: string;
   cargo: number;
   abono: number;
+  /** Intereses de mora (130510) incluidos en el cargo del comprobante. */
+  cargoIntereses?: number;
+  cargoExpensa?: number;
 }
 
 export interface PortalIntencionPagoItem {
@@ -1454,6 +1537,8 @@ export interface PortalUnitStatement {
   descuentoProntoPago: number;
   totalConDescuento: number;
   estadoCartera: string;
+  /** Etapa de gestión de cobro de la unidad (ACUERDO_CONSEJO, ABOGADO_EXTERNO…). */
+  gestionCobro?: string;
   movimientos: PortalMovimientoItem[];
   intenciones: PortalIntencionPagoItem[];
 }

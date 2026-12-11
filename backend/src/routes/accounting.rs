@@ -140,6 +140,10 @@ fn filter_bootstrap_by_role(val: &mut Value, ctx: &auth::AuthContext) {
     if is_consejo {
         if let Some(estado) = val.get_mut("estado").and_then(|v| v.as_object_mut()) {
             estado.insert("preAsientos".into(), Value::Array(Vec::new()));
+            // M6 resto (E2E): el Consejo tampoco recibe el ledger; opera con los
+            // reportes server-side (cartera/resumen/ejecución ya lo autorizan) y
+            // trae comprobantes puntuales solo para el Informe cuando lo pide.
+            estado.insert("comprobantes".into(), Value::Array(Vec::new()));
         }
     }
 }

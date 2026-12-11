@@ -1118,6 +1118,41 @@ export function PortalResidente({
           </div>
         )}
 
+        {stmt?.gestionCobro === 'ACUERDO_CONSEJO' && (
+          <div
+            role="status"
+            style={{
+              background: '#EFF6FF',
+              border: '1px solid #2563EB',
+              color: '#1E40AF',
+              borderRadius: 8,
+              padding: '12px 14px',
+              fontSize: 13.5,
+            }}
+          >
+            Tienes un <strong>acuerdo de pago vigente</strong> aprobado por el Consejo. Cumple las
+            cuotas pactadas para mantenerlo; si incumples, el saldo vuelve a cobranza jurídica.
+            ¿Dudas? Escríbenos por el canal de ayuda del conjunto.
+          </div>
+        )}
+
+        {stmt?.gestionCobro === 'ABOGADO_EXTERNO' && (
+          <div
+            role="alert"
+            style={{
+              background: '#FEF2F2',
+              border: '1px solid #DC2626',
+              color: '#991B1B',
+              borderRadius: 8,
+              padding: '12px 14px',
+              fontSize: 13.5,
+            }}
+          >
+            Tu cuenta está en <strong>cobranza jurídica</strong> (abogado externo). Comunícate con la
+            administración para regularizar tu estado antes de incurrir en costas adicionales.
+          </div>
+        )}
+
         {aviso && (
           <div
             style={{
@@ -1587,13 +1622,14 @@ export function PortalResidente({
                             <th>Comprobante</th>
                             <th>Concepto</th>
                             <th className="num">Cobro</th>
+                            <th className="num">Intereses mora</th>
                             <th className="num">Pago / Abono</th>
                           </tr>
                         </thead>
                         <tbody>
                           {stmt.movimientos.length === 0 ? (
                             <tr>
-                              <td colSpan={5} style={{ color: '#52525B' }}>
+                              <td colSpan={6} style={{ color: '#52525B' }}>
                                 Aún no hay movimientos registrados para esta unidad.
                               </td>
                             </tr>
@@ -1604,6 +1640,9 @@ export function PortalResidente({
                                 <td className="mono">{m.comprobante}</td>
                                 <td>{m.descripcion}</td>
                                 <td className="num mono">{m.cargo > 0 ? fmtMoney(m.cargo) : '—'}</td>
+                                <td className="num mono">
+                                  {(m.cargoIntereses ?? 0) > 0 ? fmtMoney(m.cargoIntereses ?? 0) : '—'}
+                                </td>
                                 <td className="num mono" style={{ color: m.abono > 0 ? '#0F766E' : undefined }}>
                                   {m.abono > 0 ? fmtMoney(m.abono) : '—'}
                                 </td>

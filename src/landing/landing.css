@@ -16,8 +16,8 @@
 .vl-hero { display:grid; grid-template-columns:1.1fr .9fr; gap:56px; align-items:center; background:var(--noche); color:#fff; padding-block:56px 72px; }
 .vl-hero p { color:#cbd5e1; font-size:19px; }
 .vl-acciones { display:flex; flex-wrap:wrap; gap:16px 28px; align-items:center; margin-top:32px; }
-.vl .vl-boton { display:inline-block; background:var(--verde); color:#fff; font-weight:650; text-decoration:none; padding:14px 24px; border-radius:6px; }
-.vl .vl-boton:hover { background:var(--verde-hondo); }
+.vl .vl-boton { display:inline-block; background:var(--verde-hondo); color:#fff; font-weight:650; text-decoration:none; padding:14px 24px; border-radius:6px; }
+.vl .vl-boton:hover { background:#084c33; }
 .vl-edificio { margin:0; }
 .vl-torre { display:grid; grid-template-columns:repeat(6,1fr); gap:8px; padding:20px 16px 0; background:#1b2942; border-top:6px solid #33486b; }
 .vl-ventana { aspect-ratio:3/4; border:0; border-radius:20px 20px 2px 2px; font:600 12px 'Archivo Variable',sans-serif; color:var(--noche); cursor:pointer; padding:0; }
@@ -74,7 +74,7 @@
 html:has(.vl) { scroll-behavior:smooth; }
 .vl section[id] { scroll-margin-top:72px; }
 .vl-barra { position:sticky; top:0; z-index:10; border-bottom:1px solid #26354f; }
-.vl .vl-pedir { background:var(--verde); border-radius:6px; padding:7px 16px; font-size:15px; font-weight:650; text-decoration:none; margin-left:-12px; }
+.vl .vl-pedir { background:var(--verde-hondo); border-radius:6px; padding:7px 16px; font-size:15px; font-weight:650; text-decoration:none; margin-left:-12px; }
 .vl-datos { display:flex; flex-wrap:wrap; gap:8px 28px; margin:40px 0 0; padding:20px 0 0; border-top:1px solid #26354f; list-style:none; font-size:14px; color:#cbd5e1; }
 .vl-datos li::before { content:'✓'; color:var(--luz); margin-right:8px; }
 .vl-ventana { animation:vl-encender .35s ease both; }
@@ -107,7 +107,7 @@ html:has(.vl) { scroll-behavior:smooth; }
   .vl-lista,.vl-cierre { grid-template-columns:1fr; gap:28px; }
   .vl-roles dl { grid-template-columns:1fr 1fr; }
   .vl .vl-pedir { display:none; }
-  .vl .vl-flotante { display:block; position:fixed; right:16px; bottom:16px; z-index:20; background:var(--verde); color:#fff; font-weight:700; text-decoration:none; border-radius:30px; padding:12px 22px; box-shadow:0 8px 24px rgba(0,0,0,.3); }
+  .vl .vl-flotante { display:block; position:fixed; right:16px; bottom:16px; z-index:20; background:var(--verde-hondo); color:#fff; font-weight:700; text-decoration:none; border-radius:30px; padding:12px 22px; box-shadow:0 8px 24px rgba(0,0,0,.3); }
   .vl-pie { padding-bottom:84px; }
 }
 @media (max-width:560px) { .vl-roles dl { grid-template-columns:1fr; } }

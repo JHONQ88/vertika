@@ -830,6 +830,200 @@ impl PostgresRepo {
             })
     }
 
+    /// Órdenes de dispersión persistentes (Postgres): genera desde los CE del periodo.
+    pub async fn generar_dispersion(
+        &self,
+        company_id: &str,
+        period: &str,
+        actor: &str,
+    ) -> Result<crate::domain::GenerarDispersionResult, ApiError> {
+        let (row, datos, estado, _accounts) = self.load_report_bundle(company_id).await?;
+        let company = Self::report_company(&datos, &row)?;
+        let periodo = if period.trim().is_empty() {
+            company.periodo_actual.clone()
+        } else {
+            period.trim().to_string()
+        };
+        let ces = compute_ces_dispersion(&estado.comprobantes, &company.id, &periodo);
+        let terceros: HashMap<String, &FrontendTercero> = datos
+            .terceros
+            .iter()
+            .map(|t| (t.id.clone(), t))
+            .collect();
+        let (mut renglones, omitidos) = dispersion_desde_ces(&ces, &terceros);
+        let total: Decimal = renglones.iter().map(|r| r.valor).sum();
+        let csv = dispersion_csv(&renglones);
+
+        let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
+        let orden_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO ordenes_dispersion (copropiedad_id, periodo, estado, total_cop, renglones_count, omitidos_count, creado_por)
+             VALUES ($1, $2, 'GENERADA', $3, $4, $5, $6)
+             RETURNING id",
+        )
+        .bind(row.uuid)
+        .bind(&periodo)
+        .bind(total)
+        .bind(renglones.len() as i32)
+        .bind(omitidos as i32)
+        .bind(actor)
+        .fetch_one(&mut *tx)
+        .await?;
+        for r in renglones.iter_mut() {
+            r.id = Uuid::new_v4().to_string();
+            r.orden_id = orden_id.to_string();
+            sqlx::query(
+                "INSERT INTO dispersion_renglones (id, orden_id, comprobante_ref, beneficiario, documento, banco, tipo_cuenta, cuenta, valor, referencia, estado)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'PENDIENTE')",
+            )
+            .bind(Uuid::parse_str(&r.id).map_err(|e| ApiError::Internal(e.to_string()))?)
+            .bind(orden_id)
+            .bind(&r.comprobante_ref)
+            .bind(&r.beneficiario)
+            .bind(&r.documento)
+            .bind(&r.banco)
+            .bind(&r.tipo_cuenta)
+            .bind(&r.cuenta)
+            .bind(r.valor)
+            .bind(&r.referencia)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+
+        let ahora = Utc::now().to_rfc3339();
+        Ok(crate::domain::GenerarDispersionResult {
+            orden: crate::domain::DispersionOrdenOut {
+                id: orden_id.to_string(),
+                periodo: periodo.clone(),
+                estado: "GENERADA".into(),
+                total,
+                renglones: renglones.len(),
+                omitidos,
+                creado_por: actor.to_string(),
+                nota_acuse: String::new(),
+                created_at: ahora.clone(),
+                updated_at: ahora,
+            },
+            renglones,
+            omitidos,
+            csv,
+        })
+    }
+
+    pub async fn listar_dispersion(
+        &self,
+        company_id: &str,
+        period: &str,
+    ) -> Result<Vec<crate::domain::DispersionOrdenOut>, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        tx.commit().await?;
+        let periodo = if period.trim().is_empty() {
+            company.periodo_actual.clone()
+        } else {
+            period.trim().to_string()
+        };
+        let rows = sqlx::query(
+            "SELECT id, periodo, estado, total_cop, renglones_count, omitidos_count, creado_por, nota_acuse, created_at, updated_at
+               FROM ordenes_dispersion
+              WHERE copropiedad_id = $1 AND periodo = $2
+              ORDER BY created_at DESC
+              LIMIT 50",
+        )
+        .bind(company.uuid)
+        .bind(&periodo)
+        .fetch_all(&self.db.pool)
+        .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for r in &rows {
+            out.push(crate::domain::DispersionOrdenOut {
+                id: r.try_get::<Uuid, _>("id")?.to_string(),
+                periodo: r.try_get("periodo")?,
+                estado: r.try_get("estado")?,
+                total: r.try_get("total_cop")?,
+                renglones: r.try_get::<i32, _>("renglones_count")?.max(0) as usize,
+                omitidos: r.try_get::<i32, _>("omitidos_count")?.max(0) as usize,
+                creado_por: r.try_get("creado_por")?,
+                nota_acuse: r.try_get("nota_acuse")?,
+                created_at: r
+                    .try_get::<chrono::DateTime<Utc>, _>("created_at")?
+                    .to_rfc3339(),
+                updated_at: r
+                    .try_get::<chrono::DateTime<Utc>, _>("updated_at")?
+                    .to_rfc3339(),
+            });
+        }
+        Ok(out)
+    }
+
+    pub async fn confirmar_dispersion(
+        &self,
+        company_id: &str,
+        orden_id: &str,
+        resultado: &str,
+        nota: &str,
+        _actor: &str,
+    ) -> Result<crate::domain::DispersionOrdenOut, ApiError> {
+        let nuevo = match resultado.trim().to_uppercase().as_str() {
+            "PROCESADA" | "APROBADA" => "PROCESADA",
+            "RECHAZADA" => "RECHAZADA",
+            _ => {
+                return Err(ApiError::unprocessable(
+                    "Resultado no válido. Usa PROCESADA o RECHAZADA.",
+                ))
+            }
+        };
+        let orden_uuid = Uuid::parse_str(orden_id.trim()).map_err(|_| {
+            ApiError::NotFound("Orden de dispersión no encontrada.".into())
+        })?;
+        let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let row = sqlx::query(
+            "SELECT id, periodo, estado, total_cop, renglones_count, omitidos_count, creado_por, nota_acuse, created_at, updated_at
+               FROM ordenes_dispersion
+              WHERE id = $1 AND copropiedad_id = $2
+              FOR UPDATE",
+        )
+        .bind(orden_uuid)
+        .bind(company.uuid)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("Orden de dispersión no encontrada.".into()))?;
+        sqlx::query(
+            "UPDATE ordenes_dispersion SET estado = $2, nota_acuse = $3, updated_at = NOW() WHERE id = $1",
+        )
+        .bind(orden_uuid)
+        .bind(nuevo)
+        .bind(nota.trim())
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "UPDATE dispersion_renglones SET estado = $2 WHERE orden_id = $1",
+        )
+        .bind(orden_uuid)
+        .bind(nuevo)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(crate::domain::DispersionOrdenOut {
+            id: orden_uuid.to_string(),
+            periodo: row.try_get("periodo")?,
+            estado: nuevo.into(),
+            total: row.try_get("total_cop")?,
+            renglones: row.try_get::<i32, _>("renglones_count")?.max(0) as usize,
+            omitidos: row.try_get::<i32, _>("omitidos_count")?.max(0) as usize,
+            creado_por: row.try_get("creado_por")?,
+            nota_acuse: nota.trim().to_string(),
+            created_at: row
+                .try_get::<chrono::DateTime<Utc>, _>("created_at")?
+                .to_rfc3339(),
+            updated_at: Utc::now().to_rfc3339(),
+        })
+    }
+
     pub async fn cartera_report(
         &self,
         company_id: &str,

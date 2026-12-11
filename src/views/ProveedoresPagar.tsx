@@ -1,5 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { apiEnabled, type CesApi, type ProveedorFilaApi } from '../api';
+import {
+  apiEnabled,
+  confirmarDispersionApi,
+  generarDispersionApi,
+  type CesApi,
+  type DispersionOrdenApi,
+  type ProveedorFilaApi,
+} from '../api';
 import { cuentasPorPagar } from '../domain/engine';
 import { fmtMoney, fmtPeriodo, hoyISO } from '../domain/format';
 import { descargarArchivo, generarArchivoDispersionCsv, type FilaDispersion } from '../domain/reports';
@@ -27,7 +34,7 @@ export function ProveedoresPagar(props: VistaProps) {
   // M6: sin ver_libros no hay ledger local; CxP y CE vienen del servidor.
   const sinLibros =
     apiEnabled &&
-    auth.user.rol === 'ADMINISTRADOR' &&
+    (auth.user.rol === 'ADMINISTRADOR' || auth.user.rol === 'CONSEJO') &&
     !puedeFuncion(auth.user.rol, 'ver_libros', empresa.id);
   const [proveedoresApi, setProveedoresApi] = useState<{
     proveedores: ProveedorFilaApi[];
@@ -278,7 +285,64 @@ export function ProveedoresPagar(props: VistaProps) {
     }
   };
 
-  const generarDispersion = () => {
+  const [ultimaOrden, setUltimaOrden] = useState<DispersionOrdenApi | null>(null);
+  const [acuseGuardando, setAcuseGuardando] = useState(false);
+
+  const marcarAcuse = async (resultado: 'PROCESADA' | 'RECHAZADA') => {
+    if (!ultimaOrden) return;
+    setAcuseGuardando(true);
+    try {
+      const orden = await confirmarDispersionApi(empresa.id, ultimaOrden.id, resultado);
+      setUltimaOrden(orden);
+      toast({
+        tone: resultado === 'PROCESADA' ? 'ok' : 'error',
+        title: resultado === 'PROCESADA' ? 'Dispersión procesada en el banco' : 'Dispersión rechazada',
+        msg: `Orden ${orden.id.slice(0, 8)}… marcada como ${orden.estado}.`,
+      });
+    } catch (e: unknown) {
+      toast({
+        tone: 'error',
+        title: 'No se pudo registrar el acuse',
+        msg: e instanceof Error ? e.message : 'Error inesperado.',
+      });
+    } finally {
+      setAcuseGuardando(false);
+    }
+  };
+
+  const generarDispersion = async () => {
+    // Modo API: orden persistente con acuse (el CSV viene del servidor).
+    if (apiEnabled) {
+      try {
+        const res = await generarDispersionApi(empresa.id, estado.periodo);
+        setUltimaOrden(res.orden);
+        if (res.renglones.length === 0) {
+          toast({
+            tone: 'info',
+            title: 'Sin egresos con datos bancarios',
+            msg: `${res.omitidos} egreso(s) omitido(s): el beneficiario no tiene banco/cuenta cargados en Maestros → Terceros.`,
+          });
+          return;
+        }
+        descargarArchivo(
+          `dispersion-${empresa.id}-${estado.periodo}.csv`,
+          res.csv,
+          'text/csv;charset=utf-8',
+        );
+        toast({
+          tone: 'ok',
+          title: 'Orden de dispersión generada',
+          msg: `${res.renglones.length} egreso(s) · ${fmtMoney(res.orden.total)}${res.omitidos > 0 ? ` · ${res.omitidos} omitido(s)` : ''}. Carga el archivo en tu banco y registra el acuse al procesarla.`,
+        });
+      } catch (e: unknown) {
+        toast({
+          tone: 'error',
+          title: 'No se pudo generar la dispersión',
+          msg: e instanceof Error ? e.message : 'Error inesperado.',
+        });
+      }
+      return;
+    }
     type CeItem = {
       fecha: string;
       consecutivo: number;
@@ -370,9 +434,9 @@ export function ProveedoresPagar(props: VistaProps) {
               size="sm"
               variant="outline"
               icon="file"
-              onClick={generarDispersion}
+              onClick={() => void generarDispersion()}
               disabled={!puedePagar}
-              title="Archivo plano de dispersión con los CE del periodo y los datos bancarios de cada proveedor"
+              title="Orden de dispersión persistente con los CE del periodo y los datos bancarios de cada proveedor"
             >
               Archivo de dispersión
             </Btn>
@@ -382,6 +446,55 @@ export function ProveedoresPagar(props: VistaProps) {
           </div>
         }
       />
+
+      {ultimaOrden && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            flexWrap: 'wrap',
+            padding: '10px 14px',
+            borderRadius: 10,
+            border: '1px solid #BFDBFE',
+            background: '#EFF6FF',
+            color: '#1E3A8A',
+            fontSize: 13,
+            marginBottom: 14,
+          }}
+        >
+          <span>
+            Orden de dispersión{' '}
+            <strong>
+              {ultimaOrden.estado} · {fmtMoney(ultimaOrden.total)} · {ultimaOrden.renglones} egreso(s)
+            </strong>{' '}
+            ({ultimaOrden.id.slice(0, 8)}…)
+            {ultimaOrden.notaAcuse ? ` · ${ultimaOrden.notaAcuse}` : ''}
+          </span>
+          {ultimaOrden.estado === 'GENERADA' && (
+            <span style={{ display: 'flex', gap: 8 }}>
+              <Btn
+                size="xs"
+                variant="primary"
+                icon="check"
+                disabled={acuseGuardando}
+                onClick={() => void marcarAcuse('PROCESADA')}
+              >
+                El banco ya lo procesó
+              </Btn>
+              <Btn
+                size="xs"
+                variant="outline"
+                disabled={acuseGuardando}
+                onClick={() => void marcarAcuse('RECHAZADA')}
+              >
+                Rechazado por el banco
+              </Btn>
+            </span>
+          )}
+        </div>
+      )}
 
       <div className="stat-grid">
         <Stat

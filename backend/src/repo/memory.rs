@@ -40,6 +40,7 @@ use crate::repo::{
     append_query_param, build_billing_lines, build_portal_rc_lines, build_pre_entry_document,
     build_reversal_lines, build_wompi_checkout_url, CarteraFilaOut, closing_audit_detail,
     compute_cartera_rows, compute_cartera_total, compute_ces_dispersion, compute_cuentas_por_pagar,
+    dispersion_csv, dispersion_desde_ces,
     compute_ejecucion, compute_ppe_saldo, compute_resumen_operativo, compute_resumen_periodo,
     EjecucionReportOut, ProveedoresReportOut, ResumenOperativoOut,
     compute_traslado_fondo, compute_unit_overdue_balances, compute_unit_portal_figures,
@@ -126,6 +127,13 @@ impl MemoryTenantSubscription {
 }
 
 #[derive(Clone)]
+struct MemoryDispersionOrden {
+    company_id: String,
+    orden: crate::domain::DispersionOrdenOut,
+    renglones: Vec<crate::domain::DispersionRenglonOut>,
+}
+
+#[derive(Clone)]
 struct MemorySubscriptionTx {
     usuario_id: String,
     plan_codigo: String,
@@ -155,6 +163,7 @@ struct MemoryData {
     platform_audit: Vec<AdminPlatformAuditItem>,
     aprobaciones: Vec<FrontendAprobacion>,
     subscription_txs: Vec<MemorySubscriptionTx>,
+    dispersion_ordenes: Vec<MemoryDispersionOrden>,
     legacy_override: Option<Value>,
 }
 
@@ -342,6 +351,7 @@ impl MemoryRepo {
             platform_audit: Vec::new(),
             aprobaciones: Vec::new(),
             subscription_txs: Vec::new(),
+            dispersion_ordenes: Vec::new(),
             legacy_override: None,
         })
     }
@@ -3121,6 +3131,116 @@ impl MemoryRepo {
         Ok(Self::closing_lines_for(&g, &company, period, req))
     }
 
+    /// Órdenes de dispersión persistentes (memoria): genera desde los CE del periodo.
+    pub async fn generar_dispersion(
+        &self,
+        company_id: &str,
+        period: &str,
+        actor: &str,
+    ) -> Result<crate::domain::GenerarDispersionResult, ApiError> {
+        let mut g = self.inner.write().await;
+        let company = Self::find_company(&g.datos, company_id)?.clone();
+        let periodo = if period.trim().is_empty() {
+            company.periodo_actual.clone()
+        } else {
+            period.trim().to_string()
+        };
+        let ces = compute_ces_dispersion(&g.estado.comprobantes, &company.id, &periodo);
+        let terceros: HashMap<String, &FrontendTercero> = g
+            .datos
+            .terceros
+            .iter()
+            .map(|t| (t.id.clone(), t))
+            .collect();
+        let (mut renglones, omitidos) = dispersion_desde_ces(&ces, &terceros);
+        let orden_id = format!("disp-{}", Uuid::new_v4().simple());
+        let total: Decimal = renglones.iter().map(|r| r.valor).sum();
+        for r in renglones.iter_mut() {
+            r.id = format!("ren-{}", Uuid::new_v4().simple());
+            r.orden_id = orden_id.clone();
+        }
+        let ahora = Utc::now().to_rfc3339();
+        let orden = crate::domain::DispersionOrdenOut {
+            id: orden_id.clone(),
+            periodo: periodo.clone(),
+            estado: "GENERADA".into(),
+            total,
+            renglones: renglones.len(),
+            omitidos,
+            creado_por: actor.to_string(),
+            nota_acuse: String::new(),
+            created_at: ahora.clone(),
+            updated_at: ahora,
+        };
+        let csv = dispersion_csv(&renglones);
+        g.dispersion_ordenes.push(MemoryDispersionOrden {
+            company_id: company.id.clone(),
+            orden: orden.clone(),
+            renglones: renglones.clone(),
+        });
+        Ok(crate::domain::GenerarDispersionResult {
+            orden,
+            renglones,
+            omitidos,
+            csv,
+        })
+    }
+
+    pub async fn listar_dispersion(
+        &self,
+        company_id: &str,
+        period: &str,
+    ) -> Result<Vec<crate::domain::DispersionOrdenOut>, ApiError> {
+        let g = self.inner.read().await;
+        let company = Self::find_company(&g.datos, company_id)?;
+        let periodo = if period.trim().is_empty() {
+            company.periodo_actual.clone()
+        } else {
+            period.trim().to_string()
+        };
+        let mut ordenes: Vec<_> = g
+            .dispersion_ordenes
+            .iter()
+            .filter(|o| o.company_id == company.id && o.orden.periodo == periodo)
+            .map(|o| o.orden.clone())
+            .collect();
+        ordenes.reverse();
+        Ok(ordenes)
+    }
+
+    pub async fn confirmar_dispersion(
+        &self,
+        company_id: &str,
+        orden_id: &str,
+        resultado: &str,
+        nota: &str,
+        _actor: &str,
+    ) -> Result<crate::domain::DispersionOrdenOut, ApiError> {
+        let mut g = self.inner.write().await;
+        let company = Self::find_company(&g.datos, company_id)?.clone();
+        let nuevo = match resultado.trim().to_uppercase().as_str() {
+            "PROCESADA" | "APROBADA" => "PROCESADA",
+            "RECHAZADA" => "RECHAZADA",
+            _ => {
+                return Err(ApiError::unprocessable(
+                    "Resultado no válido. Usa PROCESADA o RECHAZADA.",
+                ))
+            }
+        };
+        let entry = g
+            .dispersion_ordenes
+            .iter_mut()
+            .find(|o| o.company_id == company.id && o.orden.id == orden_id)
+            .ok_or_else(|| ApiError::NotFound("Orden de dispersión no encontrada.".into()))?;
+        entry.orden.estado = nuevo.into();
+        entry.orden.nota_acuse = nota.trim().to_string();
+        entry.orden.updated_at = Utc::now().to_rfc3339();
+        for r in entry.renglones.iter_mut() {
+            r.estado = nuevo.into();
+        }
+        Ok(entry.orden.clone())
+    }
+
     pub async fn cartera_report(
         &self,
         company_id: &str,
@@ -4782,6 +4902,7 @@ impl MemoryRepo {
             descuento_pronto_pago: fig.descuento_pronto_pago,
             total_con_descuento: fig.total_con_descuento,
             estado_cartera: fig.estado_cartera,
+            gestion_cobro: unit.gestion_cobro.clone(),
             movimientos: fig.movimientos,
             intenciones,
         })

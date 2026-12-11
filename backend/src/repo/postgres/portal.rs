@@ -585,6 +585,7 @@ impl PostgresRepo {
             descuento_pronto_pago: fig.descuento_pronto_pago,
             total_con_descuento: fig.total_con_descuento,
             estado_cartera: fig.estado_cartera,
+            gestion_cobro: unit.gestion_cobro.clone(),
             movimientos: fig.movimientos,
             intenciones,
         })

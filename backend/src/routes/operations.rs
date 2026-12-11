@@ -568,6 +568,81 @@ pub async fn update_unit_cobro(
     Ok(Json(serde_json::to_value(unit).unwrap_or_else(|_| json!({}))))
 }
 
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GenerarDispersionBody {
+    #[serde(default)]
+    pub period: Option<String>,
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfirmarDispersionBody {
+    pub resultado: String,
+    #[serde(default)]
+    pub nota: Option<String>,
+}
+
+/// Órdenes de dispersión persistentes (payouts): genera la orden del periodo
+/// desde los CE con beneficiario bancario completo y devuelve el CSV.
+pub async fn generar_dispersion(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<GenerarDispersionBody>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    require_funcion(&state.store, &ctx, &company_id, "pagar_proveedores").await?;
+    let res = state
+        .store
+        .generar_dispersion(
+            &company_id,
+            req.period.as_deref().unwrap_or(""),
+            &ctx.actor_label(),
+        )
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))),
+    ))
+}
+
+pub async fn listar_dispersion(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    require_funcion(&state.store, &ctx, &company_id, "pagar_proveedores").await?;
+    let ordenes = state.store.listar_dispersion(&company_id, "").await?;
+    Ok(Json(json!({ "ordenes": ordenes })))
+}
+
+/// Acuse del tesorero: el banco procesó o rechazó la orden generada.
+pub async fn confirmar_dispersion(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, orden_id)): Path<(String, String)>,
+    Json(req): Json<ConfirmarDispersionBody>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    require_funcion(&state.store, &ctx, &company_id, "pagar_proveedores").await?;
+    let orden = state
+        .store
+        .confirmar_dispersion(
+            &company_id,
+            &orden_id,
+            &req.resultado,
+            req.nota.as_deref().unwrap_or(""),
+            &ctx.actor_label(),
+        )
+        .await?;
+    Ok(Json(serde_json::to_value(orden).unwrap_or_else(|_| json!({}))))
+}
+
 pub async fn bulk_import_recaudos(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,

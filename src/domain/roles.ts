@@ -154,7 +154,9 @@ export function matrizRolesPorDefecto(): MatrizRoles {
       enviar_cobros: true,
       gestionar_cobro: false,
       emitir_paz_y_salvo: false,
-      gestionar_unidades: false,
+      // La Firma carga el censo de su copropiedad: sin esto la vista Unidades
+      // quedaba bloqueada en UI aunque la API de importación sí lo admitía.
+      gestionar_unidades: true,
       ver_operacion: false,
       gestionar_operacion: false,
       ver_contratos_arl: true,
