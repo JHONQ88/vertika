@@ -2333,6 +2333,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn p4_approval_notification_recipients_resolve_by_role() {
+        let state = AppState::demo_for_tests();
+        let decisores = state
+            .store
+            .company_role_emails(
+                "altavista",
+                &[
+                    crate::auth::Role::RevisorFiscal,
+                    crate::auth::Role::Consejo,
+                ],
+            )
+            .await
+            .unwrap();
+        assert!(
+            decisores.iter().any(|e| e == "revisor@vertika.co"),
+            "el revisor demo debe ser destinatario: {decisores:?}"
+        );
+        assert!(decisores.iter().any(|e| e == "consejo@vertika.co"));
+        assert!(
+            !decisores.iter().any(|e| e == "contador@vertika.co"),
+            "el contador no decide: no debe recibir el aviso de radicación"
+        );
+
+        let contadores = state
+            .store
+            .company_role_emails("altavista", &[crate::auth::Role::Contador])
+            .await
+            .unwrap();
+        assert!(contadores.iter().any(|e| e == "contador@vertika.co"));
+        assert!(!contadores.iter().any(|e| e == "revisor@vertika.co"));
+    }
+
+    #[tokio::test]
     async fn security_headers_secret_guard_rate_limit_and_tenant_isolation_work() {
         // 1. validate_production_secret rules
         assert!(auth::validate_production_secret(false, true, None).is_ok());
@@ -2869,7 +2902,32 @@ mod tests {
         assert_eq!(hb["postgres_enabled"], true);
 
         exercise_auth_and_rbac(&router, false).await;
-        exercise_relational_http_lifecycle(router).await;
+        exercise_relational_http_lifecycle(router.clone()).await;
+
+        // Regresión purga FK: borrar el contador dueño de empresas con periodos
+        // cerrados debe funcionar (periodos_cerrados antes que comprobantes).
+        let contador_uuid: uuid::Uuid = sqlx::query_scalar(
+            "SELECT id FROM usuarios WHERE LOWER(email) = 'contador@vertika.co'",
+        )
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+        let tok_sa_pg = login_as(&router, "superadmin@vertika.co").await;
+        let purge_res = router
+            .clone()
+            .oneshot(
+                Request::delete(format!(
+                    "/api/v1/admin/users/{contador_uuid}?deleteCompanies=true&deleteCreatedUsers=true"
+                ))
+                .header("authorization", format!("Bearer {tok_sa_pg}"))
+                .body(Body::empty())
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(purge_res.status(), StatusCode::OK);
+        let purge_json = json_body(purge_res).await;
+        assert!(purge_json["companiesDeleted"].as_u64().unwrap_or(0) >= 1);
     }
 
     #[tokio::test]

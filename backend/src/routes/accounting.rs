@@ -7,8 +7,8 @@ use crate::{
         ValidationResult, VoidEntryRequest,
     },
     error::ApiError,
-    extract_verified_auth,
-    routes::{require_funcion, CompanyQuery, PeriodQuery},
+    extract_verified_auth, mailer,
+    routes::{esc_html, require_funcion, CompanyQuery, PeriodQuery},
     AppState,
 };
 use axum::{
@@ -533,6 +533,48 @@ pub async fn create_company_audit_note(
     Ok(Json(serde_json::to_value(ev).unwrap_or_else(|_| json!({}))))
 }
 
+/// Arma el HTML del aviso. `lead` y `detalle` ya vienen escapados por el caller.
+fn cuerpo_correo_aprobacion(lead: &str, detalle: &str) -> String {
+    format!(
+        "<div style=\"font-family:Inter,Arial,sans-serif;background:#F8F8F7;padding:24px;color:#0F172A;\"><div style=\"max-width:520px;margin:0 auto;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:10px;padding:24px;\"><div style=\"font-size:12px;color:#108A5E;font-weight:700;letter-spacing:0.04em;\">VÉRTIKA · APROBACIONES</div><p style=\"margin:12px 0 0;font-size:14px;color:#334155;\">{lead}</p><p style=\"margin:10px 0 0;font-size:14px;color:#334155;\">{detalle}</p><p style=\"margin:16px 0 0;font-size:12px;color:#64748B;\">Ingresa a la Bitácora de auditoría de tu copropiedad en Vértika para revisarla.</p></div></div>"
+    )
+}
+
+/// Notifica una aprobación por correo a los usuarios con los roles dados en la
+/// copropiedad. Best-effort en segundo plano: si el correo no está configurado
+/// o un envío falla, la operación principal no se afecta.
+async fn notificar_aprobacion(
+    state: &Arc<AppState>,
+    company_id: &str,
+    roles: Vec<Role>,
+    asunto: String,
+    cuerpo_html: String,
+) {
+    let cfg = mailer::EmailConfig::from_env("Vértika <soporte@vertika.co>");
+    if !cfg.is_configured() {
+        return;
+    }
+    let emails = match state.store.company_role_emails(company_id, &roles).await {
+        Ok(v) => v,
+        Err(_) => return,
+    };
+    if emails.is_empty() {
+        return;
+    }
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .build()
+    {
+        Ok(c) => c,
+        Err(_) => return,
+    };
+    for email in emails {
+        if let Err(err) = mailer::send_email(&client, &cfg, &email, &asunto, &cuerpo_html).await {
+            tracing::warn!("No se pudo notificar la aprobación a {email}: {err}");
+        }
+    }
+}
+
 /// T23: el contador radica una solicitud de aprobación (pendiente de decisión).
 pub async fn create_company_approval(
     State(state): State<Arc<AppState>>,
@@ -546,6 +588,33 @@ pub async fn create_company_approval(
         .store
         .create_approval(&company_id, &req, &ctx.actor_label())
         .await?;
+    // Aviso a quienes deben decidir (revisor fiscal y consejo de la copropiedad).
+    let asunto = format!("Nueva solicitud de aprobación · {}", sol.tipo);
+    let cuerpo = cuerpo_correo_aprobacion(
+        &format!(
+            "Se radicó una solicitud de aprobación en la copropiedad <strong>{}</strong>: {}.",
+            esc_html(&company_id),
+            esc_html(&sol.titulo)
+        ),
+        &format!(
+            "Tipo {} · Periodo {}. Radicada por {}.",
+            esc_html(&sol.tipo),
+            esc_html(&sol.periodo),
+            esc_html(&sol.solicitado_por)
+        ),
+    );
+    let state_bg = state.clone();
+    let company_bg = company_id.clone();
+    tokio::spawn(async move {
+        notificar_aprobacion(
+            &state_bg,
+            &company_bg,
+            vec![Role::RevisorFiscal, Role::Consejo],
+            asunto,
+            cuerpo,
+        )
+        .await;
+    });
     Ok(Json(serde_json::to_value(sol).unwrap_or_else(|_| json!({}))))
 }
 
@@ -576,6 +645,29 @@ pub async fn decide_company_approval(
         .store
         .decide_approval(&company_id, &approval_id, &req, &ctx.actor_label())
         .await?;
+    // Aviso al contador radicante (rol Contador de la copropiedad).
+    let asunto = format!("Solicitud {} · {}", sol.estado, sol.titulo);
+    let comentario = sol.comentario_decision.clone().unwrap_or_default();
+    let detalle_decision = if comentario.is_empty() {
+        "Sin comentario de la decisión.".to_string()
+    } else {
+        format!("Comentario: {}", esc_html(&comentario))
+    };
+    let cuerpo = cuerpo_correo_aprobacion(
+        &format!(
+            "La solicitud «{}» ({}) fue <strong>{}</strong> por {}.",
+            esc_html(&sol.titulo),
+            esc_html(&sol.tipo),
+            esc_html(&sol.estado),
+            esc_html(sol.decidido_por.as_deref().unwrap_or("el decisor"))
+        ),
+        &detalle_decision,
+    );
+    let state_bg = state.clone();
+    let company_bg = company_id.clone();
+    tokio::spawn(async move {
+        notificar_aprobacion(&state_bg, &company_bg, vec![Role::Contador], asunto, cuerpo).await;
+    });
     Ok(Json(serde_json::to_value(sol).unwrap_or_else(|_| json!({}))))
 }
 

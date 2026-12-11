@@ -178,6 +178,33 @@ impl PostgresRepo {
         Ok(())
     }
 
+    pub async fn company_role_emails(
+        &self,
+        company_id: &str,
+        roles: &[Role],
+    ) -> Result<Vec<String>, ApiError> {
+        if roles.is_empty() {
+            return Ok(Vec::new());
+        }
+        let codes: Vec<String> = roles.iter().map(|r| r.as_str().to_string()).collect();
+        let rows = sqlx::query_scalar::<_, String>(
+            "SELECT DISTINCT u.email
+               FROM usuarios u
+               JOIN usuario_copropiedad_roles r ON r.usuario_id = u.id
+               JOIN copropiedades co ON co.id = r.copropiedad_id
+              WHERE (co.slug = $1 OR co.id::text = $1)
+                AND u.activo = TRUE
+                AND u.is_super_admin = FALSE
+                AND r.rol = ANY($2::text[])
+              ORDER BY u.email",
+        )
+        .bind(company_id.trim())
+        .bind(&codes)
+        .fetch_all(&self.db.pool)
+        .await?;
+        Ok(rows)
+    }
+
     pub async fn create_user(
         &self,
         req: CreateUserRequest,

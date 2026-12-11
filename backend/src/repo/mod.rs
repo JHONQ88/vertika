@@ -2,7 +2,7 @@ pub mod memory;
 pub mod postgres;
 
 use crate::auth::{
-    self, AdminContadorItem, AdminDeleteCompanyResponse, AdminDeleteUserResponse, AdminOverviewResponse, AdminPlanItem,
+    self, AdminContadorItem, AdminDeleteCompanyResponse, AdminDeleteUserResponse, AdminOverviewResponse, AdminPlanItem, Role,
     AdminSupportSessionResponse, AdminTenantHealthItem, AuthUser, CreateContadorRequest,
     CreateUserRequest, InviteContadorOutcome, InviteContadorRequest, PortalTokenPayload,
     UpdateAdminPlanRequest, UpdateAdminTenantSubscriptionRequest, UpdateAdminUserRequest,
@@ -1260,6 +1260,19 @@ impl Store {
         match self {
             Store::Memory(r) => r.create_audit_note(company_id, req, actor).await,
             Store::Postgres(r) => r.create_audit_note(company_id, req, actor).await,
+        }
+    }
+
+    /// Correos de usuarios activos (no superadmin) con alguno de los roles
+    /// dados en la copropiedad. Base de las notificaciones de aprobaciones.
+    pub async fn company_role_emails(
+        &self,
+        company_id: &str,
+        roles: &[Role],
+    ) -> Result<Vec<String>, ApiError> {
+        match self {
+            Store::Memory(r) => r.company_role_emails(company_id, roles).await,
+            Store::Postgres(r) => r.company_role_emails(company_id, roles).await,
         }
     }
 

@@ -2927,6 +2927,29 @@ impl MemoryRepo {
         Ok(ev)
     }
 
+    pub async fn company_role_emails(
+        &self,
+        company_id: &str,
+        roles: &[Role],
+    ) -> Result<Vec<String>, ApiError> {
+        let g = self.inner.read().await;
+        let mut emails: Vec<String> = g
+            .users
+            .iter()
+            .filter(|u| u.activo && !u.user.is_super_admin)
+            .filter(|u| {
+                u.user
+                    .roles
+                    .iter()
+                    .any(|r| r.company_id == company_id && roles.contains(&r.role))
+            })
+            .map(|u| u.user.email.clone())
+            .collect();
+        emails.sort();
+        emails.dedup();
+        Ok(emails)
+    }
+
     /// T23: radica una solicitud de aprobación en estado PENDIENTE.
     pub async fn create_approval(
         &self,
