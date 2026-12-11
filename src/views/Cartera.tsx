@@ -59,7 +59,9 @@ export function Cartera(props: VistaProps) {
   const puedeGestionarCobro = puedeFuncion(auth.user.rol, 'gestionar_cobro', empresa.id);
   const puedeEmitirPazSalvo = puedeFuncion(auth.user.rol, 'emitir_paz_y_salvo', empresa.id);
   // Bandeja «Pagos por verificar» (modo sin pasarela): reportes «Ya pagué» del portal.
-  const puedeVerificarPagos = apiEnabled && puedeCausar;
+  // La compuerta espeja la API (roles Contador/Admin + cobrar_cuotas), no la de causación.
+  const puedeVerificarPagos =
+    apiEnabled && puedeFuncion(auth.user.rol, 'cobrar_cuotas', empresa.id);
   const [pagosPendientes, setPagosPendientes] = useState<PagoReportadoApi[]>([]);
   const [verificandoId, setVerificandoId] = useState<string | null>(null);
   const [motivoRechazo, setMotivoRechazo] = useState<Record<string, string>>({});
