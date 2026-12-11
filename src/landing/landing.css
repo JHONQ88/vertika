@@ -114,3 +114,57 @@ html:has(.vl) { scroll-behavior:smooth; }
 @media (prefers-reduced-motion:reduce) { .vl-ventana { animation:none; } html:has(.vl) { scroll-behavior:auto; } }
 /* En celular la captura se desliza de lado para que se pueda leer */
 @media (max-width:560px) { .vl-captura { overflow-x:auto; } .vl-captura img { width:720px; max-width:none; } .vl-captura figcaption { position:sticky; left:0; width:min(100%,350px); } }
+
+/* ── v2 · inicio con lockup, aurora y tarjetas flotantes ─────────────────── */
+.vl-marca svg { flex:none; }
+.vl-marca-div { width:1px; height:24px; background:#33486b; }
+.vl-hero { position:relative; }
+.vl-aurora { position:absolute; inset:0; overflow:hidden; pointer-events:none; }
+.vl-aurora span { position:absolute; border-radius:50%; filter:blur(70px); opacity:.5; }
+.vl-aurora span:nth-child(1) { width:520px; height:520px; background:#0f766e; top:-230px; left:-130px; animation:vl-drift1 19s ease-in-out infinite alternate; }
+.vl-aurora span:nth-child(2) { width:470px; height:470px; background:#0369a1; top:8%; right:-170px; animation:vl-drift2 23s ease-in-out infinite alternate; }
+.vl-aurora span:nth-child(3) { width:430px; height:430px; background:#065f46; bottom:-270px; left:38%; animation:vl-drift3 26s ease-in-out infinite alternate; }
+@keyframes vl-drift1 { to { transform:translate(70px,45px) scale(1.12); } }
+@keyframes vl-drift2 { to { transform:translate(-60px,60px) scale(.92); } }
+@keyframes vl-drift3 { to { transform:translate(50px,-40px) scale(1.1); } }
+.vl-hero-text,.vl-hero-visual { position:relative; z-index:1; }
+.vl-hero-text > * { animation:vl-rise .8s ease both; }
+.vl-hero-text > *:nth-child(2) { animation-delay:.08s; } .vl-hero-text > *:nth-child(3) { animation-delay:.16s; }
+.vl-hero-text > *:nth-child(4) { animation-delay:.24s; } .vl-hero-text > *:nth-child(5) { animation-delay:.32s; }
+@keyframes vl-rise { from { opacity:0; transform:translateY(18px); } }
+.vl-badge { display:inline-flex; align-items:center; gap:8px; white-space:nowrap; max-width:none; border:1px solid #2b3f5f; background:rgba(30,48,77,.55); color:#a7f3d0; border-radius:999px; padding:7px 16px; font-size:12.5px; font-weight:700; letter-spacing:.07em; text-transform:uppercase; margin:0 0 22px; }
+.vl-badge svg { color:var(--luz); }
+.vl-grad { background:linear-gradient(90deg,#34d399,#22d3ee,#a3e635,#34d399); background-size:220% auto; -webkit-background-clip:text; background-clip:text; color:transparent; animation:vl-grad 7s linear infinite; }
+@keyframes vl-grad { to { background-position:220% center; } }
+.vl-acciones .vl-boton { display:inline-flex; align-items:center; gap:9px; }
+.vl-beam { position:relative; overflow:hidden; }
+.vl-beam::after { content:''; position:absolute; inset:0; pointer-events:none; background:linear-gradient(105deg,transparent 40%,rgba(255,255,255,.35) 50%,transparent 60%); transform:translateX(-130%); }
+.vl-beam:hover::after { transform:translateX(130%); transition:transform .7s ease; }
+.vl .vl-ver { display:inline-flex; align-items:center; gap:8px; border:1px solid #33486b; border-radius:6px; padding:13px 20px; font-weight:650; text-decoration:none; color:#e2e8f0; }
+.vl .vl-ver:hover { border-color:#475f8a; background:rgba(30,48,77,.5); }
+.vl-datos li { display:flex; align-items:center; gap:8px; }
+.vl-datos li::before { content:none; }
+.vl-datos svg { color:var(--luz); flex:none; }
+.vl-hero-visual { position:relative; }
+.vl-edificio { background:linear-gradient(180deg,#17273f,#101b2e); border:1px solid #26354f; border-radius:20px; padding:22px 20px 14px; box-shadow:0 40px 80px -32px rgba(0,0,0,.75),0 24px 60px -30px rgba(16,138,94,.35); }
+.vl-torre { background:transparent; border-top:0; padding:0; }
+.vl-torre::after { background:#0d1828; }
+.vl-chip-float { position:absolute; z-index:2; display:flex; align-items:center; gap:9px; background:rgba(15,23,42,.85); border:1px solid #2b3f5f; backdrop-filter:blur(8px); color:#e2e8f0; border-radius:999px; padding:8px 16px 8px 9px; font-size:13.5px; font-weight:650; margin:0; box-shadow:0 18px 40px -18px rgba(0,0,0,.7); }
+.vl-chip-float .vl-chip-ico { display:grid; place-items:center; width:28px; height:28px; border-radius:50%; background:var(--verde-hondo); color:#fff; flex:none; }
+.vl-chip-1 { top:-16px; left:-22px; animation:vl-float 5s ease-in-out infinite alternate; }
+.vl-chip-2 { bottom:56px; right:-12px; animation:vl-float 6s ease-in-out infinite alternate-reverse; }
+@keyframes vl-float { to { transform:translateY(-8px); } }
+.vl-ciclo li { position:relative; }
+.vl-ciclo-ico { position:absolute; top:12px; right:0; display:grid; place-items:center; width:38px; height:38px; border-radius:10px; background:var(--niebla); color:var(--verde-hondo); }
+.vl-roles dt,.vl-seguridad dt { display:flex; align-items:center; gap:10px; }
+.vl-roles dt svg,.vl-seguridad dt svg { color:var(--verde-hondo); flex:none; }
+.vl .vl-cierre .vl-boton { display:inline-flex; align-items:center; justify-content:center; gap:9px; }
+.vl .vl-flotante { align-items:center; gap:8px; }
+.vl-pie-marca { display:inline-flex; align-items:center; gap:10px; }
+.vl-reveal { opacity:0; transform:translateY(24px); transition:opacity .7s ease,transform .7s ease; }
+.vl-reveal.vl-visible { opacity:1; transform:none; }
+@media (max-width:900px) { .vl-chip-float { display:none; } }
+@media (prefers-reduced-motion:reduce) {
+  .vl-reveal { opacity:1; transform:none; transition:none; }
+  .vl-hero-text > *, .vl-aurora span, .vl-chip-float, .vl-grad { animation:none; }
+}
