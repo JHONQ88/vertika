@@ -112,6 +112,10 @@ import {
   logoutApi,
   meApi,
   registerApi,
+  listarPagosReportadosApi,
+  aprobarPagoReportadoApi,
+  rechazarPagoReportadoApi,
+  type PagoReportadoApi,
   openNextPeriodApi,
   reopenPeriodApi,
   rejectPreEntryApi,
@@ -3635,6 +3639,47 @@ export const acciones = {
       return { ok: true, resumen: res };
     } catch (e: unknown) {
       return { ok: false, error: e instanceof Error ? e.message : 'No se pudo cargar el resumen.' };
+    }
+  },
+
+  /// Pagos reportados por residentes («Ya pagué») para la bandeja de verificación.
+  async listarPagosReportados(): Promise<Resultado & { pagos?: PagoReportadoApi[] }> {
+    if (!apiEnabled) return { ok: false, error: 'La bandeja requiere el backend.' };
+    try {
+      const pagos = await listarPagosReportadosApi(empresaActiva(state).id);
+      return { ok: true, pagos };
+    } catch (e: unknown) {
+      return {
+        ok: false,
+        error: e instanceof Error ? e.message : 'No se pudieron cargar los pagos reportados.',
+      };
+    }
+  },
+
+  async aprobarPagoReportado(pagoId: string): Promise<Resultado & { pago?: PagoReportadoApi }> {
+    if (!apiEnabled) return { ok: false, error: 'La verificación requiere el backend.' };
+    try {
+      const pago = await aprobarPagoReportadoApi(empresaActiva(state).id, pagoId);
+      await bootstrapFromApi();
+      return { ok: true, pago, detalle: pago.comprobanteRcId ?? undefined };
+    } catch (e: unknown) {
+      return {
+        ok: false,
+        error: e instanceof Error ? e.message : 'No se pudo aprobar el pago reportado.',
+      };
+    }
+  },
+
+  async rechazarPagoReportado(pagoId: string, motivo: string): Promise<Resultado> {
+    if (!apiEnabled) return { ok: false, error: 'La verificación requiere el backend.' };
+    try {
+      await rechazarPagoReportadoApi(empresaActiva(state).id, pagoId, motivo);
+      return { ok: true };
+    } catch (e: unknown) {
+      return {
+        ok: false,
+        error: e instanceof Error ? e.message : 'No se pudo rechazar el pago reportado.',
+      };
     }
   },
 

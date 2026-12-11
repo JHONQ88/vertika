@@ -75,6 +75,19 @@ pub struct FrontendCopropiedad {
     pub descuento_pronto_pago_pct: Decimal,
     #[serde(rename = "llaveBreB")]
     pub llave_bre_b: String,
+    /// Cuenta recaudadora simple (modo sin pasarela): datos que el residente
+    /// usa para transferir/PSE/corresponsal. Vacío = no configurada.
+    #[serde(default, rename = "bancoRecaudo")]
+    pub banco_recaudo: String,
+    #[serde(default, rename = "tipoCuentaRecaudo")]
+    pub tipo_cuenta_recaudo: String,
+    #[serde(default, rename = "numeroCuentaRecaudo")]
+    pub numero_cuenta_recaudo: String,
+    #[serde(default, rename = "titularCuentaRecaudo")]
+    pub titular_cuenta_recaudo: String,
+    /// Link de pago externo (panel de Wompi/Bold/PayU del conjunto) opcional.
+    #[serde(default, rename = "linkPagoExterno")]
+    pub link_pago_externo: String,
     #[serde(rename = "presupuestoAnual")]
     pub presupuesto_anual: Decimal,
     #[serde(default = "default_depreciacion_mensual", rename = "depreciacionMensual")]
@@ -1052,6 +1065,16 @@ pub struct UpdateCompanySettingsRequest {
     pub revisor_fiscal_tp: Option<String>,
     #[serde(rename = "codigoDaneMpio", alias = "codigo_dane_mpio", default)]
     pub codigo_dane_mpio: Option<String>,
+    #[serde(rename = "bancoRecaudo", alias = "banco_recaudo", default)]
+    pub banco_recaudo: Option<String>,
+    #[serde(rename = "tipoCuentaRecaudo", alias = "tipo_cuenta_recaudo", default)]
+    pub tipo_cuenta_recaudo: Option<String>,
+    #[serde(rename = "numeroCuentaRecaudo", alias = "numero_cuenta_recaudo", default)]
+    pub numero_cuenta_recaudo: Option<String>,
+    #[serde(rename = "titularCuentaRecaudo", alias = "titular_cuenta_recaudo", default)]
+    pub titular_cuenta_recaudo: Option<String>,
+    #[serde(rename = "linkPagoExterno", alias = "link_pago_externo", default)]
+    pub link_pago_externo: Option<String>,
     #[serde(rename = "inboundRemitentesAutorizados", alias = "inbound_remitentes_autorizados", default)]
     pub inbound_remitentes_autorizados: Option<String>,
 }
@@ -1173,6 +1196,16 @@ pub struct CreateCompanyRequest {
     pub revisor_fiscal_tp: Option<String>,
     #[serde(default, alias = "codigo_dane_mpio")]
     pub codigo_dane_mpio: Option<String>,
+    #[serde(default, alias = "banco_recaudo")]
+    pub banco_recaudo: Option<String>,
+    #[serde(default, alias = "tipo_cuenta_recaudo")]
+    pub tipo_cuenta_recaudo: Option<String>,
+    #[serde(default, alias = "numero_cuenta_recaudo")]
+    pub numero_cuenta_recaudo: Option<String>,
+    #[serde(default, alias = "titular_cuenta_recaudo")]
+    pub titular_cuenta_recaudo: Option<String>,
+    #[serde(default, alias = "link_pago_externo")]
+    pub link_pago_externo: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1358,6 +1391,54 @@ pub struct GenerarDispersionResult {
     pub csv: String,
 }
 
+/// Pago reportado por el residente («Ya pagué», modo sin pasarela): pendiente
+/// de verificación del Contador/Administrador; al aprobar se asienta el RC.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PagoReportadoOut {
+    pub id: String,
+    pub company_id: String,
+    pub unit_id: String,
+    #[serde(default)]
+    pub unidad_codigo: String,
+    #[serde(default)]
+    pub tercero_id: Option<String>,
+    pub pagador: String,
+    pub monto: Decimal,
+    pub referencia: String,
+    #[serde(default)]
+    pub fecha_pago: String,
+    pub canal_pago: String,
+    #[serde(default)]
+    pub nota: String,
+    pub estado: String,
+    #[serde(default)]
+    pub motivo_rechazo: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comprobante_rc_id: Option<String>,
+    /// Foto del comprobante (data URL) si el residente la adjuntó; solo viaja
+    /// a roles internos (nunca al portal público del residente).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub comprobante_adjunto: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportPaymentRequest {
+    pub monto: Decimal,
+    #[serde(default)]
+    pub referencia: String,
+    #[serde(default, alias = "fecha_pago")]
+    pub fecha_pago: String,
+    #[serde(default, alias = "canal_pago")]
+    pub canal_pago: String,
+    #[serde(default)]
+    pub nota: String,
+    #[serde(default, alias = "comprobante_base64")]
+    pub comprobante_base64: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PortalUnitStatement {
@@ -1369,6 +1450,16 @@ pub struct PortalUnitStatement {
     pub direccion: String,
     pub periodo_actual: String,
     pub llave_bre_b: String,
+    #[serde(default)]
+    pub banco_recaudo: String,
+    #[serde(default)]
+    pub tipo_cuenta_recaudo: String,
+    #[serde(default)]
+    pub numero_cuenta_recaudo: String,
+    #[serde(default)]
+    pub titular_cuenta_recaudo: String,
+    #[serde(default)]
+    pub link_pago_externo: String,
     pub tasa_mora_mensual: Decimal,
     pub dia_corte_pronto_pago: i16,
     pub descuento_pronto_pago_pct: Decimal,

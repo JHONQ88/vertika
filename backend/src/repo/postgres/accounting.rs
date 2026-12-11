@@ -793,7 +793,7 @@ impl PostgresRepo {
         Ok(lines)
     }
 
-    async fn load_report_bundle(
+    pub(super) async fn load_report_bundle(
         &self,
         company_id: &str,
     ) -> Result<
@@ -816,7 +816,7 @@ impl PostgresRepo {
         Ok((company, datos, estado, accounts))
     }
 
-    fn report_company(
+    pub(super) fn report_company(
         datos: &BootstrapDatos,
         row: &CompanyRow,
     ) -> Result<FrontendCopropiedad, ApiError> {
@@ -1971,8 +1971,9 @@ impl PostgresRepo {
                 portal_mensaje_bienvenida, portal_whatsapp_soporte,
                 representante_legal, contador_nombre, contador_tp,
                 revisor_fiscal_nombre, revisor_fiscal_tp, codigo_dane_mpio,
-                depreciacion_mensual_cop, plan_codigo, max_unidades_plan
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,10,0,'',$12,$13,'{}'::jsonb,1,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30)",
+                depreciacion_mensual_cop, plan_codigo, max_unidades_plan,
+                banco_recaudo, tipo_cuenta_recaudo, numero_cuenta_recaudo, titular_cuenta_recaudo, link_pago_externo
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,10,0,'',$12,$13,'{}'::jsonb,1,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35)",
         )
         .bind(cid)
         .bind(&slug)
@@ -2004,6 +2005,11 @@ impl PostgresRepo {
         .bind(depreciacion_mensual)
         .bind(&plan_codigo_calc)
         .bind(max_unidades_calc)
+        .bind(req.banco_recaudo.as_deref().map(str::trim).unwrap_or(""))
+        .bind(req.tipo_cuenta_recaudo.as_deref().map(str::trim).unwrap_or(""))
+        .bind(req.numero_cuenta_recaudo.as_deref().map(str::trim).unwrap_or(""))
+        .bind(req.titular_cuenta_recaudo.as_deref().map(str::trim).unwrap_or(""))
+        .bind(req.link_pago_externo.as_deref().map(str::trim).unwrap_or(""))
         .execute(&mut *tx)
         .await?;
 
@@ -2141,6 +2147,11 @@ impl PostgresRepo {
             dia_corte_pronto_pago: 10,
             descuento_pronto_pago_pct: Decimal::ZERO,
             llave_bre_b: String::new(),
+            banco_recaudo: req.banco_recaudo.as_deref().map(str::trim).unwrap_or("").into(),
+            tipo_cuenta_recaudo: req.tipo_cuenta_recaudo.as_deref().map(str::trim).unwrap_or("").into(),
+            numero_cuenta_recaudo: req.numero_cuenta_recaudo.as_deref().map(str::trim).unwrap_or("").into(),
+            titular_cuenta_recaudo: req.titular_cuenta_recaudo.as_deref().map(str::trim).unwrap_or("").into(),
+            link_pago_externo: req.link_pago_externo.as_deref().map(str::trim).unwrap_or("").into(),
             presupuesto_anual: presupuesto,
             depreciacion_mensual,
             periodo_actual: periodo,
@@ -2271,6 +2282,11 @@ impl PostgresRepo {
             dia_corte_pronto_pago: comp_meta.try_get("dia_corte")?,
             descuento_pronto_pago_pct: comp_meta.try_get("desc_pct")?,
             llave_bre_b: comp_meta.try_get("llave_bre_b")?,
+            banco_recaudo: comp_meta.try_get("banco_recaudo").unwrap_or_default(),
+            tipo_cuenta_recaudo: comp_meta.try_get("tipo_cuenta_recaudo").unwrap_or_default(),
+            numero_cuenta_recaudo: comp_meta.try_get("numero_cuenta_recaudo").unwrap_or_default(),
+            titular_cuenta_recaudo: comp_meta.try_get("titular_cuenta_recaudo").unwrap_or_default(),
+            link_pago_externo: comp_meta.try_get("link_pago_externo").unwrap_or_default(),
             presupuesto_anual: comp_meta.try_get("presupuesto_anual")?,
             depreciacion_mensual: company_row.depreciacion_mensual,
             periodo_actual: company_row.periodo_actual.clone(),

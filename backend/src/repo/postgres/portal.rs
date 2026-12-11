@@ -239,6 +239,11 @@ impl PostgresRepo {
             dia_corte_pronto_pago: comp_meta.try_get("dia_corte")?,
             descuento_pronto_pago_pct: comp_meta.try_get("desc_pct")?,
             llave_bre_b: comp_meta.try_get("llave_bre_b")?,
+            banco_recaudo: comp_meta.try_get("banco_recaudo").unwrap_or_default(),
+            tipo_cuenta_recaudo: comp_meta.try_get("tipo_cuenta_recaudo").unwrap_or_default(),
+            numero_cuenta_recaudo: comp_meta.try_get("numero_cuenta_recaudo").unwrap_or_default(),
+            titular_cuenta_recaudo: comp_meta.try_get("titular_cuenta_recaudo").unwrap_or_default(),
+            link_pago_externo: comp_meta.try_get("link_pago_externo").unwrap_or_default(),
             presupuesto_anual: comp_meta.try_get("presupuesto_anual")?,
             depreciacion_mensual: company.depreciacion_mensual,
             periodo_actual: company.periodo_actual.clone(),
@@ -353,6 +358,11 @@ impl PostgresRepo {
             dia_corte_pronto_pago: comp_meta.try_get("dia_corte")?,
             descuento_pronto_pago_pct: comp_meta.try_get("desc_pct")?,
             llave_bre_b: comp_meta.try_get("llave_bre_b")?,
+            banco_recaudo: comp_meta.try_get("banco_recaudo").unwrap_or_default(),
+            tipo_cuenta_recaudo: comp_meta.try_get("tipo_cuenta_recaudo").unwrap_or_default(),
+            numero_cuenta_recaudo: comp_meta.try_get("numero_cuenta_recaudo").unwrap_or_default(),
+            titular_cuenta_recaudo: comp_meta.try_get("titular_cuenta_recaudo").unwrap_or_default(),
+            link_pago_externo: comp_meta.try_get("link_pago_externo").unwrap_or_default(),
             presupuesto_anual: comp_meta.try_get("presupuesto_anual")?,
             depreciacion_mensual: company_row.depreciacion_mensual,
             periodo_actual: company_row.periodo_actual.clone(),
@@ -553,6 +563,11 @@ impl PostgresRepo {
             direccion: company.direccion,
             periodo_actual: company.periodo_actual,
             llave_bre_b: company.llave_bre_b,
+            banco_recaudo: company.banco_recaudo,
+            tipo_cuenta_recaudo: company.tipo_cuenta_recaudo,
+            numero_cuenta_recaudo: company.numero_cuenta_recaudo,
+            titular_cuenta_recaudo: company.titular_cuenta_recaudo,
+            link_pago_externo: company.link_pago_externo,
             tasa_mora_mensual: company.tasa_mora_mensual,
             dia_corte_pronto_pago: company.dia_corte_pronto_pago,
             descuento_pronto_pago_pct: company.descuento_pronto_pago_pct,
@@ -589,6 +604,398 @@ impl PostgresRepo {
             movimientos: fig.movimientos,
             intenciones,
         })
+    }
+
+    fn pago_reportado_from_row(
+        r: &sqlx::postgres::PgRow,
+    ) -> Result<crate::domain::PagoReportadoOut, ApiError> {
+        use sqlx::Row;
+        Ok(crate::domain::PagoReportadoOut {
+            id: r.try_get::<Uuid, _>("id")?.to_string(),
+            company_id: r.try_get::<String, _>("company_slug")?,
+            unit_id: r.try_get::<String, _>("unit_ext")?,
+            unidad_codigo: r.try_get("unidad_codigo")?,
+            tercero_id: r
+                .try_get::<Option<Uuid>, _>("tercero_uuid")?
+                .map(|u| u.to_string()),
+            pagador: r.try_get("pagador")?,
+            monto: r.try_get("monto")?,
+            referencia: r.try_get("referencia")?,
+            fecha_pago: r
+                .try_get::<Option<chrono::NaiveDate>, _>("fecha_pago")?
+                .map(|d| d.format("%Y-%m-%d").to_string())
+                .unwrap_or_default(),
+            canal_pago: r.try_get("canal_pago")?,
+            nota: r.try_get("nota")?,
+            estado: r.try_get("estado")?,
+            motivo_rechazo: r.try_get("motivo_rechazo")?,
+            comprobante_rc_id: r.try_get("comprobante_rc_id")?,
+            comprobante_adjunto: r.try_get("comprobante_adjunto")?,
+            created_at: r
+                .try_get::<chrono::DateTime<Utc>, _>("created_at")?
+                .to_rfc3339(),
+        })
+    }
+
+    /// «Ya pagué» del residente (modo sin pasarela): queda PENDIENTE de verificación.
+    pub async fn reportar_pago(
+        &self,
+        company_id: &str,
+        unit_id: &str,
+        req: crate::domain::ReportPaymentRequest,
+    ) -> Result<crate::domain::PagoReportadoOut, ApiError> {
+        let (row, datos, estado, _accounts) = self.load_report_bundle(company_id).await?;
+        let company = Self::report_company(&datos, &row)?;
+        let unit = datos
+            .units
+            .iter()
+            .find(|u| u.empresa_id == company.id && (u.id == unit_id || u.codigo_unidad == unit_id))
+            .cloned()
+            .ok_or_else(|| ApiError::NotFound("Unidad no encontrada.".into()))?;
+        let monto = ledger::round_cop(req.monto);
+        if monto <= Decimal::ZERO {
+            return Err(ApiError::unprocessable("El monto reportado debe ser mayor a cero."));
+        }
+        let fig = compute_unit_portal_figures(&company, &unit, &estado.comprobantes);
+        if monto > fig.saldo_actual {
+            return Err(ApiError::unprocessable(format!(
+                "El monto (${monto}) supera el saldo actual de la unidad (${}). Ajusta el valor reportado.",
+                fig.saldo_actual
+            )));
+        }
+        let adjunto = req.comprobante_base64.trim().to_string();
+        if !adjunto.is_empty() {
+            let es_imagen = adjunto.starts_with("data:image/jpeg")
+                || adjunto.starts_with("data:image/png")
+                || adjunto.starts_with("data:image/webp");
+            if !es_imagen {
+                return Err(ApiError::unprocessable(
+                    "El comprobante adjunto debe ser una imagen (JPG, PNG o WEBP).",
+                ));
+            }
+            if adjunto.len() > 2_800_000 {
+                return Err(ApiError::unprocessable(
+                    "El comprobante adjunto supera el tamaño máximo (2 MB).",
+                ));
+            }
+        }
+        let referencia = req.referencia.trim().to_string();
+        let canal = {
+            let c = req.canal_pago.trim().to_uppercase();
+            if c.is_empty() { "TRANSFERENCIA".to_string() } else { c.chars().take(40).collect() }
+        };
+        let fecha_pago: Option<chrono::NaiveDate> = if req.fecha_pago.trim().is_empty() {
+            Some(Utc::now().date_naive())
+        } else {
+            chrono::NaiveDate::parse_from_str(req.fecha_pago.trim(), "%Y-%m-%d").ok()
+        };
+        // UUIDs reales para FK
+        let unit_row = sqlx::query(
+            "SELECT u.id AS unit_uuid, u.clave_externa AS unit_ext,
+                    t.id AS tercero_uuid
+               FROM unidades_inmobiliarias u
+               LEFT JOIN vinculos_unidad_tercero v
+                 ON v.unidad_id = u.id AND v.rol_en_unidad IN ('PROPIETARIO','ARRENDATARIO')
+               LEFT JOIN terceros t ON t.id = v.tercero_id
+              WHERE u.copropiedad_id = $1 AND (u.clave_externa = $2 OR u.id::text = $2
+                 OR u.codigo_unidad = $3)
+              ORDER BY CASE WHEN v.rol_en_unidad = 'ARRENDATARIO' THEN 0 ELSE 1 END
+              LIMIT 1",
+        )
+        .bind(row.uuid)
+        .bind(unit_id)
+        .bind(&unit.codigo_unidad)
+        .fetch_optional(&self.db.pool)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("Unidad no encontrada.".into()))?;
+        let unit_uuid: Uuid = unit_row.try_get("unit_uuid")?;
+        let tercero_uuid: Option<Uuid> = unit_row.try_get("tercero_uuid")?;
+        if !referencia.is_empty() {
+            let dup: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM pagos_reportados
+                 WHERE copropiedad_id = $1 AND unidad_id = $2 AND estado = 'PENDIENTE'
+                   AND UPPER(referencia) = UPPER($3))",
+            )
+            .bind(row.uuid)
+            .bind(unit_uuid)
+            .bind(&referencia)
+            .fetch_one(&self.db.pool)
+            .await?;
+            if dup {
+                return Err(ApiError::Conflict(
+                    "Ya existe un reporte pendiente con esta referencia para la unidad.".into(),
+                ));
+            }
+        }
+        let pagador = datos
+            .terceros
+            .iter()
+            .find(|t| {
+                t.id == unit.propietario_id
+                    || unit
+                        .arrendatario_id
+                        .as_deref()
+                        .map(|a| a == t.id)
+                        .unwrap_or(false)
+            })
+            .map(|t| t.nombre.clone())
+            .unwrap_or_default();
+        let out_row = sqlx::query(
+            "INSERT INTO pagos_reportados
+                (copropiedad_id, unidad_id, tercero_id, pagador, monto, referencia, fecha_pago, canal_pago, nota, comprobante_adjunto)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+             RETURNING id, $11::text AS company_slug, $12::text AS unit_ext,
+                       $13::text AS unidad_codigo, $3 AS tercero_uuid,
+                       pagador, monto, referencia, fecha_pago, canal_pago, nota, estado,
+                       motivo_rechazo, comprobante_rc_id, comprobante_adjunto, created_at",
+        )
+        .bind(row.uuid)
+        .bind(unit_uuid)
+        .bind(tercero_uuid)
+        .bind(&pagador)
+        .bind(monto)
+        .bind(&referencia)
+        .bind(fecha_pago)
+        .bind(&canal)
+        .bind(req.nota.trim())
+        .bind(&adjunto)
+        .bind(company.id.clone())
+        .bind(unit.id.clone())
+        .bind(unit.codigo_unidad.clone())
+        .fetch_one(&self.db.pool)
+        .await?;
+        Self::pago_reportado_from_row(&out_row)
+    }
+
+    pub async fn listar_pagos_reportados(
+        &self,
+        company_id: &str,
+        estado: &str,
+    ) -> Result<Vec<crate::domain::PagoReportadoOut>, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        tx.commit().await?;
+        let rows = sqlx::query(
+            "SELECT p.id, COALESCE(co.slug, co.id::text) AS company_slug,
+                    COALESCE(u.clave_externa, u.id::text) AS unit_ext,
+                    COALESCE(u.codigo_unidad, '') AS unidad_codigo,
+                    p.tercero_id AS tercero_uuid,
+                    p.pagador, p.monto, p.referencia, p.fecha_pago, p.canal_pago,
+                    p.nota, p.estado, p.motivo_rechazo, p.comprobante_rc_id,
+                    p.comprobante_adjunto, p.created_at
+               FROM pagos_reportados p
+               JOIN copropiedades co ON co.id = p.copropiedad_id
+               JOIN unidades_inmobiliarias u ON u.id = p.unidad_id
+              WHERE p.copropiedad_id = $1
+                AND ($2 = '' OR p.estado = $2)
+              ORDER BY p.created_at DESC
+              LIMIT 100",
+        )
+        .bind(company.uuid)
+        .bind(estado.trim().to_uppercase())
+        .fetch_all(&self.db.pool)
+        .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for r in &rows {
+            out.push(Self::pago_reportado_from_row(r)?);
+        }
+        Ok(out)
+    }
+
+    /// Aprueba un pago reportado: asienta el RC y lo enlaza.
+    pub async fn aprobar_pago_reportado(
+        &self,
+        company_id: &str,
+        pago_id: &str,
+        actor: &str,
+    ) -> Result<crate::domain::PagoReportadoOut, ApiError> {
+        let pago_uuid = Uuid::parse_str(pago_id.trim())
+            .map_err(|_| ApiError::NotFound("Pago reportado no encontrado.".into()))?;
+        let (row, datos, _estado, puc) = self.load_report_bundle(company_id).await?;
+        let company = Self::report_company(&datos, &row)?;
+        let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
+        let prow = sqlx::query(
+            "SELECT p.id, p.unidad_id, p.tercero_id, p.pagador, p.monto, p.referencia,
+                    p.fecha_pago, p.canal_pago, p.estado, p.motivo_rechazo,
+                    p.comprobante_rc_id, p.comprobante_adjunto, p.created_at,
+                    u.clave_externa AS unit_ext, u.grupo_torre, u.numero_unidad,
+                    u.tipo AS u_tipo, u.area, COALESCE(u.coeficiente, 0) AS coeficiente,
+                    COALESCE(u.matricula_inmobiliaria, '') AS matricula,
+                    COALESCE(u.cartera_congelada, FALSE) AS cartera_congelada,
+                    t.clave_externa AS tp_ext
+               FROM pagos_reportados p
+               JOIN unidades_inmobiliarias u ON u.id = p.unidad_id
+               LEFT JOIN terceros t ON t.id = p.tercero_id
+              WHERE p.id = $1 AND p.copropiedad_id = $2
+              FOR UPDATE OF p",
+        )
+        .bind(pago_uuid)
+        .bind(row.uuid)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("Pago reportado no encontrado.".into()))?;
+        let estado_actual: String = prow.try_get("estado")?;
+        if estado_actual == "APROBADO" {
+            tx.commit().await?;
+            return self
+                .pago_reportado_por_id(&row, pago_uuid)
+                .await;
+        }
+        if estado_actual == "RECHAZADO" {
+            return Err(ApiError::Conflict(
+                "Este pago ya fue rechazado; no puede aprobarse.".into(),
+            ));
+        }
+        let monto: Decimal = prow.try_get("monto")?;
+        let referencia: String = prow.try_get("referencia")?;
+        let ref_display = if referencia.trim().is_empty() {
+            pago_uuid.to_string()
+        } else {
+            referencia.clone()
+        };
+        let pay_torre: String = prow.try_get("grupo_torre")?;
+        let pay_num: String = prow.try_get("numero_unidad")?;
+        let unit_ext: String = prow.try_get("unit_ext")?;
+        let tp_ext: String = prow
+            .try_get::<Option<String>, _>("tp_ext")?
+            .unwrap_or_default();
+        let unit_dto = FrontendUnidad {
+            id: unit_ext.clone(),
+            empresa_id: company.id.clone(),
+            torre: pay_torre.clone(),
+            numero: pay_num.clone(),
+            tipo: prow.try_get("u_tipo")?,
+            area: prow.try_get("area")?,
+            coeficiente: prow.try_get("coeficiente")?,
+            matricula: prow.try_get("matricula")?,
+            propietario_id: tp_ext.clone(),
+            arrendatario_id: None,
+            cartera_congelada: prow.try_get("cartera_congelada")?,
+            codigo_unidad: derive_codigo_unidad(&pay_torre, &pay_num, ""),
+            piso: None,
+            tipo_ocupacion: "PROPIETARIO_RESIDENTE".into(),
+            inmobiliaria: String::new(),
+            num_residentes: 0,
+            parqueadero: String::new(),
+            cuarto_util: String::new(),
+            gestion_cobro: "SIN_NOVEDAD".into(),
+            fecha_gestion_cobro: String::new(),
+            nota_cobro: String::new(),
+            suspender_zonas_comunes: false,
+        };
+        let rc_lines = build_portal_rc_lines(&unit_dto, &tp_ext, &ref_display, monto, Decimal::ZERO);
+        let fecha_pago: Option<chrono::NaiveDate> = prow.try_get("fecha_pago")?;
+        let today = fecha_pago
+            .map(|d| d.format("%Y-%m-%d").to_string())
+            .unwrap_or_else(|| Utc::now().format("%Y-%m-%d").to_string());
+        let desc = format!(
+            "Pago reportado portal {} {} · {}",
+            pay_torre, pay_num, ref_display
+        );
+        let comp = Self::insert_voucher_tx(
+            &mut tx,
+            &row,
+            "RC",
+            &company.periodo_actual,
+            &today,
+            "PORTAL_REPORTE",
+            &desc,
+            Some(&ref_display),
+            actor,
+            rc_lines,
+            &puc,
+        )
+        .await?;
+        sqlx::query(
+            "UPDATE pagos_reportados
+                SET estado = 'APROBADO', comprobante_rc_id = $2, updated_at = NOW()
+              WHERE id = $1",
+        )
+        .bind(pago_uuid)
+        .bind(&comp.id)
+        .execute(&mut *tx)
+        .await?;
+        let _ = Self::insert_audit_tx(
+            &mut tx,
+            &row,
+            actor,
+            "APROBO_PAGO_REPORTADO",
+            &format!(
+                "RC-{} · {} {} · Ref {} · ${}",
+                comp.consecutivo, pay_torre, pay_num, ref_display, monto
+            ),
+        )
+        .await?;
+        tx.commit().await?;
+        self.pago_reportado_por_id(&row, pago_uuid).await
+    }
+
+    async fn pago_reportado_por_id(
+        &self,
+        row: &CompanyRow,
+        pago_uuid: Uuid,
+    ) -> Result<crate::domain::PagoReportadoOut, ApiError> {
+        let r = sqlx::query(
+            "SELECT p.id, COALESCE(co.slug, co.id::text) AS company_slug,
+                    COALESCE(u.clave_externa, u.id::text) AS unit_ext,
+                    COALESCE(u.codigo_unidad, '') AS unidad_codigo,
+                    p.tercero_id AS tercero_uuid,
+                    p.pagador, p.monto, p.referencia, p.fecha_pago, p.canal_pago,
+                    p.nota, p.estado, p.motivo_rechazo, p.comprobante_rc_id,
+                    p.comprobante_adjunto, p.created_at
+               FROM pagos_reportados p
+               JOIN copropiedades co ON co.id = p.copropiedad_id
+               JOIN unidades_inmobiliarias u ON u.id = p.unidad_id
+              WHERE p.id = $1 AND p.copropiedad_id = $2",
+        )
+        .bind(pago_uuid)
+        .bind(row.uuid)
+        .fetch_one(&self.db.pool)
+        .await?;
+        Self::pago_reportado_from_row(&r)
+    }
+
+    pub async fn rechazar_pago_reportado(
+        &self,
+        company_id: &str,
+        pago_id: &str,
+        motivo: &str,
+    ) -> Result<crate::domain::PagoReportadoOut, ApiError> {
+        if motivo.trim().is_empty() {
+            return Err(ApiError::unprocessable(
+                "El motivo del rechazo es obligatorio.",
+            ));
+        }
+        let pago_uuid = Uuid::parse_str(pago_id.trim())
+            .map_err(|_| ApiError::NotFound("Pago reportado no encontrado.".into()))?;
+        let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
+        let crow = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let prow = sqlx::query(
+            "SELECT estado FROM pagos_reportados WHERE id = $1 AND copropiedad_id = $2 FOR UPDATE",
+        )
+        .bind(pago_uuid)
+        .bind(crow.uuid)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("Pago reportado no encontrado.".into()))?;
+        let estado_actual: String = prow.try_get("estado")?;
+        if estado_actual == "APROBADO" {
+            return Err(ApiError::Conflict(
+                "Este pago ya fue aprobado; no puede rechazarse.".into(),
+            ));
+        }
+        sqlx::query(
+            "UPDATE pagos_reportados SET estado = 'RECHAZADO', motivo_rechazo = $2, updated_at = NOW() WHERE id = $1",
+        )
+        .bind(pago_uuid)
+        .bind(motivo.trim())
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        self.pago_reportado_por_id(&crow, pago_uuid).await
     }
 
     pub async fn portal_create_checkout(
@@ -1370,6 +1777,11 @@ impl PostgresRepo {
             dia_corte_pronto_pago: comp_meta.try_get("dia_corte")?,
             descuento_pronto_pago_pct: comp_meta.try_get("desc_pct")?,
             llave_bre_b: comp_meta.try_get("llave_bre_b")?,
+            banco_recaudo: comp_meta.try_get("banco_recaudo").unwrap_or_default(),
+            tipo_cuenta_recaudo: comp_meta.try_get("tipo_cuenta_recaudo").unwrap_or_default(),
+            numero_cuenta_recaudo: comp_meta.try_get("numero_cuenta_recaudo").unwrap_or_default(),
+            titular_cuenta_recaudo: comp_meta.try_get("titular_cuenta_recaudo").unwrap_or_default(),
+            link_pago_externo: comp_meta.try_get("link_pago_externo").unwrap_or_default(),
             presupuesto_anual: comp_meta.try_get("presupuesto_anual")?,
             depreciacion_mensual: company_row.depreciacion_mensual,
             periodo_actual: company_row.periodo_actual.clone(),
@@ -1681,6 +2093,11 @@ impl PostgresRepo {
                 dia_corte_pronto_pago: r.try_get("dia_corte")?,
                 descuento_pronto_pago_pct: r.try_get("desc_pct")?,
                 llave_bre_b: r.try_get("llave_bre_b")?,
+            banco_recaudo: r.try_get("banco_recaudo").unwrap_or_default(),
+            tipo_cuenta_recaudo: r.try_get("tipo_cuenta_recaudo").unwrap_or_default(),
+            numero_cuenta_recaudo: r.try_get("numero_cuenta_recaudo").unwrap_or_default(),
+            titular_cuenta_recaudo: r.try_get("titular_cuenta_recaudo").unwrap_or_default(),
+            link_pago_externo: r.try_get("link_pago_externo").unwrap_or_default(),
                 presupuesto_anual: r.try_get("presupuesto_anual")?,
                 depreciacion_mensual: r.try_get("depreciacion_mensual")?,
                 periodo_actual: r.try_get::<String, _>("periodo_actual")?.trim().to_string(),

@@ -47,6 +47,11 @@ export interface Copropiedad {
   diaCorteProntoPago: number;
   descuentoProntoPagoPct: number;
   llaveBreB: string;
+  bancoRecaudo?: string;
+  tipoCuentaRecaudo?: string;
+  numeroCuentaRecaudo?: string;
+  titularCuentaRecaudo?: string;
+  linkPagoExterno?: string;
   presupuestoAnual: number;
   depreciacionMensual?: number;
   periodoActual: string;

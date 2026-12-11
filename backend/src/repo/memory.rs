@@ -164,6 +164,7 @@ struct MemoryData {
     aprobaciones: Vec<FrontendAprobacion>,
     subscription_txs: Vec<MemorySubscriptionTx>,
     dispersion_ordenes: Vec<MemoryDispersionOrden>,
+    pagos_reportados: Vec<crate::domain::PagoReportadoOut>,
     legacy_override: Option<Value>,
 }
 
@@ -352,6 +353,7 @@ impl MemoryRepo {
             aprobaciones: Vec::new(),
             subscription_txs: Vec::new(),
             dispersion_ordenes: Vec::new(),
+            pagos_reportados: Vec::new(),
             legacy_override: None,
         })
     }
@@ -2179,6 +2181,11 @@ impl MemoryRepo {
             dia_corte_pronto_pago: 10,
             descuento_pronto_pago_pct: Decimal::ZERO,
             llave_bre_b: String::new(),
+            banco_recaudo: req.banco_recaudo.as_deref().map(str::trim).unwrap_or("").into(),
+            tipo_cuenta_recaudo: req.tipo_cuenta_recaudo.as_deref().map(str::trim).unwrap_or("").into(),
+            numero_cuenta_recaudo: req.numero_cuenta_recaudo.as_deref().map(str::trim).unwrap_or("").into(),
+            titular_cuenta_recaudo: req.titular_cuenta_recaudo.as_deref().map(str::trim).unwrap_or("").into(),
+            link_pago_externo: req.link_pago_externo.as_deref().map(str::trim).unwrap_or("").into(),
             presupuesto_anual: presupuesto,
             depreciacion_mensual: req
                 .depreciacion_mensual
@@ -3239,6 +3246,241 @@ impl MemoryRepo {
             r.estado = nuevo.into();
         }
         Ok(entry.orden.clone())
+    }
+
+    /// «Ya pagué» del residente (modo sin pasarela): queda Pendiente de verificación.
+    pub async fn reportar_pago(
+        &self,
+        company_id: &str,
+        unit_id: &str,
+        req: crate::domain::ReportPaymentRequest,
+    ) -> Result<crate::domain::PagoReportadoOut, ApiError> {
+        let mut g = self.inner.write().await;
+        let company = Self::find_company(&g.datos, company_id)?.clone();
+        let unit = g
+            .datos
+            .units
+            .iter()
+            .find(|u| u.empresa_id == company.id && u.id == unit_id)
+            .cloned()
+            .ok_or_else(|| ApiError::NotFound("Unidad no encontrada.".into()))?;
+        let monto = ledger::round_cop(req.monto);
+        if monto <= Decimal::ZERO {
+            return Err(ApiError::unprocessable("El monto reportado debe ser mayor a cero."));
+        }
+        let fig = compute_unit_portal_figures(&company, &unit, &g.estado.comprobantes);
+        if monto > fig.saldo_actual {
+            return Err(ApiError::unprocessable(format!(
+                "El monto (${monto}) supera el saldo actual de la unidad (${}). Ajusta el valor reportado.",
+                fig.saldo_actual
+            )));
+        }
+        let adjunto = req.comprobante_base64.trim().to_string();
+        if !adjunto.is_empty() {
+            let es_imagen = adjunto.starts_with("data:image/jpeg")
+                || adjunto.starts_with("data:image/png")
+                || adjunto.starts_with("data:image/webp");
+            if !es_imagen {
+                return Err(ApiError::unprocessable(
+                    "El comprobante adjunto debe ser una imagen (JPG, PNG o WEBP).",
+                ));
+            }
+            if adjunto.len() > 2_800_000 {
+                return Err(ApiError::unprocessable(
+                    "El comprobante adjunto supera el tamaño máximo (2 MB).",
+                ));
+            }
+        }
+        let referencia = req.referencia.trim().to_string();
+        if !referencia.is_empty()
+            && g.pagos_reportados.iter().any(|p| {
+                p.unit_id == unit.id
+                    && p.estado == "PENDIENTE"
+                    && p.referencia.eq_ignore_ascii_case(&referencia)
+            })
+        {
+            return Err(ApiError::Conflict(
+                "Ya existe un reporte pendiente con esta referencia para la unidad.".into(),
+            ));
+        }
+        let pagador_id = unit
+            .arrendatario_id
+            .clone()
+            .unwrap_or_else(|| unit.propietario_id.clone());
+        let pagador_nombre = g
+            .datos
+            .terceros
+            .iter()
+            .find(|t| t.id == pagador_id)
+            .map(|t| t.nombre.clone())
+            .unwrap_or_default();
+        let canal = {
+            let c = req.canal_pago.trim().to_uppercase();
+            if c.is_empty() { "TRANSFERENCIA".to_string() } else { c.chars().take(40).collect() }
+        };
+        let out = crate::domain::PagoReportadoOut {
+            id: format!("pr-{}", Uuid::new_v4().simple()),
+            company_id: company.id.clone(),
+            unit_id: unit.id.clone(),
+            unidad_codigo: if unit.codigo_unidad.trim().is_empty() {
+                format!("{}-{}", unit.torre, unit.numero)
+            } else {
+                unit.codigo_unidad.clone()
+            },
+            tercero_id: Some(pagador_id),
+            pagador: pagador_nombre,
+            monto,
+            referencia,
+            fecha_pago: if req.fecha_pago.trim().is_empty() {
+                Utc::now().format("%Y-%m-%d").to_string()
+            } else {
+                req.fecha_pago.trim().to_string()
+            },
+            canal_pago: canal,
+            nota: req.nota.trim().to_string(),
+            estado: "PENDIENTE".into(),
+            motivo_rechazo: String::new(),
+            comprobante_rc_id: None,
+            comprobante_adjunto: adjunto,
+            created_at: Utc::now().to_rfc3339(),
+        };
+        g.pagos_reportados.push(out.clone());
+        Ok(out)
+    }
+
+    pub async fn listar_pagos_reportados(
+        &self,
+        company_id: &str,
+        estado: &str,
+    ) -> Result<Vec<crate::domain::PagoReportadoOut>, ApiError> {
+        let g = self.inner.read().await;
+        let company = Self::find_company(&g.datos, company_id)?;
+        let mut out: Vec<_> = g
+            .pagos_reportados
+            .iter()
+            .filter(|p| {
+                p.company_id == company.id
+                    && (estado.trim().is_empty()
+                        || p.estado.eq_ignore_ascii_case(estado.trim()))
+            })
+            .cloned()
+            .collect();
+        out.reverse();
+        Ok(out)
+    }
+
+    /// Aprueba un pago reportado: asienta el RC (débito 111005) y libera el saldo.
+    pub async fn aprobar_pago_reportado(
+        &self,
+        company_id: &str,
+        pago_id: &str,
+        actor: &str,
+    ) -> Result<crate::domain::PagoReportadoOut, ApiError> {
+        let mut g = self.inner.write().await;
+        let company = Self::find_company(&g.datos, company_id)?.clone();
+        let idx = g
+            .pagos_reportados
+            .iter()
+            .position(|p| p.company_id == company.id && p.id == pago_id)
+            .ok_or_else(|| ApiError::NotFound("Pago reportado no encontrado.".into()))?;
+        if g.pagos_reportados[idx].estado == "APROBADO" {
+            return Ok(g.pagos_reportados[idx].clone());
+        }
+        if g.pagos_reportados[idx].estado == "RECHAZADO" {
+            return Err(ApiError::Conflict(
+                "Este pago ya fue rechazado; no puede aprobarse.".into(),
+            ));
+        }
+        let pago = g.pagos_reportados[idx].clone();
+        let unit = g
+            .datos
+            .units
+            .iter()
+            .find(|u| u.id == pago.unit_id)
+            .cloned()
+            .ok_or_else(|| ApiError::NotFound("Unidad del pago no encontrada.".into()))?;
+        let consecutivo = Self::next_consecutive(&g.estado, &company.id, "RC");
+        let comp_id = format!("{}-RC-{consecutivo}", company.id);
+        let ref_display = if pago.referencia.trim().is_empty() {
+            pago.id.clone()
+        } else {
+            pago.referencia.clone()
+        };
+        let pagador_id = pago.tercero_id.clone().unwrap_or_default();
+        let raw_lines =
+            build_portal_rc_lines(&unit, &pagador_id, &ref_display, pago.monto, Decimal::ZERO);
+        let lines = normalize_frontend_lines(raw_lines, &comp_id);
+        let fecha_rc = if pago.fecha_pago.trim().is_empty() {
+            Utc::now().format("%Y-%m-%d").to_string()
+        } else {
+            pago.fecha_pago.clone()
+        };
+        let desc = format!(
+            "Pago reportado portal {} {} · {}",
+            unit.torre, unit.numero, ref_display
+        );
+        let (total_d, total_c, hash) = validate_and_hash_frontend_lines(
+            &company.id,
+            &company.periodo_actual,
+            "RC",
+            &fecha_rc,
+            &desc,
+            &lines,
+            &g.puc,
+        )?;
+        let comp = FrontendComprobante {
+            id: comp_id.clone(),
+            empresa_id: company.id.clone(),
+            periodo: company.periodo_actual.clone(),
+            tipo: "RC".into(),
+            consecutivo,
+            fecha: fecha_rc,
+            estado: "ASENTADO".into(),
+            origen: "PORTAL_REPORTE".into(),
+            descripcion: desc,
+            lineas: lines,
+            total_debito: total_d,
+            total_credito: total_c,
+            referencia: Some(ref_display.clone()),
+            canal_pago: Some(format!("Pago reportado · {}", pago.canal_pago)),
+            hash,
+            creado_por: actor.to_string(),
+            created_at: Utc::now().to_rfc3339(),
+        };
+        g.estado.comprobantes.push(comp);
+        let out = &mut g.pagos_reportados[idx];
+        out.estado = "APROBADO".into();
+        out.comprobante_rc_id = Some(comp_id);
+        Ok(out.clone())
+    }
+
+    pub async fn rechazar_pago_reportado(
+        &self,
+        company_id: &str,
+        pago_id: &str,
+        motivo: &str,
+    ) -> Result<crate::domain::PagoReportadoOut, ApiError> {
+        if motivo.trim().is_empty() {
+            return Err(ApiError::unprocessable(
+                "El motivo del rechazo es obligatorio.",
+            ));
+        }
+        let mut g = self.inner.write().await;
+        let company = Self::find_company(&g.datos, company_id)?;
+        let idx = g
+            .pagos_reportados
+            .iter()
+            .position(|p| p.company_id == company.id && p.id == pago_id)
+            .ok_or_else(|| ApiError::NotFound("Pago reportado no encontrado.".into()))?;
+        if g.pagos_reportados[idx].estado == "APROBADO" {
+            return Err(ApiError::Conflict(
+                "Este pago ya fue aprobado; no puede rechazarse.".into(),
+            ));
+        }
+        let out = &mut g.pagos_reportados[idx];
+        out.estado = "RECHAZADO".into();
+        out.motivo_rechazo = motivo.trim().to_string();
+        Ok(out.clone())
     }
 
     pub async fn cartera_report(
@@ -4525,6 +4767,21 @@ impl MemoryRepo {
         if let Some(v) = req.llave_bre_b {
             c.llave_bre_b = v;
         }
+        if let Some(v) = req.banco_recaudo {
+            c.banco_recaudo = v.trim().to_string();
+        }
+        if let Some(v) = req.tipo_cuenta_recaudo {
+            c.tipo_cuenta_recaudo = v.trim().to_string();
+        }
+        if let Some(v) = req.numero_cuenta_recaudo {
+            c.numero_cuenta_recaudo = v.trim().to_string();
+        }
+        if let Some(v) = req.titular_cuenta_recaudo {
+            c.titular_cuenta_recaudo = v.trim().to_string();
+        }
+        if let Some(v) = req.link_pago_externo {
+            c.link_pago_externo = v.trim().to_string();
+        }
         if let Some(v) = req.wompi_public_key {
             c.wompi_public_key = v.trim().to_string();
         }
@@ -4866,6 +5123,11 @@ impl MemoryRepo {
             direccion: company.direccion.clone(),
             periodo_actual: company.periodo_actual.clone(),
             llave_bre_b: company.llave_bre_b.clone(),
+            banco_recaudo: company.banco_recaudo.clone(),
+            tipo_cuenta_recaudo: company.tipo_cuenta_recaudo.clone(),
+            numero_cuenta_recaudo: company.numero_cuenta_recaudo.clone(),
+            titular_cuenta_recaudo: company.titular_cuenta_recaudo.clone(),
+            link_pago_externo: company.link_pago_externo.clone(),
             tasa_mora_mensual: company.tasa_mora_mensual,
             dia_corte_pronto_pago: company.dia_corte_pronto_pago,
             descuento_pronto_pago_pct: company.descuento_pronto_pago_pct,
@@ -7157,13 +7419,35 @@ impl MemoryRepo {
                 errores.push(format!("Recaudo #{}: el descuento no puede ser negativo.", idx + 1));
                 continue;
             }
+            // Matcher por referencia de recaudo (convenio): si el extracto trae
+            // la referencia `NIT+Unidad` escrita por el residente, se resuelve
+            // la unidad aunque no venga el código explícito en la fila.
+            let resolved_by_ref = if ref_clean.is_empty() {
+                None
+            } else {
+                let ref_norm: String = ref_clean
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric())
+                    .collect::<String>()
+                    .to_uppercase();
+                g.datos
+                    .units
+                    .iter()
+                    .filter(|u| u.empresa_id == company.id)
+                    .find(|u| {
+                        crate::repo::referencia_recaudo(&company.nit, &u.codigo_unidad)
+                            == ref_norm
+                    })
+                    .map(|u| u.id.clone())
+            };
             let Some(unit_id) = Self::resolve_unit_id_mem(
                 &g.datos.units,
                 &company.id,
                 &row.codigo_unidad,
                 &row.torre,
                 &row.numero,
-            ) else {
+            )
+            .or(resolved_by_ref) else {
                 errores.push(format!(
                     "Recaudo #{}: unidad '{}' no encontrada.",
                     idx + 1,

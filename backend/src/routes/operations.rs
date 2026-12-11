@@ -643,6 +643,57 @@ pub async fn confirmar_dispersion(
     Ok(Json(serde_json::to_value(orden).unwrap_or_else(|_| json!({}))))
 }
 
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RechazarPagoBody {
+    #[serde(default)]
+    pub motivo: String,
+}
+
+/// Bandeja de pagos reportados por residentes («Ya pagué») por verificar.
+pub async fn listar_pagos_reportados(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    require_funcion(&state.store, &ctx, &company_id, "cobrar_cuotas").await?;
+    let pagos = state.store.listar_pagos_reportados(&company_id, "").await?;
+    Ok(Json(json!({ "pagos": pagos })))
+}
+
+pub async fn aprobar_pago_reportado(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, pago_id)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    require_funcion(&state.store, &ctx, &company_id, "cobrar_cuotas").await?;
+    let pago = state
+        .store
+        .aprobar_pago_reportado(&company_id, &pago_id, &ctx.actor_label())
+        .await?;
+    Ok(Json(serde_json::to_value(pago).unwrap_or_else(|_| json!({}))))
+}
+
+pub async fn rechazar_pago_reportado(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, pago_id)): Path<(String, String)>,
+    Json(req): Json<RechazarPagoBody>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    require_funcion(&state.store, &ctx, &company_id, "cobrar_cuotas").await?;
+    let pago = state
+        .store
+        .rechazar_pago_reportado(&company_id, &pago_id, &req.motivo)
+        .await?;
+    Ok(Json(serde_json::to_value(pago).unwrap_or_else(|_| json!({}))))
+}
+
 pub async fn bulk_import_recaudos(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,

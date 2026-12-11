@@ -293,4 +293,18 @@ Commits `5a3aa94` (§15; incluye además los ajustes SEO/landing que ya estaban 
 
 **Siguen bloqueados por datos/credenciales del propietario (sin cambios):** pasarela productiva real (recaudo y suscripciones), RADIAN, OCR, segundo SUPER_ADMIN en producción y `APP_ENCRYPTION_KEY` dedicada. Producción en ceros; la siembra v3 fue solo local (memoria) y se descartó al detener el stack. Con esto, el backlog de código conocido queda cerrado; lo único abierto es operativo/comercial.
 
+---
+
+## 17. Recaudo sin pasarela: cuenta recaudadora simple + «Ya pagué» con verificación (plan, 11-12-2026)
+
+Objeción del propietario (válida): la mayoría de conjuntos opera con una **simple cuenta de ahorros** y no usa pasarela; pedirle al administrador llaves técnicas (3 secretos + URL de webhook) es fricción inaceptable en el registro. Mecanismo adoptado en tres niveles, de menor a mayor fricción:
+
+1. **Cuenta recaudadora del conjunto (defecto, cero fricción):** al crear el conjunto (y en Ajustes) se registran solo **banco, tipo de cuenta, número y titular** (+ llave Bre-B que ya existía) — datos que el administrador conoce de memoria. Migración 025 (columnas en `copropiedades`) con plumbing completo en memoria/Postgres, bootstrap y portal.
+2. **Pago por fuera de la pasarela con reporte «Ya pagué»:** el portal muestra los datos de la cuenta recaudadora y el residente reporta su transferencia/PSE/corresponsal (monto, referencia, fecha). El reporte queda **Pendiente** (`pagos_reportados`, migración 025).
+3. **Verificación en 1 clic:** Contador/Administrador ve «Pagos por verificar» en Cartera; al **aprobar**, el sistema asienta el RC (débito 111005, crédito a cartera de la unidad reutilizando `build_portal_rc_lines`) y el saldo baja en portal/contabilidad; al rechazar queda el motivo. Sin aprobación no hay paz y salvo — mismo principio de control que el webhook, sin llaves de por medio.
+
+La pasarela con llaves (Wompi/PlaceToPay por conjunto) **sigue existiendo como modo avanzado** para conjuntos que sí la usan; nada cambia en ese flujo. Tampoco se promete acreditación bancaria automática: conciliar contra el extracto sigue siendo el respaldo (importador de recaudos), como en la práctica real de la PH colombiana.
+
+- **Pruebas:** backend `p8` (reporte desde token del portal → pendiente → aprobación crea RC y baja el saldo; rechazo sin RC; token inválido 401), suites completas. **Verificación E2E v4:** residente reporta por el portal con la cuenta recaudadora visible, el Contador aprueba en Cartera y el portal pasa a Al día.
+
 - **Pruebas:** matriz por defecto (frontend `03` actualizada + backend `permisos`), bootstrap del Consejo sin ledger y reportes 200 (backend `p4` extendida), ciclo de dispersión generar→acuse (backend nueva), suites completas. Verificación E2E v3 local: Contador importa el censo por UI, Consejo sin ledger con KPIs correctos, orden de dispersión con acuse, y portal del moroso con intereses y aviso de acuerdo.

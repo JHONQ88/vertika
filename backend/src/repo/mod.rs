@@ -244,6 +244,54 @@ impl Store {
         }
     }
 
+    /// Pagos reportados por residentes («Ya pagué», modo sin pasarela).
+    pub async fn reportar_pago(
+        &self,
+        company_id: &str,
+        unit_id: &str,
+        req: crate::domain::ReportPaymentRequest,
+    ) -> Result<crate::domain::PagoReportadoOut, ApiError> {
+        match self {
+            Store::Memory(r) => r.reportar_pago(company_id, unit_id, req).await,
+            Store::Postgres(r) => r.reportar_pago(company_id, unit_id, req).await,
+        }
+    }
+
+    pub async fn listar_pagos_reportados(
+        &self,
+        company_id: &str,
+        estado: &str,
+    ) -> Result<Vec<crate::domain::PagoReportadoOut>, ApiError> {
+        match self {
+            Store::Memory(r) => r.listar_pagos_reportados(company_id, estado).await,
+            Store::Postgres(r) => r.listar_pagos_reportados(company_id, estado).await,
+        }
+    }
+
+    pub async fn aprobar_pago_reportado(
+        &self,
+        company_id: &str,
+        pago_id: &str,
+        actor: &str,
+    ) -> Result<crate::domain::PagoReportadoOut, ApiError> {
+        match self {
+            Store::Memory(r) => r.aprobar_pago_reportado(company_id, pago_id, actor).await,
+            Store::Postgres(r) => r.aprobar_pago_reportado(company_id, pago_id, actor).await,
+        }
+    }
+
+    pub async fn rechazar_pago_reportado(
+        &self,
+        company_id: &str,
+        pago_id: &str,
+        motivo: &str,
+    ) -> Result<crate::domain::PagoReportadoOut, ApiError> {
+        match self {
+            Store::Memory(r) => r.rechazar_pago_reportado(company_id, pago_id, motivo).await,
+            Store::Postgres(r) => r.rechazar_pago_reportado(company_id, pago_id, motivo).await,
+        }
+    }
+
     /// Órdenes de dispersión persistentes (payouts con acuse).
     pub async fn generar_dispersion(
         &self,
@@ -2199,6 +2247,21 @@ pub fn compute_ces_dispersion(
     }
     out.sort_by(|a, b| a.consecutivo.cmp(&b.consecutivo));
     out
+}
+
+/// Referencia de recaudo estilo convenio: NIT (sin DV) + código de unidad sin
+/// guiones (ej. `9014823194T1101`). La misma que ve el residente en el portal
+/// y que el matcher de extracto reconoce.
+pub fn referencia_recaudo(nit: &str, codigo_unidad: &str) -> String {
+    // El NIT puede traer dígito de verificación tras '-': se conserva el cuerpo.
+    let cuerpo_raw = nit.split('-').next().unwrap_or(nit);
+    let cuerpo: String = cuerpo_raw.chars().filter(|c| c.is_ascii_digit()).collect();
+    let cod: String = codigo_unidad
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_uppercase();
+    format!("{cuerpo}{cod}")
 }
 
 /// Construye los renglones de dispersión desde los CE del periodo: solo los

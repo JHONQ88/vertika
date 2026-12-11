@@ -4,6 +4,7 @@ import {
   fetchPortalDispatchesApi,
   fetchPortalLinksApi,
   sendPortalEmailsApi,
+  type PagoReportadoApi,
   type PortalEmailDispatchItem,
   type PortalUnitLinkItem,
   type SendPortalEmailsResult,
@@ -57,6 +58,55 @@ export function Cartera(props: VistaProps) {
   const puedeEnviarCobros = puedeFuncion(auth.user.rol, 'enviar_cobros', empresa.id);
   const puedeGestionarCobro = puedeFuncion(auth.user.rol, 'gestionar_cobro', empresa.id);
   const puedeEmitirPazSalvo = puedeFuncion(auth.user.rol, 'emitir_paz_y_salvo', empresa.id);
+  // Bandeja «Pagos por verificar» (modo sin pasarela): reportes «Ya pagué» del portal.
+  const puedeVerificarPagos = apiEnabled && puedeCausar;
+  const [pagosPendientes, setPagosPendientes] = useState<PagoReportadoApi[]>([]);
+  const [verificandoId, setVerificandoId] = useState<string | null>(null);
+  const [motivoRechazo, setMotivoRechazo] = useState<Record<string, string>>({});
+
+  const cargarPagosPendientes = async () => {
+    if (!puedeVerificarPagos) return;
+    const res = await acciones.listarPagosReportados();
+    if (res.ok) setPagosPendientes((res.pagos ?? []).filter((p) => p.estado === 'PENDIENTE'));
+  };
+
+  useEffect(() => {
+    void cargarPagosPendientes();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [puedeVerificarPagos, empresa.id]);
+
+  const aprobarPago = async (pagoId: string) => {
+    setVerificandoId(pagoId);
+    const res = await acciones.aprobarPagoReportado(pagoId);
+    setVerificandoId(null);
+    if (res.ok) {
+      toast({
+        tone: 'ok',
+        title: 'Pago verificado',
+        msg: `Recibo de caja asentado (${res.detalle ?? 'RC'}). El saldo de la unidad se actualizó.`,
+      });
+      await cargarPagosPendientes();
+    } else {
+      toast({ tone: 'error', title: 'No se pudo aprobar', msg: res.error });
+    }
+  };
+
+  const rechazarPago = async (pagoId: string) => {
+    const motivo = (motivoRechazo[pagoId] ?? '').trim();
+    if (!motivo) {
+      toast({ tone: 'error', title: 'Motivo requerido', msg: 'Escribe el motivo del rechazo para el residente.' });
+      return;
+    }
+    setVerificandoId(pagoId);
+    const res = await acciones.rechazarPagoReportado(pagoId, motivo);
+    setVerificandoId(null);
+    if (res.ok) {
+      toast({ tone: 'ok', title: 'Pago rechazado', msg: 'El residente verá el motivo en su portal.' });
+      await cargarPagosPendientes();
+    } else {
+      toast({ tone: 'error', title: 'No se pudo rechazar', msg: res.error });
+    }
+  };
   // M4: advertir si se factura sin saldos iniciales (riesgo de duplicar cartera).
   const tieneSaldosIniciales =
     estado.comprobantes.some(
@@ -692,6 +742,70 @@ export function Cartera(props: VistaProps) {
           </>
         }
       />
+
+      {puedeVerificarPagos && pagosPendientes.length > 0 && (
+        <div
+          style={{
+            border: '1px solid #FDE68A',
+            background: '#FFFBEB',
+            borderRadius: 10,
+            padding: '12px 14px',
+            marginBottom: 14,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+          }}
+        >
+          <strong style={{ fontSize: 14 }}>
+            Pagos por verificar ({pagosPendientes.length}) — reportes «Ya pagué» de residentes
+          </strong>
+          {pagosPendientes.map((p) => (
+            <div
+              key={p.id}
+              style={{
+                display: 'flex',
+                gap: 10,
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                background: '#FFFFFF',
+                border: '1px solid #FDE68A',
+                borderRadius: 8,
+                padding: '8px 10px',
+                fontSize: 12.5,
+              }}
+            >
+              <span>
+                <strong>{p.unidadCodigo || p.unitId}</strong> · {p.pagador || 'Residente'} ·{' '}
+                <strong>{fmtMoney(p.monto)}</strong>
+                {p.referencia ? ` · Ref ${p.referencia}` : ''} · {p.canalPago} · {p.fechaPago || p.createdAt?.slice(0, 10)}
+                {p.comprobanteAdjunto && (
+                  <>
+                    {' · '}
+                    <a href={p.comprobanteAdjunto} download="comprobante.jpg" target="_blank" rel="noopener noreferrer">
+                      Ver comprobante
+                    </a>
+                  </>
+                )}
+              </span>
+              <span style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                <input
+                  value={motivoRechazo[p.id] ?? ''}
+                  onChange={(e) => setMotivoRechazo((prev) => ({ ...prev, [p.id]: e.target.value }))}
+                  placeholder="Motivo si rechazas"
+                  style={{ fontSize: 12, padding: '4px 8px', borderRadius: 6, border: '1px solid var(--line)' }}
+                />
+                <Btn size="xs" variant="outline" disabled={verificandoId === p.id} onClick={() => void rechazarPago(p.id)}>
+                  Rechazar
+                </Btn>
+                <Btn size="xs" variant="primary" icon="check" disabled={verificandoId === p.id} onClick={() => void aprobarPago(p.id)}>
+                  {verificandoId === p.id ? 'Verificando…' : 'Aprobar pago'}
+                </Btn>
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="stat-grid">
         <Stat label="Cartera total" value={fmtMoney(totales.saldo)} tone={totales.saldo > 0 ? 'warn' : 'ok'} icon="wallet" />

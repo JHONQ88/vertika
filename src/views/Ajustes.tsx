@@ -177,6 +177,11 @@ export function Ajustes(props: VistaProps) {
     diaCorteProntoPago: String(empresa.diaCorteProntoPago),
     descuentoProntoPagoPct: numeroAInput(empresa.descuentoProntoPagoPct),
     llaveBreB: empresa.llaveBreB,
+    bancoRecaudo: empresa.bancoRecaudo ?? '',
+    tipoCuentaRecaudo: empresa.tipoCuentaRecaudo ?? 'AHORROS',
+    numeroCuentaRecaudo: empresa.numeroCuentaRecaudo ?? '',
+    titularCuentaRecaudo: empresa.titularCuentaRecaudo ?? '',
+    linkPagoExterno: empresa.linkPagoExterno ?? '',
     pasarelaActiva: (empresa.pasarelaActiva ?? 'PLACETOPAY') as 'PLACETOPAY' | 'WOMPI',
     placetopayLogin: empresa.placetopayLogin ?? '',
     placetopaySecretKey: '',
@@ -242,6 +247,11 @@ export function Ajustes(props: VistaProps) {
       diaCorteProntoPago: String(empresa.diaCorteProntoPago),
       descuentoProntoPagoPct: numeroAInput(empresa.descuentoProntoPagoPct),
       llaveBreB: empresa.llaveBreB,
+    bancoRecaudo: empresa.bancoRecaudo ?? '',
+    tipoCuentaRecaudo: empresa.tipoCuentaRecaudo ?? 'AHORROS',
+    numeroCuentaRecaudo: empresa.numeroCuentaRecaudo ?? '',
+    titularCuentaRecaudo: empresa.titularCuentaRecaudo ?? '',
+    linkPagoExterno: empresa.linkPagoExterno ?? '',
       pasarelaActiva: (empresa.pasarelaActiva ?? 'PLACETOPAY') as 'PLACETOPAY' | 'WOMPI',
       placetopayLogin: empresa.placetopayLogin ?? '',
       placetopaySecretKey: '',
@@ -335,6 +345,11 @@ export function Ajustes(props: VistaProps) {
         diaCorteProntoPago,
         descuentoProntoPagoPct,
         llaveBreB: formEmpresa.llaveBreB.trim(),
+        bancoRecaudo: formEmpresa.bancoRecaudo.trim(),
+        tipoCuentaRecaudo: formEmpresa.tipoCuentaRecaudo.trim(),
+        numeroCuentaRecaudo: formEmpresa.numeroCuentaRecaudo.trim(),
+        titularCuentaRecaudo: formEmpresa.titularCuentaRecaudo.trim(),
+        linkPagoExterno: formEmpresa.linkPagoExterno.trim(),
         ...(esTecnico
           ? {
               pasarelaActiva: formEmpresa.pasarelaActiva,
@@ -563,6 +578,73 @@ export function Ajustes(props: VistaProps) {
                     onChange={(e) => setFormEmpresa((prev) => ({ ...prev, llaveBreB: e.target.value }))}
                     style={{ width: '100%', marginTop: 4 }}
                   />
+                </label>
+                <div
+                  style={{
+                    gridColumn: '1 / -1',
+                    background: '#FFFBEB',
+                    border: '1px solid #FDE68A',
+                    borderRadius: 8,
+                    padding: '10px 12px',
+                    fontSize: 12.5,
+                    color: '#92400E',
+                    lineHeight: 1.45,
+                  }}
+                >
+                  <strong>Cuenta recaudadora (modo simple, sin pasarela):</strong> los residentes verán
+                  estos datos y su referencia de pago en el portal; pagan desde su propio banco y
+                  reportan el pago para verificación. No requiere llaves técnicas.
+                </div>
+                <label className="campo">
+                  <small>Banco recaudador</small>
+                  <input
+                    value={formEmpresa.bancoRecaudo}
+                    onChange={(e) => setFormEmpresa((prev) => ({ ...prev, bancoRecaudo: e.target.value }))}
+                    placeholder="Ej. Bancolombia"
+                    style={{ width: '100%', marginTop: 4 }}
+                  />
+                </label>
+                <label className="campo">
+                  <small>Tipo de cuenta recaudadora</small>
+                  <select
+                    value={formEmpresa.tipoCuentaRecaudo}
+                    onChange={(e) => setFormEmpresa((prev) => ({ ...prev, tipoCuentaRecaudo: e.target.value }))}
+                    style={{ width: '100%', marginTop: 4 }}
+                  >
+                    <option value="AHORROS">Ahorros</option>
+                    <option value="CORRIENTE">Corriente</option>
+                  </select>
+                </label>
+                <label className="campo">
+                  <small>Número de cuenta recaudadora</small>
+                  <input
+                    value={formEmpresa.numeroCuentaRecaudo}
+                    onChange={(e) => setFormEmpresa((prev) => ({ ...prev, numeroCuentaRecaudo: e.target.value }))}
+                    placeholder="432-891045-12"
+                    style={{ width: '100%', marginTop: 4 }}
+                  />
+                </label>
+                <label className="campo">
+                  <small>Titular de la cuenta recaudadora</small>
+                  <input
+                    value={formEmpresa.titularCuentaRecaudo}
+                    onChange={(e) => setFormEmpresa((prev) => ({ ...prev, titularCuentaRecaudo: e.target.value }))}
+                    placeholder="Nombre del titular"
+                    style={{ width: '100%', marginTop: 4 }}
+                  />
+                </label>
+                <label className="campo" style={{ gridColumn: '1 / -1' }}>
+                  <small>Link de pago externo (opcional · el que creaste en tu panel Wompi/Bold/PayU)</small>
+                  <input
+                    value={formEmpresa.linkPagoExterno}
+                    onChange={(e) => setFormEmpresa((prev) => ({ ...prev, linkPagoExterno: e.target.value }))}
+                    placeholder="https://checkout.wompi.co/p/..."
+                    style={{ width: '100%', marginTop: 4 }}
+                  />
+                  <small style={{ color: 'var(--ink-2)' }}>
+                    Aparecerá como botón «Pagar en línea» en el portal. El residente reporta el pago
+                    igual («Ya pagué») para que quede registrado.
+                  </small>
                 </label>
                 {esTecnico ? (
                   <>

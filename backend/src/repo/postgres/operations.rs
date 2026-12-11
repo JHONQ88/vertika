@@ -1240,7 +1240,12 @@ impl PostgresRepo {
                     placetopay_base_url = COALESCE($36, placetopay_base_url),
                     placetopay_sandbox = COALESCE($37, placetopay_sandbox),
                     inbound_remitentes_autorizados = COALESCE($38, inbound_remitentes_autorizados),
-                    depreciacion_mensual_cop = COALESCE($39, depreciacion_mensual_cop)
+                    depreciacion_mensual_cop = COALESCE($39, depreciacion_mensual_cop),
+                    banco_recaudo = COALESCE($40, banco_recaudo),
+                    tipo_cuenta_recaudo = COALESCE($41, tipo_cuenta_recaudo),
+                    numero_cuenta_recaudo = COALESCE($42, numero_cuenta_recaudo),
+                    titular_cuenta_recaudo = COALESCE($43, titular_cuenta_recaudo),
+                    link_pago_externo = COALESCE($44, link_pago_externo)
               WHERE id = $1
              RETURNING nit, razon_social, COALESCE(nombre_corto, razon_social) AS nombre_corto,
                        sigla, ciudad, direccion, grupo_niif,
@@ -1277,7 +1282,12 @@ impl PostgresRepo {
                        COALESCE(contador_tp, '') AS contador_tp,
                        COALESCE(revisor_fiscal_nombre, '') AS revisor_fiscal_nombre,
                        COALESCE(revisor_fiscal_tp, '') AS revisor_fiscal_tp,
-                       COALESCE(NULLIF(codigo_dane_mpio, ''), '11001') AS codigo_dane_mpio",
+                       COALESCE(NULLIF(codigo_dane_mpio, ''), '11001') AS codigo_dane_mpio,
+                       COALESCE(banco_recaudo, '') AS banco_recaudo,
+                       COALESCE(tipo_cuenta_recaudo, '') AS tipo_cuenta_recaudo,
+                       COALESCE(numero_cuenta_recaudo, '') AS numero_cuenta_recaudo,
+                       COALESCE(titular_cuenta_recaudo, '') AS titular_cuenta_recaudo,
+                       COALESCE(link_pago_externo, '') AS link_pago_externo",
         )
         .bind(company.uuid)
         .bind(req.razon_social)
@@ -1318,6 +1328,11 @@ impl PostgresRepo {
         .bind(req.placetopay_sandbox)
         .bind(req.inbound_remitentes_autorizados.map(|s| s.trim().to_string()))
         .bind(depreciacion_opt)
+        .bind(req.banco_recaudo.map(|s| s.trim().to_string()))
+        .bind(req.tipo_cuenta_recaudo.map(|s| s.trim().to_string()))
+        .bind(req.numero_cuenta_recaudo.map(|s| s.trim().to_string()))
+        .bind(req.titular_cuenta_recaudo.map(|s| s.trim().to_string()))
+        .bind(req.link_pago_externo.map(|s| s.trim().to_string()))
         .fetch_one(&mut *tx)
         .await?;
 
@@ -1375,6 +1390,11 @@ impl PostgresRepo {
             revisor_fiscal_nombre: r.try_get("revisor_fiscal_nombre")?,
             revisor_fiscal_tp: r.try_get("revisor_fiscal_tp")?,
             codigo_dane_mpio: r.try_get("codigo_dane_mpio")?,
+            banco_recaudo: r.try_get("banco_recaudo").unwrap_or_default(),
+            tipo_cuenta_recaudo: r.try_get("tipo_cuenta_recaudo").unwrap_or_default(),
+            numero_cuenta_recaudo: r.try_get("numero_cuenta_recaudo").unwrap_or_default(),
+            titular_cuenta_recaudo: r.try_get("titular_cuenta_recaudo").unwrap_or_default(),
+            link_pago_externo: r.try_get("link_pago_externo").unwrap_or_default(),
         })
     }
 
@@ -3435,6 +3455,43 @@ impl PostgresRepo {
             }
         }
 
+        // Matcher por referencia de recaudo (convenio: NIT+Unidad escrita por
+        // el residente en el extracto) como respaldo del código de unidad.
+        let nit_co: String = sqlx::query_scalar("SELECT nit FROM copropiedades WHERE id = $1")
+            .bind(company.uuid)
+            .fetch_one(&mut *tx)
+            .await?;
+        let unit_cod_rows = sqlx::query(
+            "SELECT id, COALESCE(clave_externa, id::text) AS ext, grupo_torre, numero_unidad,
+                    COALESCE(codigo_unidad, '') AS cod
+               FROM unidades_inmobiliarias
+              WHERE copropiedad_id = $1",
+        )
+        .bind(company.uuid)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut por_referencia: HashMap<String, (Uuid, String, String)> = HashMap::new();
+        for ur in &unit_cod_rows {
+            let cod_raw: String = ur.try_get("cod")?;
+            let cod = if cod_raw.trim().is_empty() {
+                derive_codigo_unidad(
+                    &ur.try_get::<String, _>("grupo_torre")?,
+                    &ur.try_get::<String, _>("numero_unidad")?,
+                    "",
+                )
+            } else {
+                cod_raw
+            };
+            por_referencia.insert(
+                crate::repo::referencia_recaudo(&nit_co, &cod),
+                (
+                    ur.try_get::<Uuid, _>("id")?,
+                    ur.try_get::<String, _>("ext")?,
+                    cod,
+                ),
+            );
+        }
+
         let mut creados = 0usize;
         let mut duplicados_omitidos = 0usize;
         let mut total_recaudado = Decimal::ZERO;
@@ -3463,13 +3520,26 @@ impl PostgresRepo {
             };
             let (unit_uuid_opt, unit_ext_opt, unit_code) =
                 Self::resolve_operacion_unit_pg(&mut tx, company.uuid, &None, &raw_lookup).await?;
-            let (Some(uid), Some(u_ext)) = (unit_uuid_opt, unit_ext_opt) else {
-                errores.push(format!(
-                    "Recaudo #{}: unidad '{}' no encontrada.",
-                    idx + 1,
-                    raw_lookup
-                ));
-                continue;
+            let (uid, u_ext, unit_code) = match (unit_uuid_opt, unit_ext_opt) {
+                (Some(a), Some(b)) => (a, b, unit_code),
+                _ => {
+                    let ref_norm: String = ref_clean
+                        .chars()
+                        .filter(|c| c.is_ascii_alphanumeric())
+                        .collect::<String>()
+                        .to_uppercase();
+                    match por_referencia.get(&ref_norm) {
+                        Some((a, b, c)) => (*a, b.clone(), c.clone()),
+                        None => {
+                            errores.push(format!(
+                                "Recaudo #{}: unidad '{}' no encontrada.",
+                                idx + 1,
+                                raw_lookup
+                            ));
+                            continue;
+                        }
+                    }
+                }
             };
             let pagador_ext = unit_payer.get(&uid).cloned();
             let canal_clean = row.canal_pago.trim().to_string();

@@ -371,6 +371,18 @@ fn build_router(state: Arc<AppState>) -> Router {
             post(routes::operations::bulk_import_recaudos),
         )
         .route(
+            "/api/v1/companies/:company_id/pagos-reportados",
+            get(routes::operations::listar_pagos_reportados),
+        )
+        .route(
+            "/api/v1/companies/:company_id/pagos-reportados/:pago_id/aprobar",
+            post(routes::operations::aprobar_pago_reportado),
+        )
+        .route(
+            "/api/v1/companies/:company_id/pagos-reportados/:pago_id/rechazar",
+            post(routes::operations::rechazar_pago_reportado),
+        )
+        .route(
             "/api/v1/companies/:company_id/dispersion/generar",
             post(routes::operations::generar_dispersion),
         )
@@ -464,6 +476,10 @@ fn build_router(state: Arc<AppState>) -> Router {
         .route(
             "/api/v1/portal/unit/:token/simulate-payment",
             post(routes::portal::portal_simulate_payment),
+        )
+        .route(
+            "/api/v1/portal/unit/:token/report-payment",
+            post(routes::portal::portal_report_payment),
         )
         .route("/api/v1/webhooks/wompi", post(routes::portal::wompi_webhook))
         .route("/api/v1/webhooks/placetopay", post(routes::portal::placetopay_webhook))
@@ -1585,6 +1601,264 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(good_login.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn p8_pago_reportado_verificacion_work() {
+        let router = app();
+        let tok_admin = login_as(&router, "admin@vertika.co").await;
+        let tok_contador = login_as(&router, "contador@vertika.co").await;
+        let tok_revisor = login_as(&router, "revisor@vertika.co").await;
+
+        // Token del portal de una unidad con saldo (patrón de la prueba de portal).
+        let links_res = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/companies/altavista/portal-links")
+                    .header("authorization", format!("Bearer {tok_admin}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(links_res.status(), StatusCode::OK);
+        let links_body = json_body(links_res).await;
+        let mut chosen: Option<(String, f64)> = None;
+        for item in links_body["links"].as_array().unwrap() {
+            let tok = item["token"].as_str().unwrap();
+            let st = router
+                .clone()
+                .oneshot(Request::get(format!("/api/v1/portal/unit/{tok}")).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let st_json = json_body(st).await;
+            let saldo = st_json["saldoActual"].as_f64().unwrap_or(0.0);
+            if saldo > 0.0 {
+                chosen = Some((tok.to_string(), saldo));
+                break;
+            }
+        }
+        let (portal_token, saldo) = chosen.expect("debe haber una unidad con saldo en Altavista");
+
+        // Token inválido -> 401.
+        let bad = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/portal/unit/token-basura/report-payment")
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "monto": 1000 }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad.status(), StatusCode::UNAUTHORIZED);
+
+        // Monto mayor que el saldo -> 422.
+        let sobre = router
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/v1/portal/unit/{portal_token}/report-payment"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "monto": saldo + 5000.0, "referencia": "REF-SOBRE-P8" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(sobre.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        // Reporte válido (con adjunto mínimo) -> PENDIENTE.
+        let rep = router
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/v1/portal/unit/{portal_token}/report-payment"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "monto": saldo,
+                            "referencia": "CONSIGNACION-P8-001",
+                            "canalPago": "TRANSFERENCIA",
+                            "comprobanteBase64": "data:image/png;base64,iVBORw0KGgo="
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rep.status(), StatusCode::OK);
+        let rep_json = json_body(rep).await;
+        assert_eq!(rep_json["estado"], "PENDIENTE");
+        let pago_id = rep_json["id"].as_str().unwrap().to_string();
+
+        // Duplicado con la misma referencia -> 409.
+        let dup = router
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/v1/portal/unit/{portal_token}/report-payment"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "monto": 1000, "referencia": "CONSIGNACION-P8-001" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(dup.status(), StatusCode::CONFLICT);
+
+        // El Revisor no ve la bandeja; el Contador sí, con el adjunto.
+        let rev_list = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/companies/altavista/pagos-reportados")
+                    .header("authorization", format!("Bearer {tok_revisor}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rev_list.status(), StatusCode::FORBIDDEN);
+
+        let list = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/companies/altavista/pagos-reportados")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(list.status(), StatusCode::OK);
+        let list_json = json_body(list).await;
+        let fila = list_json["pagos"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == pago_id)
+            .expect("el reporte debe estar en la bandeja")
+            .clone();
+        assert_eq!(fila["estado"], "PENDIENTE");
+        assert!(fila["comprobanteAdjunto"].as_str().unwrap().starts_with("data:image/png"));
+
+        // Aprobar -> RC asentado y saldo del portal en cero.
+        let apr = router
+            .clone()
+            .oneshot(
+                Request::post(format!(
+                    "/api/v1/companies/altavista/pagos-reportados/{pago_id}/aprobar"
+                ))
+                .header("authorization", format!("Bearer {tok_contador}"))
+                .body(Body::empty())
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(apr.status(), StatusCode::OK);
+        let apr_json = json_body(apr).await;
+        assert_eq!(apr_json["estado"], "APROBADO");
+        assert!(apr_json["comprobanteRcId"].is_string());
+
+        let st2 = router
+            .clone()
+            .oneshot(Request::get(format!("/api/v1/portal/unit/{portal_token}")).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let st2_json = json_body(st2).await;
+        assert_eq!(st2_json["saldoActual"].as_f64().unwrap(), 0.0);
+
+        // Rechazo: segundo reporte sobre otra unidad con saldo, motivo obligatorio.
+        let links2 = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/companies/altavista/portal-links")
+                    .header("authorization", format!("Bearer {tok_admin}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let links2_json = json_body(links2).await;
+        let mut segundo: Option<(String, f64)> = None;
+        for item in links2_json["links"].as_array().unwrap() {
+            let tok = item["token"].as_str().unwrap().to_string();
+            if tok == portal_token {
+                continue;
+            }
+            let st = router
+                .clone()
+                .oneshot(Request::get(format!("/api/v1/portal/unit/{tok}")).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let st_json = json_body(st).await;
+            let s = st_json["saldoActual"].as_f64().unwrap_or(0.0);
+            if s > 0.0 {
+                segundo = Some((tok, s));
+                break;
+            }
+        }
+        let (tok2, saldo2) = segundo.expect("segunda unidad con saldo");
+        let rep2 = router
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/v1/portal/unit/{tok2}/report-payment"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "monto": saldo2, "referencia": "CONSIGNACION-P8-002" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rep2.status(), StatusCode::OK);
+        let pago2_id = json_body(rep2).await["id"].as_str().unwrap().to_string();
+
+        let sin_motivo = router
+            .clone()
+            .oneshot(
+                Request::post(format!(
+                    "/api/v1/companies/altavista/pagos-reportados/{pago2_id}/rechazar"
+                ))
+                .header("authorization", format!("Bearer {tok_contador}"))
+                .header("content-type", "application/json")
+                .body(Body::from(json!({}).to_string()))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(sin_motivo.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        let rech = router
+            .clone()
+            .oneshot(
+                Request::post(format!(
+                    "/api/v1/companies/altavista/pagos-reportados/{pago2_id}/rechazar"
+                ))
+                .header("authorization", format!("Bearer {tok_contador}"))
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "motivo": "El valor no coincide con el extracto" }).to_string()))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rech.status(), StatusCode::OK);
+        assert_eq!(json_body(rech).await["estado"], "RECHAZADO");
+
+        // Aprobar un rechazado -> 409.
+        let apr2 = router
+            .clone()
+            .oneshot(
+                Request::post(format!(
+                    "/api/v1/companies/altavista/pagos-reportados/{pago2_id}/aprobar"
+                ))
+                .header("authorization", format!("Bearer {tok_contador}"))
+                .body(Body::empty())
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(apr2.status(), StatusCode::CONFLICT);
     }
 
     #[tokio::test]

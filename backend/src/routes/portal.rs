@@ -1044,6 +1044,21 @@ pub async fn portal_simulate_payment(
     Ok(Json(res))
 }
 
+/// «Ya pagué» del residente (modo sin pasarela): reporta su transferencia/PSE/
+/// corresponsal a la cuenta recaudadora; queda Pendiente de verificación.
+pub async fn portal_report_payment(
+    State(state): State<Arc<AppState>>,
+    Path(token): Path<String>,
+    Json(req): Json<crate::domain::ReportPaymentRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let payload = auth::verify_portal_token(&token)?;
+    let out = state
+        .store
+        .reportar_pago(&payload.company_id, &payload.unit_id, req)
+        .await?;
+    Ok(Json(serde_json::to_value(out).unwrap_or_else(|_| json!({}))))
+}
+
 pub async fn wompi_webhook(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,

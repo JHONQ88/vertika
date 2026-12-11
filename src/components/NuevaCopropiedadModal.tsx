@@ -25,6 +25,12 @@ export function NuevaCopropiedadModal({
   const [moraPct, setMoraPct] = useState('1.5');
   // P3: sin depreciación por defecto (antes $2.5M ajenos a los activos reales).
   const [depreciacionMensual, setDepreciacionMensual] = useState('0');
+  // Cuenta recaudadora simple (modo sin pasarela) + link externo opcional.
+  const [bancoRecaudo, setBancoRecaudo] = useState('');
+  const [tipoCuentaRecaudo, setTipoCuentaRecaudo] = useState('AHORROS');
+  const [numeroCuentaRecaudo, setNumeroCuentaRecaudo] = useState('');
+  const [titularCuentaRecaudo, setTitularCuentaRecaudo] = useState('');
+  const [linkPagoExterno, setLinkPagoExterno] = useState('');
   const [grupoNiif, setGrupoNiif] = useState('3');
   const [periodoActual, setPeriodoActual] = useState(() => {
     const now = new Date();
@@ -133,6 +139,11 @@ export function NuevaCopropiedadModal({
         periodoActual: periodoActual.trim() || undefined,
         portalLogoUrl: portalLogoUrl.trim() || undefined,
         portalColorPrimario: normalizeBrandHex(portalColorPrimario),
+        bancoRecaudo: bancoRecaudo.trim() || undefined,
+        tipoCuentaRecaudo: numeroCuentaRecaudo.trim() ? tipoCuentaRecaudo : undefined,
+        numeroCuentaRecaudo: numeroCuentaRecaudo.trim() || undefined,
+        titularCuentaRecaudo: titularCuentaRecaudo.trim() || undefined,
+        linkPagoExterno: linkPagoExterno.trim() || undefined,
       });
       if (res.ok) {
         toast({
@@ -316,6 +327,80 @@ export function NuevaCopropiedadModal({
                 placeholder="2026-11"
                 disabled={cupoLleno}
               />
+            </label>
+          </div>
+
+          <div
+            style={{
+              border: '1px solid var(--line)',
+              borderRadius: 8,
+              padding: '10px 12px',
+              background: '#FAFAFA',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+            }}
+          >
+            <span style={{ fontSize: 12.5, fontWeight: 600 }}>
+              Cuenta recaudadora del conjunto (opcional · para pagos sin pasarela)
+            </span>
+            <span style={{ fontSize: 12, color: 'var(--ink-2)' }}>
+              Si la dejas vacía, el portal mostrará solo los canales configurados. Con la cuenta, el
+              residente transfiere desde su banco y reporta el pago en el portal.
+            </span>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
+              <label className="field">
+                <span>Banco</span>
+                <input
+                  value={bancoRecaudo}
+                  onChange={(e) => setBancoRecaudo(e.target.value)}
+                  placeholder="Ej. Bancolombia"
+                  disabled={cupoLleno}
+                />
+              </label>
+              <label className="field">
+                <span>Tipo de cuenta</span>
+                <select
+                  value={tipoCuentaRecaudo}
+                  onChange={(e) => setTipoCuentaRecaudo(e.target.value)}
+                  disabled={cupoLleno}
+                >
+                  <option value="AHORROS">Ahorros</option>
+                  <option value="CORRIENTE">Corriente</option>
+                </select>
+              </label>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
+              <label className="field">
+                <span>Número de cuenta</span>
+                <input
+                  value={numeroCuentaRecaudo}
+                  onChange={(e) => setNumeroCuentaRecaudo(e.target.value)}
+                  placeholder="432-891045-12"
+                  disabled={cupoLleno}
+                />
+              </label>
+              <label className="field">
+                <span>Titular</span>
+                <input
+                  value={titularCuentaRecaudo}
+                  onChange={(e) => setTitularCuentaRecaudo(e.target.value)}
+                  placeholder="Nombre del conjunto / titular"
+                  disabled={cupoLleno}
+                />
+              </label>
+            </div>
+            <label className="field">
+              <span>Link de pago externo (opcional)</span>
+              <input
+                value={linkPagoExterno}
+                onChange={(e) => setLinkPagoExterno(e.target.value)}
+                placeholder="https://checkout.wompi.co/p/... (el que creaste en tu panel)"
+                disabled={cupoLleno}
+              />
+              <small style={{ color: 'var(--ink-2)' }}>
+                Si pegas un link de tu panel Wompi/Bold, aparecerá como botón «Pagar en línea» en el portal.
+              </small>
             </label>
           </div>
 

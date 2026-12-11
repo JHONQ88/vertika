@@ -589,6 +589,11 @@ export interface CreateCompanyPayload {
   revisorFiscalNombre?: string;
   revisorFiscalTp?: string;
   codigoDaneMpio?: string;
+  bancoRecaudo?: string;
+  tipoCuentaRecaudo?: string;
+  numeroCuentaRecaudo?: string;
+  titularCuentaRecaudo?: string;
+  linkPagoExterno?: string;
 }
 
 export interface CreateCompanyResponse {
@@ -1411,6 +1416,11 @@ export interface UpdateCompanySettingsPayload
       | 'diaCorteProntoPago'
       | 'descuentoProntoPagoPct'
       | 'llaveBreB'
+      | 'bancoRecaudo'
+      | 'tipoCuentaRecaudo'
+      | 'numeroCuentaRecaudo'
+      | 'titularCuentaRecaudo'
+      | 'linkPagoExterno'
       | 'wompiPublicKey'
       | 'wompiSandbox'
       | 'pasarelaActiva'
@@ -1505,6 +1515,11 @@ export interface PortalUnitStatement {
   direccion: string;
   periodoActual: string;
   llaveBreB: string;
+  bancoRecaudo?: string;
+  tipoCuentaRecaudo?: string;
+  numeroCuentaRecaudo?: string;
+  titularCuentaRecaudo?: string;
+  linkPagoExterno?: string;
   tasaMoraMensual: number;
   diaCorteProntoPago: number;
   descuentoProntoPagoPct: number;
@@ -1630,6 +1645,75 @@ export async function portalSimulatePaymentApi(
   return request<{ ok: boolean; idempotent?: boolean; referencia: string }>(
     `/api/v1/portal/unit/${encodeURIComponent(token)}/simulate-payment`,
     { method: 'POST', body: JSON.stringify(payload) },
+  );
+}
+
+export interface PagoReportadoApi {
+  id: string;
+  companyId: string;
+  unitId: string;
+  unidadCodigo?: string;
+  terceroId?: string | null;
+  pagador: string;
+  monto: number;
+  referencia: string;
+  fechaPago?: string;
+  canalPago: string;
+  nota?: string;
+  estado: string;
+  motivoRechazo?: string;
+  comprobanteRcId?: string | null;
+  comprobanteAdjunto?: string;
+  createdAt: string;
+}
+
+export interface ReportPaymentPayload {
+  monto: number;
+  referencia?: string;
+  fechaPago?: string;
+  canalPago?: string;
+  nota?: string;
+  comprobanteBase64?: string;
+}
+
+/// «Ya pagué» del residente (modo sin pasarela): queda Pendiente de verificación.
+export async function portalReportPaymentApi(
+  token: string,
+  payload: ReportPaymentPayload,
+): Promise<PagoReportadoApi> {
+  return request<PagoReportadoApi>(
+    `/api/v1/portal/unit/${encodeURIComponent(token)}/report-payment`,
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+}
+
+export async function listarPagosReportadosApi(
+  companyId: string,
+): Promise<PagoReportadoApi[]> {
+  const res = await request<{ pagos: PagoReportadoApi[] }>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/pagos-reportados`,
+  );
+  return res.pagos;
+}
+
+export async function aprobarPagoReportadoApi(
+  companyId: string,
+  pagoId: string,
+): Promise<PagoReportadoApi> {
+  return request<PagoReportadoApi>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/pagos-reportados/${encodeURIComponent(pagoId)}/aprobar`,
+    { method: 'POST', body: JSON.stringify({}) },
+  );
+}
+
+export async function rechazarPagoReportadoApi(
+  companyId: string,
+  pagoId: string,
+  motivo: string,
+): Promise<PagoReportadoApi> {
+  return request<PagoReportadoApi>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/pagos-reportados/${encodeURIComponent(pagoId)}/rechazar`,
+    { method: 'POST', body: JSON.stringify({ motivo }) },
   );
 }
 

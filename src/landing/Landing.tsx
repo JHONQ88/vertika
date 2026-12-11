@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowRight,
@@ -10,7 +10,7 @@ import {
   FileSpreadsheet,
   Home,
   KeyRound,
-  Landmark,
+  Lock,
   LockKeyhole,
   MessageCircle,
   PiggyBank,
@@ -46,13 +46,6 @@ function LogoMark({ size = 34 }: { size?: number }) {
   );
 }
 
-type Estado = 'dia' | 'vence' | 'mora';
-const ESTADOS: Record<Estado, string> = { dia: 'Al día', vence: 'Por vencer', mora: 'En mora' };
-const MORA = ['501', '302', '104'];
-const VENCE = ['603', '404', '401', '205', '106'];
-const PISOS = [6, 5, 4, 3, 2, 1];
-const estadoDe = (u: string): Estado => (MORA.includes(u) ? 'mora' : VENCE.includes(u) ? 'vence' : 'dia');
-
 const PLANES = [
   { codigo: 'BASICO', nombre: 'Básico', precio: '149.000', uds: 60, copro: '1 copropiedad' },
   { codigo: 'ESTANDAR', nombre: 'Estándar', precio: '249.000', uds: 150, copro: '1 copropiedad' },
@@ -60,37 +53,71 @@ const PLANES = [
   { codigo: 'ENTERPRISE', nombre: 'Enterprise', precio: '790.000', uds: 1000, copro: 'Hasta 20 copropiedades' },
 ];
 
-function Fachada() {
-  const [sel, setSel] = useState('302');
-  const estado = estadoDe(sel);
+// Contador animado ("number ticker"): sube hasta el valor con easing.
+function CountUp({ valor }: { valor: number }) {
+  const [n, setN] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      ? valor
+      : 0,
+  );
+  const rafRef = useRef(0);
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const t0 = performance.now();
+    const tick = (t: number) => {
+      const p = Math.min(1, (t - t0) / 1400);
+      setN(Math.round(valor * (1 - Math.pow(1 - p, 3))));
+      if (p < 1) rafRef.current = requestAnimationFrame(tick);
+    };
+    rafRef.current = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafRef.current);
+  }, [valor]);
+  return <>{n.toLocaleString('es-CO')}</>;
+}
+
+// Hero visual: el software real en un marco de navegador. Las tarjetas flotantes
+// van en los bordes del marco, sobre el fondo oscuro: no tapan ningún texto.
+function CapturaHero() {
   return (
-    <figure className="vl-edificio">
-      <div className="vl-torre">
-        {PISOS.map((p) =>
-          [1, 2, 3, 4, 5, 6].map((n) => {
-            const u = `${p}0${n}`;
-            return (
-              <button
-                key={u}
-                type="button"
-                className={`vl-ventana vl-${estadoDe(u)}`}
-                aria-pressed={sel === u}
-                aria-label={`Apartamento ${u}: ${ESTADOS[estadoDe(u)]}`}
-                onClick={() => setSel(u)}
-              >
-                {u}
-              </button>
-            );
-          }),
-        )}
+    <figure className="vl-shotframe">
+      <div className="vl-shotbar" aria-hidden="true">
+        <span className="vl-dots">
+          <i />
+          <i />
+          <i />
+        </span>
+        <span className="vl-shoturl">
+          <Lock size={11} /> vertikaph.com
+        </span>
       </div>
-      <figcaption>
-        <p className="vl-detalle" aria-live="polite">
-          <strong>Apartamento {sel}</strong>
-          <span className={`vl-chip vl-${estado}`}>{ESTADOS[estado]}</span>
-        </p>
-        <p>Toca una ventana. Así ves la cartera de un edificio de un vistazo. Ejemplo con datos ficticios.</p>
-      </figcaption>
+      <img
+        src="/landing/inicio.jpg"
+        alt="Vértika abierto en el navegador: resumen del mes con cartera por cobrar, proveedores por pagar y bancos, con datos de demostración"
+        width={1920}
+        height={1200}
+        decoding="async"
+      />
+      <p className="vl-chip-float vl-chip-1" aria-hidden="true">
+        <span className="vl-chip-ico">
+          <Wallet size={16} />
+        </span>
+        Recaudo conciliado
+      </p>
+      <div className="vl-kpi-float" aria-hidden="true">
+        <span className="vl-kpi-ico">
+          <PiggyBank size={18} />
+        </span>
+        <span className="vl-kpi-txt">
+          <small>Cartera por cobrar</small>
+          <strong>
+            $<CountUp valor={45000800} />
+          </strong>
+          <span className="vl-kpi-bar">
+            <i />
+          </span>
+          <small>10 en mora · 9 al día</small>
+        </span>
+      </div>
     </figure>
   );
 }
@@ -146,12 +173,12 @@ function ListaDeCierre() {
   return (
     <section className="vl-seccion vl-lista vl-reveal">
       <div>
-        <h2>¿Tu mes está listo para cerrar?</h2>
-        <p>Marca lo que ya tienes en uno de tus conjuntos. Sirve aunque todavía no uses Vértika.</p>
+        <h2>¿Tu conjunto va al día este mes?</h2>
+        <p>Marca lo que ya tienes aplicado en uno de tus conjuntos. Sirve aunque todavía no uses Vértika — y tu contador lo va a agradecer.</p>
         <p className="vl-conteo" aria-live="polite">
-          {faltan === 0 ? 'Listo para cerrar' : `Te faltan ${faltan} de ${REVISION.length}`}
+          {faltan === 0 ? 'Al día con todo' : `Te faltan ${faltan} de ${REVISION.length}`}
         </p>
-        <a href={wa(`Hola, revisé mi cierre mensual y me faltan ${faltan} de ${REVISION.length} puntos. Quiero ver cómo ayuda Vértika.`)}>
+        <a href={wa(`Hola, revisé mi mes en la página de Vértika y me faltan ${faltan} de ${REVISION.length} puntos. Quiero ver cómo ayuda.`)}>
           Revisarlo con nosotros
         </a>
       </div>
@@ -198,8 +225,8 @@ function Contacto() {
         <label>
           Eres
           <select name="rol">
-            <option>Contador o firma contable</option>
             <option>Administrador</option>
+            <option>Contador o firma contable</option>
             <option>Consejo o revisor fiscal</option>
           </select>
         </label>
@@ -332,14 +359,14 @@ export default function Landing() {
           </div>
           <div className="vl-hero-text">
             <p className="vl-badge">
-              <Sparkles size={14} aria-hidden="true" /> Software para propiedad horizontal
+              <Sparkles size={14} aria-hidden="true" /> Para administradores de copropiedades
             </p>
             <h1>
               Cada apartamento, con sus <span className="vl-grad">cuentas claras</span>
             </h1>
             <p>
-              Cartera, recaudo y contabilidad de propiedad horizontal en un solo lugar, para contadores y
-              administradores que responden por varios conjuntos.
+              Cartera, recaudo, proveedores y residentes al día en un solo lugar, para administrar varios
+              conjuntos sin perseguir pagos ni armar el mes en Excel.
             </p>
             <div className="vl-acciones">
               <a className="vl-boton vl-beam" href="/?ingresar&registro=PRUEBA">
@@ -358,7 +385,7 @@ export default function Landing() {
                 <ShieldCheck size={15} aria-hidden="true" /> Pensado para la Ley 675 de 2001
               </li>
               <li>
-                <Landmark size={15} aria-hidden="true" /> PUC para entidades sin ánimo de lucro
+                <Home size={15} aria-hidden="true" /> Portal y pago en línea para el residente
               </li>
               <li>
                 <CalendarCheck size={15} aria-hidden="true" /> Prueba de 30 días
@@ -366,19 +393,7 @@ export default function Landing() {
             </ul>
           </div>
           <div className="vl-hero-visual">
-            <Fachada />
-            <p className="vl-chip-float vl-chip-1" aria-hidden="true">
-              <span className="vl-chip-ico">
-                <Wallet size={16} />
-              </span>
-              Recaudo conciliado
-            </p>
-            <p className="vl-chip-float vl-chip-2" aria-hidden="true">
-              <span className="vl-chip-ico">
-                <PiggyBank size={16} />
-              </span>
-              Cartera al día
-            </p>
+            <CapturaHero />
           </div>
         </section>
 
@@ -403,8 +418,8 @@ export default function Landing() {
         <section className="vl-seccion vl-roles vl-reveal">
           <h2>Cada quien ve lo suyo</h2>
           <dl>
-            <div><dt><Calculator size={19} aria-hidden="true" /> Contador</dt><dd>Contabiliza, revisa libros, cierra el periodo y prepara la exógena.</dd></div>
-            <div><dt><ClipboardList size={19} aria-hidden="true" /> Administrador</dt><dd>Cobra, recibe pagos y lleva mantenimiento, reservas y PQRS.</dd></div>
+            <div><dt><ClipboardList size={19} aria-hidden="true" /> Administrador</dt><dd>Es quien lo compra y lo usa todos los días: cobra la administración, concilia el banco, paga proveedores y responde al consejo y a la asamblea.</dd></div>
+            <div><dt><Calculator size={19} aria-hidden="true" /> Contador</dt><dd>También se beneficia: recibe la contabilidad cuadrada y lista para cerrar, sin digitar dos veces lo que ya administraste.</dd></div>
             <div><dt><ShieldCheck size={19} aria-hidden="true" /> Revisor fiscal y consejo</dt><dd>Consultan, dejan hallazgos y deciden las solicitudes de aprobación.</dd></div>
             <div><dt><Home size={19} aria-hidden="true" /> Residente</dt><dd>Consulta su estado de cuenta y descarga sus facturas desde el portal.</dd></div>
           </dl>
@@ -427,7 +442,7 @@ export default function Landing() {
           <h2>Preguntas frecuentes</h2>
           <details><summary>¿Puedo traer la información que tengo en Excel?</summary><p>Sí. Se importan censo, saldos iniciales, presupuesto y recaudos con vista previa antes de confirmar.</p></details>
           <details><summary>¿Hay aplicación para el celular del residente?</summary><p>No hay app para instalar. El residente usa el portal web desde el navegador.</p></details>
-          <details><summary>¿Vértika reemplaza al contador o al revisor fiscal?</summary><p>No. Les organiza la información; las decisiones y las firmas siguen siendo suyas.</p></details>
+          <details><summary>¿Esto es para mí o para mi contador?</summary><p>Para ti, como administrador: es tu herramienta diaria de recaudo, cartera y pagos. Tu contador se beneficia porque recibe la contabilidad ya cuadrada, sin trabajo doble; las decisiones y las firmas siguen siendo de ustedes.</p></details>
         </section>
 
         <Contacto />
