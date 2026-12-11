@@ -154,7 +154,9 @@ pub async fn create_company(
     Json(req): Json<CreateCompanyRequest>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let ctx = extract_verified_auth(&state, &headers, false).await?;
-    ctx.require_any_role(&[Role::Contador])?;
+    // El Administrador autogestionado (prueba) también puede crear su conjunto;
+    // el cupo del plan sigue aplicando dentro de create_company.
+    ctx.require_any_role(&[Role::Contador, Role::Administrador])?;
     let res = state
         .store
         .create_company(&ctx.user.id, ctx.is_super_admin(), req, &ctx.actor_label())

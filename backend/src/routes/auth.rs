@@ -104,19 +104,43 @@ pub async fn auth_register(
                 .unwrap_or_else(|| crate::repo::default_saas_plans()[0].clone())
         });
 
+    // Rol elegido en el primer registro: el Contador/Firma elige plan; el
+    // Administrador autogestionado queda en prueba para su (único) conjunto.
+    let rol_texto = req.rol.as_deref().unwrap_or("CONTADOR").trim().to_uppercase();
+    let (rol_registro, plan_registro, max_registro) = match rol_texto.as_str() {
+        "ADMINISTRADOR" | "ADMIN" => {
+            let prueba = planes
+                .iter()
+                .find(|p| p.codigo.eq_ignore_ascii_case("PRUEBA"))
+                .cloned()
+                .unwrap_or_else(|| crate::repo::default_saas_plans()[0].clone());
+            (Role::Administrador, prueba.codigo.clone(), 1)
+        }
+        "CONTADOR" | "" => (
+            Role::Contador,
+            plan.codigo.clone(),
+            plan.max_copropiedades_sugerido.max(1),
+        ),
+        _ => {
+            return Err(ApiError::unprocessable(
+                "Rol no válido. Elige Contador o Administrador.",
+            ))
+        }
+    };
+
     let creada = state
         .store
-        .create_contador(
+        .create_self_registered(
             CreateContadorRequest {
                 email: email.clone(),
                 nombre: req.nombre.trim().to_string(),
                 password: req.password.clone(),
-                plan_nombre: Some(plan.codigo.clone()),
-                max_copropiedades: Some(plan.max_copropiedades_sugerido.max(1)),
+                plan_nombre: Some(plan_registro),
+                max_copropiedades: Some(max_registro),
                 dias_prueba: Some(30),
                 company_ids: None,
             },
-            "registro-publico",
+            rol_registro,
         )
         .await;
     let user = match creada {
