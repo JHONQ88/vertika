@@ -724,6 +724,36 @@ export function ImportarCsvModal({
         // antigüedad); sin periodo_origen van al periodo actual.
         const ters = tercerosDe(estado);
         const unis = unidadesDe(estado);
+        // Auditoría E2E: si el censo aún no está en el estado cargado, las
+        // líneas quedarían huérfanas (sin unidad/tercero) y la cartera por
+        // unidad no vería la deuda. Se aborta avisando qué no resolvió.
+        const noResueltas: string[] = [];
+        for (const r of parsed.rows) {
+          if (r.unidadCodigo && !matchUnidadCodigo(unis, r.unidadCodigo)) {
+            noResueltas.push(`Unidad ${r.unidadCodigo} no existe en el censo cargado`);
+          }
+          if (
+            r.terceroDocumento &&
+            !ters.find((t) => t.documento.replace(/[^0-9A-Za-z]/g, '') === r.terceroDocumento)
+          ) {
+            noResueltas.push(`Tercero doc. ${r.terceroDocumento} no existe cargado`);
+          }
+        }
+        if (noResueltas.length > 0) {
+          const unicas = [...new Set(noResueltas)].slice(0, 12);
+          setErrorImportacion({
+            titulo: 'Referencias sin resolver en el censo/terceros cargados',
+            mensaje:
+              'Importa primero el censo y los terceros (o recarga la página) y vuelve a intentarlo. Sin esto, la cartera por unidad quedaría sin asignar.',
+            detalles: unicas,
+          });
+          toast({
+            tone: 'error',
+            title: 'Primero carga el censo',
+            msg: `${unicas.length} referencia(s) sin resolver; no se asentó nada.`,
+          });
+          return;
+        }
         const grupos = new Map<string, typeof parsed.rows>();
         for (const r of parsed.rows) {
           const p = r.periodoOrigen ?? estado.periodo;
