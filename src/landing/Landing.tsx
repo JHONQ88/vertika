@@ -1,4 +1,26 @@
 import { useEffect, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowRight,
+  Building2,
+  Calculator,
+  CalendarCheck,
+  ClipboardList,
+  FileCheck2,
+  FileSpreadsheet,
+  Home,
+  KeyRound,
+  Landmark,
+  LockKeyhole,
+  MessageCircle,
+  PiggyBank,
+  ReceiptText,
+  Scale,
+  ScrollText,
+  ShieldCheck,
+  Sparkles,
+  Wallet,
+} from 'lucide-react';
 import { apiEnabled, fetchSubscriptionPlansApi } from '../api';
 import '@fontsource-variable/archivo/wdth.css';
 import './landing.css';
@@ -6,6 +28,23 @@ import './landing.css';
 const WHATSAPP = '573117899147';
 const wa = (texto: string) => `https://wa.me/${WHATSAPP}?text=${encodeURIComponent(texto)}`;
 const DEMO = wa('Hola, quiero una demostración de Vértika.');
+
+// Marca Vértika (misma geometría del favicon): squircle degradado + Λ + punto.
+function LogoMark({ size = 34 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+      <defs>
+        <linearGradient id="vl-logo-g" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#12B886" />
+          <stop offset="100%" stopColor="#0B7285" />
+        </linearGradient>
+      </defs>
+      <rect width="32" height="32" rx="9" fill="url(#vl-logo-g)" />
+      <path d="M9 23.5 16 8.5l7 15" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="16" cy="23.5" r="1.7" fill="#fff" />
+    </svg>
+  );
+}
 
 type Estado = 'dia' | 'vence' | 'mora';
 const ESTADOS: Record<Estado, string> = { dia: 'Al día', vence: 'Por vencer', mora: 'En mora' };
@@ -105,7 +144,7 @@ function ListaDeCierre() {
   const faltan = REVISION.length - hechos.length;
   const alternar = (x: string) => setHechos((h) => (h.includes(x) ? h.filter((y) => y !== x) : [...h, x]));
   return (
-    <section className="vl-seccion vl-lista">
+    <section className="vl-seccion vl-lista vl-reveal">
       <div>
         <h2>¿Tu mes está listo para cerrar?</h2>
         <p>Marca lo que ya tienes en uno de tus conjuntos. Sirve aunque todavía no uses Vértika.</p>
@@ -137,12 +176,21 @@ function Contacto() {
     window.open(wa(texto), '_blank', 'noopener');
   };
   return (
-    <section className="vl-cierre" id="demo">
+    <section className="vl-cierre vl-reveal" id="demo">
       <div>
-        <h2>Trae un conjunto y lo revisamos juntos</h2>
-        <p>En la demostración ves cómo quedaría tu cartera en Vértika.</p>
+        <h2>Empieza ahora, sin intermediarios</h2>
         <p>
-          También puedes <a href={DEMO}>escribirnos al 311 789 9147</a>.
+          Crea tu cuenta en menos de un minuto: 30 días de prueba con el catálogo PUC, la cartera y
+          el portal de pagos incluidos. Sin tarjeta.
+        </p>
+        <p>
+          <a className="vl-boton" href="/?ingresar&registro=PRUEBA">
+            Crear mi cuenta gratis <ArrowRight size={16} aria-hidden="true" />
+          </a>
+        </p>
+        <p>
+          ¿Prefieres que lo veamos juntos? Déjanos tus datos y te abrimos WhatsApp con el mensaje
+          listo (también puedes <a href={DEMO}>escribirnos al 311 789 9147</a>).
         </p>
       </div>
       <form onSubmit={enviar}>
@@ -156,7 +204,9 @@ function Contacto() {
           </select>
         </label>
         <label>Unidades que manejas<input name="unidades" type="number" min={1} required inputMode="numeric" /></label>
-        <button type="submit" className="vl-boton">Continuar en WhatsApp</button>
+        <button type="submit" className="vl-boton">
+          <MessageCircle size={17} aria-hidden="true" /> Continuar en WhatsApp
+        </button>
         <small>Esta página no guarda tus datos. Se abre WhatsApp con el mensaje para que tú decidas enviarlo a Faroa.</small>
       </form>
     </section>
@@ -205,7 +255,7 @@ function Planes() {
   const lista = planesApi && planesApi.length > 0 ? planesApi : PLANES;
   const sugerido = lista.find((p) => uds <= p.uds) ?? lista[lista.length - 1];
   return (
-    <section className="vl-seccion" id="precios">
+    <section className="vl-seccion vl-reveal" id="precios">
       <h2>Precios según el número de unidades</h2>
       <label className="vl-regla">
         <span>
@@ -235,11 +285,34 @@ function Planes() {
 }
 
 export default function Landing() {
+  // Aparición suave al hacer scroll (se desactiva con prefers-reduced-motion en CSS).
+  useEffect(() => {
+    const els = document.querySelectorAll('.vl-reveal');
+    if (!('IntersectionObserver' in window)) {
+      els.forEach((e) => e.classList.add('vl-visible'));
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const en of entries) {
+          if (en.isIntersecting) {
+            en.target.classList.add('vl-visible');
+            io.unobserve(en.target);
+          }
+        }
+      },
+      { threshold: 0.08 },
+    );
+    els.forEach((e) => io.observe(e));
+    return () => io.disconnect();
+  }, []);
   return (
     <div className="vl">
       <header className="vl-barra">
-        <a href="/" className="vl-marca">
-          <img src="/favicon.svg" alt="" width={28} height={28} /> Vértika
+        <a href="/" className="vl-marca" aria-label="Vértika, inicio">
+          <LogoMark />
+          <span className="vl-marca-div" aria-hidden="true" />
+          <span>Vértika</span>
         </a>
         <nav>
           <a href="#producto">Producto</a>
@@ -247,37 +320,75 @@ export default function Landing() {
           <a href="#precios">Precios</a>
         </nav>
         <a href="/?ingresar" className="vl-ingresar">Ingresar</a>
-        <a href="#demo" className="vl-pedir">Pedir demostración</a>
+        <a href="/?ingresar&registro=PRUEBA" className="vl-pedir">Probar gratis</a>
       </header>
 
       <main>
         <section className="vl-hero">
-          <div>
-            <h1>Cada apartamento, con sus cuentas claras</h1>
+          <div className="vl-aurora" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </div>
+          <div className="vl-hero-text">
+            <p className="vl-badge">
+              <Sparkles size={14} aria-hidden="true" /> Software para propiedad horizontal
+            </p>
+            <h1>
+              Cada apartamento, con sus <span className="vl-grad">cuentas claras</span>
+            </h1>
             <p>
               Cartera, recaudo y contabilidad de propiedad horizontal en un solo lugar, para contadores y
               administradores que responden por varios conjuntos.
             </p>
             <div className="vl-acciones">
-              <a className="vl-boton" href={DEMO}>Pedir demostración por WhatsApp</a>
-              <a href="#producto">Ver el sistema por dentro</a>
+              <a className="vl-boton vl-beam" href="/?ingresar&registro=PRUEBA">
+                Empezar gratis · 30 días <ArrowRight size={18} aria-hidden="true" />
+              </a>
+              <a className="vl-ver" href="#producto">
+                Ver el sistema por dentro <ArrowDown size={16} aria-hidden="true" />
+              </a>
             </div>
+            <p style={{ fontSize: 13.5, marginTop: 10 }}>
+              ¿Prefieres una <a href={DEMO} style={{ textDecoration: 'underline' }}>demo guiada por WhatsApp</a>?
+              El registro es automático y sin tarjeta.
+            </p>
             <ul className="vl-datos">
-              <li>Pensado para la Ley 675 de 2001</li>
-              <li>PUC para entidades sin ánimo de lucro</li>
-              <li>Prueba de 30 días</li>
+              <li>
+                <ShieldCheck size={15} aria-hidden="true" /> Pensado para la Ley 675 de 2001
+              </li>
+              <li>
+                <Landmark size={15} aria-hidden="true" /> PUC para entidades sin ánimo de lucro
+              </li>
+              <li>
+                <CalendarCheck size={15} aria-hidden="true" /> Prueba de 30 días
+              </li>
             </ul>
           </div>
-          <Fachada />
+          <div className="vl-hero-visual">
+            <Fachada />
+            <p className="vl-chip-float vl-chip-1" aria-hidden="true">
+              <span className="vl-chip-ico">
+                <Wallet size={16} />
+              </span>
+              Recaudo conciliado
+            </p>
+            <p className="vl-chip-float vl-chip-2" aria-hidden="true">
+              <span className="vl-chip-ico">
+                <PiggyBank size={16} />
+              </span>
+              Cartera al día
+            </p>
+          </div>
         </section>
 
-        <section className="vl-seccion" id="producto">
+        <section className="vl-seccion vl-reveal" id="producto">
           <h2>Un mes de trabajo, en orden</h2>
           <ol className="vl-ciclo">
-            <li><h3>Concilia los recaudos</h3><p>Sube el Excel del banco y se crean los recibos de caja. Repetir el archivo no duplica pagos con la misma referencia.</p></li>
-            <li><h3>Cobra la administración</h3><p>Las cuotas se reparten por coeficiente. Envías a cada unidad su enlace por WhatsApp o correo.</p></li>
-            <li><h3>Paga y contabiliza</h3><p>Proveedores, retenciones, PUC para entidades sin ánimo de lucro y ejecución presupuestal.</p></li>
-            <li><h3>Cierra e informa</h3><p>Balance de prueba, cierre del periodo, informe al consejo y formatos de exógena para revisar antes de presentar.</p></li>
+            <li><span className="vl-ciclo-ico" aria-hidden="true"><FileSpreadsheet size={20} /></span><h3>Concilia los recaudos</h3><p>Sube el Excel del banco y se crean los recibos de caja. Repetir el archivo no duplica pagos con la misma referencia.</p></li>
+            <li><span className="vl-ciclo-ico" aria-hidden="true"><ReceiptText size={20} /></span><h3>Cobra la administración</h3><p>Las cuotas se reparten por coeficiente. Envías a cada unidad su enlace por WhatsApp o correo.</p></li>
+            <li><span className="vl-ciclo-ico" aria-hidden="true"><Scale size={20} /></span><h3>Paga y contabiliza</h3><p>Proveedores, retenciones, PUC para entidades sin ánimo de lucro y ejecución presupuestal.</p></li>
+            <li><span className="vl-ciclo-ico" aria-hidden="true"><FileCheck2 size={20} /></span><h3>Cierra e informa</h3><p>Balance de prueba, cierre del periodo, informe al consejo y formatos de exógena para revisar antes de presentar.</p></li>
           </ol>
           <Producto />
           <div className="vl-portal">
@@ -289,30 +400,30 @@ export default function Landing() {
           </div>
         </section>
 
-        <section className="vl-seccion vl-roles">
+        <section className="vl-seccion vl-roles vl-reveal">
           <h2>Cada quien ve lo suyo</h2>
           <dl>
-            <div><dt>Contador</dt><dd>Contabiliza, revisa libros, cierra el periodo y prepara la exógena.</dd></div>
-            <div><dt>Administrador</dt><dd>Cobra, recibe pagos y lleva mantenimiento, reservas y PQRS.</dd></div>
-            <div><dt>Revisor fiscal y consejo</dt><dd>Consultan, dejan hallazgos y deciden las solicitudes de aprobación.</dd></div>
-            <div><dt>Residente</dt><dd>Consulta su estado de cuenta y descarga sus facturas desde el portal.</dd></div>
+            <div><dt><Calculator size={19} aria-hidden="true" /> Contador</dt><dd>Contabiliza, revisa libros, cierra el periodo y prepara la exógena.</dd></div>
+            <div><dt><ClipboardList size={19} aria-hidden="true" /> Administrador</dt><dd>Cobra, recibe pagos y lleva mantenimiento, reservas y PQRS.</dd></div>
+            <div><dt><ShieldCheck size={19} aria-hidden="true" /> Revisor fiscal y consejo</dt><dd>Consultan, dejan hallazgos y deciden las solicitudes de aprobación.</dd></div>
+            <div><dt><Home size={19} aria-hidden="true" /> Residente</dt><dd>Consulta su estado de cuenta y descarga sus facturas desde el portal.</dd></div>
           </dl>
         </section>
 
-        <section className="vl-seguridad" id="seguridad">
+        <section className="vl-seguridad vl-reveal" id="seguridad">
           <h2>Quién puede hacer qué, y quién lo hizo</h2>
           <dl>
-            <div><dt>Permisos por función</dt><dd>Administrador, contador, revisor fiscal y consejo tienen permisos distintos, validados en el servidor.</dd></div>
-            <div><dt>Bitácora de auditoría</dt><dd>Los movimientos quedan registrados. Un comprobante asentado no se edita: se anula y se rehace.</dd></div>
-            <div><dt>Contraseñas protegidas</dt><dd>Se guardan cifradas con Argon2. Las invitaciones usan un enlace de un solo uso que vence en 72 horas.</dd></div>
-            <div><dt>Cada conjunto por separado</dt><dd>Un usuario solo entra a las copropiedades que tiene asignadas.</dd></div>
+            <div><dt><KeyRound size={19} aria-hidden="true" /> Permisos por función</dt><dd>Administrador, contador, revisor fiscal y consejo tienen permisos distintos, validados en el servidor.</dd></div>
+            <div><dt><ScrollText size={19} aria-hidden="true" /> Bitácora de auditoría</dt><dd>Los movimientos quedan registrados. Un comprobante asentado no se edita: se anula y se rehace.</dd></div>
+            <div><dt><LockKeyhole size={19} aria-hidden="true" /> Contraseñas protegidas</dt><dd>Se guardan cifradas con Argon2. Las invitaciones usan un enlace de un solo uso que vence en 72 horas.</dd></div>
+            <div><dt><Building2 size={19} aria-hidden="true" /> Cada conjunto por separado</dt><dd>Un usuario solo entra a las copropiedades que tiene asignadas.</dd></div>
           </dl>
         </section>
 
         <Planes />
         <ListaDeCierre />
 
-        <section className="vl-seccion vl-preguntas">
+        <section className="vl-seccion vl-preguntas vl-reveal">
           <h2>Preguntas frecuentes</h2>
           <details><summary>¿Puedo traer la información que tengo en Excel?</summary><p>Sí. Se importan censo, saldos iniciales, presupuesto y recaudos con vista previa antes de confirmar.</p></details>
           <details><summary>¿Hay aplicación para el celular del residente?</summary><p>No hay app para instalar. El residente usa el portal web desde el navegador.</p></details>
@@ -323,11 +434,15 @@ export default function Landing() {
       </main>
 
       <footer className="vl-pie">
-        <span>Vértika, software para propiedad horizontal en Colombia</span>
+        <span className="vl-pie-marca">
+          <LogoMark size={22} /> Vértika, software para propiedad horizontal en Colombia
+        </span>
         <span>Designed by Faroa</span>
         <a href="/?ingresar">Ingresar a mi cuenta</a>
       </footer>
-      <a className="vl-flotante" href={DEMO}>WhatsApp</a>
+      <a className="vl-flotante" href={DEMO}>
+        <MessageCircle size={16} aria-hidden="true" /> WhatsApp
+      </a>
     </div>
   );
 }
