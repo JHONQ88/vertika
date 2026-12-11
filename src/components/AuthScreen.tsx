@@ -24,6 +24,7 @@ export function AuthScreen({
     return 'login';
   });
   const [regNombre, setRegNombre] = useState('');
+  const [regRol, setRegRol] = useState<'CONTADOR' | 'ADMINISTRADOR'>('CONTADOR');
   const [regPlan, setRegPlan] = useState<string>(() => {
     if (typeof window === 'undefined') return 'PRUEBA';
     return new URLSearchParams(window.location.search).get('registro') ?? 'PRUEBA';
@@ -135,8 +136,10 @@ export function AuthScreen({
         nombre: regNombre.trim(),
         email: email.trim(),
         password,
-        planCodigo: regPlan || undefined,
-        unidades: Number.isFinite(uds) && uds > 0 ? uds : undefined,
+        rol: regRol,
+        planCodigo: regRol === 'CONTADOR' ? regPlan || undefined : undefined,
+        unidades:
+          regRol === 'CONTADOR' && Number.isFinite(uds) && uds > 0 ? uds : undefined,
       });
       if (res.ok) {
         setPassword('');
@@ -400,7 +403,7 @@ export function AuthScreen({
               : modo === 'reset'
                 ? 'Ingresa una nueva contraseña de al menos 8 caracteres para tu cuenta.'
                 : modo === 'register'
-                  ? 'Crea tu cuenta de contador o firma: 30 días de prueba, sin tarjeta.'
+                  ? 'Crea tu cuenta: 30 días de prueba, sin tarjeta.'
                   : 'Accede a la administración, recaudo y contabilidad de tus copropiedades.'}
           </p>
         </header>
@@ -442,11 +445,22 @@ export function AuthScreen({
         {modo === 'register' ? (
           <form className="auth-form" onSubmit={(e) => void handleRegister(e)}>
             <div className="auth-field">
-              <label htmlFor="auth-reg-nombre">Nombre del contador o la firma</label>
+              <label htmlFor="auth-reg-rol">Soy</label>
+              <select
+                id="auth-reg-rol"
+                value={regRol}
+                onChange={(e) => setRegRol(e.target.value as 'CONTADOR' | 'ADMINISTRADOR')}
+              >
+                <option value="CONTADOR">Contador / Firma contable</option>
+                <option value="ADMINISTRADOR">Administrador del conjunto</option>
+              </select>
+            </div>
+            <div className="auth-field">
+              <label htmlFor="auth-reg-nombre">Nombre completo o razón social</label>
               <input
                 id="auth-reg-nombre"
                 type="text"
-                placeholder="Firma Ejemplo S.A.S."
+                placeholder="Tu nombre o el de tu firma"
                 autoComplete="organization"
                 required
                 value={regNombre}
@@ -465,6 +479,8 @@ export function AuthScreen({
                 onChange={(e) => setEmail(e.target.value)}
               />
             </div>
+            {regRol === 'CONTADOR' ? (
+              <>
             <div className="auth-field">
               <label htmlFor="auth-reg-plan">Plan (prueba de 30 días con estos cupos)</label>
               <select
@@ -490,6 +506,13 @@ export function AuthScreen({
                 onChange={(e) => setRegUnidades(e.target.value)}
               />
             </div>
+              </>
+            ) : (
+              <small style={{ color: 'var(--ink-2)', lineHeight: 1.5 }}>
+                Cuenta de administrador en prueba gratuita para tu conjunto (1 copropiedad, 30 días).
+                Al registrarte podrás crear tu conjunto de inmediato.
+              </small>
+            )}
             <div className="auth-field">
               <label htmlFor="auth-reg-pw">Contraseña</label>
               <input
@@ -669,7 +692,7 @@ export function AuthScreen({
                 setModo('register');
               }}
             >
-              ¿Eres contador o firma? Crea tu cuenta gratis (30 días)
+              Crea tu cuenta gratis (30 días)
             </button>
           </form>
         )}

@@ -1862,6 +1862,148 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn p9_registro_administrador_autogestionado_work() {
+        let router = app();
+
+        // Registro público como ADMINISTRADOR: el rol elegido se conserva y el
+        // plan queda en prueba para 1 copropiedad (ignora el plan pedido).
+        let reg = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/register")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "nombre": "Adriana Admin P9",
+                            "email": "admin.p9@vertika.co",
+                            "password": "claveSegura2026",
+                            "rol": "ADMINISTRADOR",
+                            "planCodigo": "ENTERPRISE"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(reg.status(), StatusCode::OK);
+        let reg_json = json_body(reg).await;
+        assert_eq!(reg_json["user"]["rol"], "ADMINISTRADOR");
+        assert_eq!(reg_json["user"]["planNombre"], "PRUEBA");
+        assert_eq!(reg_json["user"]["maxCopropiedades"], 1);
+
+        // Login posterior conserva el rol ADMINISTRADOR sin conjunto asignado.
+        let login = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/login")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "email": "admin.p9@vertika.co", "password": "claveSegura2026" })
+                            .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(login.status(), StatusCode::OK);
+        let login_json = json_body(login).await;
+        assert_eq!(login_json["user"]["rol"], "ADMINISTRADOR");
+        let tok_admin_p9 = login_json["token"].as_str().unwrap().to_string();
+
+        // Rol inválido en el registro -> 422.
+        let bad = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/register")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "nombre": "Rol Malo P9",
+                            "email": "rolmalo.p9@vertika.co",
+                            "password": "claveSegura2026",
+                            "rol": "SUPER_ADMIN"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        // El Administrador autogestionado crea SU conjunto (rol ADMINISTRADOR en él).
+        let co = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies")
+                    .header("authorization", format!("Bearer {tok_admin_p9}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "nit": "901999777-1",
+                            "razonSocial": "Conjunto Autogestionado P9 PH",
+                            "nombreCorto": "Autogestionado P9",
+                            "presupuestoAnual": 180000000
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(co.status(), StatusCode::CREATED);
+        let co_json = json_body(co).await;
+        let slug = co_json["copropiedad"]["id"].as_str().unwrap().to_string();
+
+        // Re-login: el rol en la empresa es ADMINISTRADOR (no Contador).
+        let login2 = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/login")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "email": "admin.p9@vertika.co", "password": "claveSegura2026" })
+                            .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(login2.status(), StatusCode::OK);
+        let login2_json = json_body(login2).await;
+        let roles = login2_json["user"]["roles"].as_array().unwrap();
+        assert!(
+            roles
+                .iter()
+                .any(|r| r["company_id"] == slug && r["role"] == "ADMINISTRADOR"),
+            "el creador autogestionado debe quedar como ADMINISTRADOR de su conjunto: {roles:?}"
+        );
+
+        // Segunda copropiedad: el cupo de prueba (1) la bloquea.
+        let co2 = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies")
+                    .header("authorization", format!("Bearer {tok_admin_p9}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "nit": "901999776-1",
+                            "razonSocial": "Segundo Conjunto P9 PH",
+                            "nombreCorto": "Segundo P9",
+                            "presupuestoAnual": 120000000
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(co2.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
     async fn p7_dispersion_persistente_con_acuse_work() {
         let router = app();
         let tok_contador = login_as(&router, "contador@vertika.co").await;

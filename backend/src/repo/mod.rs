@@ -173,6 +173,18 @@ impl Store {
         }
     }
 
+    /// Alta autoregistrada pública con rol elegido (CONTADOR o ADMINISTRADOR).
+    pub async fn create_self_registered(
+        &self,
+        req: CreateContadorRequest,
+        rol: Role,
+    ) -> Result<AuthUser, ApiError> {
+        match self {
+            Store::Memory(r) => r.create_self_registered(req, rol).await,
+            Store::Postgres(r) => r.create_self_registered(req, rol).await,
+        }
+    }
+
     pub async fn invite_contador(
         &self,
         req: InviteContadorRequest,

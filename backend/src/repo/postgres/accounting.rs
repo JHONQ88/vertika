@@ -1775,6 +1775,7 @@ impl PostgresRepo {
 
         let user_row = sqlx::query(
             "SELECT id, email, nombre, activo, is_super_admin, max_copropiedades, plan_nombre, expires_at,
+                    COALESCE(rol_registro, '') AS rol_registro,
                     COALESCE(token_version, 1) AS token_version
                FROM usuarios
               WHERE id = $1",
@@ -1789,6 +1790,7 @@ impl PostgresRepo {
             return Err(ApiError::Forbidden("Cuenta suspendida.".into()));
         }
         let max_copropiedades: i32 = user_row.try_get("max_copropiedades")?;
+        let rol_registro: String = user_row.try_get("rol_registro").unwrap_or_default();
         let plan_nombre: String = user_row.try_get("plan_nombre")?;
         let expires_at_dt: Option<DateTime<Utc>> = user_row.try_get("expires_at")?;
         let token_version: i32 = user_row.try_get("token_version")?;
@@ -2063,12 +2065,18 @@ impl PostgresRepo {
         }
 
         if !is_super_admin {
+            let rol_creador = if rol_registro.trim().eq_ignore_ascii_case("ADMINISTRADOR") {
+                "ADMINISTRADOR"
+            } else {
+                "CONTADOR"
+            };
             sqlx::query(
                 "INSERT INTO usuario_copropiedad_roles (usuario_id, copropiedad_id, rol)
-                 VALUES ($1, $2, 'CONTADOR') ON CONFLICT DO NOTHING",
+                 VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
             )
             .bind(owner_uuid)
             .bind(cid)
+            .bind(rol_creador)
             .execute(&mut *tx)
             .await?;
         }

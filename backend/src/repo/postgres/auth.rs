@@ -5,6 +5,7 @@ impl PostgresRepo {
         let user_row = sqlx::query(
             "SELECT id, email, nombre, password_hash, activo,
                     is_super_admin, max_copropiedades, plan_nombre, expires_at,
+                    COALESCE(rol_registro, '') AS rol_registro,
                     COALESCE(token_version, 1) AS token_version
                FROM usuarios
               WHERE LOWER(email) = LOWER($1)",
@@ -114,8 +115,12 @@ impl PostgresRepo {
         let primary_role = if is_super_admin {
             Role::SuperAdmin
         } else if roles.is_empty() && max_copropiedades >= 1 {
-            // Contador recién creado sin copropiedades aún (autoservicio)
-            Role::Contador
+            // Recién registrado sin copropiedades aún (autoservicio): se conserva
+            // el rol elegido al registrarse (Contador por defecto).
+            let rol_registro: String = user_row.try_get("rol_registro").unwrap_or_default();
+            Role::from_str_code(rol_registro.trim())
+                .filter(|r| matches!(r, Role::Contador | Role::Administrador))
+                .unwrap_or(Role::Contador)
         } else {
             roles.first().map(|r| r.role).unwrap_or(Role::Consejo)
         };
@@ -399,6 +404,25 @@ impl PostgresRepo {
         req: CreateContadorRequest,
         created_by: &str,
     ) -> Result<AuthUser, ApiError> {
+        self.create_contador_con_rol(req, created_by, Role::Contador)
+            .await
+    }
+
+    /// Alta autoregistrada (público): mismo camino, con el rol elegido.
+    pub async fn create_self_registered(
+        &self,
+        req: CreateContadorRequest,
+        rol: Role,
+    ) -> Result<AuthUser, ApiError> {
+        self.create_contador_con_rol(req, "registro-publico", rol).await
+    }
+
+    async fn create_contador_con_rol(
+        &self,
+        req: CreateContadorRequest,
+        created_by: &str,
+        rol: Role,
+    ) -> Result<AuthUser, ApiError> {
         let email = req.email.trim().to_lowercase();
         let nombre = req.nombre.trim().to_string();
         let password = req.password.trim();
@@ -406,7 +430,7 @@ impl PostgresRepo {
             return Err(ApiError::unprocessable("Ingresa un correo electrónico válido."));
         }
         if nombre.is_empty() {
-            return Err(ApiError::unprocessable("El nombre del contador es obligatorio."));
+            return Err(ApiError::unprocessable("El nombre es obligatorio."));
         }
         if password.len() < 8 {
             return Err(ApiError::unprocessable(
@@ -447,8 +471,8 @@ impl PostgresRepo {
         sqlx::query(
             "INSERT INTO usuarios (
                 id, email, nombre, password_hash, activo,
-                is_super_admin, max_copropiedades, plan_nombre, expires_at, created_by
-            ) VALUES ($1, $2, $3, $4, TRUE, FALSE, $5, $6, $7, $8)",
+                is_super_admin, max_copropiedades, plan_nombre, expires_at, created_by, rol_registro
+            ) VALUES ($1, $2, $3, $4, TRUE, FALSE, $5, $6, $7, $8, $9)",
         )
         .bind(uid)
         .bind(&email)
@@ -458,6 +482,7 @@ impl PostgresRepo {
         .bind(&plan_nombre)
         .bind(expires_at)
         .bind(creator_uuid)
+        .bind(rol.as_str())
         .execute(&mut *tx)
         .await?;
 
@@ -488,15 +513,16 @@ impl PostgresRepo {
             for (cid, slug) in matched {
                 sqlx::query(
                     "INSERT INTO usuario_copropiedad_roles (usuario_id, copropiedad_id, rol)
-                     VALUES ($1, $2, 'CONTADOR') ON CONFLICT DO NOTHING",
+                     VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
                 )
                 .bind(uid)
                 .bind(cid)
+                .bind(rol.as_str())
                 .execute(&mut *tx)
                 .await?;
                 roles.push(CompanyRole {
                     company_id: slug,
-                    role: Role::Contador,
+                    role: rol,
                 });
             }
         }
@@ -506,7 +532,7 @@ impl PostgresRepo {
             id: uid.to_string(),
             email,
             nombre,
-            rol: Role::Contador,
+            rol,
             roles,
             is_super_admin: false,
             max_copropiedades,

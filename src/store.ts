@@ -670,6 +670,7 @@ export const acciones = {
     nombre: string;
     email: string;
     password: string;
+    rol?: string;
     planCodigo?: string;
     unidades?: number;
   }): Promise<Resultado> {

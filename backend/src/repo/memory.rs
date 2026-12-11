@@ -574,6 +574,25 @@ impl MemoryRepo {
         req: CreateContadorRequest,
         created_by: &str,
     ) -> Result<AuthUser, ApiError> {
+        self.create_contador_con_rol(req, created_by, Role::Contador)
+            .await
+    }
+
+    /// Alta autoregistrada (público): mismo camino que el contador, con el rol elegido.
+    pub async fn create_self_registered(
+        &self,
+        req: CreateContadorRequest,
+        rol: Role,
+    ) -> Result<AuthUser, ApiError> {
+        self.create_contador_con_rol(req, "registro-publico", rol).await
+    }
+
+    async fn create_contador_con_rol(
+        &self,
+        req: CreateContadorRequest,
+        created_by: &str,
+        rol: Role,
+    ) -> Result<AuthUser, ApiError> {
         let email = req.email.trim().to_lowercase();
         let nombre = req.nombre.trim().to_string();
         let password = req.password.trim();
@@ -581,7 +600,7 @@ impl MemoryRepo {
             return Err(ApiError::unprocessable("Ingresa un correo electrónico válido."));
         }
         if nombre.is_empty() {
-            return Err(ApiError::unprocessable("El nombre del contador es obligatorio."));
+            return Err(ApiError::unprocessable("El nombre es obligatorio."));
         }
         if password.len() < 8 {
             return Err(ApiError::unprocessable(
@@ -620,7 +639,7 @@ impl MemoryRepo {
                 .filter(|c| scope.iter().any(|s| s == &c.id))
                 .map(|c| CompanyRole {
                     company_id: c.id.clone(),
-                    role: Role::Contador,
+                    role: rol,
                 })
                 .collect(),
             None => Vec::new(),
@@ -639,7 +658,7 @@ impl MemoryRepo {
             id: format!("usr-{}", Uuid::new_v4().simple()),
             email,
             nombre,
-            rol: Role::Contador,
+            rol,
             roles,
             is_super_admin: false,
             max_copropiedades,
@@ -2250,6 +2269,8 @@ impl MemoryRepo {
 
         let role_for_owner = if is_super_admin {
             Role::SuperAdmin
+        } else if g.users[user_idx].user.rol == Role::Administrador {
+            Role::Administrador
         } else {
             Role::Contador
         };

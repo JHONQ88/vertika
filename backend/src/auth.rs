@@ -180,6 +180,10 @@ pub struct RegisterRequest {
     pub plan_codigo: Option<String>,
     #[serde(default)]
     pub unidades: Option<i32>,
+    /// Rol elegido en el primer registro: CONTADOR (firma, con plan) o
+    /// ADMINISTRADOR (autogestión de su conjunto, prueba para 1 copropiedad).
+    #[serde(default)]
+    pub rol: Option<String>,
 }
 
 /// Checkout de suscripción (P2): crea la transacción PENDIENTE y devuelve los
