@@ -2442,7 +2442,8 @@ impl PostgresRepo {
 
         let emisor_base_nit = crate::ubl::normalize_nit_base(&parsed.emisor_nit);
         let tp_rows = sqlx::query(
-            "SELECT id, documento, retefuente_pct, reteica_pct, reteiva_pct
+            "SELECT id, COALESCE(clave_externa, id::text) AS ext_id, documento,
+                    retefuente_pct, reteica_pct, reteiva_pct
                FROM terceros
               WHERE copropiedad_id = $1",
         )
@@ -2457,10 +2458,13 @@ impl PostgresRepo {
 
         let (tp_uuid, tp_id_str, tp_rates) = if let Some(tp) = existing_tp {
             let id: Uuid = tp.try_get("id")?;
+            // QA v3 #2: las líneas viajan con la clave externa (como en todo el
+            // sistema); con el UUID quedaban huérfanas en Proveedores por pagar.
+            let ext_id: String = tp.try_get("ext_id")?;
             let rf: Decimal = tp.try_get("retefuente_pct")?;
             let ri: Decimal = tp.try_get("reteica_pct")?;
             let riva: Decimal = tp.try_get("reteiva_pct")?;
-            (id, id.to_string(), Some((rf, ri, riva)))
+            (id, ext_id, Some((rf, ri, riva)))
         } else {
             let new_tp_id = Uuid::new_v4();
             let ext_tp = format!("t-inb-{}", new_tp_id);
@@ -2479,7 +2483,7 @@ impl PostgresRepo {
             .bind(&from_addr)
             .execute(&mut *tx)
             .await?;
-            (new_tp_id, new_tp_id.to_string(), None)
+            (new_tp_id, ext_tp, None)
         };
 
         let lines = build_ubl_pre_entry_lines(&parsed, Some(&tp_id_str), tp_rates);

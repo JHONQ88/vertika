@@ -7378,17 +7378,37 @@ mod tests {
         assert_eq!(boot.status(), StatusCode::OK);
         let boot_json = json_body(boot).await;
         let pre_id = j1["preAsientoId"].as_str().unwrap();
-        let pre_doc = boot_json["estado"]["preAsientos"]
+        let pre_found = boot_json["estado"]["preAsientos"]
             .as_array()
             .unwrap()
             .iter()
             .find(|p| p["id"].as_str() == Some(pre_id))
-            .expect("el pre-asiento del buzón debe estar en el bootstrap")["documento"]
+            .expect("el pre-asiento del buzón debe estar en el bootstrap")
             .clone();
+        let pre_doc = pre_found["documento"].clone();
         assert_eq!(pre_doc["clase"], "FACTURA");
         assert!(pre_doc["fecha"].as_str().is_some_and(|s| !s.is_empty()));
         assert!(!pre_doc["items"].as_array().unwrap().is_empty());
         assert!(pre_doc["retenciones"].is_array());
+
+        // QA v3 #2: el buzón creó el proveedor y las líneas 220505 quedaron
+        // amarradas a su tercero_id (no "Proveedor sin asignar").
+        let terc = boot_json["datos"]["terceros"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["documento"]
+                .as_str()
+                .is_some_and(|d| d.split('-').next() == Some("900888777")))
+            .expect("el buzón debe crear el proveedor del XML");
+        let tid = terc["id"].as_str().unwrap();
+        let linea_220505 = pre_found["lineas"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["cuenta"].as_str() == Some("220505"))
+            .expect("el pre-asiento debe traer línea 220505");
+        assert_eq!(linea_220505["terceroId"].as_str(), Some(tid));
     }
 
     #[tokio::test]

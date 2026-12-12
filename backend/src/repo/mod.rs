@@ -1634,6 +1634,18 @@ pub fn last_day_of_period(period: &str) -> Result<String, ApiError> {
     Ok(last.format("%Y-%m-%d").to_string())
 }
 
+/// Corte de antigüedades: fin del periodo, pero nunca en el futuro respecto
+/// a hoy (una factura de hoy no puede tener 19 días por verse en diciembre).
+pub fn fecha_corte_periodo(period: &str) -> String {
+    let fin = last_day_of_period(period).unwrap_or_else(|_| period.to_string());
+    let hoy = Utc::now().format("%Y-%m-%d").to_string();
+    if fin > hoy {
+        hoy
+    } else {
+        fin
+    }
+}
+
 pub fn next_period_ym(period: &str) -> Result<String, ApiError> {
     let (year, month) = parse_year_month(period)?;
     let (ny, nm) = if month == 12 {
@@ -1971,7 +1983,7 @@ pub fn compute_cartera_rows(
     period: &str,
 ) -> Vec<CarteraFilaOut> {
     let threshold = Decimal::new(1, 2);
-    let fecha_corte = last_day_of_period(period).unwrap_or_else(|_| period.to_string());
+    let fecha_corte = fecha_corte_periodo(period);
     let mut periodos: Vec<String> = Vec::new();
     for c in entries {
         if c.estado != "ANULADO"
@@ -2151,7 +2163,7 @@ pub fn compute_cuentas_por_pagar(
     period: &str,
 ) -> Vec<ProveedorFilaOut> {
     let threshold = Decimal::new(1, 2);
-    let fecha_corte = last_day_of_period(period).unwrap_or_else(|_| period.to_string());
+    let fecha_corte = fecha_corte_periodo(period);
     struct Acc {
         nombre: String,
         documento: String,

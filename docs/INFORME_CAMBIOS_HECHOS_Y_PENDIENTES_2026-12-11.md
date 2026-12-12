@@ -402,6 +402,20 @@ Se verificó cada hallazgo de `informe_completo_qa_vertikaph.md` contra el códi
 
 ---
 
+## 23. Tercera verificación QA del agente externo (12-12-2026)
+
+El agente de QA reverificó en producción las correcciones de la §22 y confirmó 5 áreas ya corregidas (Consejo Inicio/Cartera con cifras reales, hidratación sin congelamiento, indicador de conexión sin falsa alerta y toasts bajo la barra superior). Quedaban 3 pendientes puntuales, verificados y corregidos así:
+
+- **#1 Fondo translúcido en 4 modales: matizado y endurecido.** Medido en navegador: el panel ya era blanco sólido (`rgb(255,255,255)`, opacidad 1, portal a `body`, z-index 200); lo translúcido era el velo del fondo (`rgba(15,27,45,.45)`) y el cajón móvil que quedaba abierto junto al modal al abrirlo desde el menú. Correcciones: velo más oscuro (`rgba(10,18,32,.62)`), blanco sólido explícito en `.modal`, y el cajón móvil ahora se cierra al abrir cualquier modal desde él. Verificado: modal sólido, sin cajón detrás.
+- **#2 Botón «Crear copropiedad» invisible tras error de NIT: reproducido y corregido.** Causa raíz en cascada CSS: `.btn:hover` (especificidad mayor) pintaba el fondo claro `surface-2` mientras el texto seguía blanco del primario cuando el mouse quedaba sobre el botón tras el clic. Ahora `.btn-primary:hover/:active` reafirma su fondo de acento. Medido tras el 409 con hover: fondo `rgb(11,122,85)`, texto blanco, `disabled=false` — legible (antes: `rgb(126,184,166)` casi blanco).
+- **#3 Chunk dinámico tras deploy: corregido.** `Failed to fetch dynamically imported module` al abrir vistas con la SPA abierta durante un deploy: nuevo `lazyWithRetry` (src/lib/lazyWithRetry.ts) en todas las rutas lazy de `App.tsx` y `main.tsx` + autorrecarga única desde el `ErrorBoundary` ante ChunkLoadError, con bandera en sessionStorage anti-bucle que se limpia al cargar bien. Sin recarga manual del usuario.
+
+**Pruebas:** frontend 52/52, build y lint limpios (backend sin cambios en esta tanda). **E2E local:** NIT duplicado → botón habilitado y legible con hover; modal sin cajón detrás y velo oscuro; navegación normal con lazyWithRetry sin regresiones.
+
+**Sigue abierto, sin cambio:** pasarela productiva, RADIAN, OCR, payouts bancarios reales y el primer piloto real; a 390px Cartera mantiene scroll interno (decisión de producto).
+
+---
+
 ## 24. Bugs del buzón de correo en Bandeja (crash y Administrador sin bandeja) (12-12-2026)
 
 La primera prueba real del buzón en producción (tras el fix de columna `correo`→`email`, ver nota al final de esta sección) radicó bien las facturas, pero la Bandeja reveló dos bugs encadenados:
@@ -417,14 +431,13 @@ Nota previa de esta misma prueba (correctivo de una línea, commit del fix de co
 
 ---
 
-## 23. Tercera verificación QA del agente externo (12-12-2026)
+## 25. Buzón DIAN: tercero amarrado al asentar y antigüedad acotada a hoy (12-12-2026)
 
-El agente de QA reverificó en producción las correcciones de la §22 y confirmó 5 áreas ya corregidas (Consejo Inicio/Cartera con cifras reales, hidratación sin congelamiento, indicador de conexión sin falsa alerta y toasts bajo la barra superior). Quedaban 3 pendientes puntuales, verificados y corregidos así:
+Con el flujo de correo ya validado E2E en producción (ambas facturas radicadas y contabilizadas: Contador en Edificio Los Pinos CC 3, Administrador en El Roble CC 1), la QA encontró un bug contable al asentar desde el buzón:
 
-- **#1 Fondo translúcido en 4 modales: matizado y endurecido.** Medido en navegador: el panel ya era blanco sólido (`rgb(255,255,255)`, opacidad 1, portal a `body`, z-index 200); lo translúcido era el velo del fondo (`rgba(15,27,45,.45)`) y el cajón móvil que quedaba abierto junto al modal al abrirlo desde el menú. Correcciones: velo más oscuro (`rgba(10,18,32,.62)`), blanco sólido explícito en `.modal`, y el cajón móvil ahora se cierra al abrir cualquier modal desde él. Verificado: modal sólido, sin cajón detrás.
-- **#2 Botón «Crear copropiedad» invisible tras error de NIT: reproducido y corregido.** Causa raíz en cascada CSS: `.btn:hover` (especificidad mayor) pintaba el fondo claro `surface-2` mientras el texto seguía blanco del primario cuando el mouse quedaba sobre el botón tras el clic. Ahora `.btn-primary:hover/:active` reafirma su fondo de acento. Medido tras el 409 con hover: fondo `rgb(11,122,85)`, texto blanco, `disabled=false` — legible (antes: `rgb(126,184,166)` casi blanco).
-- **#3 Chunk dinámico tras deploy: corregido.** `Failed to fetch dynamically imported module` al abrir vistas con la SPA abierta durante un deploy: nuevo `lazyWithRetry` (src/lib/lazyWithRetry.ts) en todas las rutas lazy de `App.tsx` y `main.tsx` + autorrecarga única desde el `ErrorBoundary` ante ChunkLoadError, con bandera en sessionStorage anti-bucle que se limpia al cargar bien. Sin recarga manual del usuario.
+- **«Proveedor sin asignar» en Proveedores por pagar (220505): causa raíz solo-Postgres.** El proveedor sí se creaba al radicar (la radicación es transaccional), pero las líneas del pre-asiento guardaban su **UUID interno**, mientras todo el sistema (catálogo de terceros, reporte server-side y agrupación local) identifica al tercero por su **clave externa** (`t-inb-…` para los creados por el buzón, `prov-…` en la semilla). Al asentar, la respuesta en sesión traía el UUID y la agrupación no encontraba el catálogo → deuda bajo «sin asignar» (riesgo: mezclar varios emisores nuevos, romper pago por proveedor/CE y la Exógena 1001). La versión en memoria siempre usó la clave, por eso las pruebas locales no lo cazaban. Corrección: el buzón de Postgres ahora selecciona `COALESCE(clave_externa, id::text)` para proveedores existentes y usa la clave recién creada para los nuevos — mismo contrato que memoria y que el resto de caminos (XML manual, CSV). Los comprobantes ya asentados tienen la FK correcta en BD (al insertar se resolvía por UUID o clave), así que se ven bien al recargar; el arreglo normaliza el alta futura y la respuesta en sesión. Aserción nueva en el test del buzón: la línea 220505 nace con el `terceroId` del proveedor creado.
+- **Antigüedad inflada en periodo abierto (detalle menor):** una factura del 12-dic mostraba 19 días porque el corte de edades era el fin de mes (31-dic). Ahora el corte es `min(fin de periodo, hoy)` en el motor (`fechaCorteDe` en `cuentasPorPagar`/`cartera`) y en el servidor (`fecha_corte_periodo` en `compute_cuentas_por_pagar`/`compute_cartera_rows`), con paridad front/back: en periodo cerrado la antigüedad sigue medida al fin de ese mes; en el abierto, contra hoy.
 
-**Pruebas:** frontend 52/52, build y lint limpios (backend sin cambios en esta tanda). **E2E local:** NIT duplicado → botón habilitado y legible con hover; modal sin cajón detrás y velo oscuro; navegación normal con lazyWithRetry sin regresiones.
+**Pruebas:** backend 77/77 (con la aserción de amarre del tercero), frontend 52/52, build y lint limpios. **E2E local:** factura de noviembre radicada por webhook y aprobada → el reporte de diciembre la agrupa bajo «Elevadores Andinos Ltda.» con su NIT y el facturado acumulado correcto, sin filas nuevas «sin asignar»; en navegador, Proveedores por pagar muestra al proveedor con su antigüedad acotada a hoy (cargo semilla más viejo: 68 días, no 87 al 31-dic).
 
 **Sigue abierto, sin cambio:** pasarela productiva, RADIAN, OCR, payouts bancarios reales y el primer piloto real; a 390px Cartera mantiene scroll interno (decisión de producto).

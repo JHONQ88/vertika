@@ -9,9 +9,16 @@ import type {
   Unidad,
 } from './types';
 import { CUENTAS, CUENTA_MAP } from './puc';
-import { diasVencido, fmtMoney, ultimoDia } from './format';
+import { diasVencido, fmtMoney, hoyISO, ultimoDia } from './format';
 
 const round100 = (n: number) => Math.round(n / 100) * 100;
+
+/** QA v3: el corte de antigüedades nunca va al futuro (hoy en periodo abierto). */
+function fechaCorteDe(periodo: string): string {
+  const fin = ultimoDia(periodo);
+  const hoy = hoyISO();
+  return fin > hoy ? hoy : fin;
+}
 const estaActivo = (c: Comprobante) => c.estado !== 'ANULADO';
 
 export function totalesLineas(lineas: Linea[]): { debito: number; credito: number } {
@@ -501,7 +508,7 @@ export function cartera(
   terceros: Tercero[],
   periodo: string,
 ): FilaCartera[] {
-  const fechaCorte = ultimoDia(periodo);
+  const fechaCorte = fechaCorteDe(periodo);
   const periodos = Array.from(
     new Set(
       comprobantes
@@ -598,7 +605,7 @@ export function cuentasPorPagar(
   terceros: Tercero[],
   periodo: string,
 ): FilaProveedorPagar[] {
-  const fechaCorte = ultimoDia(periodo);
+  const fechaCorte = fechaCorteDe(periodo);
   const map = new Map<
     string,
     {
