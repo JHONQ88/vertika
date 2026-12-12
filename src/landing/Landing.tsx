@@ -410,6 +410,8 @@ function Planes() {
 }
 
 export default function Landing() {
+  // Paneles legales desplegables (cerrados por defecto; los abre el footer o el toque).
+  const [legalAbierto, setLegalAbierto] = useState<string | null>(null);
   // Aparición suave al hacer scroll (se desactiva con prefers-reduced-motion en CSS).
   useEffect(() => {
     const els = document.querySelectorAll('.vl-reveal');
@@ -578,28 +580,58 @@ export default function Landing() {
 
         <section className="vl-seccion vl-legal vl-reveal" id="privacidad">
           <h2>Privacidad y términos, en lenguaje claro</h2>
-          <article id="terminos">
-            <h3>Tratamiento de datos personales (Ley 1581 de 2012)</h3>
-            <p>
-              Vértika trata los datos de propietarios, residentes y usuarios únicamente para prestar el
-              servicio de administración, recaudo y contabilidad a la copropiedad que los encarga. No
-              vendemos datos personales ni los usamos con fines distintos a ese servicio. Los titulares
-              pueden conocer, actualizar, rectificar, suprimir sus datos y revocar la autorización
-              escribiendo a los canales de contacto de esta página; responderemos dentro de los términos
-              de la ley. Cada copropiedad conserva la titularidad de su información y puede solicitar su
-              exportación o eliminación al terminar el servicio.
-            </p>
-          </article>
-          <article>
-            <h3>Términos de uso</h3>
-            <p>
-              El registro incluye 30 días de prueba sin tarjeta. Los planes, precios y límites de uso son
-              los publicados en esta página. La información cargada (censo, saldos, comprobantes y recaudos)
-              es responsabilidad de la copropiedad y de su contador; Vértika la procesa y la protege, pero
-              no la modifica ni la certifica. El servicio se presta tal cual en el navegador, sin aplicación
-              para instalar; puede tener interrupciones por mantenimiento o por causas ajenas al proveedor.
-            </p>
-          </article>
+          <details
+            id="datos"
+            open={legalAbierto === 'datos'}
+            onToggle={(e) => {
+              if (!(e.currentTarget as HTMLDetailsElement).open) setLegalAbierto(null);
+            }}
+          >
+            <summary
+              onClick={(e) => {
+                e.preventDefault();
+                setLegalAbierto(legalAbierto === 'datos' ? null : 'datos');
+              }}
+            >
+              Tratamiento de datos personales (Ley 1581 de 2012)
+            </summary>
+            <div className="vl-legal-cuerpo">
+              <p>
+                Vértika trata los datos de propietarios, residentes y usuarios únicamente para prestar el
+                servicio de administración, recaudo y contabilidad a la copropiedad que los encarga. No
+                vendemos datos personales ni los usamos con fines distintos a ese servicio. Los titulares
+                pueden conocer, actualizar, rectificar, suprimir sus datos y revocar la autorización
+                escribiendo a los canales de contacto de esta página; responderemos dentro de los términos
+                de la ley. Cada copropiedad conserva la titularidad de su información y puede solicitar su
+                exportación o eliminación al terminar el servicio.
+              </p>
+            </div>
+          </details>
+          <details
+            id="terminos"
+            open={legalAbierto === 'terminos'}
+            onToggle={(e) => {
+              if (!(e.currentTarget as HTMLDetailsElement).open) setLegalAbierto(null);
+            }}
+          >
+            <summary
+              onClick={(e) => {
+                e.preventDefault();
+                setLegalAbierto(legalAbierto === 'terminos' ? null : 'terminos');
+              }}
+            >
+              Términos de uso
+            </summary>
+            <div className="vl-legal-cuerpo">
+              <p>
+                El registro incluye 30 días de prueba sin tarjeta. Los planes, precios y límites de uso son
+                los publicados en esta página. La información cargada (censo, saldos, comprobantes y recaudos)
+                es responsabilidad de la copropiedad y de su contador; Vértika la procesa y la protege, pero
+                no la modifica ni la certifica. El servicio se presta tal cual en el navegador, sin aplicación
+                para instalar; puede tener interrupciones por mantenimiento o por causas ajenas al proveedor.
+              </p>
+            </div>
+          </details>
         </section>
 
         <Contacto />
@@ -610,8 +642,8 @@ export default function Landing() {
           <LogoMark size={22} /> Vértika, software para propiedad horizontal en Colombia
         </span>
         <span>Designed by Faroa</span>
-        <a href="#privacidad">Privacidad · Ley 1581 de 2012</a>
-        <a href="#terminos">Términos de uso</a>
+        <a href="#privacidad" onClick={() => setLegalAbierto('datos')}>Privacidad · Ley 1581 de 2012</a>
+        <a href="#terminos" onClick={() => setLegalAbierto('terminos')}>Términos de uso</a>
         <a href="/?ingresar">Ingresar a mi cuenta</a>
       </footer>
       <a className="vl-flotante" href={DEMO}>

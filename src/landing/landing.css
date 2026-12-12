@@ -61,11 +61,16 @@
 .vl .vl-cierre .vl-boton { background:#fff; color:var(--noche); }
 .vl-pie { display:flex; flex-wrap:wrap; justify-content:space-between; gap:12px; padding-block:28px; background:var(--noche); color:#cbd5e1; font-size:14px; }
 .vl-pie a { color:inherit; }
-.vl-legal { scroll-margin-top:80px; }
-.vl-legal article[id] { scroll-margin-top:80px; }
-.vl-legal article { max-width:760px; margin-top:22px; }
-.vl-legal h3 { font-size:17px; margin:0 0 6px; }
-.vl-legal p { margin:0; font-size:14.5px; line-height:1.65; color:var(--tinta2); }
+/* Legal plegado: dos paneles cerrados por defecto; solo se lee si se abren. */
+.vl-legal { scroll-margin-top:80px; padding-block:48px; }
+.vl-legal details[id] { scroll-margin-top:80px; }
+.vl-legal details { background:#fff; border:1px solid #dbe3ee; border-radius:12px; max-width:860px; margin:0 0 12px; }
+.vl-legal summary { display:flex; align-items:center; justify-content:space-between; gap:12px; cursor:pointer; list-style:none; font-weight:650; font-size:16px; padding:16px 20px; }
+.vl-legal summary::-webkit-details-marker { display:none; }
+.vl-legal summary::after { content:"+"; font-size:22px; line-height:1; color:var(--verde-hondo); }
+.vl-legal details[open] summary::after { content:"−"; }
+.vl-legal-cuerpo { padding:0 20px 18px; }
+.vl-legal-cuerpo p { margin:0; font-size:14.5px; line-height:1.65; color:var(--tinta2); }
 @media (max-width:900px) {
   .vl-hero,.vl-portal { grid-template-columns:1fr; gap:36px; }
   .vl-ciclo,.vl-planes { grid-template-columns:1fr 1fr; }
