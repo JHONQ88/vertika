@@ -112,7 +112,7 @@ function PanelHero() {
     <figure
       className="vl-herowin"
       role="img"
-      aria-label="Demostración de Vértika para el administrador: cartera por cobrar, recaudo del mes, disponible en bancos y conciliación bancaria automática con pagos PSE ya conciliados"
+      aria-label="Demostración de Vértika para el administrador: cartera por cobrar, recaudo del mes, disponible en bancos y conciliación de recaudos desde el extracto bancario con pagos ya aplicados"
     >
       <div aria-hidden="true">
         <div className="vl-win-shell">
@@ -172,10 +172,10 @@ function PanelHero() {
         </div>
         <div className="vl-win-conc">
           <div className="vl-win-conc-head">
-            <strong>Conciliación bancaria automática</strong>
+            <strong>Conciliación desde tu extracto bancario</strong>
             <span className="vl-win-head-r">
               <span className="vl-win-status">
-                <i /> Banco en línea
+                <i /> Extracto cargado
                 <span className="vl-win-extracto">
                   <em />
                 </span>
@@ -196,7 +196,7 @@ function PanelHero() {
               <span>{u.unidad}</span>
               <span>
                 <em className="vl-win-chip2">
-                  <Check size={11} /> Conciliado vía PSE
+                  <Check size={11} /> Pago conciliado
                 </em>
               </span>
               <span className="vl-win-hide-sm">{u.fecha}</span>
@@ -480,7 +480,7 @@ export default function Landing() {
             </p>
             <ul className="vl-datos">
               <li>
-                <Check size={15} aria-hidden="true" /> Cero digitación manual de extractos
+                <Check size={15} aria-hidden="true" /> Sin digitar recibo por recibo: sube tu extracto
               </li>
               <li>
                 <Check size={15} aria-hidden="true" /> Portal para el residente, sin app que instalar
@@ -494,6 +494,8 @@ export default function Landing() {
             <PanelHero />
           </div>
         </section>
+
+        <ListaDeCierre />
 
         <section className="vl-seccion vl-reveal" id="producto">
           <h2>Un mes de trabajo, en orden</h2>
@@ -516,9 +518,9 @@ export default function Landing() {
         <section className="vl-seccion vl-roles vl-reveal">
           <h2>Cada quien ve lo suyo</h2>
           <dl>
-            <div><dt><ClipboardList size={19} aria-hidden="true" /> Administrador</dt><dd>Es quien lo compra y lo usa todos los días: cobra la administración, concilia el banco, paga proveedores y responde al consejo y a la asamblea.</dd></div>
+            <div><dt><ClipboardList size={19} aria-hidden="true" /> Administrador</dt><dd>Deja de perseguir pagos uno por uno y de armar el mes en Excel: cobra la administración, concilia el banco, paga proveedores y llega al consejo y a la asamblea con el informe listo.</dd></div>
             <div><dt><Calculator size={19} aria-hidden="true" /> Contador</dt><dd>También se beneficia: recibe la contabilidad cuadrada y lista para cerrar, sin digitar dos veces lo que ya administraste.</dd></div>
-            <div><dt><ShieldCheck size={19} aria-hidden="true" /> Revisor fiscal y consejo</dt><dd>Consultan, dejan hallazgos y deciden las solicitudes de aprobación.</dd></div>
+            <div><dt><ShieldCheck size={19} aria-hidden="true" /> Revisor fiscal y consejo</dt><dd>Consultan las cifras en vivo, dejan hallazgos y deciden las solicitudes sin perseguir soportes por correo ni pedir capturas.</dd></div>
             <div><dt><Home size={19} aria-hidden="true" /> Residente</dt><dd>Consulta su estado de cuenta y descarga sus facturas desde el portal.</dd></div>
           </dl>
         </section>
@@ -534,7 +536,6 @@ export default function Landing() {
         </section>
 
         <Planes />
-        <ListaDeCierre />
 
         <section className="vl-seccion vl-preguntas vl-reveal">
           <h2>Preguntas frecuentes</h2>
