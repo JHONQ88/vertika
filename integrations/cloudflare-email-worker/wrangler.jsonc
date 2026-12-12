@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "vertika-inbound-invoices",
+  "main": "worker.js",
+  "compatibility_date": "2025-01-01",
+  "vars": {
+    "VERTIKA_WEBHOOK_URL": "https://vertika-api.onrender.com/api/v1/webhooks/inbound-invoice"
+  },
+  "observability": {
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "invocation_logs": true,
+      "persist": true
+    },
+    "traces": {
+      "enabled": false,
+      "head_sampling_rate": 1,
+      "persist": true
+    }
+  }
+}
