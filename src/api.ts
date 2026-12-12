@@ -225,7 +225,7 @@ export interface ReopenPeriodResponse {
 export interface UpsertUnitPayload {
   torre: string;
   numero: string;
-  tipo: 'APARTAMENTO' | 'CASA' | 'LOCAL';
+  tipo: 'APARTAMENTO' | 'CASA' | 'LOCAL' | 'PARQUEADERO' | 'DEPOSITO';
   area: number;
   coeficiente: number;
   matricula: string;
@@ -1613,6 +1613,7 @@ export interface PortalUnitStatement {
   propietarioDocumento: string;
   propietarioEmail: string;
   arrendatarioNombre?: string | null;
+  arrendatarioDocumento?: string | null;
   cuotaMensual: number;
   cargadoTotal: number;
   pagadoTotal: number;

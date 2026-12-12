@@ -2444,6 +2444,10 @@ pub fn compute_ejecucion(
         }
         let presupuesto = if alcance == "mensual" {
             ledger::round_cop(rubro.presupuesto_anual / Decimal::from(12))
+        } else if alcance == "acumulado" && mes >= 12 {
+            // QA #7: a diciembre el acumulado es el anual exacto, sin perder
+            // el residuo al redondear a centenas cada rubro.
+            rubro.presupuesto_anual
         } else if alcance == "acumulado" {
             ledger::round_cop(rubro.presupuesto_anual / Decimal::from(12) * Decimal::from(mes))
         } else {
@@ -3057,7 +3061,8 @@ pub fn default_rubros_for_company(company_id: &str, presupuesto_anual: Decimal) 
         ("IMP", "Imprevistos", "Administración", "519905", 4),
     ];
     let total_weight = Decimal::from(650);
-    defs.iter()
+    let mut rubros: Vec<FrontendRubro> = defs
+        .iter()
         .map(|(key, nombre, centro, cuenta, weight)| FrontendRubro {
             id: format!("rub-{company_id}-{key}"),
             empresa_id: company_id.into(),
@@ -3069,7 +3074,17 @@ pub fn default_rubros_for_company(company_id: &str, presupuesto_anual: Decimal) 
             proveedor_nombre: String::new(),
             proveedor_id: None,
         })
-        .collect()
+        .collect();
+    // QA #7: el residuo del redondeo por rubro va al mayor (ADM) para que la
+    // suma sea exactamente el presupuesto anual aprobado.
+    let suma: Decimal = rubros.iter().map(|r| r.presupuesto_anual).sum();
+    let diff = base - suma;
+    if diff != Decimal::ZERO {
+        if let Some(primero) = rubros.first_mut() {
+            primero.presupuesto_anual += diff;
+        }
+    }
+    rubros
 }
 
 pub fn extract_digits(raw: &str) -> String {

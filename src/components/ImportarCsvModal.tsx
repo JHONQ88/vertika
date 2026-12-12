@@ -191,6 +191,44 @@ export function ImportarCsvModal({
     return dups;
   }, [recaudosParsed, estado.comprobantes, empresa.id]);
 
+  // QA #4: la vista previa debe anunciar lo que realmente se aplicará,
+  // sin las referencias duplicadas (ya conciliadas o repetidas en el archivo).
+  const recaudosTotalEfectivo = useMemo(() => {
+    if (!recaudosParsed) return 0;
+    const refsActivas = new Set(
+      estado.comprobantes
+        .filter((c) => c.empresaId === empresa.id && c.estado !== 'ANULADO' && c.referencia)
+        .map((c) => c.referencia!.trim().toUpperCase()),
+    );
+    const vistas = new Set<string>();
+    let total = 0;
+    for (const r of recaudosParsed.rows) {
+      const ref = (r.referenciaBancaria ?? '').trim().toUpperCase();
+      if (ref && (refsActivas.has(ref) || vistas.has(ref))) continue;
+      if (ref) vistas.add(ref);
+      total += r.valorRecaudado;
+    }
+    return total;
+  }, [recaudosParsed, estado.comprobantes, empresa.id]);
+
+  const recaudosCanalesEfectivos = useMemo(() => {
+    if (!recaudosParsed) return {} as Record<string, number>;
+    const refsActivas = new Set(
+      estado.comprobantes
+        .filter((c) => c.empresaId === empresa.id && c.estado !== 'ANULADO' && c.referencia)
+        .map((c) => c.referencia!.trim().toUpperCase()),
+    );
+    const vistas = new Set<string>();
+    const canales: Record<string, number> = {};
+    for (const r of recaudosParsed.rows) {
+      const ref = (r.referenciaBancaria ?? '').trim().toUpperCase();
+      if (ref && (refsActivas.has(ref) || vistas.has(ref))) continue;
+      if (ref) vistas.add(ref);
+      canales[r.canalPago] = (canales[r.canalPago] ?? 0) + r.valorRecaudado;
+    }
+    return canales;
+  }, [recaudosParsed, estado.comprobantes, empresa.id]);
+
   const rubrosParsed = useMemo<RubrosParseResult | null>(() => {
     if (kind !== 'rubros') return null;
     if (xlsxSheets && xlsxSheets.length > 0) {
@@ -1290,8 +1328,11 @@ export function ImportarCsvModal({
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
               <Badge tone="info">{recaudosParsed.rows.length} recaudos detectados</Badge>
-              <Badge tone="ok">Total: {fmtMoney(recaudosParsed.totalRecaudado)}</Badge>
-              {Object.entries(recaudosParsed.canales).map(([canal, cnt]) => (
+              <Badge tone="ok">
+                {recaudosDuplicadosPrevios > 0 ? 'Total a aplicar: ' : 'Total: '}
+                {fmtMoney(recaudosDuplicadosPrevios > 0 ? recaudosTotalEfectivo : recaudosParsed.totalRecaudado)}
+              </Badge>
+              {Object.entries(recaudosCanalesEfectivos).map(([canal, cnt]) => (
                 <Badge key={canal} tone="neutral">
                   {canal}: {cnt}
                 </Badge>

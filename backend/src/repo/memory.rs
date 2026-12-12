@@ -5183,6 +5183,7 @@ impl MemoryRepo {
             propietario_documento: prop.map(|p| p.documento.clone()).unwrap_or_default(),
             propietario_email: prop.map(|p| p.email.clone()).unwrap_or_default(),
             arrendatario_nombre: arr.map(|a| a.nombre.clone()),
+            arrendatario_documento: arr.map(|a| a.documento.clone()),
             cuota_mensual: fig.cuota_mensual,
             cargado_total: fig.cargado_total,
             pagado_total: fig.pagado_total,

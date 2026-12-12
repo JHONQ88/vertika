@@ -93,6 +93,16 @@ export function PortalResidente({
     ? `https://wa.me/${brandWhatsappDigits.startsWith('57') ? brandWhatsappDigits : `57${brandWhatsappDigits}`}`
     : '';
 
+  // QA #6: la barra superior identifica a la persona autenticada (lo que
+  // digitó al ingresar), no siempre al propietario de la unidad.
+  const docIngresado = documentoInput.replace(/\D/g, '');
+  const arrDoc = stmt?.arrendatarioDocumento ?? '';
+  const esArrendatario =
+    arrDoc.length > 0 && docIngresado.length > 0 && docIngresado === arrDoc.replace(/\D/g, '');
+  const identidadDoc = esArrendatario
+    ? arrDoc
+    : documentoInput.trim() || stmt?.propietarioDocumento || '';
+
   const cargarEstado = useCallback(async (tok: string) => {
     setCargando(true);
     setError(null);
@@ -1128,7 +1138,10 @@ export function PortalResidente({
                   }}
                 >
                   <Icon name="users" size={16} />
-                  <span className="mono">{stmt.propietarioDocumento || stmt.propietarioNombre}</span>
+                  <span className="mono">{identidadDoc || stmt.propietarioNombre}</span>
+                  <span style={{ fontWeight: 400, color: '#52525B', fontSize: 12 }}>
+                    {esArrendatario ? 'Arrendataria' : 'Propietario/a'}
+                  </span>
                 </div>
                 <button
                   type="button"

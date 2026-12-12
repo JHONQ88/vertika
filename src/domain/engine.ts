@@ -306,9 +306,11 @@ export function ejecucionPresupuestal(
       const presupuesto =
         alcance === 'mensual'
           ? round100(rubro.presupuestoAnual / 12)
-          : alcance === 'acumulado'
-            ? round100((rubro.presupuestoAnual / 12) * mes)
-            : rubro.presupuestoAnual;
+          : alcance === 'acumulado' && mes >= 12
+            ? rubro.presupuestoAnual
+            : alcance === 'acumulado'
+              ? round100((rubro.presupuestoAnual / 12) * mes)
+              : rubro.presupuestoAnual;
       const pct = presupuesto > 0 ? (ejecutado / presupuesto) * 100 : 0;
       const estado: FilaEjecucion['estado'] =
         alcance === 'anual'

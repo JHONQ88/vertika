@@ -216,6 +216,29 @@ export function tienePermiso(rol: UserRole | undefined, permiso: Permiso): boole
   return rol === 'CONTADOR' || rol === 'ADMINISTRADOR';
 }
 
+/**
+ * Espejo exacto de `filter_bootstrap_by_role` del backend: ¿el bootstrap de
+ * este usuario viene SIN ledger (pre-asientos/comprobantes filtrados)?
+ * La compuerta anterior dependía de la matriz (`ver_libros`): si la matriz
+ * habilitaba ver_libros a un Consejo, el front calculaba local con el ledger
+ * vacío y los KPIs salían en $ 0. Ahora manda la misma regla que el servidor:
+ * operador sin Contador, o Consejo sin Revisor, viene sin libros.
+ */
+export function bootstrapSinLibros(user: AuthUser): boolean {
+  if (!apiEnabled) return false;
+  if (user.rol === 'SUPER_ADMIN' || user.isSuperAdmin) return false;
+  const roles = user.roles ?? [];
+  const hasContador = user.rol === 'CONTADOR' || roles.some((r) => r.role === 'CONTADOR');
+  const hasRevisor =
+    user.rol === 'REVISOR_FISCAL' || roles.some((r) => r.role === 'REVISOR_FISCAL');
+  const hasOperador =
+    hasContador ||
+    user.rol === 'ADMINISTRADOR' ||
+    roles.some((r) => r.role === 'ADMINISTRADOR');
+  if (hasOperador) return !hasContador;
+  return !hasRevisor;
+}
+
 export interface AuthSession {
   user: AuthUser;
   token: string | null;

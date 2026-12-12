@@ -1386,7 +1386,7 @@ kbd {
   justify-content: center;
   z-index: 200;
   padding: 20px;
-  animation: fade 0.15s ease;
+  /* QA #3: sin fade del overlay — el panel nace sólido desde el frame 0. */
 }
 @keyframes fade {
   from {
@@ -1485,13 +1485,12 @@ kbd {
   animation: pop 0.16s ease;
 }
 @keyframes pop {
+  /* Sin opacity: el panel es blanco sólido desde el primer frame (solo se mueve). */
   from {
     transform: translateY(8px) scale(0.99);
-    opacity: 0;
   }
   to {
     transform: none;
-    opacity: 1;
   }
 }
 .modal-head {
@@ -1769,8 +1768,9 @@ kbd {
 /* ── Toasts ─────────────────────────────────────────────────────────────── */
 .toasts {
   position: fixed;
-  /* QA U2: debajo de la topbar (60px) para no tapar ayuda ni el chip de usuario. */
-  top: 68px;
+  /* QA U2+v3 #5: abajo a la derecha — ni la topbar ni los botones del
+     encabezado de cada vista quedan tapados. */
+  bottom: 16px;
   right: 16px;
   z-index: 210;
   display: flex;

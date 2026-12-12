@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { apiEnabled, type EjecucionFilaApi, type ResumenPeriodoApi } from '../api';
+import { type EjecucionFilaApi, type ResumenPeriodoApi } from '../api';
 import { fmtMoney, fmtPct, fmtPeriodo } from '../domain/format';
 import { ejecucionPresupuestal, resumenPeriodo, type AlcancePresupuesto } from '../domain/engine';
 import { descargarArchivo, generarEjecucionPresupuestalCSV } from '../domain/reports';
@@ -7,6 +7,7 @@ import { puedeFuncion, useMatrizRoles } from '../domain/roles';
 import { CUENTAS } from '../domain/puc';
 import {
   acciones,
+  bootstrapSinLibros,
   DATOS,
   rubrosDe,
   tercerosDe,
@@ -29,10 +30,7 @@ export function Presupuesto(props: VistaProps) {
     auth.user.rol === 'CONTADOR' || auth.user.rol === 'SUPER_ADMIN' || auth.user.isSuperAdmin === true;
   const puedeVerLibros = puedeFuncion(auth.user.rol, 'ver_libros', empresa.id);
   // M6: sin ver_libros no hay ledger local; la ejecución viene del servidor.
-  const sinLibros =
-    apiEnabled &&
-    (auth.user.rol === 'ADMINISTRADOR' || auth.user.rol === 'CONSEJO') &&
-    !puedeVerLibros;
+  const sinLibros = bootstrapSinLibros(auth.user);
   const [ejecucionApi, setEjecucionApi] = useState<{
     filas: EjecucionFilaApi[];
     resumen: ResumenPeriodoApi;

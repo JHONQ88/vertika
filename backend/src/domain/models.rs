@@ -1514,6 +1514,8 @@ pub struct PortalUnitStatement {
     pub propietario_documento: String,
     pub propietario_email: String,
     pub arrendatario_nombre: Option<String>,
+    #[serde(default)]
+    pub arrendatario_documento: Option<String>,
     pub cuota_mensual: Decimal,
     pub cargado_total: Decimal,
     pub pagado_total: Decimal,

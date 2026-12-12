@@ -38,7 +38,7 @@ type Tab = 'puc' | 'unidades' | 'terceros';
 type SubTabUnidades = 'censo' | 'vehiculos' | 'mascotas';
 
 const TIPOS_PUC_EDITABLES: CuentaPuc['tipo'][] = ['ACTIVO', 'PASIVO', 'PATRIMONIO', 'INGRESO', 'GASTO'];
-const TIPOS_UNIDAD: Unidad['tipo'][] = ['APARTAMENTO', 'CASA', 'LOCAL'];
+const TIPOS_UNIDAD: Unidad['tipo'][] = ['APARTAMENTO', 'CASA', 'LOCAL', 'PARQUEADERO', 'DEPOSITO'];
 const OCUPACION_OPCIONES: Array<{ value: TipoOcupacion; label: string }> = [
   { value: 'PROPIETARIO_RESIDENTE', label: 'Propietario Residente' },
   { value: 'ARRENDADO', label: 'Arrendado' },

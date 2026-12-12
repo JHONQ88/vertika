@@ -311,7 +311,7 @@ impl PostgresRepo {
         tx: &mut Transaction<'_, Postgres>,
         company_id: &str,
         unit_id: &str,
-    ) -> Result<(FrontendCopropiedad, Uuid, FrontendUnidad, String, String, String, Option<String>, String, String), ApiError> {
+    ) -> Result<(FrontendCopropiedad, Uuid, FrontendUnidad, String, String, String, Option<String>, Option<String>, String, String), ApiError> {
         let company_row = Self::resolve_company_tx(tx, company_id).await?;
         let comp_meta = sqlx::query(
             "SELECT nit, razon_social, COALESCE(nombre_corto, razon_social) AS nombre_corto,
@@ -418,7 +418,8 @@ impl PostgresRepo {
                     COALESCE(tp.documento, '') AS prop_doc,
                     COALESCE(tp.email, '') AS prop_email,
                     COALESCE(ta.clave_externa, ta.id::text) AS arr_ext,
-                    ta.nombre AS arr_nombre
+                    ta.nombre AS arr_nombre,
+                    COALESCE(ta.documento, '') AS arr_doc
                FROM unidades_inmobiliarias u
                LEFT JOIN vinculos_unidad_tercero vp
                  ON vp.unidad_id = u.id AND vp.rol_en_unidad = 'PROPIETARIO' AND vp.activo = TRUE
@@ -471,6 +472,12 @@ impl PostgresRepo {
         let prop_doc: String = unit_row.try_get("prop_doc")?;
         let prop_email: String = unit_row.try_get("prop_email")?;
         let arr_nombre: Option<String> = unit_row.try_get("arr_nombre")?;
+        let arr_doc_raw: String = unit_row.try_get("arr_doc")?;
+        let arr_doc: Option<String> = if arr_doc_raw.trim().is_empty() {
+            None
+        } else {
+            Some(arr_doc_raw)
+        };
 
         Ok((
             company_dto,
@@ -480,6 +487,7 @@ impl PostgresRepo {
             prop_doc,
             prop_email,
             arr_nombre,
+            arr_doc,
             integrity_secret,
             p2p_secret,
         ))
@@ -520,7 +528,7 @@ impl PostgresRepo {
         unit_id: &str,
     ) -> Result<PortalUnitStatement, ApiError> {
         let mut tx = self.db.pool.begin().await?;
-        let (company, company_uuid, unit, prop_nombre, prop_doc, prop_email, arr_nombre, _, _) =
+        let (company, company_uuid, unit, prop_nombre, prop_doc, prop_email, arr_nombre, arr_doc, _, _) =
             Self::load_portal_company_and_unit_tx(&mut tx, company_id, unit_id).await?;
         let entries = Self::load_entries_query(&mut tx, Some(company_uuid), None).await?;
         let fig = compute_unit_portal_figures(&company, &unit, &entries);
@@ -603,6 +611,7 @@ impl PostgresRepo {
             propietario_documento: prop_doc,
             propietario_email: prop_email,
             arrendatario_nombre: arr_nombre,
+            arrendatario_documento: arr_doc,
             cuota_mensual: fig.cuota_mensual,
             cargado_total: fig.cargado_total,
             pagado_total: fig.pagado_total,
@@ -1024,6 +1033,7 @@ impl PostgresRepo {
             prop_nombre,
             prop_doc,
             prop_email,
+            _,
             _,
             integrity_secret,
             p2p_secret,

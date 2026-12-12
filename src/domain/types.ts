@@ -101,7 +101,7 @@ export interface Unidad {
   empresaId: string;
   torre: string;
   numero: string;
-  tipo: 'APARTAMENTO' | 'CASA' | 'LOCAL';
+  tipo: 'APARTAMENTO' | 'CASA' | 'LOCAL' | 'PARQUEADERO' | 'DEPOSITO';
   area: number;
   coeficiente: number;
   matricula: string;

@@ -12,6 +12,7 @@ import { fmtMoney, fmtPeriodo, hoyISO } from '../domain/format';
 import { descargarArchivo, generarArchivoDispersionCsv, type FilaDispersion } from '../domain/reports';
 import {
   acciones,
+  bootstrapSinLibros,
   contratosDe,
   DATOS,
   esPeriodoBloqueado,
@@ -32,10 +33,7 @@ export function ProveedoresPagar(props: VistaProps) {
     (tienePermiso(auth.user.rol, 'maestros') && puedeFuncion(auth.user.rol, 'pagar_proveedores', empresa.id));
   const bloqueado = esPeriodoBloqueado(estado, estado.periodo);
   // M6: sin ver_libros no hay ledger local; CxP y CE vienen del servidor.
-  const sinLibros =
-    apiEnabled &&
-    (auth.user.rol === 'ADMINISTRADOR' || auth.user.rol === 'CONSEJO') &&
-    !puedeFuncion(auth.user.rol, 'ver_libros', empresa.id);
+  const sinLibros = bootstrapSinLibros(auth.user);
   const [proveedoresApi, setProveedoresApi] = useState<{
     proveedores: ProveedorFilaApi[];
     ces: CesApi[];

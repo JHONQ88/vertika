@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { apiEnabled, fetchCompanyEntriesApi, type ResumenOperativoApi } from '../api';
+import { fetchCompanyEntriesApi, type ResumenOperativoApi } from '../api';
 import {
   cartera,
   ejecucionPresupuestal,
@@ -18,6 +18,7 @@ import {
   DATOS,
   esPeriodoBloqueado,
   mantenimientosDe,
+  bootstrapSinLibros,
   mascotasDe,
   personalOperativoDe,
   pqrsDe,
@@ -41,12 +42,9 @@ export function Inicio(props: VistaProps) {
   const esLectura = esRevisor || esConsejo;
   const esContador = !esAdmin && !esLectura;
   const bloqueado = esPeriodoBloqueado(estado, estado.periodo);
-  // M6: sin ver_libros el ledger no viaja en el bootstrap; los KPIs vienen
-  // del resumen operativo calculado en el servidor.
-  const sinLibros =
-    apiEnabled &&
-    (rol === 'ADMINISTRADOR' || rol === 'CONSEJO') &&
-    !puedeFuncion(rol, 'ver_libros', empresa.id);
+  // M6 + QA #1: la compuerta espeja el filtro del servidor (roles asignados),
+  // no la matriz: si el bootstrap viene sin ledger, los KPIs van al servidor.
+  const sinLibros = bootstrapSinLibros(auth.user);
   const [resumenApi, setResumenApi] = useState<ResumenOperativoApi | null>(null);
   // E1 (QA): si el resumen del servidor falla, los KPIs NO deben verse como
   // $ 0 silenciosos: se avisa explícitamente que no cargaron.
@@ -55,7 +53,14 @@ export function Inicio(props: VistaProps) {
   useEffect(() => {
     if (!sinLibros) return;
     let cancelled = false;
-    void acciones.cargarResumenOperativo(estado.periodo).then((res) => {
+    void (async () => {
+      let res = await acciones.cargarResumenOperativo(estado.periodo);
+      // Un arranque en frío de Render puede tumbar el primer intento: un
+      // reintento corto antes de declarar el error (nada de KPIs en $ 0).
+      if (!res.ok && !cancelled) {
+        await new Promise((r) => setTimeout(r, 2500));
+        if (!cancelled) res = await acciones.cargarResumenOperativo(estado.periodo);
+      }
       if (cancelled) return;
       if (res.ok) {
         setResumenApi(res.resumen ?? null);
@@ -64,7 +69,7 @@ export function Inicio(props: VistaProps) {
         setResumenApi(null);
         setErrorResumen(res.error ?? 'No se pudieron cargar los indicadores del servidor.');
       }
-    });
+    })();
     return () => {
       cancelled = true;
     };

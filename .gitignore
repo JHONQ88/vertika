@@ -46,4 +46,7 @@ backups/
 *.dump
 *.sql.gz
 
+# Videos generados (promo local, ~10 MB; no van al repo)
+videos/
+
 

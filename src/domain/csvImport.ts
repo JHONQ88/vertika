@@ -117,7 +117,7 @@ export interface UnidadCsvRow {
   torre: string;
   piso: number | null;
   numero: string;
-  tipo: 'APARTAMENTO' | 'CASA' | 'LOCAL';
+  tipo: 'APARTAMENTO' | 'CASA' | 'LOCAL' | 'PARQUEADERO' | 'DEPOSITO';
   area: number;
   coeficiente: number;
   matricula: string;
@@ -657,10 +657,12 @@ function normalizeTerceroTipo(raw: string): Tercero['tipo'] {
   return 'PROVEEDOR';
 }
 
-function normalizeUnidadTipo(raw: string): 'APARTAMENTO' | 'CASA' | 'LOCAL' {
+function normalizeUnidadTipo(raw: string): 'APARTAMENTO' | 'CASA' | 'LOCAL' | 'PARQUEADERO' | 'DEPOSITO' {
   const s = raw.trim().toUpperCase();
   if (s.startsWith('CAS')) return 'CASA';
   if (s.startsWith('LOC') || s.startsWith('OFI')) return 'LOCAL';
+  if (s.startsWith('PARQ') || s.includes('ESTACION') || s.includes('GARAJE')) return 'PARQUEADERO';
+  if (s.startsWith('DEP') || s.startsWith('CUARTO') || s.includes('BODEGA')) return 'DEPOSITO';
   return 'APARTAMENTO';
 }
 

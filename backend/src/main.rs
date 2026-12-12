@@ -5864,6 +5864,11 @@ mod tests {
         assert!(!rubros.iter().any(|r| r.cuenta == "513515"));
         let sum: rust_decimal::Decimal = rubros.iter().map(|r| r.presupuesto_anual).sum();
         assert_eq!(sum, rust_decimal::Decimal::from(650_000_000));
+
+        // QA #7: con $240M el redondeo por rubro dejaba $239.999.900.
+        let rubros240 = repo::default_rubros_for_company("test-co", rust_decimal::Decimal::from(240_000_000));
+        let sum240: rust_decimal::Decimal = rubros240.iter().map(|r| r.presupuesto_anual).sum();
+        assert_eq!(sum240, rust_decimal::Decimal::from(240_000_000));
     }
 
     #[tokio::test]

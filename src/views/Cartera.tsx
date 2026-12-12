@@ -19,7 +19,7 @@ import {
 } from '../domain/reports';
 import { fmtCoef, fmtMoney, fmtPeriodo, hoyISO } from '../domain/format';
 import { puedeFuncion, useMatrizRoles } from '../domain/roles';
-import { acciones, DATOS, esPeriodoBloqueado, tienePermiso, useAuth } from '../store';
+import { acciones, bootstrapSinLibros, DATOS, esPeriodoBloqueado, tienePermiso, useAuth } from '../store';
 import type { EtapaCobro } from '../domain/types';
 import type { VistaProps } from '../ui-types';
 import { ImportarCsvModal } from '../components/ImportarCsvModal';
@@ -119,10 +119,7 @@ export function Cartera(props: VistaProps) {
   // consume calculada en el servidor (reports/cartera).
   // Operan sin ledger quienes tienen el bootstrap filtrado: Administrador y
   // Consejo sin ver_libros (sus reportes ya los autorizan en el servidor).
-  const sinLibros =
-    apiEnabled &&
-    (auth.user.rol === 'ADMINISTRADOR' || auth.user.rol === 'CONSEJO') &&
-    !puedeFuncion(auth.user.rol, 'ver_libros', empresa.id);
+  const sinLibros = bootstrapSinLibros(auth.user);
   const [filasApi, setFilasApi] = useState<FilaCartera[] | null>(null);
   // E1 (QA): un fallo del reporte no puede disfrazarse de «0 unidades al día».
   const [errorCarteraApi, setErrorCarteraApi] = useState<string | null>(null);
