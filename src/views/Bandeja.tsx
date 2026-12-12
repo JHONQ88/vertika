@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { apiEnabled, getCompanyInboundInvoicesApi, type CompanyInboundInvoicesResponse } from '../api';
 import type { Linea, PreAsiento } from '../domain/types';
 import { CUENTAS, CUENTA_MAP } from '../domain/puc';
 import { fmtFecha, fmtMoney, fmtPeriodo } from '../domain/format';
@@ -19,6 +20,75 @@ interface BandejaProps extends VistaProps {
 }
 
 let manualLineSeq = 0;
+
+/**
+ * Aviso permanente del buzón de facturas del conjunto: la tarjeta detallada
+ * (remitentes autorizados, historial) vive en Ajustes, pero el correo debe
+ * verse donde el contador trabaja — aquí llegan radicadas las facturas.
+ */
+function BuzonBanner({ empresaId, toast }: { empresaId: string; toast: VistaProps['toast'] }) {
+  const [data, setData] = useState<CompanyInboundInvoicesResponse | null>(null);
+
+  useEffect(() => {
+    if (!apiEnabled) return;
+    let cancelled = false;
+    void getCompanyInboundInvoicesApi(empresaId)
+      .then((res) => {
+        if (!cancelled) setData(res);
+      })
+      .catch(() => {
+        if (!cancelled) setData(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [empresaId]);
+
+  if (!apiEnabled || !data) return null;
+
+  const copiar = () => {
+    void navigator.clipboard?.writeText(data.inboundAddress);
+    toast({ tone: 'ok', title: 'Correo del buzón copiado', msg: data.inboundAddress });
+  };
+
+  return (
+    <div
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 10,
+        flexWrap: 'wrap',
+        padding: '10px 14px',
+        marginBottom: 12,
+        borderRadius: 10,
+        border: '1px solid var(--line)',
+        background: 'var(--surface-2)',
+        fontSize: 13,
+      }}
+    >
+      <span className="entry-icon">
+        <Icon name="receipt" size={16} />
+      </span>
+      <div style={{ flex: '1 1 320px', minWidth: 240 }}>
+        <strong>Buzón de facturas de este conjunto: </strong>
+        <span className="mono" style={{ wordBreak: 'break-all' }}>
+          {data.inboundAddress}
+        </span>
+        <div style={{ color: 'var(--muted)', marginTop: 2 }}>
+          Pide a tus proveedores copiar este correo con el XML adjunto al enviarte una factura
+          electrónica: llega radicada aquí, en la Bandeja, para tu revisión. La configuración de
+          remitentes autorizados está en Ajustes → Buzón de Facturas Electrónicas.
+        </div>
+      </div>
+      <Badge tone={data.inboundConfigured ? 'ok' : 'warn'}>
+        {data.inboundConfigured ? 'Dominio activo' : 'Pendiente dominio'}
+      </Badge>
+      <Btn size="xs" variant="outline" onClick={copiar}>
+        Copiar correo
+      </Btn>
+    </div>
+  );
+}
 
 export function Bandeja({
   empresa,
@@ -43,6 +113,7 @@ export function Bandeja({
   if (!pre) {
     return (
       <>
+        <BuzonBanner empresaId={empresa.id} toast={toast} />
         <Empty
           icon="check"
           title="Bandeja limpia"
@@ -108,8 +179,10 @@ export function Bandeja({
   };
 
   return (
-    <div className="tray">
-      <aside className="tray-list">
+    <>
+      <BuzonBanner empresaId={empresa.id} toast={toast} />
+      <div className="tray">
+        <aside className="tray-list">
         <div className="tray-list-head">
           <div>
             <strong>Pre-asientos IA</strong>
@@ -341,6 +414,7 @@ export function Bandeja({
           toast={toast}
         />
       )}
-    </div>
+      </div>
+    </>
   );
 }
