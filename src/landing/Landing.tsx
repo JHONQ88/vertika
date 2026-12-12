@@ -27,6 +27,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { apiEnabled, fetchSubscriptionPlansApi } from '../api';
+import { LogoMark } from '../components/LogoMark';
 import '@fontsource-variable/archivo/wdth.css';
 import './landing.css';
 
@@ -34,22 +35,7 @@ const WHATSAPP = '573117899147';
 const wa = (texto: string) => `https://wa.me/${WHATSAPP}?text=${encodeURIComponent(texto)}`;
 const DEMO = wa('Hola, quiero una demostración de Vértika.');
 
-// Marca Vértika (misma geometría del favicon): squircle degradado + Λ + punto.
-function LogoMark({ size = 34 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true" focusable="false">
-      <defs>
-        <linearGradient id="vl-logo-g" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#12B886" />
-          <stop offset="100%" stopColor="#0B7285" />
-        </linearGradient>
-      </defs>
-      <rect width="32" height="32" rx="9" fill="url(#vl-logo-g)" />
-      <path d="M9 23.5 16 8.5l7 15" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
-      <circle cx="16" cy="23.5" r="1.7" fill="#fff" />
-    </svg>
-  );
-}
+// Marca Vértika compartida con el login: ver components/LogoMark.tsx.
 
 const PLANES = [
   { codigo: 'BASICO', nombre: 'Básico', precio: '149.000', uds: 60, copro: '1 copropiedad' },

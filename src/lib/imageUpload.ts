@@ -12,6 +12,34 @@ export function normalizeBrandHex(raw?: string): string {
   return /^#[0-9a-fA-F]{6}$/.test(clean) ? clean.toUpperCase() : '#0F766E';
 }
 
+/**
+ * QA U4: oscurece el color de marca hasta que el texto blanco sobre él
+ * cumpla contraste WCAG ≥ 4.5:1 (botones primarios y banners del portal).
+ * Un color de conjunto claro ya no produce botones ilegibles.
+ */
+export function asegurarContrasteBlanco(raw?: string): string {
+  const norm = normalizeBrandHex(raw);
+  let r = Number.parseInt(norm.slice(1, 3), 16);
+  let g = Number.parseInt(norm.slice(3, 5), 16);
+  let b = Number.parseInt(norm.slice(5, 7), 16);
+  const luminancia = () => {
+    const lin = (v: number) => {
+      const s = v / 255;
+      return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    };
+    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  };
+  let intentos = 0;
+  while (intentos < 25 && 1.05 / (luminancia() + 0.05) < 4.5) {
+    r = Math.round(r * 0.9);
+    g = Math.round(g * 0.9);
+    b = Math.round(b * 0.9);
+    intentos += 1;
+  }
+  const hex = (v: number) => v.toString(16).padStart(2, '0').toUpperCase();
+  return `#${hex(r)}${hex(g)}${hex(b)}`;
+}
+
 export function hexToSoftBg(hex?: string, alpha = 0.14): string {
   const clean = normalizeBrandHex(hex).slice(1);
   const r = Number.parseInt(clean.slice(0, 2), 16);

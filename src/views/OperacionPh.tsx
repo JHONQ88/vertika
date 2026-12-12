@@ -1883,11 +1883,16 @@ export function OperacionPh(
           </label>
           <label className="field">
             <span>Costo mensual (COP)</span>
+            {/* QA U6: texto de solo dígitos — el type=number controlado no
+                dejaba borrar el 0 ni aceptaba montos escritos con puntos. */}
             <input
-              type="number"
-              min={0}
-              value={mntForm.costoMensual}
-              onChange={(e) => setMntForm({ ...mntForm, costoMensual: Math.max(0, Number(e.target.value) || 0) })}
+              type="text"
+              inputMode="numeric"
+              placeholder="0"
+              value={mntForm.costoMensual > 0 ? String(mntForm.costoMensual) : ''}
+              onChange={(e) =>
+                setMntForm({ ...mntForm, costoMensual: Number(e.target.value.replace(/\D/g, '')) || 0 })
+              }
             />
           </label>
           <label className="field">

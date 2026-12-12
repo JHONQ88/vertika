@@ -124,12 +124,21 @@ export function Cartera(props: VistaProps) {
     (auth.user.rol === 'ADMINISTRADOR' || auth.user.rol === 'CONSEJO') &&
     !puedeFuncion(auth.user.rol, 'ver_libros', empresa.id);
   const [filasApi, setFilasApi] = useState<FilaCartera[] | null>(null);
+  // E1 (QA): un fallo del reporte no puede disfrazarse de «0 unidades al día».
+  const [errorCarteraApi, setErrorCarteraApi] = useState<string | null>(null);
 
   useEffect(() => {
     if (!sinLibros) return;
     let cancelled = false;
     void acciones.cargarCarteraReporte(estado.periodo).then((res) => {
-      if (!cancelled && res.ok) setFilasApi(res.filas ?? []);
+      if (cancelled) return;
+      if (res.ok) {
+        setFilasApi(res.filas ?? []);
+        setErrorCarteraApi(null);
+      } else {
+        setFilasApi(null);
+        setErrorCarteraApi(res.error ?? 'No se pudo cargar la cartera del servidor.');
+      }
     });
     return () => {
       cancelled = true;
@@ -809,6 +818,24 @@ export function Cartera(props: VistaProps) {
         </div>
       )}
 
+      {sinLibros && errorCarteraApi && (
+        <div
+          role="alert"
+          style={{
+            padding: '10px 14px',
+            borderRadius: 10,
+            border: '1px solid #FDE68A',
+            background: '#FFFBEB',
+            color: '#92400E',
+            fontSize: 13,
+            marginBottom: 14,
+          }}
+        >
+          <strong>No se pudo cargar la cartera del servidor</strong> ({errorCarteraApi}). Las cifras
+          siguientes pueden no estar actualizadas; recarga la página o revisa tu conexión.
+        </div>
+      )}
+
       <div className="stat-grid">
         <Stat label="Cartera total" value={fmtMoney(totales.saldo)} tone={totales.saldo > 0 ? 'warn' : 'ok'} icon="wallet" />
         <Stat label="Cartera vencida" value={fmtMoney(totales.vencida)} tone={totales.vencida > 0 ? 'error' : 'neutral'} icon="alert" />
@@ -869,9 +896,9 @@ export function Cartera(props: VistaProps) {
                 <th className="num">Cargado</th>
                 <th className="num">Pagado</th>
                 <th className="num">Saldo</th>
-                <th>Antigüedad</th>
+                <th title="Antigüedad máxima de la deuda">Edad</th>
                 <th>Estado</th>
-                <th>Gestión cobro</th>
+                <th title="Etapa de gestión de cobro">Cobro</th>
                 <th>Acciones</th>
               </tr>
             </thead>

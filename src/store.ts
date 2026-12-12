@@ -43,6 +43,7 @@ import {
 import {
   ApiError,
   apiEnabled,
+  esErrorConexion,
   esFalloSinSesion,
   approvePreEntryApi,
   billPeriodApi,
@@ -74,6 +75,7 @@ import {
   fetchCarteraReporteApi,
   fetchEjecucionReporteApi,
   fetchProveedoresReporteApi,
+  fetchCompanyAuditApi,
   fetchResumenOperativoApi,
   previewCloseApi,
   copyThirdPartiesApi,
@@ -1083,7 +1085,9 @@ export const acciones = {
       return { ok: true, detalle: `${creada.nombreCorto} (${creada.nit})` };
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'No se pudo crear la copropiedad.';
-      setSyncStatus({ syncing: false, lastError: msg });
+      // E4 (QA): un 4xx de negocio (NIT duplicado, cupo) no es caída de red:
+      // no encender «Revisar conexión» por errores de validación.
+      setSyncStatus({ syncing: false, lastError: esErrorConexion(e) ? msg : null });
       return { ok: false, error: msg };
     }
   },
@@ -3658,6 +3662,22 @@ export const acciones = {
     }
   },
 
+  /**
+   * U6 (QA): la bitácora del bootstrap puede venir desactualizada en sesión
+   * (las acciones operativas no re-sincronizan la auditoría); esta carga
+   * fresca trae los eventos registrados en el servidor hasta ahora.
+   */
+  async cargarAuditoria(): Promise<Resultado> {
+    if (!apiEnabled) return { ok: true };
+    try {
+      const lista = await fetchCompanyAuditApi(empresaActiva(state).id);
+      commitLocal({ ...state, auditoria: lista });
+      return { ok: true };
+    } catch (e: unknown) {
+      return { ok: false, error: e instanceof Error ? e.message : 'No se pudo cargar la bitácora.' };
+    }
+  },
+
   /// Pagos reportados por residentes («Ya pagué») para la bandeja de verificación.
   async listarPagosReportados(): Promise<Resultado & { pagos?: PagoReportadoApi[] }> {
     if (!apiEnabled) return { ok: false, error: 'La bandeja requiere el backend.' };
@@ -4080,7 +4100,14 @@ async function bootstrapFromApi(requestedCompanyId?: string) {
       return;
     }
     const msg = e instanceof Error ? e.message : 'Backend no disponible; operando en modo local.';
-    setSyncStatus({ syncing: false, hydrated: true, switchingCompanyName: null, lastError: msg });
+    // E2/E4 (QA): hidratado SIEMPRE (nada de «Cargando…» eterno) y el aviso
+    // de conexión solo ante fallo de red/timeout/5xx.
+    setSyncStatus({
+      syncing: false,
+      hydrated: true,
+      switchingCompanyName: null,
+      lastError: esErrorConexion(e) ? msg : null,
+    });
   }
 }
 

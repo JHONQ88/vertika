@@ -535,12 +535,14 @@ export function Presupuesto(props: VistaProps) {
                             </Btn>
                             <Btn
                               size="xs"
-                              variant="ghost"
+                              variant="outline"
                               icon="x"
                               aria-label={`Eliminar rubro ${f.rubro.nombre}`}
                               title="Eliminar rubro"
                               onClick={() => void borrarRubro(f.rubro)}
-                            />
+                            >
+                              Eliminar
+                            </Btn>
                           </div>
                         )}
                       </td>

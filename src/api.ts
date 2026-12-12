@@ -136,6 +136,16 @@ export function esFalloSinSesion(e: unknown): boolean {
   return e instanceof ApiError && e.status === 401;
 }
 
+/**
+ * E4 (QA): solo es «Revisar conexión» un fallo de red/timeout/5xx. Un 4xx de
+ * negocio (NIT duplicado, validación, cupo) NO es caída de red y jamás debe
+ * encender el indicador ámbar de conexión.
+ */
+export function esErrorConexion(e: unknown): boolean {
+  if (e instanceof ApiError) return e.status === 0 || e.status >= 500;
+  return e instanceof TypeError;
+}
+
 function extraerErrores(details: unknown): string[] {
   if (!details) return [];
   if (Array.isArray(details)) {
@@ -285,15 +295,33 @@ const esEndpointPublicoPortal = (path: string) =>
 async function request<T>(
   path: string,
   init?: RequestInit,
-  opts: { auth?: RequestAuth } = {},
+  opts: { auth?: RequestAuth; timeoutMs?: number } = {},
 ): Promise<T> {
   const auth = opts.auth ?? (esEndpointPublicoPortal(path) ? 'none' : 'staff');
   const token = auth === 'staff' ? getAuthToken() : null;
   const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
-  const res = await fetch(`${API_URL}${path}`, {
-    headers: { 'Content-Type': 'application/json', ...authHeaders, ...(init?.headers || {}) },
-    ...init,
-  });
+  // E2 (QA): sin timeout, un fetch colgado (arranque en frío, red lenta)
+  // deja el bootstrap en promesa eterna y la app en «Cargando…» para siempre.
+  const ctrl = opts.timeoutMs ? new AbortController() : undefined;
+  const timer = ctrl ? window.setTimeout(() => ctrl.abort(), opts.timeoutMs) : undefined;
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}`, {
+      headers: { 'Content-Type': 'application/json', ...authHeaders, ...(init?.headers || {}) },
+      ...init,
+      signal: ctrl?.signal ?? init?.signal,
+    });
+  } catch (e: unknown) {
+    if (timer) window.clearTimeout(timer);
+    if (ctrl?.signal.aborted) {
+      throw new ApiError(
+        0,
+        'Se agotó el tiempo de espera al contactar Vértika. Revisa tu conexión e inténtalo de nuevo.',
+      );
+    }
+    throw e;
+  }
+  if (timer) window.clearTimeout(timer);
   if (!res.ok) {
     // Un 401 del portal o de un endpoint público nunca debe cerrar la sesión staff.
     if (
@@ -981,12 +1009,20 @@ export async function fetchBootstrap(companyId?: string): Promise<BootstrapPaylo
   const qs = companyId
     ? `?companyId=${encodeURIComponent(companyId)}`
     : '?scope=active';
-  return request<BootstrapPayload>(`/api/v1/bootstrap${qs}`);
+  // El bootstrap es la compuerta de hidratación: nunca debe colgar la app.
+  return request<BootstrapPayload>(`/api/v1/bootstrap${qs}`, undefined, { timeoutMs: 25_000 });
+}
+
+/** Bitácora fresca de la copropiedad (subconjunto de auditoría del servidor). */
+export async function fetchCompanyAuditApi(companyId: string): Promise<EventoAuditoria[]> {
+  return request<EventoAuditoria[]>(`/api/v1/companies/${encodeURIComponent(companyId)}/audit`, undefined, {
+    timeoutMs: 25_000,
+  });
 }
 
 export async function fetchPucApi(companyId?: string): Promise<BackendLedgerAccount[]> {
   const qs = companyId ? `?company_id=${encodeURIComponent(companyId)}` : '';
-  return request<BackendLedgerAccount[]>(`/api/v1/puc${qs}`);
+  return request<BackendLedgerAccount[]>(`/api/v1/puc${qs}`, undefined, { timeoutMs: 25_000 });
 }
 
 export async function saveState(estado: EstadoApp): Promise<void> {

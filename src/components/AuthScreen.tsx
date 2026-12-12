@@ -3,6 +3,7 @@ import { apiEnabled, DEMO_MODE_ENABLED, forgotPasswordApi, resetPasswordApi } fr
 import { acciones, DEMO_PERFILES, useAuth } from '../store';
 import type { ToastData } from '../ui-types';
 import { ToastStack } from './ui';
+import { LogoMark } from './LogoMark';
 import type { Toast } from '../ui-types';
 
 export function AuthScreen({
@@ -191,17 +192,6 @@ export function AuthScreen({
           margin-bottom: 24px;
           color: #F8FAFC;
         }
-        .auth-brand-badge {
-          width: 36px;
-          height: 36px;
-          border-radius: 8px;
-          background: #108A5E;
-          display: grid;
-          place-items: center;
-          font-weight: 700;
-          font-size: 18px;
-          color: #FFFFFF;
-        }
         .auth-brand-name {
           display: block;
           font-weight: 700;
@@ -381,7 +371,7 @@ export function AuthScreen({
       `}</style>
 
       <div className="auth-brand">
-        <div className="auth-brand-badge">V</div>
+        <LogoMark size={36} />
         <div>
           <span className="auth-brand-name">VÉRTIKA</span>
           <span className="auth-brand-sub">Propiedad horizontal</span>

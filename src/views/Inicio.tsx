@@ -48,12 +48,22 @@ export function Inicio(props: VistaProps) {
     (rol === 'ADMINISTRADOR' || rol === 'CONSEJO') &&
     !puedeFuncion(rol, 'ver_libros', empresa.id);
   const [resumenApi, setResumenApi] = useState<ResumenOperativoApi | null>(null);
+  // E1 (QA): si el resumen del servidor falla, los KPIs NO deben verse como
+  // $ 0 silenciosos: se avisa explícitamente que no cargaron.
+  const [errorResumen, setErrorResumen] = useState<string | null>(null);
 
   useEffect(() => {
     if (!sinLibros) return;
     let cancelled = false;
     void acciones.cargarResumenOperativo(estado.periodo).then((res) => {
-      if (!cancelled && res.ok) setResumenApi(res.resumen ?? null);
+      if (cancelled) return;
+      if (res.ok) {
+        setResumenApi(res.resumen ?? null);
+        setErrorResumen(null);
+      } else {
+        setResumenApi(null);
+        setErrorResumen(res.error ?? 'No se pudieron cargar los indicadores del servidor.');
+      }
     });
     return () => {
       cancelled = true;
@@ -490,6 +500,24 @@ export function Inicio(props: VistaProps) {
         onClose={() => setPagoSuscripcionAbierto(false)}
         toast={toast}
       />
+
+      {sinLibros && errorResumen && (
+        <div
+          role="alert"
+          style={{
+            padding: '10px 14px',
+            borderRadius: 10,
+            border: '1px solid #FDE68A',
+            background: '#FFFBEB',
+            color: '#92400E',
+            fontSize: 13,
+            marginBottom: 14,
+          }}
+        >
+          <strong>No se pudieron cargar los indicadores del servidor</strong> ({errorResumen}). Las
+          cifras siguientes pueden no estar actualizadas; recarga la página o revisa tu conexión.
+        </div>
+      )}
 
       <div className="stat-grid">
         {esContador ? (

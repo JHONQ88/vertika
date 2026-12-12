@@ -7,7 +7,9 @@
   --muted: #64748b;
   --line: #e2e8f0;
   --line-2: #cbd5e1;
-  --accent: #0e9f6e;
+  /* QA U4: el acento debe dar contraste ≥4.5:1 con texto blanco (botones
+     primarios); #0e9f6e apenas llegaba a ~2.9:1. */
+  --accent: #0b7a55;
   --accent-strong: #0b7a55;
   --accent-soft: #e6f7f0;
   --navy: #0b1a2b;
@@ -1755,9 +1757,10 @@ kbd {
 /* ── Toasts ─────────────────────────────────────────────────────────────── */
 .toasts {
   position: fixed;
-  top: 16px;
+  /* QA U2: debajo de la topbar (60px) para no tapar ayuda ni el chip de usuario. */
+  top: 68px;
   right: 16px;
-  z-index: 120;
+  z-index: 210;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -2555,9 +2558,12 @@ button,
 
 /* QA U2/Gap5: tablas contenidas en escritorio estrecho y móvil (390px). */
 @media (max-width: 1400px) {
+  .table {
+    font-size: 11.5px;
+  }
   .table td,
   .table th {
-    padding: 7px 8px;
+    padding: 6px 6px;
   }
 }
 @media (max-width: 640px) {

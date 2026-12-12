@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { apiEnabled, DEMO_MODE_ENABLED } from '../api';
 import type { EstadoApp } from '../domain/types';
 import { CUENTAS } from '../domain/puc';
@@ -315,7 +316,8 @@ export function CommandPalette({
     return Array.from(mapa.entries());
   }, [resultados]);
 
-  return (
+  // QA U1: portal al body, igual que el Modal compartido.
+  return createPortal(
     <div className="overlay overlay-top" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="palette">
         <div className="palette-input">
@@ -386,7 +388,8 @@ export function CommandPalette({
           </span>
         </footer>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

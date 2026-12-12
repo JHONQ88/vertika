@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   fetchPortalCompanyApi,
   fetchPortalStatementApi,
@@ -15,6 +15,7 @@ import { fmtCoef, fmtFecha, fmtMoney, fmtPeriodo } from '../domain/format';
 import { descargarArchivo, generarCuentaDeCobroHTML, generarPazYSalvoHTML } from '../domain/reports';
 import { Icon } from '../components/Icon';
 import { Badge, Btn, Logo, Modal } from '../components/ui';
+import { asegurarContrasteBlanco } from '../lib/imageUpload';
 
 type TurnstileApi = {
   render: (
@@ -77,8 +78,10 @@ export function PortalResidente({
   const [legalModal, setLegalModal] = useState<'terminos' | 'privacidad' | null>(null);
   const [facturaMesActiva, setFacturaMesActiva] = useState<string | null>(null);
 
-  const brandColor =
-    (stmt?.portalColorPrimario || companyInfo?.portalColorPrimario || '#0F766E').trim() || '#0F766E';
+  // QA U4: el color de marca se oscurece hasta cumplir contraste con blanco.
+  const brandColor = asegurarContrasteBlanco(
+    stmt?.portalColorPrimario || companyInfo?.portalColorPrimario || '#0F766E',
+  );
   const brandLogoUrl = (stmt?.portalLogoUrl || companyInfo?.portalLogoUrl || '').trim();
   const brandCoverUrl = (stmt?.portalCoverUrl || companyInfo?.portalCoverUrl || '').trim();
   const brandWelcome =
@@ -779,13 +782,16 @@ export function PortalResidente({
     return (
       <div
         className="portal-split"
-        style={{
-          minHeight: '100dvh',
-          display: 'grid',
-          gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
-          background: '#FFFFFF',
-          color: '#111113',
-        }}
+        style={
+          {
+            minHeight: '100dvh',
+            display: 'grid',
+            gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
+            background: '#FFFFFF',
+            color: '#111113',
+            '--tenant-accent': brandColor,
+          } as CSSProperties
+        }
       >
         <style>{`
           @media (max-width: 899px) {
@@ -991,7 +997,18 @@ export function PortalResidente({
   }
 
   return (
-    <div style={{ minHeight: '100dvh', background: '#FAFAFA', color: '#111113' }}>
+    <div
+      style={
+        {
+          minHeight: '100dvh',
+          background: '#FAFAFA',
+          color: '#111113',
+          // QA U4: los botones primarios del portal usan el color de marca
+          // (ya oscurecido a contraste ≥4.5:1), no el acento global.
+          '--tenant-accent': brandColor,
+        } as CSSProperties
+      }
+    >
       <style>{`
         .portal-hero-row {
           display: flex;

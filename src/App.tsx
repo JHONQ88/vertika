@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useState, type CSSProperties } from 'react';
 import type { PreAsiento } from './domain/types';
 import { acarrearPreAsiento } from './domain/engine';
-import { hexToSoftBg, normalizeBrandHex } from './lib/imageUpload';
+import { asegurarContrasteBlanco, hexToSoftBg } from './lib/imageUpload';
 import { acciones, empresaActiva, esPeriodoBloqueado, tieneCopropiedades, tienePermiso, useAuth, useEstado, useSyncStatus, DATOS } from './store';
 import { fmtPeriodo } from './domain/format';
 import { MobileBottomNav, MobileDrawer, Sidebar, Topbar } from './components/Shell';
@@ -67,6 +67,15 @@ export default function App() {
   const [authLocked, setAuthLocked] = useState(false);
   const [supportSession, setSupportSession] = useState<AdminSupportSessionResponse | null>(null);
   const [supportNow, setSupportNow] = useState(() => Date.now());
+  // E2 (QA): si la hidratación se cuelga (red caída, backend frío), la pantalla
+  // de carga no puede ser eterna: a los 30 s ofrece salir del atolladero.
+  const [cargaLenta, setCargaLenta] = useState(false);
+  if (syncStatus.hydrated && cargaLenta) setCargaLenta(false);
+  useEffect(() => {
+    if (syncStatus.hydrated || !auth.token) return;
+    const t = window.setTimeout(() => setCargaLenta(true), 30_000);
+    return () => window.clearTimeout(t);
+  }, [syncStatus.hydrated, auth.token]);
 
   useEffect(() => {
     if (!supportSession) return;
@@ -386,6 +395,29 @@ export default function App() {
             <span style={{ fontSize: 13, color: 'var(--ink-2)' }}>
               Sincronizando el periodo y los datos aislados de la empresa activa
             </span>
+            {cargaLenta && (
+              <div style={{ marginTop: 16 }}>
+                <p style={{ fontSize: 13, color: '#92400E', margin: '0 0 12px' }}>
+                  Esto está tardando más de lo normal. Puede ser tu conexión o que el servidor
+                  esté despertando. Puedes reintentar o cerrar sesión e ingresar de nuevo.
+                </p>
+                <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
+                  <Btn size="sm" variant="primary" onClick={() => window.location.reload()}>
+                    Reintentar
+                  </Btn>
+                  <Btn
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      acciones.cerrarSesion();
+                      setAuthLocked(true);
+                    }}
+                  >
+                    Cerrar sesión e ingresar
+                  </Btn>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -453,7 +485,8 @@ export default function App() {
     ? Math.max(1, Math.ceil((new Date(activeSupport.expiresAt).getTime() - supportNow) / 60000))
     : 0;
 
-  const tenantAccent = normalizeBrandHex(empresa.portalColorPrimario || empresa.color);
+  // QA U4: el acento del conjunto se oscurece si el blanco no contrasta.
+  const tenantAccent = asegurarContrasteBlanco(empresa.portalColorPrimario || empresa.color);
   const appThemeStyle = {
     '--tenant-accent': tenantAccent,
     '--tenant-accent-soft': hexToSoftBg(tenantAccent, 0.14),

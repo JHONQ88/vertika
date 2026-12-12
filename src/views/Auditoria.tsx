@@ -43,6 +43,12 @@ export function Auditoria({ empresa, estado, toast }: VistaProps) {
   const [severidadH, setSeveridadH] = useState('OBSERVACION');
   const [guardandoH, setGuardandoH] = useState(false);
 
+  // U6 (QA): refresca la bitácora desde el servidor al abrir la vista; lo que
+  // se registró en esta sesión solo llegaba tras recargar la página.
+  useEffect(() => {
+    void acciones.cargarAuditoria();
+  }, [empresa.id]);
+
   const eventosEmpresa = useMemo(
     () =>
       estado.auditoria.filter(

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { Comprobante, Tercero, Unidad } from '../domain/types';
 import { CUENTA_MAP } from '../domain/puc';
 import { fmtFecha, fmtMoney, fmtPeriodo } from '../domain/format';
@@ -45,7 +46,9 @@ export function DetalleComprobante({
     }
   };
 
-  return (
+  // QA U1: portal al body — ningún ancestro con transform/stacking puede
+  // dejar tarjetas del fondo por encima del drawer.
+  return createPortal(
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <aside className="drawer">
         <header className="drawer-head">
@@ -161,6 +164,7 @@ export function DetalleComprobante({
           )}
         </div>
       </aside>
-    </div>
+    </div>,
+    document.body,
   );
 }

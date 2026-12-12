@@ -14,7 +14,12 @@ import {
   periodosDelAnio,
   ultimoDia,
 } from '../src/domain/format';
-import { BRAND_COLOR_PRESETS, hexToSoftBg, normalizeBrandHex } from '../src/lib/imageUpload';
+import {
+  BRAND_COLOR_PRESETS,
+  asegurarContrasteBlanco,
+  hexToSoftBg,
+  normalizeBrandHex,
+} from '../src/lib/imageUpload';
 
 describe('Módulo 01 · Formato colombiano y marca de copropiedad', () => {
   it('formatea montos COP enteros, con decimales, porcentajes y coeficientes', () => {
@@ -48,5 +53,25 @@ describe('Módulo 01 · Formato colombiano y marca de copropiedad', () => {
     assert.equal(normalizeBrandHex('invalido'), '#0F766E');
     assert.equal(normalizeBrandHex(undefined), '#0F766E');
     assert.equal(hexToSoftBg('#1E3A8A', 0.2), 'rgba(30, 58, 138, 0.2)');
+  });
+
+  it('QA U4: asegurarContrasteBlanco oscurece colores claros hasta contraste ≥ 4.5:1 con blanco', () => {
+    const contraste = (hex: string) => {
+      const lin = (v: number) => {
+        const s = v / 255;
+        return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      };
+      const r = Number.parseInt(hex.slice(1, 3), 16);
+      const g = Number.parseInt(hex.slice(3, 5), 16);
+      const b = Number.parseInt(hex.slice(5, 7), 16);
+      return 1.05 / (0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b) + 0.05);
+    };
+    // El verde histórico #0E9F6E apenas daba ~2.9:1 con blanco.
+    assert.ok(contraste('#0E9F6E') < 4.5);
+    assert.ok(contraste(asegurarContrasteBlanco('#0E9F6E')) >= 4.5);
+    assert.ok(contraste(asegurarContrasteBlanco('#FACC15')) >= 4.5);
+    // Un color ya oscuro no se altera.
+    assert.equal(asegurarContrasteBlanco('#0F766E'), '#0F766E');
+    assert.equal(asegurarContrasteBlanco(undefined), '#0F766E');
   });
 });
