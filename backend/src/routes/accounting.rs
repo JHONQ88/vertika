@@ -81,7 +81,11 @@ fn filter_bootstrap_by_companies(val: &mut Value, allowed: &[String]) {
     }
 }
 
-fn filter_bootstrap_by_role(val: &mut Value, ctx: &auth::AuthContext) {
+fn filter_bootstrap_by_role(
+    val: &mut Value,
+    ctx: &auth::AuthContext,
+    admin_preentry_companies: &std::collections::HashSet<String>,
+) {
     if ctx.is_super_admin() {
         return;
     }
@@ -101,15 +105,30 @@ fn filter_bootstrap_by_role(val: &mut Value, ctx: &auth::AuthContext) {
                 .iter()
                 .any(|r| r.role == Role::Contador);
         if !has_contador {
+            // QA v3 #2: si la matriz de una copropiedad habilita
+            // `contabilizar_facturas` al ADMINISTRADOR, su bandeja SÍ viaja
+            // (solo los pre-asientos de esas copropiedades); el ledger sigue
+            // fuera (M6) y aprobar/editar queda gated por require_funcion.
+            let retain_preentries = |items: &mut Vec<Value>| {
+                items.retain(|p| {
+                    p.get("empresaId")
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|cid| admin_preentry_companies.contains(cid))
+                });
+            };
             if let Some(estado) = val.get_mut("estado").and_then(|v| v.as_object_mut()) {
-                estado.insert("preAsientos".into(), Value::Array(Vec::new()));
+                if let Some(Value::Array(items)) = estado.get_mut("preAsientos") {
+                    retain_preentries(items);
+                }
                 // M6: el Administrador opera con reportes server-side
                 // (cartera/proveedores/ejecución/resumen); el ledger completo
                 // ya no viaja en su bootstrap.
                 estado.insert("comprobantes".into(), Value::Array(Vec::new()));
             }
             if let Some(datos) = val.get_mut("datos").and_then(|v| v.as_object_mut()) {
-                datos.insert("preAsientos".into(), Value::Array(Vec::new()));
+                if let Some(Value::Array(items)) = datos.get_mut("preAsientos") {
+                    retain_preentries(items);
+                }
             }
         }
         return;
@@ -202,7 +221,29 @@ pub async fn bootstrap(
         if let Some(allowed) = &allowed_opt {
             filter_bootstrap_by_companies(&mut bundle, allowed);
         }
-        filter_bootstrap_by_role(&mut bundle, &ctx);
+        // QA v3 #2: copropiedades cuya matriz habilita la bandeja al
+        // Administrador (`contabilizar_facturas`); ver filter_bootstrap_by_role.
+        let mut admin_preentry_companies = std::collections::HashSet::new();
+        if let Some(allowed) = &allowed_opt {
+            for slug in allowed {
+                if let Ok(Some(matriz)) = state.store.company_matriz_roles(slug).await {
+                    let permitido = matriz
+                        .get("ADMINISTRADOR")
+                        .and_then(|r| r.get("contabilizar_facturas"))
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or_else(|| {
+                            crate::domain::permisos::permiso_por_defecto(
+                                "ADMINISTRADOR",
+                                "contabilizar_facturas",
+                            )
+                        });
+                    if permitido {
+                        admin_preentry_companies.insert(slug.clone());
+                    }
+                }
+            }
+        }
+        filter_bootstrap_by_role(&mut bundle, &ctx, &admin_preentry_companies);
     }
     Ok(Json(bundle))
 }
@@ -372,7 +413,9 @@ pub async fn update_pre_entry_lines(
         .pre_entry_company_id(&id)
         .await?
         .ok_or_else(|| ApiError::NotFound(format!("Pre-asiento '{id}' no encontrado.")))?;
-    ctx.require_company_roles(&company_id, &[Role::Contador])?;
+    // QA v3 #2: el Administrador también opera la bandeja si su matriz lo habilita.
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    require_funcion(&state.store, &ctx, &company_id, "contabilizar_facturas").await?;
     let updated = state.store.update_pre_entry_lines(&id, req.lineas).await?;
     Ok(Json(serde_json::to_value(updated).unwrap_or_else(|_| json!({}))))
 }
@@ -388,7 +431,8 @@ pub async fn approve_pre_entry(
         .pre_entry_company_id(&id)
         .await?
         .ok_or_else(|| ApiError::NotFound(format!("Pre-asiento '{id}' no encontrado.")))?;
-    ctx.require_company_roles(&company_id, &[Role::Contador])?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    require_funcion(&state.store, &ctx, &company_id, "contabilizar_facturas").await?;
     let out = state
         .store
         .approve_pre_entry(&id, &ctx.actor_label())
@@ -407,7 +451,8 @@ pub async fn reject_pre_entry(
         .pre_entry_company_id(&id)
         .await?
         .ok_or_else(|| ApiError::NotFound(format!("Pre-asiento '{id}' no encontrado.")))?;
-    ctx.require_company_roles(&company_id, &[Role::Contador])?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    require_funcion(&state.store, &ctx, &company_id, "contabilizar_facturas").await?;
     let ev = state
         .store
         .reject_pre_entry(&id, &ctx.actor_label())

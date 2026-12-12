@@ -3605,6 +3605,66 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn qa3_admin_with_matriz_contabilizar_sees_and_approves_preentries() {
+        let router = app();
+        let tok_contador = login_as(&router, "contador@vertika.co").await;
+        let tok_admin = login_as(&router, "admin@vertika.co").await;
+
+        // El Contador habilita `contabilizar_facturas` al ADMINISTRADOR en la matriz.
+        let patch = router
+            .clone()
+            .oneshot(
+                Request::patch("/api/v1/companies/altavista/settings")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "matrizRoles": { "ADMINISTRADOR": { "contabilizar_facturas": true } } })
+                            .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(patch.status(), StatusCode::OK);
+
+        // QA v3 #2: con el permiso en matriz, el bootstrap del admin SÍ trae la
+        // bandeja (pero sigue sin el ledger completo, M6).
+        let boot = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/bootstrap?scope=active")
+                    .header("authorization", format!("Bearer {tok_admin}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(boot.status(), StatusCode::OK);
+        let boot_json = json_body(boot).await;
+        let pres = boot_json["estado"]["preAsientos"].as_array().unwrap();
+        assert!(!pres.is_empty(), "el admin con permiso debe ver la bandeja");
+        assert_eq!(
+            boot_json["estado"]["comprobantes"].as_array().unwrap().len(),
+            0,
+            "el admin sigue sin recibir el ledger"
+        );
+        let pre_id = pres[0]["id"].as_str().unwrap().to_string();
+
+        // Y puede aprobar el pre-asiento (require_funcion por matriz).
+        let approve = router
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/v1/pre-entries/{pre_id}/approve"))
+                    .header("authorization", format!("Bearer {tok_admin}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(approve.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
     async fn p4_tercero_bank_fields_roundtrip() {
         let router = app();
 
@@ -7289,6 +7349,7 @@ mod tests {
         assert_eq!(j2["status"], "DUPLICADA");
 
         let list_res = router
+            .clone()
             .oneshot(
                 Request::get("/api/v1/companies/altavista/inbound-invoices")
                     .body(Body::empty())
@@ -7300,6 +7361,34 @@ mod tests {
         let list_json = json_body(list_res).await;
         assert!(list_json["inboundAddress"].as_str().unwrap().starts_with("altavista@"));
         assert_eq!(list_json["items"].as_array().unwrap().len(), 1);
+
+        // QA v3 #1: el documento del pre-asiento radicado por correo trae los
+        // campos que la vista Bandeja necesita (clase/fecha/items/retenciones);
+        // sin ellos la vista tronaba en fmtFecha (split sobre undefined).
+        let tok_cont = login_as(&router, "contador@vertika.co").await;
+        let boot = router
+            .oneshot(
+                Request::get("/api/v1/bootstrap?companyId=altavista")
+                    .header("authorization", format!("Bearer {tok_cont}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(boot.status(), StatusCode::OK);
+        let boot_json = json_body(boot).await;
+        let pre_id = j1["preAsientoId"].as_str().unwrap();
+        let pre_doc = boot_json["estado"]["preAsientos"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"].as_str() == Some(pre_id))
+            .expect("el pre-asiento del buzón debe estar en el bootstrap")["documento"]
+            .clone();
+        assert_eq!(pre_doc["clase"], "FACTURA");
+        assert!(pre_doc["fecha"].as_str().is_some_and(|s| !s.is_empty()));
+        assert!(!pre_doc["items"].as_array().unwrap().is_empty());
+        assert!(pre_doc["retenciones"].is_array());
     }
 
     #[tokio::test]

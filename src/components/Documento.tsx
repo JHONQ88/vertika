@@ -60,7 +60,7 @@ export function DocumentoView({ doc }: { doc: Documento }) {
               </tr>
             </thead>
             <tbody>
-              {doc.items.map((it, i) => (
+              {(doc.items ?? []).map((it, i) => (
                 <tr key={i}>
                   <td>{it.descripcion}</td>
                   <td className="num">{it.cantidad}</td>
@@ -81,7 +81,7 @@ export function DocumentoView({ doc }: { doc: Documento }) {
                 <strong>{fmtMoney(doc.iva)}</strong>
               </div>
             )}
-            {doc.retenciones.map((r) => (
+            {(doc.retenciones ?? []).map((r) => (
               <div key={r.nombre}>
                 <span>
                   {r.nombre} {r.tarifa}%

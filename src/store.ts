@@ -1278,7 +1278,9 @@ export const acciones = {
   },
 
   async aprobarPreAsiento(id: string): Promise<Resultado> {
-    if (!tienePermiso(authSession.user.rol, 'contabilidad')) {
+    // QA v3 #2: manda la matriz de la copropiedad (un Administrador con
+    // `contabilizar_facturas` habilitado también asienta desde la Bandeja).
+    if (!puedeFuncion(authSession.user.rol, 'contabilizar_facturas', state.activeCompanyId)) {
       return { ok: false, error: `El rol ${authSession.user.rol} no puede asentar comprobantes.` };
     }
     if (apiEnabled) {
@@ -1342,7 +1344,7 @@ export const acciones = {
   },
 
   async rechazarPreAsiento(id: string): Promise<Resultado> {
-    if (!tienePermiso(authSession.user.rol, 'contabilidad')) {
+    if (!puedeFuncion(authSession.user.rol, 'contabilizar_facturas', state.activeCompanyId)) {
       return { ok: false, error: `El rol ${authSession.user.rol} no puede devolver pre-asientos.` };
     }
     if (apiEnabled) {

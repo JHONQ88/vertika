@@ -2492,18 +2492,8 @@ impl PostgresRepo {
         } else {
             company_periodo
         };
-        let doc_json = json!({
-            "numero": parsed.numero,
-            "cufe": parsed.cufe,
-            "emisor": parsed.emisor,
-            "nit": parsed.emisor_nit,
-            "subtotal": parsed.subtotal,
-            "iva": parsed.iva,
-            "otrosImpuestos": parsed.otros_impuestos,
-            "total": parsed.total,
-            "remitenteCorreo": from_addr,
-            "asuntoCorreo": req.subject,
-        });
+        let doc_json =
+            crate::repo::ubl_documento_json(&parsed, &lines, &from_addr, &req.subject);
         let notas_json = json!([]);
 
         sqlx::query(

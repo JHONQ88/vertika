@@ -402,6 +402,21 @@ Se verificó cada hallazgo de `informe_completo_qa_vertikaph.md` contra el códi
 
 ---
 
+## 24. Bugs del buzón de correo en Bandeja (crash y Administrador sin bandeja) (12-12-2026)
+
+La primera prueba real del buzón en producción (tras el fix de columna `correo`→`email`, ver nota al final de esta sección) radicó bien las facturas, pero la Bandeja reveló dos bugs encadenados:
+
+- **Crash `Cannot read properties of undefined (reading 'split')` al abrir la Bandeja de una factura radicada por correo.** Causa: el `documento_json` que arman **ambos** repositorios (Postgres y memoria) al procesar el XML traía solo numero/cufe/emisor/nit/montos; le faltaban `fecha`, `clase`, `items` y `retenciones`, y `DocumentoView` explotaba en `fmtFecha(doc.fecha)` (`.split` sin guarda). Correcciones en tres capas: (1) helper compartido `ubl_documento_json` en `repo/mod.rs` que arma el documento completo (clase FACTURA, fecha del XML, ítem derivado y retenciones calculadas desde las líneas 236540/236801/236705) usado por Postgres y memoria; (2) guardas en `fmtFecha`/`fmtPeriodo`/`fmtPeriodoLargo`/`ultimoDia` ante undefined; (3) `items`/`retenciones` con fallback `?? []` en `DocumentoView` — esto último repara en pantalla las facturas **ya radicadas** en producción con el JSON incompleto, sin necesidad de reenviarlas. Verificado E2E: factura radicada por webhook se ve completa en la Bandeja (emisor, fecha, ítem, IVA, CUFE) sin crash ni errores de consola.
+- **El Administrador con `contabilizar_facturas` activo no veía los pre-asientos radicados.** Causas encadenadas, todas corregidas: (1) el filtro del bootstrap (`filter_bootstrap_by_role`) vaciaba `preAsientos` a todo Administrador sin rol Contador, **sin consultar la matriz** — ahora conserva los pre-asientos de las copropiedades cuya matriz habilita `contabilizar_facturas` al ADMINISTRADOR (el ledger sigue fuera, M6); (2) aprobar/rechazar/editar líneas exigían rol Contador puro en la API — ahora aceptan Contador o Administrador con `require_funcion(contabilizar_facturas)` por matriz (sin el permiso sigue 403); (3) el store bloqueaba aprobar/rechazar con `tienePermiso('contabilidad')` (solo Contador) — ahora usa `puedeFuncion('contabilizar_facturas', empresa activa)`. Verificado: test backend nuevo (matriz activada → bootstrap del admin con bandeja y sin comprobantes → aprobar responde 200) y en navegador el Administrador ve la factura del buzón en su periodo; la aprobación por API ya no es 403 (en la demo responde 409 por periodo diciembre aún no abierto, que es la compuerta correcta).
+
+**Pruebas:** backend 77/77 (test nuevo de Administrador-con-permiso + aserciones de documento completo en el test del buzón), frontend 52/52, build y lint limpios. **E2E local:** webhook radica XML → Contador ve el documento completo sin crash → Administrador con matriz ve y puede operar la bandeja.
+
+Nota previa de esta misma prueba (correctivo de una línea, commit del fix de columna): los logs de Render mostraron `column "correo" of relation "terceros" does not exist` al crear el proveedor desde el correo — el INSERT del buzón decía `correo` y la columna real es `email` (migración 001); corregido y desplegado antes de esta tanda.
+
+**Sigue abierto, sin cambio:** pasarela productiva, RADIAN, OCR, payouts bancarios reales y el primer piloto real; a 390px Cartera mantiene scroll interno (decisión de producto).
+
+---
+
 ## 23. Tercera verificación QA del agente externo (12-12-2026)
 
 El agente de QA reverificó en producción las correcciones de la §22 y confirmó 5 áreas ya corregidas (Consejo Inicio/Cartera con cifras reales, hidratación sin congelamiento, indicador de conexión sin falsa alerta y toasts bajo la barra superior). Quedaban 3 pendientes puntuales, verificados y corregidos así:

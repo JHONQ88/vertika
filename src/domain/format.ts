@@ -147,18 +147,22 @@ const MESES_LARGOS = [
 ];
 
 export function fmtPeriodo(p: string): string {
+  // QA v3 #1: nunca tronar con undefined (documentos incompletos de origen).
+  if (!p || typeof p !== 'string') return '—';
   const [y, m] = p.split('-').map(Number);
   if (!y || !m) return p;
   return `${MESES_CORTOS[m - 1]} ${y}`;
 }
 
 export function fmtPeriodoLargo(p: string): string {
+  if (!p || typeof p !== 'string') return '—';
   const [y, m] = p.split('-').map(Number);
   if (!y || !m) return p;
   return `${MESES_LARGOS[m - 1]} de ${y}`;
 }
 
 export function fmtFecha(iso: string): string {
+  if (!iso || typeof iso !== 'string') return '—';
   const [y, m, d] = iso.split('-').map(Number);
   if (!y || !m || !d) return iso;
   return `${String(d).padStart(2, '0')} ${MESES_CORTOS[m - 1]} ${y}`;
@@ -177,6 +181,7 @@ export function hoyISO(): string {
 }
 
 export function ultimoDia(periodo: string): string {
+  if (!periodo || typeof periodo !== 'string') return '';
   const [y, m] = periodo.split('-').map(Number);
   const d = new Date(y, m, 0).getDate();
   return `${periodo}-${String(d).padStart(2, '0')}`;

@@ -3615,3 +3615,65 @@ pub fn build_ubl_pre_entry_lines(
     }
     lines
 }
+
+/// Documento completo que espera la Bandeja (DocumentoView): clase, fecha,
+/// items y retenciones. Sin estos campos la vista tronaba (.split/.map sobre
+/// undefined). Las retenciones se derivan de las líneas 2365xx/2367xx/2368xx.
+pub fn ubl_documento_json(
+    parsed: &crate::ubl::ParsedUblInvoice,
+    lineas: &[FrontendLinea],
+    remitente: &str,
+    asunto: &str,
+) -> serde_json::Value {
+    use serde_json::json;
+    let retenciones: Vec<serde_json::Value> = lineas
+        .iter()
+        .filter_map(|l| {
+            let (nombre, base) = match l.cuenta.as_str() {
+                "236540" => ("ReteFuente", parsed.subtotal),
+                "236801" => ("ReteICA", parsed.subtotal),
+                "236705" => ("ReteIVA", parsed.iva),
+                _ => return None,
+            };
+            let tarifa_raw = l
+                .descripcion
+                .split_whitespace()
+                .next_back()
+                .unwrap_or("0")
+                .trim_end_matches('%');
+            let tarifa: Decimal = tarifa_raw.parse().unwrap_or(Decimal::ZERO);
+            Some(json!({
+                "nombre": nombre,
+                "base": base,
+                "tarifa": tarifa,
+                "valor": l.credito,
+                "cuenta": l.cuenta,
+            }))
+        })
+        .collect();
+    let items = if parsed.subtotal > Decimal::ZERO || !parsed.descripcion.is_empty() {
+        vec![json!({
+            "descripcion": parsed.descripcion,
+            "cantidad": 1,
+            "valorUnitario": parsed.subtotal,
+        })]
+    } else {
+        Vec::new()
+    };
+    json!({
+        "clase": "FACTURA",
+        "numero": parsed.numero,
+        "fecha": parsed.fecha,
+        "cufe": parsed.cufe,
+        "emisor": parsed.emisor,
+        "nit": parsed.emisor_nit,
+        "items": items,
+        "subtotal": parsed.subtotal,
+        "iva": parsed.iva,
+        "otrosImpuestos": parsed.otros_impuestos,
+        "total": parsed.total,
+        "retenciones": retenciones,
+        "remitenteCorreo": remitente,
+        "asuntoCorreo": asunto,
+    })
+}
