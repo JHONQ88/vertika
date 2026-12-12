@@ -57,7 +57,47 @@ const portalFallback = (
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <Suspense fallback={<div style={{ padding: 24, fontFamily: 'system-ui, sans-serif' }}>Cargando Vértika…</div>}>
+    <Suspense
+      fallback={
+        <div
+          role="status"
+          style={{
+            minHeight: '100vh',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 24,
+            fontFamily: 'system-ui, sans-serif',
+            background: '#F8FAFC',
+            color: '#0F172A',
+          }}
+        >
+          <div style={{ textAlign: 'center', maxWidth: 360 }}>
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                width: 52,
+                height: 52,
+                borderRadius: 14,
+                background: '#0F766E',
+                color: '#fff',
+                fontSize: 26,
+                fontWeight: 800,
+                marginBottom: 14,
+              }}
+            >
+              V
+            </div>
+            <strong style={{ display: 'block', fontSize: 16 }}>Cargando Vértika…</strong>
+            <span style={{ fontSize: 13, color: '#64748B' }}>
+              Preparando tu espacio de trabajo.
+            </span>
+          </div>
+        </div>
+      }
+    >
       {payMatch ? (
         <routes.portal initialToken={decodeURIComponent(payMatch[1])} />
       ) : portalMatch ? (

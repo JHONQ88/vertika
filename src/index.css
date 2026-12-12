@@ -1080,7 +1080,7 @@ kbd {
   font-variant-numeric: tabular-nums;
 }
 .entry-table th:nth-child(1) {
-  width: 155px;
+  width: 300px;
 }
 .cell-cuenta small {
   display: block;
@@ -1223,8 +1223,8 @@ kbd {
   cursor: pointer;
 }
 .doc-tabs button.is-active {
-  background: var(--surface-2);
-  color: var(--ink);
+  background: var(--ink);
+  color: #fff;
 }
 .doc-sheet {
   margin: 12px;
@@ -1372,7 +1372,7 @@ kbd {
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 60;
+  z-index: 200;
   padding: 20px;
   animation: fade 0.15s ease;
 }
@@ -2543,5 +2543,38 @@ button,
   }
   .main {
     overflow: visible;
+  }
+}
+
+/* QA U3: nombre principal y subtítulo (ciudad/código) nunca concatenados. */
+.celda-nombre small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+}
+
+/* QA U2/Gap5: tablas contenidas en escritorio estrecho y móvil (390px). */
+@media (max-width: 1400px) {
+  .table td,
+  .table th {
+    padding: 7px 8px;
+  }
+}
+@media (max-width: 640px) {
+  .table-wrap {
+    overflow-x: auto;
+    max-width: 100%;
+    -webkit-overflow-scrolling: touch;
+  }
+  .table {
+    font-size: 11.5px;
+  }
+  .table td,
+  .table th {
+    padding: 6px 7px;
+  }
+  .search input {
+    min-width: 0;
+    width: 100%;
   }
 }

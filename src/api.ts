@@ -406,6 +406,37 @@ export async function simulateSubscriptionApi(
   });
 }
 
+/** Forma cruda del reporte de balance (el backend serializa snake_case). */
+export interface BalanceReportApi {
+  company_id: string;
+  period: string;
+  balanced: boolean;
+  net_signed: number;
+  total_debits: number;
+  total_credits: number;
+  rows: Array<{
+    account: string;
+    name: string;
+    account_type: string;
+    nature: string;
+    opening: number;
+    debit: number;
+    credit: number;
+    balance: number;
+  }>;
+}
+
+/// Balance de prueba calculado en el servidor (roles sin ledger en bootstrap).
+export async function fetchBalanceReportApi(
+  companyId: string,
+  period?: string,
+): Promise<BalanceReportApi> {
+  const qs = period ? `?period=${encodeURIComponent(period)}` : '';
+  return request<BalanceReportApi>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/reports/balance${qs}`,
+  );
+}
+
 /// Comprobantes de una copropiedad para un periodo (p. ej. Informe Consejo sin
 /// ledger en el bootstrap: el Consejo los trae bajo demanda).
 export async function fetchCompanyEntriesApi(
@@ -2249,6 +2280,8 @@ export interface UpsertContratoPolizaPayload {
   estado: string;
   pilaVerificadaPeriodo: string;
   observaciones?: string;
+  adjuntoPdfBase64?: string;
+  adjuntoPdfNombre?: string;
 }
 
 export interface UpsertPersonalOperativoPayload {

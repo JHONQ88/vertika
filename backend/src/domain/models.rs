@@ -324,6 +324,11 @@ pub struct FrontendContratoPolizaPh {
     pub pila_verificada_periodo: String,
     #[serde(default)]
     pub observaciones: String,
+    /// Adjunto PDF opcional (data URL) del contrato/póliza escaneada.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub adjunto_pdf_base64: String,
+    #[serde(default)]
+    pub adjunto_pdf_nombre: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -901,6 +906,10 @@ pub struct UpsertContratoPolizaRequest {
     pub pila_verificada_periodo: String,
     #[serde(default)]
     pub observaciones: String,
+    #[serde(default, alias = "adjuntoPdfBase64")]
+    pub adjunto_pdf_base64: String,
+    #[serde(default, alias = "adjuntoPdfNombre")]
+    pub adjunto_pdf_nombre: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -974,6 +983,23 @@ pub fn normalize_contrato_tipo(raw: &str) -> String {
     } else {
         "CONTRATO_MANTENIMIENTO".into()
     }
+}
+
+/// Adjunto PDF de un contrato/póliza: data URL válida y liviana (≤ ~2 MB
+/// binarios). Vacío = sin adjunto. Devuelve (data_url, nombre acotado).
+pub fn validar_adjunto_pdf(data_url: &str, nombre: &str) -> Result<(String, String), String> {
+    let d = data_url.trim();
+    if d.is_empty() {
+        return Ok((String::new(), String::new()));
+    }
+    if !d.starts_with("data:application/pdf;base64,") {
+        return Err("El adjunto debe ser un archivo PDF.".into());
+    }
+    if d.len() > 3_000_000 {
+        return Err("El PDF adjunto supera el tamaño máximo (2 MB). Digitalízalo más liviano.".into());
+    }
+    let nom: String = nombre.trim().chars().take(200).collect();
+    Ok((d.to_string(), nom))
 }
 
 pub fn normalize_contrato_estado(raw: &str) -> String {
@@ -2246,6 +2272,17 @@ pub fn normalize_tipo_documento(raw: Option<&str>, dv: Option<&str>) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn validar_adjunto_pdf_acepta_pdf_y_rechaza_otros() {
+        assert_eq!(validar_adjunto_pdf("", "x.pdf").unwrap(), (String::new(), String::new()));
+        let ok = validar_adjunto_pdf("data:application/pdf;base64,JVBERi0=", "  contrato.pdf  ").unwrap();
+        assert_eq!(ok.0, "data:application/pdf;base64,JVBERi0=");
+        assert_eq!(ok.1, "contrato.pdf");
+        assert!(validar_adjunto_pdf("data:image/png;base64,iVBORw0KGgo=", "foto.png").is_err());
+        let gigante = format!("data:application/pdf;base64,{}", "A".repeat(3_000_001));
+        assert!(validar_adjunto_pdf(&gigante, "grande.pdf").is_err());
+    }
 
     #[test]
     fn compute_dian_dv_and_normalize_tipo_documento_work() {

@@ -51,6 +51,12 @@
 .vl-cierre { background:var(--verde-hondo); color:#fff; padding-block:72px; }
 .vl .vl-cierre .vl-boton { background:#fff; color:var(--noche); }
 .vl-pie { display:flex; flex-wrap:wrap; justify-content:space-between; gap:12px; padding-block:28px; background:var(--noche); color:#cbd5e1; font-size:14px; }
+.vl-pie a { color:inherit; }
+.vl-legal { scroll-margin-top:80px; }
+.vl-legal article[id] { scroll-margin-top:80px; }
+.vl-legal article { max-width:760px; margin-top:22px; }
+.vl-legal h3 { font-size:17px; margin:0 0 6px; }
+.vl-legal p { margin:0; font-size:14.5px; line-height:1.65; color:var(--tinta2); }
 @media (max-width:900px) {
   .vl-hero,.vl-portal { grid-template-columns:1fr; gap:36px; }
   .vl-ciclo,.vl-planes { grid-template-columns:1fr 1fr; }

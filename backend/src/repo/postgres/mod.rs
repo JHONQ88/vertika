@@ -20,6 +20,7 @@ use crate::domain::models::{
     compute_dian_dv, derive_codigo_unidad, normalize_contrato_estado, normalize_contrato_tipo,
     normalize_gestion_cobro, normalize_tipo_documento, normalize_tipo_ocupacion,
     normalize_torre_abbrev, normalize_vacunacion, normalize_vehiculo_estado, validate_matriz_roles,
+    validar_adjunto_pdf,
 };
 use crate::domain::{
     demo_puc, ledger, nit_key, ApproveResult, ApprovalDecisionInput, ApprovalRequestInput, AuditNoteRequest, BillPeriodRequest, BillPeriodResult, BootstrapDatos,

@@ -395,7 +395,9 @@ export function AuthScreen({
               ? 'Recuperar contraseña'
               : modo === 'reset'
                 ? 'Crear nueva contraseña'
-                : 'Inicia sesión en Vértika'}
+                : modo === 'register'
+                  ? 'Crea tu cuenta en Vértika'
+                  : 'Inicia sesión en Vértika'}
           </h1>
           <p>
             {modo === 'forgot'
@@ -562,7 +564,7 @@ export function AuthScreen({
               <input
                 id="auth-forgot-email"
                 type="email"
-                placeholder="contador@vertika.co"
+                placeholder="nombre@tuempresa.co"
                 autoComplete="username"
                 required
                 value={email}
@@ -636,7 +638,7 @@ export function AuthScreen({
               <input
                 id="auth-email"
                 type="email"
-                placeholder="contador@vertika.co"
+                placeholder="nombre@tuempresa.co"
                 autoComplete="username"
                 required
                 value={email}
@@ -730,7 +732,7 @@ export function AuthScreen({
         )}
       </main>
 
-      <footer className="auth-footer">NIIF Grupo 2 · Validación XML DIAN</footer>
+      <footer className="auth-footer">Contabilidad NIIF según el grupo de tu copropiedad · Validación XML DIAN</footer>
       <ToastStack toasts={toasts} />
     </div>
   );

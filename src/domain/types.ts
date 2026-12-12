@@ -261,6 +261,9 @@ export interface ContratoPolizaPh {
   estado: EstadoContratoPoliza | string;
   pilaVerificadaPeriodo: string;
   observaciones?: string;
+  /** Adjunto PDF opcional del contrato/póliza (data URL, ≤ 2 MB). */
+  adjuntoPdfBase64?: string;
+  adjuntoPdfNombre?: string;
 }
 
 export interface PersonalOperativoPh {

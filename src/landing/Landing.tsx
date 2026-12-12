@@ -557,6 +557,32 @@ export default function Landing() {
           <details><summary>¿Esto es para mí o para mi contador?</summary><p>Para ti, como administrador: es tu herramienta diaria de recaudo, cartera y pagos. Tu contador se beneficia porque recibe la contabilidad ya cuadrada, sin trabajo doble; las decisiones y las firmas siguen siendo de ustedes.</p></details>
         </section>
 
+        <section className="vl-seccion vl-legal vl-reveal" id="privacidad">
+          <h2>Privacidad y términos, en lenguaje claro</h2>
+          <article id="terminos">
+            <h3>Tratamiento de datos personales (Ley 1581 de 2012)</h3>
+            <p>
+              Vértika trata los datos de propietarios, residentes y usuarios únicamente para prestar el
+              servicio de administración, recaudo y contabilidad a la copropiedad que los encarga. No
+              vendemos datos personales ni los usamos con fines distintos a ese servicio. Los titulares
+              pueden conocer, actualizar, rectificar, suprimir sus datos y revocar la autorización
+              escribiendo a los canales de contacto de esta página; responderemos dentro de los términos
+              de la ley. Cada copropiedad conserva la titularidad de su información y puede solicitar su
+              exportación o eliminación al terminar el servicio.
+            </p>
+          </article>
+          <article>
+            <h3>Términos de uso</h3>
+            <p>
+              El registro incluye 30 días de prueba sin tarjeta. Los planes, precios y límites de uso son
+              los publicados en esta página. La información cargada (censo, saldos, comprobantes y recaudos)
+              es responsabilidad de la copropiedad y de su contador; Vértika la procesa y la protege, pero
+              no la modifica ni la certifica. El servicio se presta tal cual en el navegador, sin aplicación
+              para instalar; puede tener interrupciones por mantenimiento o por causas ajenas al proveedor.
+            </p>
+          </article>
+        </section>
+
         <Contacto />
       </main>
 
@@ -565,6 +591,8 @@ export default function Landing() {
           <LogoMark size={22} /> Vértika, software para propiedad horizontal en Colombia
         </span>
         <span>Designed by Faroa</span>
+        <a href="#privacidad">Privacidad · Ley 1581 de 2012</a>
+        <a href="#terminos">Términos de uso</a>
         <a href="/?ingresar">Ingresar a mi cuenta</a>
       </footer>
       <a className="vl-flotante" href={DEMO}>

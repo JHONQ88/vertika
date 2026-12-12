@@ -522,7 +522,11 @@ export function PeriodosModal({
 }) {
   const [anio, setAnio] = useState(() => Number(estado.periodo.split('-')[0]) || 2026);
   const cerrados = estado.periodosCerrados[estado.activeCompanyId] ?? [];
-  const actual = DATOS.companies.find((c) => c.id === estado.activeCompanyId)?.periodoActual ?? '2026-11';
+  const periodoCompania =
+    DATOS.companies.find((c) => c.id === estado.activeCompanyId)?.periodoActual ?? '2026-11';
+  // U8: una sola fuente para «Abierto» — el periodo ya abierto en la sesión
+  // (estado.periodo) nunca puede figurar «Sin abrir» frente al pie lateral.
+  const actual = periodoCompania > estado.periodo ? periodoCompania : estado.periodo;
 
   return (
     <Modal open onClose={onClose} title="Periodo contable" subtitle="Los periodos cerrados quedan bloqueados para auditoría" width={620}>

@@ -1,6 +1,8 @@
-import { Fragment, useMemo } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
+import { apiEnabled, fetchBalanceReportApi, type BalanceReportApi } from '../api';
 import { fmtMoney, fmtPeriodo } from '../domain/format';
-import { balancePrueba } from '../domain/engine';
+import { balancePrueba, type BalanceResultado } from '../domain/engine';
+import { useAuth } from '../store';
 import {
   descargarArchivo,
   estadoResultados,
@@ -14,10 +16,75 @@ import { Icon } from '../components/Icon';
 
 export function Balance(props: VistaProps) {
   const { empresa, estado, modo, setModo, toast } = props;
-  const balance = useMemo(
+  const auth = useAuth();
+  // C3 (QA): el Consejo ya no recibe el ledger en el bootstrap; su Balance de
+  // prueba se consume del reporte calculado en el servidor (antes: $ 0).
+  const usarApi = apiEnabled && auth.user.rol === 'CONSEJO';
+  const claveApi = `${empresa.id}|${estado.periodo}`;
+  const [estadoApi, setEstadoApi] = useState<{
+    clave: string;
+    balance: BalanceReportApi | null;
+    error: string | null;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!usarApi) return;
+    let activo = true;
+    const clave = claveApi;
+    void fetchBalanceReportApi(empresa.id, estado.periodo)
+      .then((b) => {
+        if (activo) setEstadoApi({ clave, balance: b, error: null });
+      })
+      .catch((e: unknown) => {
+        if (activo) {
+          setEstadoApi({
+            clave,
+            balance: null,
+            error: e instanceof Error ? e.message : 'No se pudo cargar el balance del servidor.',
+          });
+        }
+      });
+    return () => {
+      activo = false;
+    };
+  }, [usarApi, empresa.id, estado.periodo, claveApi]);
+
+  // Cargando/error/datos se derivan por clave (sin setState síncrono en efecto).
+  const balanceApi = estadoApi?.clave === claveApi ? estadoApi.balance : null;
+  const errorApi = estadoApi?.clave === claveApi ? estadoApi.error : null;
+  const cargandoApi = usarApi && estadoApi?.clave !== claveApi;
+
+  const balanceLocal = useMemo(
     () => balancePrueba(estado.comprobantes, empresa, estado.periodo),
     [estado.comprobantes, empresa, estado.periodo],
   );
+  const balance: BalanceResultado = useMemo(() => {
+    if (!usarApi || !balanceApi) return balanceLocal;
+    const filas = balanceApi.rows.map((r) => ({
+      codigo: r.account,
+      nombre: r.name,
+      tipo: r.account_type,
+      naturaleza: (r.nature === 'C' ? 'C' : 'D') as 'D' | 'C',
+      saldoAnterior: Number(r.opening ?? 0),
+      debitos: Number(r.debit ?? 0),
+      creditos: Number(r.credit ?? 0),
+      saldoActual: Number(r.balance ?? 0),
+    }));
+    return {
+      filas,
+      totalSaldoAnterior: filas.reduce(
+        (s, f) => s + (f.naturaleza === 'D' ? f.saldoAnterior : -f.saldoAnterior),
+        0,
+      ),
+      totalDebitos: Number(balanceApi.total_debits ?? 0),
+      totalCreditos: Number(balanceApi.total_credits ?? 0),
+      totalSaldoActual: filas.reduce(
+        (s, f) => s + (f.naturaleza === 'D' ? f.saldoActual : -f.saldoActual),
+        0,
+      ),
+      cuadra: balanceApi.balanced,
+    };
+  }, [usarApi, balanceApi, balanceLocal]);
   const esf = useMemo(
     () => estadoSituacionFinanciera(estado.comprobantes, empresa, estado.periodo),
     [estado.comprobantes, empresa, estado.periodo],
@@ -87,7 +154,13 @@ export function Balance(props: VistaProps) {
             <Btn size="sm" variant="subtle" onClick={() => setModo((modo + 1) % 3)}>
               {modoLabel} (F11)
             </Btn>
-            <Btn size="sm" icon="file" onClick={descargarEEFF} disabled={balance.filas.length === 0}>
+            <Btn
+              size="sm"
+              icon="file"
+              onClick={descargarEEFF}
+              disabled={balance.filas.length === 0 || usarApi}
+              title={usarApi ? 'Los estados financieros se generan desde la contabilidad del contador' : undefined}
+            >
               Descargar EEFF
             </Btn>
             <Btn size="sm" icon="download" onClick={exportar} disabled={balance.filas.length === 0}>
@@ -97,7 +170,17 @@ export function Balance(props: VistaProps) {
         }
       />
 
-      {balance.filas.length === 0 ? (
+      {usarApi && cargandoApi ? (
+        <Empty icon="scale" title="Cargando balance…" text="Calculando el balance de prueba en el servidor." />
+      ) : usarApi && errorApi ? (
+        <Empty icon="alert" title="Sin datos del servidor" text={errorApi} />
+      ) : usarApi && modo === 2 ? (
+        <Empty
+          icon="file"
+          title="Estados financieros sin ledger local"
+          text="Tu rol consulta el balance por el servidor; los estados financieros completos (situación financiera y resultados) los genera el contador desde Contabilizar. El balance de prueba sí está disponible en las vistas de saldos y movimientos."
+        />
+      ) : balance.filas.length === 0 ? (
         <Empty icon="scale" title="Sin movimientos" text="Este periodo no tiene contabilidad generada." />
       ) : modo === 2 ? (
         <>

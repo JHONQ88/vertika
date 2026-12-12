@@ -440,7 +440,7 @@ export function Presupuesto(props: VistaProps) {
               <tbody>
                 {filasFiltradas.map((f) => (
                   <tr key={f.rubro.id}>
-                    <td>
+                    <td className="celda-nombre">
                       {puedeVerLibros ? (
                         <button
                           type="button"
@@ -536,11 +536,11 @@ export function Presupuesto(props: VistaProps) {
                             <Btn
                               size="xs"
                               variant="ghost"
+                              icon="x"
+                              aria-label={`Eliminar rubro ${f.rubro.nombre}`}
                               title="Eliminar rubro"
                               onClick={() => void borrarRubro(f.rubro)}
-                            >
-                              ✕
-                            </Btn>
+                            />
                           </div>
                         )}
                       </td>

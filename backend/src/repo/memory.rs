@@ -33,6 +33,7 @@ use crate::domain::models::{
     compute_dian_dv, derive_codigo_unidad, normalize_contrato_estado, normalize_contrato_tipo,
     normalize_gestion_cobro, normalize_tipo_documento, normalize_tipo_ocupacion,
     normalize_torre_abbrev, normalize_vacunacion, normalize_vehiculo_estado, validate_matriz_roles,
+    validar_adjunto_pdf,
 };
 use crate::error::ApiError;
 use crate::placetopay::{self, PlacetoPayConfig, PlacetoPaySessionInput};
@@ -204,6 +205,8 @@ impl MemoryRepo {
                         estado: "POR_RENOVAR".into(),
                         pila_verificada_periodo: "".into(),
                         observaciones: "Amparo incendio, terremoto, sustracción y responsabilidad civil extracontractual.".into(),
+                        adjunto_pdf_base64: String::new(),
+                        adjunto_pdf_nombre: String::new(),
                     },
                     FrontendContratoPolizaPh {
                         id: format!("ctr-{cid}-vig"),
@@ -222,6 +225,8 @@ impl MemoryRepo {
                         estado: "VIGENTE".into(),
                         pila_verificada_periodo: "2026-11".into(),
                         observaciones: "2 puestos 24h con planilla PILA mensual.".into(),
+                        adjunto_pdf_base64: String::new(),
+                        adjunto_pdf_nombre: String::new(),
                     },
                 ]);
             }
@@ -7090,6 +7095,9 @@ impl MemoryRepo {
             &req.proveedor_id,
             &req.proveedor_nombre,
         );
+        let (adjunto_pdf_base64, adjunto_pdf_nombre) =
+            validar_adjunto_pdf(&req.adjunto_pdf_base64, &req.adjunto_pdf_nombre)
+                .unwrap_or_default();
         FrontendContratoPolizaPh {
             id,
             empresa_id: company_id.to_string(),
@@ -7107,6 +7115,8 @@ impl MemoryRepo {
             estado: normalize_contrato_estado(&req.estado),
             pila_verificada_periodo: req.pila_verificada_periodo.trim().to_string(),
             observaciones: req.observaciones.trim().to_string(),
+            adjunto_pdf_base64,
+            adjunto_pdf_nombre,
         }
     }
 
@@ -7153,6 +7163,8 @@ impl MemoryRepo {
         if codigo.is_empty() || req.nombre.trim().is_empty() {
             return Err(ApiError::unprocessable("Código y nombre del contrato/póliza son obligatorios."));
         }
+        validar_adjunto_pdf(&req.adjunto_pdf_base64, &req.adjunto_pdf_nombre)
+            .map_err(|e| ApiError::unprocessable(e))?;
         let mut g = self.inner.write().await;
         Self::find_company(&g.datos, company_id)?;
         if g.datos
@@ -7180,6 +7192,8 @@ impl MemoryRepo {
         if req.codigo.trim().is_empty() || req.nombre.trim().is_empty() {
             return Err(ApiError::unprocessable("Código y nombre del contrato/póliza son obligatorios."));
         }
+        validar_adjunto_pdf(&req.adjunto_pdf_base64, &req.adjunto_pdf_nombre)
+            .map_err(|e| ApiError::unprocessable(e))?;
         let mut g = self.inner.write().await;
         Self::find_company(&g.datos, company_id)?;
         let pos = g
@@ -7188,7 +7202,12 @@ impl MemoryRepo {
             .iter()
             .position(|c| c.empresa_id == company_id && c.id == item_id)
             .ok_or_else(|| ApiError::NotFound("Contrato/póliza no encontrado.".into()))?;
-        let item = Self::build_contrato_mem(&g.datos, company_id, item_id.into(), &req);
+        let mut item = Self::build_contrato_mem(&g.datos, company_id, item_id.into(), &req);
+        // Sin adjunto nuevo en la petición se conserva el existente.
+        if item.adjunto_pdf_base64.is_empty() {
+            item.adjunto_pdf_base64 = g.datos.contratos[pos].adjunto_pdf_base64.clone();
+            item.adjunto_pdf_nombre = g.datos.contratos[pos].adjunto_pdf_nombre.clone();
+        }
         g.datos.contratos[pos] = item.clone();
         let ev = Self::make_audit(company_id, actor, "Actualizó contrato/póliza", format!("{} · {}", item.codigo, item.estado));
         g.estado.auditoria.insert(0, ev);

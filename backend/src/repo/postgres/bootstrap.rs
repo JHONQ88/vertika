@@ -577,7 +577,8 @@ impl PostgresRepo {
             "SELECT c.id, c.copropiedad_id, c.codigo, c.tipo, c.nombre, c.proveedor_nombre,
                     COALESCE(t.clave_externa, t.id::text) AS prov_ext, c.numero_documento,
                     c.fecha_inicio, c.fecha_vencimiento, c.dias_preaviso,
-                    c.valor_anual, c.valor_mensual, c.estado, c.pila_verificada_periodo, c.observaciones
+                    c.valor_anual, c.valor_mensual, c.estado, c.pila_verificada_periodo, c.observaciones,
+                    c.adjunto_pdf_base64, c.adjunto_pdf_nombre
                FROM contratos_polizas_ph c
                LEFT JOIN terceros t ON t.id = c.proveedor_id
               WHERE ($1::uuid IS NULL OR c.copropiedad_id = $1)
@@ -607,6 +608,8 @@ impl PostgresRepo {
                 estado: cr.try_get("estado")?,
                 pila_verificada_periodo: cr.try_get("pila_verificada_periodo")?,
                 observaciones: cr.try_get("observaciones")?,
+                adjunto_pdf_base64: cr.try_get("adjunto_pdf_base64")?,
+                adjunto_pdf_nombre: cr.try_get("adjunto_pdf_nombre")?,
             });
         }
 
@@ -717,7 +720,7 @@ impl PostgresRepo {
                FROM auditoria_eventos
               WHERE ($1::uuid IS NULL OR copropiedad_id = $1)
               ORDER BY created_at DESC
-              LIMIT 200",
+              LIMIT 1000",
         )
         .bind(filter_uuid)
         .fetch_all(&mut *tx)

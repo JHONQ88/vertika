@@ -604,6 +604,7 @@ export interface Resultado {
   comprobante?: Comprobante;
   detalle?: string;
   lineas?: Linea[];
+  terceroId?: string;
 }
 
 function origenDe(pre: PreAsiento): Comprobante['origen'] {
@@ -1065,7 +1066,13 @@ export const acciones = {
     try {
       const res = await createCompanyApi(payload);
       setAuthSession(res.user, res.token);
-      await acciones.sincronizar(res.copropiedad.id);
+      // C4 (QA): si la sincronización completa tarda (arranque en frío, red
+      // lenta), no dejar la UI colgada: a los 12 s se confirma con el objeto
+      // devuelto por la API y la sincronización sigue en segundo plano.
+      await Promise.race([
+        acciones.sincronizar(res.copropiedad.id),
+        new Promise((resolve) => setTimeout(resolve, 12000)),
+      ]);
       const creada = DATOS.companies.find((c) => c.id === res.copropiedad.id) ?? res.copropiedad;
       commitLocal({
         ...state,
@@ -2634,6 +2641,8 @@ export const acciones = {
       estado: payload.estado || 'VIGENTE',
       pilaVerificadaPeriodo: payload.pilaVerificadaPeriodo.trim(),
       observaciones: payload.observaciones?.trim() ?? '',
+      adjuntoPdfBase64: payload.adjuntoPdfBase64 ?? '',
+      adjuntoPdfNombre: payload.adjuntoPdfNombre ?? '',
     };
     DATOS = { ...DATOS, contratos: [item, ...(DATOS.contratos ?? [])] };
     saveDatosLocal();
@@ -2677,6 +2686,9 @@ export const acciones = {
               proveedorNombre: payload.proveedorNombre.trim(),
               proveedorId: prov?.id ?? payload.proveedorId ?? null,
               observaciones: payload.observaciones?.trim() ?? '',
+              // Sin adjunto nuevo se conserva el existente (igual que el backend).
+              adjuntoPdfBase64: payload.adjuntoPdfBase64 || x.adjuntoPdfBase64,
+              adjuntoPdfNombre: payload.adjuntoPdfNombre || x.adjuntoPdfNombre,
             }
           : x,
       ),
@@ -3208,7 +3220,7 @@ export const acciones = {
         const tp = await createThirdPartyApi(empresa.id, payload);
         DATOS = { ...DATOS, terceros: [...DATOS.terceros, tp] };
         commitLocal({ ...state });
-        return { ok: true, detalle: tp.nombre };
+        return { ok: true, detalle: tp.nombre, terceroId: tp.id };
       } catch (e: unknown) {
         return { ok: false, error: e instanceof Error ? e.message : 'No se pudo crear el tercero.' };
       }
@@ -3228,7 +3240,7 @@ export const acciones = {
     saveDatosLocal();
     const ev = evento(actorActual(), 'Creó tercero', tp.nombre);
     commitLocal({ ...state, auditoria: [ev, ...state.auditoria].slice(0, 200) });
-    return { ok: true, detalle: tp.nombre };
+    return { ok: true, detalle: tp.nombre, terceroId: tp.id };
   },
 
   async actualizarTercero(tpId: string, payload: UpsertThirdPartyPayload): Promise<Resultado> {

@@ -1,4 +1,5 @@
-import type { ButtonHTMLAttributes, CSSProperties, ReactNode } from 'react';
+import { Component, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { Icon, type IconName } from './Icon';
 import type { Toast } from '../ui-types';
 
@@ -208,7 +209,9 @@ export function Modal({
   width?: number;
 }) {
   if (!open) return null;
-  return (
+  // U1 (QA): portal al body — ningún ancestro con transform/stacking puede
+  // dejar el backdrop o el panel derecho por encima del modal.
+  return createPortal(
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal" style={{ width }} role="dialog" aria-modal="true">
         <header className="modal-head">
@@ -222,8 +225,54 @@ export function Modal({
         </header>
         <div className="modal-body">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
+}
+
+/** C1 (QA): una vista que truena ya no deja la app en blanco; muestra salida. */
+export class ErrorBoundary extends Component<
+  { children: ReactNode; nombreVista?: string },
+  { error: Error | null }
+> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidCatch(error: Error, info: { componentStack?: string | null }) {
+    // Trazable en consola para diagnóstico (la UI ya no queda en blanco).
+    console.error(`[Vértika] Error al renderizar ${this.props.nombreVista ?? 'vista'}:`, error, info.componentStack);
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="vista">
+          <div className="card" style={{ padding: 24, maxWidth: 560, margin: '24px auto' }}>
+            <h2 style={{ marginTop: 0 }}>Algo salió mal en esta pantalla</h2>
+            <p style={{ color: 'var(--muted)', lineHeight: 1.6 }}>
+              La vista {this.props.nombreVista ? <strong>{this.props.nombreVista}</strong> : null} tuvo un
+              error inesperado. El resto de la aplicación sigue funcionando: vuelve al inicio o recarga la página.
+            </p>
+            <p className="mono" style={{ fontSize: 12, color: '#B91C1C', wordBreak: 'break-word' }}>
+              {this.state.error.message}
+            </p>
+            <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+              <Btn variant="primary" size="sm" onClick={() => this.setState({ error: null })}>
+                Reintentar
+              </Btn>
+              <Btn variant="outline" size="sm" onClick={() => window.location.reload()}>
+                Recargar página
+              </Btn>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
 }
 
 export function Toggle({

@@ -38,7 +38,9 @@ export function CargarFacturaModal({
     () => terceros.filter((t) => t.tipo === 'PROVEEDOR'),
     [terceros],
   );
-  const defaultProv = proveedores[0] ?? terceros[0];
+  // C2: sin preselección silenciosa — el XML nunca hereda el primer tercero.
+  const [xmlSinMatch, setXmlSinMatch] = useState<{ nombre: string; nit: string } | null>(null);
+  const [creandoProveedor, setCreandoProveedor] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -51,9 +53,9 @@ export function CargarFacturaModal({
   const [tipo, setTipo] = useState<'CC' | 'DS'>('CC');
   const [numero, setNumero] = useState('');
   const [fecha, setFecha] = useState(`${periodo}-15`);
-  const [terceroId, setTerceroId] = useState(defaultProv?.id ?? '');
-  const [emisorManual, setEmisorManual] = useState(defaultProv?.nombre ?? '');
-  const [nitManual, setNitManual] = useState(defaultProv?.documento ?? '');
+  const [terceroId, setTerceroId] = useState('');
+  const [emisorManual, setEmisorManual] = useState('');
+  const [nitManual, setNitManual] = useState('');
   const [cufe, setCufe] = useState('');
   const [cuentaGasto, setCuentaGasto] = useState('514510');
   const [descripcion, setDescripcion] = useState('');
@@ -114,16 +116,20 @@ export function CargarFacturaModal({
 
       if (match) {
         setTerceroId(match.id);
+        setXmlSinMatch(null);
         setXmlStatus({
           ok: true,
           archivo: nombreArchivo,
           mensaje: `XML UBL 2.1 leído · Proveedor reconocido por NIT (${match.nombre}) · Cuenta sugerida ${cuentaSugerida}`,
         });
       } else {
+        // C2: NIT no catalogado — NUNCA asignar otro tercero por defecto.
+        setTerceroId('');
+        setXmlSinMatch({ nombre: parsed.emisor, nit: parsed.nit });
         setXmlStatus({
           ok: true,
           archivo: nombreArchivo,
-          mensaje: `XML UBL 2.1 leído (${parsed.emisor} · NIT ${parsed.nit}). Selecciona o confirma el tercero en el catálogo.`,
+          mensaje: `XML UBL 2.1 leído (${parsed.emisor} · NIT ${parsed.nit}). Ese proveedor no existe en Terceros: créalo con el botón inferior o selecciónalo manualmente si ya existe con otro documento.`,
         });
       }
     } catch (e: unknown) {
@@ -142,8 +148,48 @@ export function CargarFacturaModal({
     reader.readAsText(file, 'utf-8');
   };
 
+  // C2: crea el proveedor con los datos exactos del XML y lo selecciona.
+  const crearProveedorDesdeXml = async () => {
+    if (!xmlSinMatch) return;
+    setCreandoProveedor(true);
+    try {
+      const partes = xmlSinMatch.nit.split('-');
+      const documento = (partes[0] ?? xmlSinMatch.nit).trim();
+      const dv = partes.length > 1 ? partes.slice(1).join('-').trim() : undefined;
+      const res = await acciones.crearTercero({
+        nombre: xmlSinMatch.nombre.trim() || emisorManual.trim(),
+        tipo: 'PROVEEDOR',
+        documento,
+        dv: dv || undefined,
+        email: '',
+        telefono: '',
+        ciudad: empresa.ciudad ?? '',
+        retefuentePct: 0,
+        reteicaPct: 0,
+        reteivaPct: 0,
+        noObligado: false,
+        codigoDaneMpio: '11001',
+        codigoPais: '169',
+      });
+      if (res.ok && res.terceroId) {
+        setTerceroId(res.terceroId);
+        setXmlSinMatch(null);
+        toast({
+          tone: 'ok',
+          title: 'Proveedor creado desde el XML',
+          msg: `${xmlSinMatch.nombre} quedó seleccionado para esta factura.`,
+        });
+      } else {
+        toast({ tone: 'error', title: 'No se pudo crear el proveedor', msg: res.error });
+      }
+    } finally {
+      setCreandoProveedor(false);
+    }
+  };
+
   const alCambiarTercero = (nuevoId: string) => {
     setTerceroId(nuevoId);
+    if (nuevoId) setXmlSinMatch(null);
     const t = terceros.find((x) => x.id === nuevoId);
     if (t && !xmlRaw) {
       setEmisorManual(t.nombre);
@@ -315,6 +361,18 @@ export function CargarFacturaModal({
           <span>
             <strong>{xmlStatus.archivo}:</strong> {xmlStatus.mensaje}
           </span>
+          {xmlSinMatch && !terceroId && (
+            <Btn
+              type="button"
+              size="xs"
+              variant="primary"
+              icon="plus"
+              disabled={creandoProveedor}
+              onClick={() => void crearProveedorDesdeXml()}
+            >
+              {creandoProveedor ? 'Creando…' : `+ Crear proveedor (${xmlSinMatch.nombre})`}
+            </Btn>
+          )}
         </div>
       )}
 
@@ -359,6 +417,7 @@ export function CargarFacturaModal({
               onChange={(e) => alCambiarTercero(e.target.value)}
               style={{ width: '100%', marginTop: 4 }}
             >
+              <option value="">Seleccionar proveedor…</option>
               {proveedores.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.nombre} ({p.documento})

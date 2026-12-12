@@ -3675,14 +3675,18 @@ impl PostgresRepo {
         let v_mensual = req.valor_mensual.max(Decimal::ZERO);
         let pila_per = req.pila_verificada_periodo.trim().to_string();
         let obs = req.observaciones.trim().to_string();
+        let (adjunto_b64, adjunto_nombre) =
+            validar_adjunto_pdf(&req.adjunto_pdf_base64, &req.adjunto_pdf_nombre)
+                .map_err(|e| ApiError::unprocessable(e))?;
         let new_id = Uuid::new_v4();
 
         let row = sqlx::query(
             "INSERT INTO contratos_polizas_ph (
                 id, copropiedad_id, codigo, tipo, nombre, proveedor_nombre, proveedor_id,
                 numero_documento, fecha_inicio, fecha_vencimiento, dias_preaviso,
-                valor_anual, valor_mensual, estado, pila_verificada_periodo, observaciones
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+                valor_anual, valor_mensual, estado, pila_verificada_periodo, observaciones,
+                adjunto_pdf_base64, adjunto_pdf_nombre
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
             ON CONFLICT (copropiedad_id, codigo) DO UPDATE SET
                 tipo = EXCLUDED.tipo,
                 nombre = EXCLUDED.nombre,
@@ -3696,8 +3700,10 @@ impl PostgresRepo {
                 valor_mensual = EXCLUDED.valor_mensual,
                 estado = EXCLUDED.estado,
                 pila_verificada_periodo = EXCLUDED.pila_verificada_periodo,
-                observaciones = EXCLUDED.observaciones
-            RETURNING id, (xmax::text = '0') AS inserted",
+                observaciones = EXCLUDED.observaciones,
+                adjunto_pdf_base64 = CASE WHEN EXCLUDED.adjunto_pdf_base64 = '' THEN contratos_polizas_ph.adjunto_pdf_base64 ELSE EXCLUDED.adjunto_pdf_base64 END,
+                adjunto_pdf_nombre = CASE WHEN EXCLUDED.adjunto_pdf_nombre = '' THEN contratos_polizas_ph.adjunto_pdf_nombre ELSE EXCLUDED.adjunto_pdf_nombre END
+            RETURNING id, (xmax::text = '0') AS inserted, adjunto_pdf_base64, adjunto_pdf_nombre",
         )
         .bind(new_id)
         .bind(company.uuid)
@@ -3715,6 +3721,8 @@ impl PostgresRepo {
         .bind(&estado)
         .bind(&pila_per)
         .bind(&obs)
+        .bind(&adjunto_b64)
+        .bind(&adjunto_nombre)
         .fetch_one(&mut **tx)
         .await?;
 
@@ -3738,6 +3746,8 @@ impl PostgresRepo {
                 estado,
                 pila_verificada_periodo: pila_per,
                 observaciones: obs,
+                adjunto_pdf_base64: row.try_get("adjunto_pdf_base64")?,
+                adjunto_pdf_nombre: row.try_get("adjunto_pdf_nombre")?,
             },
             inserted,
         ))
@@ -3869,14 +3879,20 @@ impl PostgresRepo {
             Self::resolve_operacion_provider_pg(&mut tx, company.uuid, &req.proveedor_id, &prov_nombre)
                 .await?;
         let dias = if req.dias_preaviso <= 0 { 30 } else { req.dias_preaviso };
-        let res = sqlx::query(
+        let (adjunto_b64, adjunto_nombre) =
+            validar_adjunto_pdf(&req.adjunto_pdf_base64, &req.adjunto_pdf_nombre)
+                .map_err(|e| ApiError::unprocessable(e))?;
+        let row = sqlx::query(
             "UPDATE contratos_polizas_ph
                 SET codigo = $3, tipo = $4, nombre = $5, proveedor_nombre = $6,
                     proveedor_id = $7, numero_documento = $8, fecha_inicio = $9,
                     fecha_vencimiento = $10, dias_preaviso = $11, valor_anual = $12,
                     valor_mensual = $13, estado = $14, pila_verificada_periodo = $15,
-                    observaciones = $16
-              WHERE id = $1 AND copropiedad_id = $2",
+                    observaciones = $16,
+                    adjunto_pdf_base64 = CASE WHEN $17 = '' THEN adjunto_pdf_base64 ELSE $17 END,
+                    adjunto_pdf_nombre = CASE WHEN $18 = '' THEN adjunto_pdf_nombre ELSE $18 END
+              WHERE id = $1 AND copropiedad_id = $2
+              RETURNING adjunto_pdf_base64, adjunto_pdf_nombre",
         )
         .bind(uuid)
         .bind(company.uuid)
@@ -3894,11 +3910,13 @@ impl PostgresRepo {
         .bind(&estado)
         .bind(req.pila_verificada_periodo.trim())
         .bind(req.observaciones.trim())
-        .execute(&mut *tx)
+        .bind(&adjunto_b64)
+        .bind(&adjunto_nombre)
+        .fetch_optional(&mut *tx)
         .await?;
-        if res.rows_affected() == 0 {
+        let Some(row) = row else {
             return Err(ApiError::NotFound("Contrato/póliza no encontrado.".into()));
-        }
+        };
         let updated = FrontendContratoPolizaPh {
             id: uuid.to_string(),
             empresa_id: company.slug.clone(),
@@ -3916,6 +3934,8 @@ impl PostgresRepo {
             estado,
             pila_verificada_periodo: req.pila_verificada_periodo.trim().to_string(),
             observaciones: req.observaciones.trim().to_string(),
+            adjunto_pdf_base64: row.try_get("adjunto_pdf_base64")?,
+            adjunto_pdf_nombre: row.try_get("adjunto_pdf_nombre")?,
         };
         let _ = Self::insert_audit_tx(
             &mut tx,
@@ -4114,7 +4134,8 @@ impl PostgresRepo {
             "SELECT c.id, c.codigo, c.tipo, c.nombre, c.proveedor_nombre,
                     COALESCE(t.clave_externa, t.id::text) AS prov_ext, c.numero_documento,
                     c.fecha_inicio, c.fecha_vencimiento, c.dias_preaviso,
-                    c.valor_anual, c.valor_mensual, c.estado, c.pila_verificada_periodo, c.observaciones
+                    c.valor_anual, c.valor_mensual, c.estado, c.pila_verificada_periodo, c.observaciones,
+                    c.adjunto_pdf_base64, c.adjunto_pdf_nombre
                FROM contratos_polizas_ph c
                LEFT JOIN terceros t ON t.id = c.proveedor_id
               WHERE c.copropiedad_id = $1
@@ -4143,6 +4164,8 @@ impl PostgresRepo {
                 estado: cr.try_get("estado")?,
                 pila_verificada_periodo: cr.try_get("pila_verificada_periodo")?,
                 observaciones: cr.try_get("observaciones")?,
+                adjunto_pdf_base64: cr.try_get("adjunto_pdf_base64")?,
+                adjunto_pdf_nombre: cr.try_get("adjunto_pdf_nombre")?,
             });
         }
 

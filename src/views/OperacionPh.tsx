@@ -700,6 +700,8 @@ export function OperacionPh(
     estado: 'VIGENTE',
     pilaVerificadaPeriodo: '',
     observaciones: '',
+    adjuntoPdfBase64: '',
+    adjuntoPdfNombre: '',
   });
 
   const [perModalOpen, setPerModalOpen] = useState(false);
@@ -734,6 +736,8 @@ export function OperacionPh(
         estado: c.estado,
         pilaVerificadaPeriodo: c.pilaVerificadaPeriodo,
         observaciones: c.observaciones ?? '',
+        adjuntoPdfBase64: c.adjuntoPdfBase64 ?? '',
+        adjuntoPdfNombre: c.adjuntoPdfNombre ?? '',
       });
     } else {
       setCtrEditId(null);
@@ -751,9 +755,33 @@ export function OperacionPh(
         estado: 'VIGENTE',
         pilaVerificadaPeriodo: estado.periodo,
         observaciones: '',
+        adjuntoPdfBase64: '',
+        adjuntoPdfNombre: '',
       });
     }
     setCtrModalOpen(true);
+  };
+
+  // Adjunto PDF opcional del contrato/póliza (mismo patrón del portal: ≤ 2 MB).
+  const onAdjuntoCtr = (file: File | null) => {
+    if (!file) return;
+    if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+      toast({ tone: 'error', title: 'Archivo no válido', msg: 'El adjunto debe ser un PDF.' });
+      return;
+    }
+    if (file.size > 2_000_000) {
+      toast({ tone: 'error', title: 'PDF demasiado grande', msg: 'El adjunto supera los 2 MB. Digitalízalo más liviano.' });
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setCtrForm((f) => ({
+        ...f,
+        adjuntoPdfBase64: String(reader.result ?? ''),
+        adjuntoPdfNombre: file.name,
+      }));
+    };
+    reader.readAsDataURL(file);
   };
 
   const guardarCtr = async () => {
@@ -1294,6 +1322,19 @@ export function OperacionPh(
                           <small className="mono" style={{ color: 'var(--muted)' }}>
                             Doc: {c.numeroDocumento || '—'}
                           </small>
+                          {c.adjuntoPdfBase64 && (
+                            <div>
+                              <a
+                                href={c.adjuntoPdfBase64}
+                                download={c.adjuntoPdfNombre || 'contrato.pdf'}
+                                target="_blank"
+                                rel="noreferrer"
+                                style={{ fontSize: 12 }}
+                              >
+                                Ver PDF adjunto{c.adjuntoPdfNombre ? ` (${c.adjuntoPdfNombre})` : ''}
+                              </a>
+                            </div>
+                          )}
                         </td>
                         <td>{c.proveedorNombre || '—'}</td>
                         <td className="mono">
@@ -2270,6 +2311,22 @@ export function OperacionPh(
               onChange={(e) => setCtrForm({ ...ctrForm, pilaVerificadaPeriodo: e.target.value })}
               placeholder={estado.periodo}
             />
+          </label>
+          <label className="field" style={{ gridColumn: '1 / -1' }}>
+            <span>Adjunto PDF escaneado (opcional, máx. 2 MB)</span>
+            <input
+              type="file"
+              accept="application/pdf,.pdf"
+              onChange={(e) => {
+                onAdjuntoCtr(e.target.files?.[0] ?? null);
+                e.target.value = '';
+              }}
+            />
+            {ctrForm.adjuntoPdfNombre && (
+              <small style={{ color: 'var(--muted)' }}>
+                Adjunto actual: <strong>{ctrForm.adjuntoPdfNombre}</strong> (subir otro lo reemplaza al guardar).
+              </small>
+            )}
           </label>
         </div>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>

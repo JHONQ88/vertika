@@ -10,7 +10,7 @@ import { apiEnabled, DEMO_MODE_ENABLED, type AdminSupportSessionResponse } from 
 import { AuthModal } from './components/AuthModal';
 import { AuthScreen } from './components/AuthScreen';
 import { NuevaCopropiedadModal } from './components/NuevaCopropiedadModal';
-import { Badge, Btn, ToastStack } from './components/ui';
+import { Badge, Btn, ErrorBoundary, ToastStack } from './components/ui';
 import { MODO_COUNT, vistaPermitidaParaRol, type FiltrosVista, type Toast, type ToastData, type ViewKey, type VistaProps } from './ui-types';
 import { Inicio } from './views/Inicio';
 
@@ -392,10 +392,28 @@ export default function App() {
     );
   }
 
+  // Gap 2 (QA): el enlace de activación/recuperación (?reset_token=) debe ser
+  // público aunque ya haya otra sesión iniciada en este navegador.
+  const resetTokenPresente =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).has('reset_token');
+  if (resetTokenPresente) {
+    return (
+      <AuthScreen
+        onAuthenticated={() => {
+          window.history.replaceState(null, '', window.location.pathname);
+          window.location.reload();
+        }}
+      />
+    );
+  }
+
   if (requierePantallaLogin) {
     return (
       <AuthScreen
         onAuthenticated={() => {
+          // URL limpia tras autenticarse (sin ?ingresar&registro=…).
+          window.history.replaceState(null, '', window.location.pathname);
           setAuthLocked(false);
           setSupportSession(null);
           setOverlay(null);
@@ -516,7 +534,9 @@ export default function App() {
             </div>
           ) : (
             <Suspense fallback={<div className="vista"><div className="card">Cargando módulo…</div></div>}>
-              {renderVista()}
+              <ErrorBoundary key={`${view}-${empresa.id}`} nombreVista={view}>
+                {renderVista()}
+              </ErrorBoundary>
             </Suspense>
           )}
         </main>

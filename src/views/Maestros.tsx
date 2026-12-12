@@ -1200,7 +1200,7 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
             <tbody>
               {paginaTerceros.visibles.map((t) => (
                 <tr key={t.id}>
-                  <td>
+                  <td className="celda-nombre">
                     <strong>{t.nombre}</strong>
                     <small className="mono">{t.ciudad}</small>
                   </td>

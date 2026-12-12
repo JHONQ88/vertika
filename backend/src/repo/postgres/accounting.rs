@@ -1715,7 +1715,7 @@ impl PostgresRepo {
                FROM auditoria_eventos
               WHERE copropiedad_id = $1
               ORDER BY created_at DESC
-              LIMIT 200",
+              LIMIT 1000",
         )
         .bind(company.uuid)
         .fetch_all(&mut *tx)
