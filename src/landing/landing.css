@@ -24,6 +24,15 @@
 .vl-ciclo li { counter-increment:paso; border-top:3px solid var(--noche); padding-top:14px; }
 .vl-ciclo li::before { content:counter(paso); display:block; font-size:44px; font-weight:300; color:var(--verde); line-height:1.1; }
 .vl-ciclo p { font-size:15px; color:var(--tinta2); }
+.vl-dolor { background:var(--niebla); }
+.vl-dolor-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:18px; list-style:none; padding:0; margin:36px 0 8px; }
+.vl-dolor-card { display:flex; flex-direction:column; background:#fff; border:1px solid #dbe3ee; border-top:4px solid var(--rojo); border-radius:12px; padding:22px; box-shadow:0 12px 30px -18px rgba(15,23,42,.35); }
+.vl-dolor-ico { display:grid; place-items:center; width:42px; height:42px; border-radius:10px; background:#fdecea; color:#c2410c; margin-bottom:14px; }
+.vl-dolor-card h3 { font-size:19px; line-height:1.25; margin:0 0 8px; }
+.vl-dolor-problema { font-size:14.5px; color:var(--tinta2); margin:0; }
+.vl-dolor-sol { margin:auto 0 0; padding-top:12px; border-top:1px dashed #cbd5e1; font-size:14.5px; font-weight:600; color:var(--verde-hondo); }
+@media (max-width:900px) { .vl-dolor-grid { grid-template-columns:1fr 1fr; } }
+@media (max-width:560px) { .vl-dolor-grid { grid-template-columns:1fr; } }
 .vl-captura { margin:0 0 56px; }
 .vl-captura img { width:100%; height:auto; border:1px solid #cbd5e1; border-radius:10px; box-shadow:0 30px 60px -30px rgba(15,23,42,.45); }
 .vl-captura figcaption { font-size:13px; color:var(--tinta2); margin-top:10px; }
