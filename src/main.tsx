@@ -1,11 +1,12 @@
-import { StrictMode, Suspense, lazy } from 'react';
+import { StrictMode, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
+import { lazyWithRetry } from './lib/lazyWithRetry';
 import './index.css';
 
 const routes = {
-  app: lazy(() => import('./App.tsx')),
-  landing: lazy(() => import('./landing/Landing.tsx')),
-  portal: lazy(() =>
+  app: lazyWithRetry(() => import('./App.tsx')),
+  landing: lazyWithRetry(() => import('./landing/Landing.tsx')),
+  portal: lazyWithRetry(() =>
     import('./views/PortalResidente.tsx').then((m) => ({ default: m.PortalResidente })),
   ),
 };

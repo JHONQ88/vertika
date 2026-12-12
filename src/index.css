@@ -451,7 +451,16 @@ kbd {
   color: #fff;
 }
 .btn-primary:hover:not(:disabled) {
+  /* QA v3 #2: .btn:hover (más específico) pintaba el fondo claro surface-2 y
+     el texto blanco del primario quedaba invisible. El primario manda en hover. */
+  background: var(--tenant-accent, var(--accent));
+  border-color: var(--tenant-accent, var(--accent));
   filter: brightness(0.92);
+}
+.btn-primary:active:not(:disabled) {
+  background: var(--tenant-accent, var(--accent));
+  border-color: var(--tenant-accent, var(--accent));
+  filter: brightness(0.85);
 }
 .btn-danger {
   background: var(--error);
@@ -1370,7 +1379,8 @@ kbd {
 .overlay {
   position: fixed;
   inset: 0;
-  background: rgba(15, 27, 45, 0.45);
+  /* QA v3 #1: velo más oscuro para que el fondo no se lea detrás del modal. */
+  background: rgba(10, 18, 32, 0.62);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1464,6 +1474,8 @@ kbd {
 /* ── Modal ──────────────────────────────────────────────────────────────── */
 .modal {
   background: var(--surface);
+  /* QA v3 #1: blanco sólido explícito — nada translúcido tras el contenido. */
+  background-color: #ffffff;
   border-radius: 14px;
   max-height: 88vh;
   display: flex;

@@ -1,6 +1,7 @@
 import { Component, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon, type IconName } from './Icon';
+import { intentarRecargaPorChunk } from '../lib/lazyWithRetry';
 import type { Toast } from '../ui-types';
 
 export function CompanyAvatar({
@@ -244,6 +245,9 @@ export class ErrorBoundary extends Component<
   componentDidCatch(error: Error, info: { componentStack?: string | null }) {
     // Trazable en consola para diagnóstico (la UI ya no queda en blanco).
     console.error(`[Vértika] Error al renderizar ${this.props.nombreVista ?? 'vista'}:`, error, info.componentStack);
+    // QA v3 #3: chunk de un deploy anterior -> recarga única automática
+    // (la bandera en sessionStorage evita bucles; lazyWithRetry la limpia al cargar bien).
+    intentarRecargaPorChunk(error);
   }
 
   render() {

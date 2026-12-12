@@ -1,4 +1,5 @@
-import { Suspense, lazy, useCallback, useEffect, useState, type CSSProperties } from 'react';
+import { Suspense, useCallback, useEffect, useState, type CSSProperties } from 'react';
+import { lazyWithRetry } from './lib/lazyWithRetry';
 import type { PreAsiento } from './domain/types';
 import { acarrearPreAsiento } from './domain/engine';
 import { asegurarContrasteBlanco, hexToSoftBg } from './lib/imageUpload';
@@ -14,20 +15,20 @@ import { Badge, Btn, ErrorBoundary, ToastStack } from './components/ui';
 import { MODO_COUNT, vistaPermitidaParaRol, type FiltrosVista, type Toast, type ToastData, type ViewKey, type VistaProps } from './ui-types';
 import { Inicio } from './views/Inicio';
 
-const Bandeja = lazy(() => import('./views/Bandeja').then((m) => ({ default: m.Bandeja })));
-const Libro = lazy(() => import('./views/Libro').then((m) => ({ default: m.Libro })));
-const Balance = lazy(() => import('./views/Balance').then((m) => ({ default: m.Balance })));
-const Presupuesto = lazy(() => import('./views/Presupuesto').then((m) => ({ default: m.Presupuesto })));
-const Cartera = lazy(() => import('./views/Cartera').then((m) => ({ default: m.Cartera })));
-const PortalCobros = lazy(() => import('./views/PortalCobros').then((m) => ({ default: m.PortalCobros })));
-const ProveedoresPagar = lazy(() => import('./views/ProveedoresPagar').then((m) => ({ default: m.ProveedoresPagar })));
-const Comprobantes = lazy(() => import('./views/Comprobantes').then((m) => ({ default: m.Comprobantes })));
-const Maestros = lazy(() => import('./views/Maestros').then((m) => ({ default: m.Maestros })));
-const Cierre = lazy(() => import('./views/Cierre').then((m) => ({ default: m.Cierre })));
-const Auditoria = lazy(() => import('./views/Auditoria').then((m) => ({ default: m.Auditoria })));
-const Ajustes = lazy(() => import('./views/Ajustes').then((m) => ({ default: m.Ajustes })));
-const AdminPanel = lazy(() => import('./views/AdminPanel').then((m) => ({ default: m.AdminPanel })));
-const OperacionPh = lazy(() => import('./views/OperacionPh').then((m) => ({ default: m.OperacionPh })));
+const Bandeja = lazyWithRetry(() => import('./views/Bandeja').then((m) => ({ default: m.Bandeja })));
+const Libro = lazyWithRetry(() => import('./views/Libro').then((m) => ({ default: m.Libro })));
+const Balance = lazyWithRetry(() => import('./views/Balance').then((m) => ({ default: m.Balance })));
+const Presupuesto = lazyWithRetry(() => import('./views/Presupuesto').then((m) => ({ default: m.Presupuesto })));
+const Cartera = lazyWithRetry(() => import('./views/Cartera').then((m) => ({ default: m.Cartera })));
+const PortalCobros = lazyWithRetry(() => import('./views/PortalCobros').then((m) => ({ default: m.PortalCobros })));
+const ProveedoresPagar = lazyWithRetry(() => import('./views/ProveedoresPagar').then((m) => ({ default: m.ProveedoresPagar })));
+const Comprobantes = lazyWithRetry(() => import('./views/Comprobantes').then((m) => ({ default: m.Comprobantes })));
+const Maestros = lazyWithRetry(() => import('./views/Maestros').then((m) => ({ default: m.Maestros })));
+const Cierre = lazyWithRetry(() => import('./views/Cierre').then((m) => ({ default: m.Cierre })));
+const Auditoria = lazyWithRetry(() => import('./views/Auditoria').then((m) => ({ default: m.Auditoria })));
+const Ajustes = lazyWithRetry(() => import('./views/Ajustes').then((m) => ({ default: m.Ajustes })));
+const AdminPanel = lazyWithRetry(() => import('./views/AdminPanel').then((m) => ({ default: m.AdminPanel })));
+const OperacionPh = lazyWithRetry(() => import('./views/OperacionPh').then((m) => ({ default: m.OperacionPh })));
 
 type Overlay = 'palette' | 'empresas' | 'periodos' | 'ayuda' | 'auth' | 'nueva-empresa' | null;
 
@@ -333,8 +334,8 @@ export default function App() {
             {...vistaProps}
             seleccionado={preSeleccionado}
             setSeleccionado={setPreSeleccionado}
-            onAprobar={(id) => void aprobar(id)}
-            onRechazar={(id) => void rechazar(id)}
+            onAprobar={(id: string) => void aprobar(id)}
+            onRechazar={(id: string) => void rechazar(id)}
             onAcarrear={acarrear}
           />
         );
@@ -468,7 +469,7 @@ export default function App() {
               setSupportSession(null);
               setAuthLocked(true);
             }}
-            onEnterSupportMode={(session) => {
+            onEnterSupportMode={(session: AdminSupportSessionResponse) => {
               acciones.cambiarEmpresa(session.companyId);
               setSupportNow(Date.now());
               setSupportSession(session);
@@ -532,10 +533,22 @@ export default function App() {
         syncStatus={syncStatus}
         usuario={auth.user}
         supportLocked={Boolean(activeSupport)}
-        onEmpresas={() => setOverlay('empresas')}
-        onPeriodo={() => setOverlay('periodos')}
-        onAyuda={() => setOverlay('ayuda')}
-        onAuth={() => setOverlay('auth')}
+        onEmpresas={() => {
+          setMobileNavOpen(false);
+          setOverlay('empresas');
+        }}
+        onPeriodo={() => {
+          setMobileNavOpen(false);
+          setOverlay('periodos');
+        }}
+        onAyuda={() => {
+          setMobileNavOpen(false);
+          setOverlay('ayuda');
+        }}
+        onAuth={() => {
+          setMobileNavOpen(false);
+          setOverlay('auth');
+        }}
         onMenu={() => setMobileNavOpen(true)}
       />
 
@@ -588,9 +601,20 @@ export default function App() {
         userRole={auth.user.rol}
         puedeCrearEmpresa={puedeCrearEmpresa && !activeSupport}
         supportLocked={Boolean(activeSupport)}
-        onEmpresas={() => setOverlay('empresas')}
-        onPeriodo={() => setOverlay('periodos')}
-        onNuevaEmpresa={() => setOverlay('nueva-empresa')}
+        onEmpresas={() => {
+          setMobileNavOpen(false);
+          setOverlay('empresas');
+        }}
+        onPeriodo={() => {
+          setMobileNavOpen(false);
+          setOverlay('periodos');
+        }}
+        onNuevaEmpresa={() => {
+          // QA v3 #1: al abrir el modal desde el cajón, el cajón se cierra —
+          // nada queda visible «encima» del velo del modal.
+          setMobileNavOpen(false);
+          setOverlay('nueva-empresa');
+        }}
       />
 
       <MobileBottomNav
