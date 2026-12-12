@@ -2466,7 +2466,7 @@ impl PostgresRepo {
             let ext_tp = format!("t-inb-{}", new_tp_id);
             sqlx::query(
                 "INSERT INTO terceros (
-                    id, clave_externa, copropiedad_id, tipo, nombre, documento, correo,
+                    id, clave_externa, copropiedad_id, tipo, nombre, documento, email,
                     retefuente_pct, reteica_pct, reteiva_pct, regimen_especial, no_obligado,
                     tipo_documento, direccion, codigo_dane_mpio
                  ) VALUES ($1,$2,$3,'PROVEEDOR',$4,$5,$6,0,0,0,FALSE,FALSE,'31','Dirección por actualizar','11001')",
