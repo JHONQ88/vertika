@@ -440,6 +440,7 @@ export default function Landing() {
           <span>Vértika</span>
         </a>
         <nav>
+          <a href="#dolor">El problema</a>
           <a href="#producto">Producto</a>
           <a href="#seguridad">Seguridad</a>
           <a href="#precios">Precios</a>
@@ -493,6 +494,37 @@ export default function Landing() {
           <div className="vl-hero-visual">
             <PanelHero />
           </div>
+        </section>
+
+        <section className="vl-seccion vl-reveal" id="dolor">
+          <h2>El mes de una administración se ve así</h2>
+          <p>Si administras copropiedades, conoces esta película cada mes:</p>
+          <ol className="vl-ciclo">
+            <li>
+              <span className="vl-ciclo-ico" aria-hidden="true"><MessageCircle size={20} /></span>
+              <h3>Perseguir pagos uno por uno</h3>
+              <p>Cobros por WhatsApp a cada unidad, llamadas que no contestan y residentes que pagan sin decir de qué apartamento es el pago.</p>
+              <p style={{ color: '#0B7285', fontWeight: 600 }}>En Vértika: cada unidad recibe su enlace y su referencia; el pago se reporta con comprobante, se verifica en un clic y concilia contra el extracto bancario.</p>
+            </li>
+            <li>
+              <span className="vl-ciclo-ico" aria-hidden="true"><FileSpreadsheet size={20} /></span>
+              <h3>El mes armado en cuatro Excel distintos</h3>
+              <p>La cartera en un archivo, el banco en otro, los proveedores en un tercero… y el contador volviendo a digitar todo.</p>
+              <p style={{ color: '#0B7285', fontWeight: 600 }}>En Vértika: una sola base para censo, cartera, recaudos, proveedores y contabilidad. Lo que registras una vez sirve para cobrar, pagar y cerrar.</p>
+            </li>
+            <li>
+              <span className="vl-ciclo-ico" aria-hidden="true"><Clock size={20} /></span>
+              <h3>El cierre a última hora</h3>
+              <p>Llega el fin de mes y toca correr detrás de facturas, soportes y del balance que no cuadra, mientras el consejo ya pregunta.</p>
+              <p style={{ color: '#0B7285', fontWeight: 600 }}>En Vértika: balance de prueba que cuadra, soportes guardados en cada comprobante y el Formato 1001 de la exógena listo para revisar.</p>
+            </li>
+            <li>
+              <span className="vl-ciclo-ico" aria-hidden="true"><ClipboardList size={20} /></span>
+              <h3>Responder al consejo sin cifras claras</h3>
+              <p>La asamblea y el consejo piden informe, cartera y ejecución… y la respuesta sale de capturas de Excel mezcladas.</p>
+              <p style={{ color: '#0B7285', fontWeight: 600 }}>En Vértika: indicadores en vivo, Informe al Consejo y bitácora de quién hizo qué. Llegas con respuestas, no con capturas.</p>
+            </li>
+          </ol>
         </section>
 
         <ListaDeCierre />
