@@ -66,9 +66,15 @@ function CountUp({ valor }: { valor: number }) {
       rafRef.current = requestAnimationFrame(tick);
     };
     const el = spanRef.current;
+    // Respaldo: si el panel nunca alcanza el umbral visible, igual anima a los
+    // 2,5 s — el mockup jamás debe quedarse en $ 0 (se ve vacío/sin uso).
+    const respaldo = window.setTimeout(() => animar(), 2500);
     if (!el || !('IntersectionObserver' in window)) {
       animar();
-      return () => cancelAnimationFrame(rafRef.current);
+      return () => {
+        window.clearTimeout(respaldo);
+        cancelAnimationFrame(rafRef.current);
+      };
     }
     const io = new IntersectionObserver(
       (entries) => {
@@ -79,10 +85,11 @@ function CountUp({ valor }: { valor: number }) {
           }
         }
       },
-      { threshold: 0.4 },
+      { threshold: 0.05 },
     );
     io.observe(el);
     return () => {
+      window.clearTimeout(respaldo);
       io.disconnect();
       cancelAnimationFrame(rafRef.current);
     };
@@ -463,11 +470,11 @@ export default function Landing() {
               <Sparkles size={14} aria-hidden="true" /> Para administradores de copropiedades
             </p>
             <h1>
-              Concilia tu copropiedad <span className="vl-grad">en minutos</span>
+              Se acabó el <span className="vl-grad">“¿de qué apartamento es este pago?”</span>
             </h1>
             <p>
-              Cartera, recaudo, proveedores y residentes al día en un solo lugar, para administrar varios
-              conjuntos sin perseguir pagos ni armar el mes en Excel.
+              Subes el extracto del banco y Vértika aplica cada pago a su unidad, te dice quién debe y te
+              deja el mes cuadrado para el revisor. Sirve para uno o varios conjuntos.
             </p>
             <div className="vl-acciones">
               <a className="vl-boton vl-beam" href="/?ingresar&registro=PRUEBA">
@@ -489,7 +496,7 @@ export default function Landing() {
                 <Check size={15} aria-hidden="true" /> Portal para el residente, sin app que instalar
               </li>
               <li>
-                <Check size={15} aria-hidden="true" /> Balance listo para la revisoría fiscal
+                <Check size={15} aria-hidden="true" /> El balance cuadra antes de que el revisor lo pida
               </li>
             </ul>
           </div>
