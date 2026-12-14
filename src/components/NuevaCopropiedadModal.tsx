@@ -445,7 +445,6 @@ export function NuevaCopropiedadModal({
                 {portalLogoUrl ? 'Cambiar logo' : 'Subir logo'}
                 <input
                   type="file"
-                  accept="image/*"
                   disabled={cupoLleno}
                   style={{ display: 'none' }}
                   onChange={(e) => {

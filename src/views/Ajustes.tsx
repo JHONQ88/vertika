@@ -924,7 +924,6 @@ export function Ajustes(props: VistaProps) {
                       Subir
                       <input
                         type="file"
-                        accept="image/*"
                         style={{ display: 'none' }}
                         onChange={(e) => {
                           void subirImagenMarca(e.target.files?.[0] ?? null, 'portalLogoUrl');
@@ -975,7 +974,6 @@ export function Ajustes(props: VistaProps) {
                       Subir
                       <input
                         type="file"
-                        accept="image/*"
                         style={{ display: 'none' }}
                         onChange={(e) => {
                           void subirImagenMarca(e.target.files?.[0] ?? null, 'portalCoverUrl');

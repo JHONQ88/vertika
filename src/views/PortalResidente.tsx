@@ -123,8 +123,11 @@ export function PortalResidente({
 
   const onAdjuntoReporte = (file: File | null) => {
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setError('El comprobante debe ser una imagen (JPG o PNG).');
+    const esImagen =
+      file.type.startsWith('image/') ||
+      /\.(png|jpe?g|webp|gif|bmp|svg|heic|heif|avif|jfif)$/i.test(file.name);
+    if (!esImagen) {
+      setError(`El archivo "${file.name}" no es una imagen compatible (JPG, PNG o WebP).`);
       return;
     }
     if (file.size > 2_000_000) {
@@ -2124,7 +2127,6 @@ export function PortalResidente({
                                 <span>Foto del comprobante (opcional)</span>
                                 <input
                                   type="file"
-                                  accept="image/jpeg,image/png,image/webp"
                                   onChange={(e) => onAdjuntoReporte(e.target.files?.[0] ?? null)}
                                 />
                                 {reporteAdjuntoNombre && (

@@ -59,7 +59,7 @@ export async function compressImageToDataUrl(
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
       el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('No se pudo leer la imagen. Si es formato HEIC de Mac/iPhone en Chrome, expórtala como PNG o JPG (o usa Safari).'));
+      el.onerror = () => reject(new Error(`No se pudo leer "${file.name}" como imagen. Usa un archivo PNG o JPG (si es PDF o HEIC de Mac/iPhone en Chrome, expórtalo como PNG o JPG).`));
       el.src = objectUrl;
     });
     const rawW = img.naturalWidth || img.width || maxWidth;
