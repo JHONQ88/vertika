@@ -54,7 +54,7 @@ use crate::repo::{
     compute_resumen_operativo, compute_resumen_periodo, EjecucionReportOut, ProveedoresReportOut,
     ResumenOperativoOut, normalize_approval_decision, validate_approval_input, build_billing_lines, build_portal_rc_lines, build_pre_entry_document,
     build_reversal_lines, build_wompi_checkout_url, closing_audit_detail,
-    compute_unit_overdue_balances, compute_unit_portal_figures, default_rubros_for_company,
+    compute_unit_overdue_balances, compute_unit_portal_figures,
     derive_sigla, extract_digits, last_day_of_period, next_period_ym,
     normalize_batch_coefficients, normalize_frontend_lines, normalize_organizacion_tipo,
     normalize_requested_companies, normalize_suscripcion_estado, normalize_tipo_propiedad,

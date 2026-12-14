@@ -54,6 +54,52 @@ export function Presupuesto(props: VistaProps) {
     proveedorNombre: '',
   });
   const [guardandoModal, setGuardandoModal] = useState(false);
+  const [aplicandoPlantilla, setAplicandoPlantilla] = useState(false);
+
+  const cargarPlantillaSugerida = async () => {
+    const totalBase = empresa.presupuestoAnual > 0 ? empresa.presupuestoAnual : 120_000_000;
+    const baseSpec: Array<{ key: string; nombre: string; cuenta: string; centro: string; peso: number }> = [
+      { key: 'VIG', nombre: 'Vigilancia y seguridad', cuenta: '513505', centro: 'Portería y seguridad', peso: 0.3415 },
+      { key: 'ADM', nombre: 'Administración y nómina', cuenta: '510506', centro: 'Administración', peso: 0.2308 },
+      { key: 'SPU', nombre: 'Servicios públicos', cuenta: '513525', centro: 'Zonas comunes', peso: 0.0923 },
+      { key: 'ASE', nombre: 'Aseo y cafetería', cuenta: '513510', centro: 'Zonas comunes', peso: 0.0892 },
+      { key: 'HON', nombre: 'Honorarios contables y revisoría', cuenta: '511005', centro: 'Administración', peso: 0.0677 },
+      { key: 'MAN', nombre: 'Mantenimiento general', cuenta: '514510', centro: 'Infraestructura', peso: 0.0646 },
+      { key: 'ASC', nombre: 'Ascensores', cuenta: '514505', centro: 'Infraestructura', peso: 0.0462 },
+      { key: 'ZON', nombre: 'Zonas comunes y comunicación', cuenta: '519530', centro: 'Zonas comunes', peso: 0.0215 },
+      { key: 'SEG', nombre: 'Seguros', cuenta: '513010', centro: 'Administración', peso: 0.0185 },
+      { key: 'ASM', nombre: 'Asamblea y gastos legales', cuenta: '519510', centro: 'Administración', peso: 0.0123 },
+      { key: 'FIN', nombre: 'Gastos financieros', cuenta: '530505', centro: 'Tesorería', peso: 0.0092 },
+      { key: 'IMP', nombre: 'Imprevistos', cuenta: '519905', centro: 'Administración', peso: 0.0062 },
+    ];
+    const items = baseSpec.map((item) => {
+      const anual = Math.round(totalBase * item.peso);
+      return {
+        key: item.key,
+        nombre: item.nombre,
+        cuenta: item.cuenta,
+        centro: item.centro,
+        presupuestoMensual: Math.round(anual / 12),
+        presupuestoAnual: anual,
+        proveedorNombre: '',
+      };
+    });
+    const sumaParcial = items.reduce((s, r) => s + r.presupuestoAnual, 0);
+    items[0].presupuestoAnual += totalBase - sumaParcial;
+    items[0].presupuestoMensual = Math.round(items[0].presupuestoAnual / 12);
+
+    setAplicandoPlantilla(true);
+    try {
+      const res = await acciones.importarRubrosPresupuesto({ rubros: items });
+      if (res.ok) {
+        toast({ tone: 'ok', title: 'Plantilla PH aplicada', msg: `12 rubros creados por ${fmtMoney(totalBase)}.` });
+      } else {
+        toast({ tone: 'error', title: 'No se pudo aplicar plantilla', msg: res.error });
+      }
+    } finally {
+      setAplicandoPlantilla(false);
+    }
+  };
 
   const cuentasGasto = useMemo(() => CUENTAS.filter((c) => c.tipo === 'GASTO'), []);
   const proveedores = useMemo(
@@ -414,7 +460,33 @@ export function Presupuesto(props: VistaProps) {
             : 'Comparativo de ejecución real frente al presupuesto aprobado'
         }
       >
-        {filasFiltradas.length === 0 ? (
+        {rubros.length === 0 && filasFiltradas.length === 0 ? (
+          <div style={{ padding: '24px 16px', textAlign: 'center' }}>
+            <Empty
+              icon="pie"
+              title="Aún no has cargado los rubros de tu presupuesto"
+              text={`Tu copropiedad tiene un presupuesto anual declarado de ${fmtMoney(empresa.presupuestoAnual)}, pero todavía no has definido en qué rubros se distribuye.`}
+            />
+            {puedeEditar && (
+              <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap', marginTop: 12 }}>
+                <Btn size="sm" variant="primary" icon="file" onClick={() => setImportOpen(true)}>
+                  Importar Excel / CSV
+                </Btn>
+                <Btn size="sm" variant="outline" icon="plus" onClick={() => abrirModalRubro()}>
+                  Crear rubro manual
+                </Btn>
+                <Btn
+                  size="sm"
+                  variant="ghost"
+                  disabled={aplicandoPlantilla}
+                  onClick={() => void cargarPlantillaSugerida()}
+                >
+                  {aplicandoPlantilla ? 'Cargando plantilla…' : 'Cargar plantilla PH sugerida (12 rubros)'}
+                </Btn>
+              </div>
+            )}
+          </div>
+        ) : filasFiltradas.length === 0 ? (
           <Empty
             icon="pie"
             title="Sin rubros en este filtro"

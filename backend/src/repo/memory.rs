@@ -45,7 +45,7 @@ use crate::repo::{
     compute_ejecucion, compute_ppe_saldo, compute_resumen_operativo, compute_resumen_periodo,
     EjecucionReportOut, ProveedoresReportOut, ResumenOperativoOut,
     compute_traslado_fondo, compute_unit_overdue_balances, compute_unit_portal_figures,
-    default_rubros_for_company, derive_sigla, extract_digits, last_day_of_period, next_period_ym,
+    derive_sigla, extract_digits, last_day_of_period, next_period_ym,
     normalize_batch_coefficients, normalize_frontend_lines, normalize_organizacion_tipo,
     normalize_requested_companies, normalize_suscripcion_estado, normalize_tipo_propiedad,
     normalize_unit_lookup, origin_from_agent, parse_seed_bundle, default_saas_plans,
@@ -2249,9 +2249,6 @@ impl MemoryRepo {
         };
 
         g.datos.companies.push(copropiedad.clone());
-        g.datos
-            .rubros
-            .extend(default_rubros_for_company(&slug, presupuesto));
         g.company_owners
             .insert(slug.clone(), owner_user_id.to_string());
 

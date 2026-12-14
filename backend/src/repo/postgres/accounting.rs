@@ -2046,24 +2046,6 @@ impl PostgresRepo {
             .await?;
         }
 
-        for r in default_rubros_for_company(&slug, presupuesto) {
-            sqlx::query(
-                "INSERT INTO rubros_presupuestales (
-                    id, clave_externa, copropiedad_id, clave, nombre, cuenta_codigo, centro_costo, presupuesto_anual
-                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
-            )
-            .bind(Uuid::new_v4())
-            .bind(&r.id)
-            .bind(cid)
-            .bind(&r.key)
-            .bind(&r.nombre)
-            .bind(&r.cuenta)
-            .bind(&r.centro)
-            .bind(r.presupuesto_anual)
-            .execute(&mut *tx)
-            .await?;
-        }
-
         if !is_super_admin {
             let rol_creador = if rol_registro.trim().eq_ignore_ascii_case("ADMINISTRADOR") {
                 "ADMINISTRADOR"
