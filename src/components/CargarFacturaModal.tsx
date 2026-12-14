@@ -329,7 +329,6 @@ export function CargarFacturaModal({
           <input
             ref={fileInputRef}
             type="file"
-            accept=".xml,text/xml,application/xml"
             style={{ display: 'none' }}
             onChange={(e) => leerArchivo(e.target.files?.[0])}
           />

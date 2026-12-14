@@ -2321,7 +2321,6 @@ export function OperacionPh(
             <span>Adjunto PDF escaneado (opcional, máx. 2 MB)</span>
             <input
               type="file"
-              accept="application/pdf,.pdf"
               onChange={(e) => {
                 onAdjuntoCtr(e.target.files?.[0] ?? null);
                 e.target.value = '';

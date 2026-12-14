@@ -1043,7 +1043,6 @@ export function ImportarCsvModal({
               <span>Subir .xlsx o .csv</span>
               <input
                 type="file"
-                accept=".xlsx,.csv,.txt"
                 style={{ display: 'none' }}
                 onChange={(e) => {
                   const file = e.target.files?.[0] ?? null;
