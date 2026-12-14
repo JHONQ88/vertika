@@ -59,19 +59,39 @@ export async function compressImageToDataUrl(
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
       el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('No se pudo leer la imagen.'));
+      el.onerror = () => reject(new Error('No se pudo leer la imagen. Usa PNG, JPG, WebP o SVG.'));
       el.src = objectUrl;
     });
-    const ratio = img.width > maxWidth ? maxWidth / img.width : 1;
-    const width = Math.max(1, Math.round(img.width * ratio));
-    const height = Math.max(1, Math.round(img.height * ratio));
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas no disponible.');
-    ctx.drawImage(img, 0, 0, width, height);
-    return canvas.toDataURL(mimeType, quality);
+    const rawW = img.naturalWidth || img.width || maxWidth;
+    const rawH = img.naturalHeight || img.height || maxWidth;
+    let curW = rawW > maxWidth ? maxWidth : rawW;
+    let curH = Math.max(1, Math.round((rawH * curW) / Math.max(1, rawW)));
+
+    const render = (w: number, h: number, mime: string, q: number) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Canvas no disponible.');
+      ctx.drawImage(img, 0, 0, w, h);
+      return canvas.toDataURL(mime, q);
+    };
+
+    let dataUrl = render(curW, curH, mimeType, quality);
+    // El backend limita data URLs a 300.000 caracteres (~220 KB); si un PNG detallado excede,
+    // reducimos escala y/o pasamos a WebP conservando transparencia.
+    let intentos = 0;
+    while (dataUrl.length > 260_000 && intentos < 4) {
+      curW = Math.max(96, Math.round(curW * 0.72));
+      curH = Math.max(1, Math.round((rawH * curW) / Math.max(1, rawW)));
+      const nextMime = mimeType === 'image/png' && intentos >= 1 ? 'image/webp' : mimeType;
+      dataUrl = render(curW, curH, nextMime, 0.82);
+      intentos += 1;
+    }
+    if (dataUrl.length > 290_000) {
+      dataUrl = render(Math.min(curW, 240), Math.max(1, Math.round((rawH * Math.min(curW, 240)) / Math.max(1, rawW))), 'image/jpeg', 0.78);
+    }
+    return dataUrl;
   } finally {
     URL.revokeObjectURL(objectUrl);
   }

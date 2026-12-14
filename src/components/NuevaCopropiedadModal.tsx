@@ -391,15 +391,15 @@ export function NuevaCopropiedadModal({
               </label>
             </div>
             <label className="field">
-              <span>Link de pago externo (opcional)</span>
+              <span>Link de pago externo manual (opcional · sin API)</span>
               <input
                 value={linkPagoExterno}
                 onChange={(e) => setLinkPagoExterno(e.target.value)}
-                placeholder="https://checkout.wompi.co/p/... (el que creaste en tu panel)"
+                placeholder="https://checkout.wompi.co/p/... (link fijo que creaste en Wompi o Bold)"
                 disabled={cupoLleno}
               />
               <small style={{ color: 'var(--ink-2)' }}>
-                Si pegas un link de tu panel Wompi/Bold, aparecerá como botón «Pagar en línea» en el portal.
+                No conecta la API ni concilia solo: solo agrega el botón «Pagar en línea» en el portal. El residente igual reporta su pago o se concilia por extracto.
               </small>
             </label>
           </div>
@@ -445,7 +445,7 @@ export function NuevaCopropiedadModal({
                 {portalLogoUrl ? 'Cambiar logo' : 'Subir logo'}
                 <input
                   type="file"
-                  accept="image/png,image/jpeg,image/webp"
+                  accept="image/png,image/jpeg,image/webp,image/svg+xml,image/avif"
                   disabled={cupoLleno}
                   style={{ display: 'none' }}
                   onChange={(e) => {

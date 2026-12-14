@@ -89,6 +89,15 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
   const [editandoUnidadId, setEditandoUnidadId] = useState<string | null>(null);
   const [subTabUnidades, setSubTabUnidades] = useState<SubTabUnidades>('censo');
   const [soloVacunacionPendiente, setSoloVacunacionPendiente] = useState(false);
+  const [inlineTerceroRol, setInlineTerceroRol] = useState<'PROPIETARIO' | 'ARRENDATARIO' | null>(null);
+  const [inlineTerceroForm, setInlineTerceroForm] = useState({
+    nombre: '',
+    documento: '',
+    email: '',
+    telefono: '',
+  });
+  const [guardandoInlineTercero, setGuardandoInlineTercero] = useState(false);
+  const [filtroTipoTercero, setFiltroTipoTercero] = useState<'PROVEEDORES' | 'RESIDENTES' | 'TODOS'>('PROVEEDORES');
   const [unidadForm, setUnidadForm] = useState<{
     torre: string;
     numero: string;
@@ -271,9 +280,15 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
 
   const paginaMascotas = paginarFilas(mascotasFiltradas, limiteMaestros);
 
-  const terceros = todosTerceros.filter(
-    (t) => !needle || `${t.nombre} ${t.documento}`.toLowerCase().includes(needle),
-  );
+  const tercerosProveedores = todosTerceros.filter((t) => t.tipo === 'PROVEEDOR' || t.tipo === 'EMPLEADO');
+  const tercerosResidentes = todosTerceros.filter((t) => t.tipo === 'PROPIETARIO' || t.tipo === 'ARRENDATARIO');
+  const terceros = todosTerceros
+    .filter((t) => {
+      if (filtroTipoTercero === 'PROVEEDORES') return t.tipo === 'PROVEEDOR' || t.tipo === 'EMPLEADO';
+      if (filtroTipoTercero === 'RESIDENTES') return t.tipo === 'PROPIETARIO' || t.tipo === 'ARRENDATARIO';
+      return true;
+    })
+    .filter((t) => !needle || `${t.nombre} ${t.documento}`.toLowerCase().includes(needle));
 
   const paginaTerceros = paginarFilas(terceros, limiteMaestros);
 
@@ -405,6 +420,60 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
       }
     } finally {
       setGuardando(false);
+    }
+  };
+
+  const guardarTerceroInline = async () => {
+    if (!inlineTerceroRol) return;
+    const nombre = inlineTerceroForm.nombre.trim();
+    const documento = inlineTerceroForm.documento.trim();
+    if (!nombre || !documento) {
+      toast({
+        tone: 'error',
+        title: 'Datos incompletos',
+        msg: 'Nombre completo y cédula/NIT son obligatorios.',
+      });
+      return;
+    }
+    setGuardandoInlineTercero(true);
+    try {
+      const res = await acciones.crearTercero({
+        nombre,
+        tipo: inlineTerceroRol,
+        documento,
+        email: inlineTerceroForm.email.trim(),
+        telefono: inlineTerceroForm.telefono.trim(),
+        ciudad: empresa.ciudad || 'Bogotá D.C.',
+        retefuentePct: 0,
+        reteicaPct: 0,
+        reteivaPct: 0,
+        noObligado: true,
+        regimenEspecial: false,
+        tipoDocumento: documento.replace(/\D/g, '').length >= 9 ? '31' : '13',
+        direccion: 'Dirección por actualizar',
+        codigoDaneMpio: empresa.codigoDaneMpio || '11001',
+        codigoPais: '169',
+      });
+      if (res.ok && res.terceroId) {
+        const nuevoId = res.terceroId;
+        setUnidadForm((prev) => ({
+          ...prev,
+          ...(inlineTerceroRol === 'PROPIETARIO'
+            ? { propietarioId: nuevoId }
+            : { arrendatarioId: nuevoId, tipoOcupacion: 'ARRENDADO' }),
+        }));
+        setInlineTerceroRol(null);
+        setInlineTerceroForm({ nombre: '', documento: '', email: '', telefono: '' });
+        toast({
+          tone: 'ok',
+          title: `${inlineTerceroRol === 'PROPIETARIO' ? 'Propietario' : 'Arrendatario'} creado`,
+          msg: `${nombre} quedó seleccionado en la unidad.`,
+        });
+      } else {
+        toast({ tone: 'error', title: 'No se pudo crear', msg: res.error });
+      }
+    } finally {
+      setGuardandoInlineTercero(false);
     }
   };
 
@@ -796,6 +865,28 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
             </button>
           </div>
         )}
+        {tab === 'terceros' && (
+          <div className="tabs">
+            <button
+              className={filtroTipoTercero === 'PROVEEDORES' ? 'is-active' : ''}
+              onClick={() => setFiltroTipoTercero('PROVEEDORES')}
+            >
+              Proveedores ({tercerosProveedores.length})
+            </button>
+            <button
+              className={filtroTipoTercero === 'RESIDENTES' ? 'is-active' : ''}
+              onClick={() => setFiltroTipoTercero('RESIDENTES')}
+            >
+              Propietarios / Residentes ({tercerosResidentes.length})
+            </button>
+            <button
+              className={filtroTipoTercero === 'TODOS' ? 'is-active' : ''}
+              onClick={() => setFiltroTipoTercero('TODOS')}
+            >
+              Todos ({todosTerceros.length})
+            </button>
+          </div>
+        )}
         <div className="search">
           <input value={q} placeholder="Buscar…" onChange={(e) => setQ(e.target.value)} />
         </div>
@@ -1184,6 +1275,11 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
 
       {tab === 'terceros' && (
         <div className="table-wrap">
+          {filtroTipoTercero === 'RESIDENTES' && (
+            <p className="card-note" style={{ margin: '0 0 10px', fontSize: 12.5 }}>
+              Los propietarios y arrendatarios se gestionan desde <strong>Apartamentos y unidades</strong>; aquí se muestran únicamente como terceros contables para cartera y Exógena DIAN.
+            </p>
+          )}
           <table className="table">
             <thead>
               <tr>
@@ -1383,20 +1479,40 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
         <form onSubmit={(e) => void guardarUnidad(e)}>
           <div className="campos" style={{ gridTemplateColumns: 'repeat(3, 1fr)', marginBottom: 12 }}>
             <label className="campo">
+              <small>Código único (ej. T1-101)</small>
+              <input
+                value={unidadForm.codigoUnidad}
+                placeholder="Se autogenera si queda vacío"
+                onChange={(e) => setUnidadForm((prev) => ({ ...prev, codigoUnidad: e.target.value.toUpperCase() }))}
+                style={{ width: '100%', marginTop: 4 }}
+              />
+            </label>
+            <label className="campo">
               <small>Torre / Sector</small>
               <input
                 required
                 value={unidadForm.torre}
+                placeholder="Ej. Torre 1"
                 onChange={(e) => setUnidadForm((prev) => ({ ...prev, torre: e.target.value }))}
                 style={{ width: '100%', marginTop: 4 }}
               />
             </label>
             <label className="campo">
-              <small>Número</small>
+              <small>Piso</small>
+              <input
+                type="number"
+                value={unidadForm.piso}
+                placeholder="Ej. 1"
+                onChange={(e) => setUnidadForm((prev) => ({ ...prev, piso: e.target.value }))}
+                style={{ width: '100%', marginTop: 4 }}
+              />
+            </label>
+            <label className="campo">
+              <small>Número / Apto</small>
               <input
                 required
                 value={unidadForm.numero}
-                placeholder="Ej. 502"
+                placeholder="Ej. 101"
                 onChange={(e) => setUnidadForm((prev) => ({ ...prev, numero: e.target.value }))}
                 style={{ width: '100%', marginTop: 4 }}
               />
@@ -1451,25 +1567,6 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
               />
             </label>
             <label className="campo">
-              <small>Código único (ej. T1-101)</small>
-              <input
-                value={unidadForm.codigoUnidad}
-                placeholder="T1-101"
-                onChange={(e) => setUnidadForm((prev) => ({ ...prev, codigoUnidad: e.target.value.toUpperCase() }))}
-                style={{ width: '100%', marginTop: 4 }}
-              />
-            </label>
-            <label className="campo">
-              <small>Piso</small>
-              <input
-                type="number"
-                value={unidadForm.piso}
-                placeholder="Ej. 4"
-                onChange={(e) => setUnidadForm((prev) => ({ ...prev, piso: e.target.value }))}
-                style={{ width: '100%', marginTop: 4 }}
-              />
-            </label>
-            <label className="campo">
               <small>Ocupación</small>
               <select
                 value={unidadForm.tipoOcupacion}
@@ -1489,7 +1586,7 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
               <small>Inmobiliaria (si aplica)</small>
               <input
                 value={unidadForm.inmobiliaria}
-                placeholder="Directo / Nombre inmobiliaria"
+                placeholder="N/A o nombre inmobiliaria"
                 onChange={(e) => setUnidadForm((prev) => ({ ...prev, inmobiliaria: e.target.value }))}
                 style={{ width: '100%', marginTop: 4 }}
               />
@@ -1509,13 +1606,13 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
               <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
                 <input
                   value={unidadForm.parqueadero}
-                  placeholder="P-001"
+                  placeholder="Parqueadero"
                   onChange={(e) => setUnidadForm((prev) => ({ ...prev, parqueadero: e.target.value }))}
                   style={{ width: '50%' }}
                 />
                 <input
                   value={unidadForm.cuartoUtil}
-                  placeholder="CU-001"
+                  placeholder="Cuarto útil"
                   onChange={(e) => setUnidadForm((prev) => ({ ...prev, cuartoUtil: e.target.value }))}
                   style={{ width: '50%' }}
                 />
@@ -1524,37 +1621,137 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
           </div>
           <div className="campos" style={{ gridTemplateColumns: '1fr 1fr', marginBottom: 12 }}>
             <label className="campo">
-              <small>Propietario</small>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                <small>Propietario</small>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs"
+                  onClick={() => {
+                    setInlineTerceroRol((cur) => (cur === 'PROPIETARIO' ? null : 'PROPIETARIO'));
+                    setInlineTerceroForm({ nombre: '', documento: '', email: '', telefono: '' });
+                  }}
+                >
+                  + Nuevo propietario
+                </button>
+              </div>
               <select
                 required
                 value={unidadForm.propietarioId}
                 onChange={(e) => setUnidadForm((prev) => ({ ...prev, propietarioId: e.target.value }))}
                 style={{ width: '100%', marginTop: 4 }}
               >
-                <option value="">Seleccionar propietario…</option>
-                {todosTerceros.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.nombre} ({t.documento})
-                  </option>
-                ))}
+                <option value="">
+                  {todosTerceros.length === 0 ? 'Sin propietarios aún — usa + Nuevo propietario' : 'Seleccionar propietario…'}
+                </option>
+                {todosTerceros
+                  .filter((t) => t.tipo !== 'PROVEEDOR')
+                  .map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.nombre} ({t.documento})
+                    </option>
+                  ))}
               </select>
             </label>
             <label className="campo">
-              <small>Arrendatario (opcional)</small>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                <small>Arrendatario (opcional)</small>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs"
+                  onClick={() => {
+                    setInlineTerceroRol((cur) => (cur === 'ARRENDATARIO' ? null : 'ARRENDATARIO'));
+                    setInlineTerceroForm({ nombre: '', documento: '', email: '', telefono: '' });
+                  }}
+                >
+                  + Nuevo arrendatario
+                </button>
+              </div>
               <select
                 value={unidadForm.arrendatarioId}
                 onChange={(e) => setUnidadForm((prev) => ({ ...prev, arrendatarioId: e.target.value }))}
                 style={{ width: '100%', marginTop: 4 }}
               >
                 <option value="">Sin arrendatario</option>
-                {todosTerceros.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.nombre} ({t.documento})
-                  </option>
-                ))}
+                {todosTerceros
+                  .filter((t) => t.tipo !== 'PROVEEDOR')
+                  .map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.nombre} ({t.documento})
+                    </option>
+                  ))}
               </select>
             </label>
           </div>
+          {inlineTerceroRol && (
+            <div
+              style={{
+                border: '1px solid var(--line)',
+                borderRadius: 8,
+                padding: '10px 12px',
+                background: '#FAFAFA',
+                marginBottom: 12,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                <strong style={{ fontSize: 12.5 }}>
+                  Crear {inlineTerceroRol === 'PROPIETARIO' ? 'propietario' : 'arrendatario'} rápido
+                </strong>
+                <Btn type="button" size="xs" variant="ghost" onClick={() => setInlineTerceroRol(null)}>
+                  Cerrar
+                </Btn>
+              </div>
+              <div className="campos" style={{ gridTemplateColumns: '1fr 1fr', marginBottom: 8 }}>
+                <label className="campo">
+                  <small>Nombre completo *</small>
+                  <input
+                    value={inlineTerceroForm.nombre}
+                    onChange={(e) => setInlineTerceroForm((p) => ({ ...p, nombre: e.target.value }))}
+                    placeholder="Ej. Ana María Torres"
+                    style={{ width: '100%', marginTop: 4 }}
+                  />
+                </label>
+                <label className="campo">
+                  <small>Cédula / NIT *</small>
+                  <input
+                    value={inlineTerceroForm.documento}
+                    onChange={(e) => setInlineTerceroForm((p) => ({ ...p, documento: e.target.value }))}
+                    placeholder="Ej. 52123456"
+                    style={{ width: '100%', marginTop: 4 }}
+                  />
+                </label>
+                <label className="campo">
+                  <small>Correo (para cobros)</small>
+                  <input
+                    type="email"
+                    value={inlineTerceroForm.email}
+                    onChange={(e) => setInlineTerceroForm((p) => ({ ...p, email: e.target.value }))}
+                    placeholder="correo@ejemplo.com"
+                    style={{ width: '100%', marginTop: 4 }}
+                  />
+                </label>
+                <label className="campo">
+                  <small>Celular / WhatsApp</small>
+                  <input
+                    value={inlineTerceroForm.telefono}
+                    onChange={(e) => setInlineTerceroForm((p) => ({ ...p, telefono: e.target.value }))}
+                    placeholder="Ej. 3001112233"
+                    style={{ width: '100%', marginTop: 4 }}
+                  />
+                </label>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <Btn
+                  type="button"
+                  size="sm"
+                  variant="primary"
+                  disabled={guardandoInlineTercero}
+                  onClick={() => void guardarTerceroInline()}
+                >
+                  {guardandoInlineTercero ? 'Guardando…' : 'Guardar y seleccionar'}
+                </Btn>
+              </div>
+            </div>
+          )}
           <div className="checklist" style={{ marginBottom: 14 }}>
             <div className="check-item">
               <Toggle

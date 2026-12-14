@@ -634,7 +634,7 @@ export function Ajustes(props: VistaProps) {
                   />
                 </label>
                 <label className="campo" style={{ gridColumn: '1 / -1' }}>
-                  <small>Link de pago externo (opcional · el que creaste en tu panel Wompi/Bold/PayU)</small>
+                  <small>Link de pago externo manual (opcional · enlace fijo de tu panel Wompi/Bold/PayU; no concilia automático)</small>
                   <input
                     value={formEmpresa.linkPagoExterno}
                     onChange={(e) => setFormEmpresa((prev) => ({ ...prev, linkPagoExterno: e.target.value }))}
@@ -924,7 +924,7 @@ export function Ajustes(props: VistaProps) {
                       Subir
                       <input
                         type="file"
-                        accept="image/png,image/jpeg,image/webp"
+                        accept="image/png,image/jpeg,image/webp,image/svg+xml,image/avif"
                         style={{ display: 'none' }}
                         onChange={(e) => {
                           void subirImagenMarca(e.target.files?.[0] ?? null, 'portalLogoUrl');
@@ -975,7 +975,7 @@ export function Ajustes(props: VistaProps) {
                       Subir
                       <input
                         type="file"
-                        accept="image/png,image/jpeg,image/webp"
+                        accept="image/png,image/jpeg,image/webp,image/svg+xml,image/avif"
                         style={{ display: 'none' }}
                         onChange={(e) => {
                           void subirImagenMarca(e.target.files?.[0] ?? null, 'portalCoverUrl');

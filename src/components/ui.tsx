@@ -201,6 +201,7 @@ export function Modal({
   onClose,
   children,
   width = 560,
+  closeOnBackdrop = false,
 }: {
   open: boolean;
   title: ReactNode;
@@ -208,12 +209,18 @@ export function Modal({
   onClose: () => void;
   children: ReactNode;
   width?: number;
+  closeOnBackdrop?: boolean;
 }) {
   if (!open) return null;
   // U1 (QA): portal al body — ningún ancestro con transform/stacking puede
   // dejar el backdrop o el panel derecho por encima del modal.
   return createPortal(
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div
+      className="overlay"
+      onMouseDown={(e) => {
+        if (closeOnBackdrop && e.target === e.currentTarget) onClose();
+      }}
+    >
       <div className="modal" style={{ width }} role="dialog" aria-modal="true">
         <header className="modal-head">
           <div>
