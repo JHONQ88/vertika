@@ -88,6 +88,7 @@ export function Cartera(props: VistaProps) {
         msg: `Recibo de caja asentado (${res.detalle ?? 'RC'}). El saldo de la unidad se actualizó.`,
       });
       await cargarPagosPendientes();
+      refrescarCarteraServidor();
     } else {
       toast({ tone: 'error', title: 'No se pudo aprobar', msg: res.error });
     }
@@ -123,6 +124,10 @@ export function Cartera(props: VistaProps) {
   const [filasApi, setFilasApi] = useState<FilaCartera[] | null>(null);
   // E1 (QA): un fallo del reporte no puede disfrazarse de «0 unidades al día».
   const [errorCarteraApi, setErrorCarteraApi] = useState<string | null>(null);
+  const [reportVersion, setReportVersion] = useState(0);
+  const refrescarCarteraServidor = () => {
+    if (sinLibros) setReportVersion((v) => v + 1);
+  };
 
   useEffect(() => {
     if (!sinLibros) return;
@@ -140,7 +145,7 @@ export function Cartera(props: VistaProps) {
     return () => {
       cancelled = true;
     };
-  }, [sinLibros, empresa.id, estado.periodo]);
+  }, [sinLibros, empresa.id, estado.periodo, reportVersion]);
 
   // Registro rápido de Recibo de Caja (RC)
   const [rcFila, setRcFila] = useState<(typeof filas)[number] | null>(null);
@@ -329,6 +334,7 @@ export function Cartera(props: VistaProps) {
       if (res.ok) {
         toast({ tone: 'ok', title: 'Cuotas de administración generadas', msg: res.detalle });
         setModalCausar(false);
+        refrescarCarteraServidor();
       } else {
         toast({ tone: 'error', title: 'No se pudo causar', msg: res.error });
       }
@@ -529,6 +535,7 @@ export function Cartera(props: VistaProps) {
       if (res.ok) {
         toast({ tone: 'ok', title: 'Recibo de Caja asentado', msg: `${res.detalle} · ${fmtMoney(valor)}` });
         setRcFila(null);
+        refrescarCarteraServidor();
       } else {
         toast({ tone: 'error', title: 'No se pudo registrar pago', msg: res.error });
       }
@@ -569,6 +576,7 @@ export function Cartera(props: VistaProps) {
           msg: `${res.detalle} · ${ETIQUETA_COBRO[cobroEtapa].label}`,
         });
         setCobroJurFila(null);
+        refrescarCarteraServidor();
       } else {
         toast({ tone: 'error', title: 'No se pudo actualizar cobro', msg: res.error });
       }
@@ -1531,7 +1539,10 @@ export function Cartera(props: VistaProps) {
         kind="recaudos"
         empresa={empresa}
         estado={estado}
-        onClose={() => setModalImportarRecaudos(false)}
+        onClose={() => {
+          setModalImportarRecaudos(false);
+          refrescarCarteraServidor();
+        }}
         toast={toast}
       />
     </div>

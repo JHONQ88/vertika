@@ -458,5 +458,3 @@ La simulación integral de un mes (censo mixto con arrendataria, PQRS, reserva c
 **Pruebas:** backend 77/77, frontend 52/52, build y lint limpios. **E2E local:** Consejo con matriz tramposa (ver_libros=true) ve KPIs reales; selector de unidad con los 5 tipos y botón Nuevo vehículo presente; modal sólido desde el primer frame; vista previa de conciliación con total efectivo; Portal de arrendataria con su identidad; toast anclado abajo.
 
 **Sigue abierto, sin cambio:** pasarela productiva, RADIAN, OCR, payouts bancarios reales y el primer piloto real; a 390px Cartera mantiene scroll interno (decisión de producto).
-
-**Sigue abierto, sin cambio:** pasarela productiva, RADIAN, OCR, payouts bancarios reales y el primer piloto real; a 390px Cartera mantiene scroll interno (decisión de producto).
