@@ -591,9 +591,9 @@ export function Ajustes(props: VistaProps) {
                     lineHeight: 1.45,
                   }}
                 >
-                  <strong>Cuenta recaudadora (modo simple, sin pasarela):</strong> los residentes verán
-                  estos datos y su referencia de pago en el portal; pagan desde su propio banco y
-                  reportan el pago para verificación. No requiere llaves técnicas.
+                  <strong>Cuenta recaudadora (solo informativa · sin acceso a tu banco):</strong> estos
+                  datos únicamente se muestran al residente en su cuenta de cobro para que transfiera
+                  desde su propio banco y reporte el pago. Vértika nunca accede ni debita tu cuenta.
                 </div>
                 <label className="campo">
                   <small>Banco recaudador</small>

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { acciones, DATOS, useAuth } from '../store';
 import { BRAND_COLOR_PRESETS, compressImageToDataUrl, normalizeBrandHex } from '../lib/imageUpload';
-import { fromCents, parseMoneyInput, parsePercentInput, toCents } from '../domain/format';
+import { fmtMoney, fromCents, parseMoneyInput, parsePercentInput, toCents } from '../domain/format';
 import type { ToastData } from '../ui-types';
 import { Badge, Btn, CompanyAvatar, Modal } from './ui';
 
@@ -20,17 +20,12 @@ export function NuevaCopropiedadModal({
   const [nombreCorto, setNombreCorto] = useState('');
   const [ciudad, setCiudad] = useState('');
   const [direccion, setDireccion] = useState('');
-  const [presupuestoAnual, setPresupuestoAnual] = useState('180.000.000');
+  const [presupuestoInput, setPresupuestoInput] = useState('');
+  const [modoPresupuesto, setModoPresupuesto] = useState<'ANUAL' | 'MENSUAL'>('ANUAL');
   const [fondoPct, setFondoPct] = useState('1');
   const [moraPct, setMoraPct] = useState('1.5');
   // P3: sin depreciación por defecto (antes $2.5M ajenos a los activos reales).
   const [depreciacionMensual, setDepreciacionMensual] = useState('0');
-  // Cuenta recaudadora simple (modo sin pasarela) + link externo opcional.
-  const [bancoRecaudo, setBancoRecaudo] = useState('');
-  const [tipoCuentaRecaudo, setTipoCuentaRecaudo] = useState('AHORROS');
-  const [numeroCuentaRecaudo, setNumeroCuentaRecaudo] = useState('');
-  const [titularCuentaRecaudo, setTitularCuentaRecaudo] = useState('');
-  const [linkPagoExterno, setLinkPagoExterno] = useState('');
   const [grupoNiif, setGrupoNiif] = useState('3');
   const [periodoActual, setPeriodoActual] = useState(() => {
     const now = new Date();
@@ -67,12 +62,22 @@ export function NuevaCopropiedadModal({
     }
   };
 
+  const montoPresupuestoIngresado = parseMoneyInput(presupuestoInput);
+  const presupuestoAnualCalculado =
+    montoPresupuestoIngresado !== null
+      ? modoPresupuesto === 'MENSUAL'
+        ? montoPresupuestoIngresado * 12
+        : montoPresupuestoIngresado
+      : null;
+  const presupuestoMensualCalculado =
+    presupuestoAnualCalculado !== null ? Math.round(presupuestoAnualCalculado / 12) : null;
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
 
     // Se interpretan los valores tal como los escribe una persona en Colombia
     // ("180.000.000", "180,000,000", "1,5"). Nunca se usa Number() directo.
-    const presupuesto = parseMoneyInput(presupuestoAnual);
+    const presupuesto = presupuestoAnualCalculado;
     const fondo = parsePercentInput(fondoPct);
     const mora = parsePercentInput(moraPct);
 
@@ -89,8 +94,11 @@ export function NuevaCopropiedadModal({
     if (presupuesto === null || presupuesto < 1_000_000) {
       toast({
         tone: 'error',
-        title: 'Presupuesto anual inválido',
-        msg: 'Escribe un monto en pesos mayor o igual a 1.000.000. Ej: 180.000.000',
+        title: modoPresupuesto === 'MENSUAL' ? 'Presupuesto mensual inválido' : 'Presupuesto anual inválido',
+        msg:
+          modoPresupuesto === 'MENSUAL'
+            ? 'Escribe un monto mensual mayor o igual a $84.000 (equivale a $1.000.000 al año).'
+            : 'Escribe un monto anual en pesos mayor o igual a 1.000.000. Ej: 180.000.000',
       });
       return;
     }
@@ -139,11 +147,6 @@ export function NuevaCopropiedadModal({
         periodoActual: periodoActual.trim() || undefined,
         portalLogoUrl: portalLogoUrl.trim() || undefined,
         portalColorPrimario: normalizeBrandHex(portalColorPrimario),
-        bancoRecaudo: bancoRecaudo.trim() || undefined,
-        tipoCuentaRecaudo: numeroCuentaRecaudo.trim() ? tipoCuentaRecaudo : undefined,
-        numeroCuentaRecaudo: numeroCuentaRecaudo.trim() || undefined,
-        titularCuentaRecaudo: titularCuentaRecaudo.trim() || undefined,
-        linkPagoExterno: linkPagoExterno.trim() || undefined,
       });
       if (res.ok) {
         toast({
@@ -155,6 +158,7 @@ export function NuevaCopropiedadModal({
         setRazonSocial('');
         setNombreCorto('');
         setDireccion('');
+        setPresupuestoInput('');
         setPortalLogoUrl('');
         setPortalColorPrimario('#0F766E');
         onClose();
@@ -171,7 +175,7 @@ export function NuevaCopropiedadModal({
       open={open}
       onClose={onClose}
       title="Crear nueva copropiedad"
-      subtitle="Se inicializará automáticamente con el catálogo PUC ESAL y rubros Ley 675"
+      subtitle="Se creará tu espacio limpio con el catálogo PUC ESAL; luego cargarás tus unidades, presupuesto y cuenta de recaudo."
       width={560}
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -262,147 +266,134 @@ export function NuevaCopropiedadModal({
             </label>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 10 }}>
-            <label className="field">
-              <span>Presupuesto anual (COP)</span>
-              <input
-                type="text"
-                inputMode="numeric"
-                value={presupuestoAnual}
-                onChange={(e) => setPresupuestoAnual(e.target.value)}
-                placeholder="180.000.000"
-                disabled={cupoLleno}
-              />
-              <small style={{ color: 'var(--ink-2)' }}>Puedes escribir puntos o comas de miles.</small>
-            </label>
-            <label className="field">
-              <span>Fondo imprevistos %</span>
-              <input
-                type="text"
-                inputMode="decimal"
-                value={fondoPct}
-                onChange={(e) => setFondoPct(e.target.value)}
-                placeholder="1"
-                disabled={cupoLleno}
-              />
-            </label>
-            <label className="field">
-              <span>Mora mensual %</span>
-              <input
-                type="text"
-                inputMode="decimal"
-                value={moraPct}
-                onChange={(e) => setMoraPct(e.target.value)}
-                placeholder="1,5"
-                disabled={cupoLleno}
-              />
-            </label>
-            <label className="field">
-              <span>Depreciación mensual (COP)</span>
-              <input
-                type="text"
-                inputMode="numeric"
-                value={depreciacionMensual}
-                onChange={(e) => setDepreciacionMensual(e.target.value)}
-                placeholder="2.500.000"
-                disabled={cupoLleno}
-              />
-              <small style={{ color: 'var(--ink-2)' }}>Base mensual si hay PP&E; 0 = no depreciar.</small>
-            </label>
+          <div className="field">
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+              <span>
+                {modoPresupuesto === 'MENSUAL' ? 'Presupuesto mensual estimado (COP)' : 'Presupuesto anual (COP)'}
+              </span>
+              <div style={{ display: 'inline-flex', border: '1px solid var(--line)', borderRadius: 6, overflow: 'hidden' }}>
+                <button
+                  type="button"
+                  disabled={cupoLleno}
+                  onClick={() => setModoPresupuesto('ANUAL')}
+                  style={{
+                    border: 'none',
+                    padding: '3px 10px',
+                    fontSize: 11.5,
+                    fontWeight: 600,
+                    cursor: cupoLleno ? 'not-allowed' : 'pointer',
+                    background: modoPresupuesto === 'ANUAL' ? '#0F766E' : '#FFFFFF',
+                    color: modoPresupuesto === 'ANUAL' ? '#FFFFFF' : 'var(--ink-2)',
+                  }}
+                >
+                  Anual
+                </button>
+                <button
+                  type="button"
+                  disabled={cupoLleno}
+                  onClick={() => setModoPresupuesto('MENSUAL')}
+                  style={{
+                    border: 'none',
+                    borderLeft: '1px solid var(--line)',
+                    padding: '3px 10px',
+                    fontSize: 11.5,
+                    fontWeight: 600,
+                    cursor: cupoLleno ? 'not-allowed' : 'pointer',
+                    background: modoPresupuesto === 'MENSUAL' ? '#0F766E' : '#FFFFFF',
+                    color: modoPresupuesto === 'MENSUAL' ? '#FFFFFF' : 'var(--ink-2)',
+                  }}
+                >
+                  Mensual
+                </button>
+              </div>
+            </div>
+            <input
+              type="text"
+              inputMode="numeric"
+              required
+              value={presupuestoInput}
+              onChange={(e) => setPresupuestoInput(e.target.value)}
+              placeholder={modoPresupuesto === 'MENSUAL' ? 'Ej. 15.000.000' : 'Ej. 180.000.000'}
+              disabled={cupoLleno}
+            />
+            <small style={{ color: 'var(--ink-2)' }}>
+              {modoPresupuesto === 'MENSUAL' && presupuestoAnualCalculado !== null && presupuestoAnualCalculado > 0
+                ? `Equivale a ${fmtMoney(presupuestoAnualCalculado)} al año (Ley 675).`
+                : modoPresupuesto === 'ANUAL' && presupuestoMensualCalculado !== null && presupuestoMensualCalculado > 0
+                  ? `Equivale a ${fmtMoney(presupuestoMensualCalculado)} al mes (base para cuotas por coeficiente).`
+                  : 'Según Ley 675 la asamblea aprueba presupuesto anual; puedes ingresarlo anual o mensual y luego ajustarlo por rubros.'}
+            </small>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 }}>
-            <label className="field">
-              <span>Grupo NIIF</span>
-              <select value={grupoNiif} onChange={(e) => setGrupoNiif(e.target.value)} disabled={cupoLleno}>
-                <option value="3">Grupo 3 (Microempresas / ESAL)</option>
-                <option value="2">Grupo 2 (PyMES)</option>
-              </select>
-            </label>
-            <label className="field">
-              <span>Periodo inicial (AAAA-MM)</span>
-              <input
-                value={periodoActual}
-                onChange={(e) => setPeriodoActual(e.target.value)}
-                placeholder="2026-11"
-                disabled={cupoLleno}
-              />
-            </label>
-          </div>
-
-          <div
+          <details
             style={{
               border: '1px solid var(--line)',
               borderRadius: 8,
-              padding: '10px 12px',
+              padding: '8px 12px',
               background: '#FAFAFA',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 8,
             }}
           >
-            <span style={{ fontSize: 12.5, fontWeight: 600 }}>
-              Cuenta recaudadora del conjunto (opcional · para pagos sin pasarela)
-            </span>
-            <span style={{ fontSize: 12, color: 'var(--ink-2)' }}>
-              Si la dejas vacía, el portal mostrará solo los canales configurados. Con la cuenta, el
-              residente transfiere desde su banco y reporta el pago en el portal.
-            </span>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
+            <summary style={{ cursor: 'pointer', fontSize: 12.5, fontWeight: 600, userSelect: 'none' }}>
+              Parámetros contables y de mora (opcional · valores Ley 675 listos por defecto)
+            </summary>
+            <small style={{ display: 'block', color: 'var(--ink-2)', marginTop: 4, marginBottom: 10 }}>
+              Por defecto: Fondo {fondoPct}% · Mora {moraPct}% · Grupo NIIF {grupoNiif} · Periodo {periodoActual}
+            </small>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 10 }}>
               <label className="field">
-                <span>Banco</span>
+                <span>Fondo imprevistos %</span>
                 <input
-                  value={bancoRecaudo}
-                  onChange={(e) => setBancoRecaudo(e.target.value)}
-                  placeholder="Ej. Bancolombia"
+                  type="text"
+                  inputMode="decimal"
+                  value={fondoPct}
+                  onChange={(e) => setFondoPct(e.target.value)}
+                  placeholder="1"
                   disabled={cupoLleno}
                 />
               </label>
               <label className="field">
-                <span>Tipo de cuenta</span>
-                <select
-                  value={tipoCuentaRecaudo}
-                  onChange={(e) => setTipoCuentaRecaudo(e.target.value)}
+                <span>Mora mensual %</span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={moraPct}
+                  onChange={(e) => setMoraPct(e.target.value)}
+                  placeholder="1,5"
                   disabled={cupoLleno}
-                >
-                  <option value="AHORROS">Ahorros</option>
-                  <option value="CORRIENTE">Corriente</option>
+                />
+              </label>
+              <label className="field">
+                <span>Depreciación mensual (COP)</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={depreciacionMensual}
+                  onChange={(e) => setDepreciacionMensual(e.target.value)}
+                  placeholder="0"
+                  disabled={cupoLleno}
+                />
+                <small style={{ color: 'var(--ink-2)' }}>Base mensual si hay PP&E; 0 = no depreciar.</small>
+              </label>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10, marginTop: 10 }}>
+              <label className="field">
+                <span>Grupo NIIF</span>
+                <select value={grupoNiif} onChange={(e) => setGrupoNiif(e.target.value)} disabled={cupoLleno}>
+                  <option value="3">Grupo 3 (Microempresas / ESAL)</option>
+                  <option value="2">Grupo 2 (PyMES)</option>
                 </select>
               </label>
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
               <label className="field">
-                <span>Número de cuenta</span>
+                <span>Periodo inicial (AAAA-MM)</span>
                 <input
-                  value={numeroCuentaRecaudo}
-                  onChange={(e) => setNumeroCuentaRecaudo(e.target.value)}
-                  placeholder="432-891045-12"
-                  disabled={cupoLleno}
-                />
-              </label>
-              <label className="field">
-                <span>Titular</span>
-                <input
-                  value={titularCuentaRecaudo}
-                  onChange={(e) => setTitularCuentaRecaudo(e.target.value)}
-                  placeholder="Nombre del conjunto / titular"
+                  value={periodoActual}
+                  onChange={(e) => setPeriodoActual(e.target.value)}
+                  placeholder="2026-11"
                   disabled={cupoLleno}
                 />
               </label>
             </div>
-            <label className="field">
-              <span>Link de pago externo manual (opcional · sin API)</span>
-              <input
-                value={linkPagoExterno}
-                onChange={(e) => setLinkPagoExterno(e.target.value)}
-                placeholder="https://checkout.wompi.co/p/... (link fijo que creaste en Wompi o Bold)"
-                disabled={cupoLleno}
-              />
-              <small style={{ color: 'var(--ink-2)' }}>
-                No conecta la API ni concilia solo: solo agrega el botón «Pagar en línea» en el portal. El residente igual reporta su pago o se concilia por extracto.
-              </small>
-            </label>
-          </div>
+          </details>
 
           <div
             style={{
