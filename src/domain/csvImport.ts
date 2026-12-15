@@ -1899,3 +1899,477 @@ export function parsePucCsv(raw: string): { rows: PucCsvRow[]; errors: string[] 
   }
   return { rows, errors };
 }
+
+export type MappableCsvKind = 'unidades' | 'recaudos' | 'terceros' | 'rubros' | 'saldos';
+
+export interface CampoMapeoCsv {
+  key: string;
+  label: string;
+  required?: boolean;
+  aliases: string[];
+}
+
+export interface TablaExtraida {
+  headerRowIndex: number;
+  headers: string[];
+  rows: string[][];
+}
+
+export const CAMPOS_MAPEO_CSV: Record<MappableCsvKind, CampoMapeoCsv[]> = {
+  unidades: [
+    {
+      key: 'codigo_unidad',
+      label: 'Código único de unidad (ej. T1-101, 101)',
+      required: true,
+      aliases: ['unidad_codigo', 'codigo_unidad', 'id_unidad', 'idunidad', 'codigo', 'unidad', 'nomenclatura', 'apartamento', 'apto', 'inmueble', 'local', 'casa'],
+    },
+    {
+      key: 'torre',
+      label: 'Torre / Sector / Bloque',
+      aliases: ['torre', 'ubicacion', 'sector', 'bloque', 'etapa', 'manzana'],
+    },
+    {
+      key: 'tipo',
+      label: 'Tipo de unidad (Apartamento / Local)',
+      aliases: ['tipo_unidad', 'tipounidad', 'tipo', 'clase', 'uso'],
+    },
+    {
+      key: 'numero',
+      label: 'Número / Nomenclatura',
+      aliases: ['unidad_numero', 'numero', 'nomenclatura', 'nro'],
+    },
+    {
+      key: 'area_m2',
+      label: 'Área privada (m²)',
+      aliases: ['area_privada_m2', 'area_m2', 'aream2', 'area', 'metros', 'm2'],
+    },
+    {
+      key: 'coeficiente',
+      label: 'Coeficiente (%)',
+      aliases: ['coeficiente_ley675', 'coeficiente', 'coef', 'participacion'],
+    },
+    {
+      key: 'matricula',
+      label: 'Matrícula inmobiliaria',
+      aliases: ['matricula_inmob', 'matricula', 'folio'],
+    },
+    {
+      key: 'cuota_fija_mensual',
+      label: 'Cuota ordinaria mensual ($)',
+      aliases: ['cuota_ordinaria_mensual', 'cuota_fija_mensual', 'cuota_fija', 'cuota_mensual', 'cuota', 'canon', 'expensa'],
+    },
+    {
+      key: 'ocupacion',
+      label: 'Estado de ocupación',
+      aliases: ['estado_ocupacion', 'ocupacion', 'estado'],
+    },
+    {
+      key: 'propietario_nombre',
+      label: 'Propietario titular (nombre)',
+      aliases: ['propietario_titular', 'propietario_nombre', 'propietario', 'titular', 'dueno'],
+    },
+    {
+      key: 'propietario_documento',
+      label: 'Documento del propietario',
+      aliases: ['propietario_documento', 'documento_propietario', 'cedula_propietario', 'documento', 'cedula', 'nit'],
+    },
+    {
+      key: 'propietario_email',
+      label: 'Correo o contacto de notificación',
+      aliases: ['contacto_notificacion', 'propietario_email', 'email_propietario', 'correo_propietario', 'email', 'correo', 'contacto'],
+    },
+    {
+      key: 'propietario_telefono',
+      label: 'Teléfono del propietario',
+      aliases: ['propietario_telefono', 'telefono_propietario', 'celular', 'telefono', 'whatsapp'],
+    },
+    {
+      key: 'arrendatario_nombre',
+      label: 'Arrendatario / Residente (nombre)',
+      aliases: ['arrendatario_residente', 'arrendatario_nombre', 'arrendatario', 'inquilino', 'residente'],
+    },
+    {
+      key: 'arrendatario_documento',
+      label: 'Documento del arrendatario',
+      aliases: ['arrendatario_documento', 'documento_arrendatario', 'cedula_arrendatario'],
+    },
+  ],
+  recaudos: [
+    {
+      key: 'fecha',
+      label: 'Fecha del recaudo / pago',
+      required: true,
+      aliases: ['fecha', 'fecha_pago', 'fecha_recaudo', 'dia'],
+    },
+    {
+      key: 'unidad_codigo',
+      label: 'Unidad / Apartamento',
+      required: true,
+      aliases: ['unidad_codigo', 'id_unidad', 'unidad', 'apartamento', 'apto', 'codigo', 'inmueble'],
+    },
+    {
+      key: 'valor_recaudado',
+      label: 'Valor recaudado / pagado ($)',
+      required: true,
+      aliases: ['valor_recaudado', 'valor_pagado', 'valor', 'monto', 'pago', 'abono', 'recaudo', 'total'],
+    },
+    {
+      key: 'canal_pago',
+      label: 'Canal / Banco',
+      aliases: ['canal_pago', 'canal', 'banco', 'medio', 'forma_pago'],
+    },
+    {
+      key: 'referencia_bancaria',
+      label: 'Referencia / Comprobante',
+      aliases: ['referencia_bancaria', 'referencia', 'comprobante', 'recibo'],
+    },
+    {
+      key: 'nota',
+      label: 'Observación / Nota',
+      aliases: ['nota', 'observacion', 'detalle', 'concepto', 'descripcion'],
+    },
+  ],
+  terceros: [
+    {
+      key: 'documento',
+      label: 'Documento / NIT / Cédula',
+      required: true,
+      aliases: ['documento', 'nit', 'cedula', 'identificacion', 'rut'],
+    },
+    {
+      key: 'nombre',
+      label: 'Nombre o razón social',
+      required: true,
+      aliases: ['nombre', 'razon_social', 'tercero', 'titular', 'proveedor', 'propietario'],
+    },
+    {
+      key: 'tipo',
+      label: 'Tipo (PROPIETARIO / ARRENDATARIO / PROVEEDOR)',
+      aliases: ['tipo', 'rol', 'categoria', 'clase'],
+    },
+    {
+      key: 'email',
+      label: 'Correo electrónico',
+      aliases: ['email', 'correo', 'contacto'],
+    },
+    {
+      key: 'telefono',
+      label: 'Teléfono / Celular',
+      aliases: ['telefono', 'celular', 'whatsapp'],
+    },
+    {
+      key: 'unidad_codigo',
+      label: 'Unidad asociada (opcional)',
+      aliases: ['unidad_codigo', 'unidad', 'apartamento', 'apto', 'inmueble'],
+    },
+  ],
+  rubros: [
+    {
+      key: 'codigo',
+      label: 'Código del rubro',
+      required: true,
+      aliases: ['codigo', 'cod', 'rubro_id'],
+    },
+    {
+      key: 'nombre',
+      label: 'Nombre del rubro',
+      required: true,
+      aliases: ['nombre', 'rubro', 'concepto', 'descripcion', 'detalle'],
+    },
+    {
+      key: 'presupuesto_anual',
+      label: 'Presupuesto anual ($)',
+      required: true,
+      aliases: ['presupuesto_anual', 'presupuesto', 'valor_anual', 'apropiacion', 'monto'],
+    },
+    {
+      key: 'centro_costo',
+      label: 'Centro de costo',
+      aliases: ['centro_costo', 'centro', 'area', 'categoria'],
+    },
+    {
+      key: 'cuenta_puc',
+      label: 'Cuenta PUC',
+      aliases: ['cuenta_puc', 'puc', 'cuenta'],
+    },
+  ],
+  saldos: [
+    {
+      key: 'cuenta_codigo',
+      label: 'Código cuenta PUC',
+      required: true,
+      aliases: ['cuenta_codigo', 'codigo_puc', 'cuenta', 'puc', 'codigo'],
+    },
+    {
+      key: 'tercero_documento',
+      label: 'Documento tercero (opcional)',
+      aliases: ['tercero_documento', 'documento', 'nit', 'cedula'],
+    },
+    {
+      key: 'unidad_codigo',
+      label: 'Unidad (opcional)',
+      aliases: ['unidad_codigo', 'unidad', 'apartamento', 'apto'],
+    },
+    {
+      key: 'debito',
+      label: 'Débito ($)',
+      aliases: ['debito', 'debe', 'saldo_debito'],
+    },
+    {
+      key: 'credito',
+      label: 'Crédito ($)',
+      aliases: ['credito', 'haber', 'saldo_credito'],
+    },
+    {
+      key: 'nota',
+      label: 'Detalle / Nota',
+      aliases: ['nota', 'detalle', 'concepto', 'descripcion'],
+    },
+  ],
+};
+
+function normalizarClaveMapeo(valor: string): string {
+  return valor
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+}
+
+function celdaATexto(cell: unknown): string {
+  if (cell === null || cell === undefined) return '';
+  if (cell instanceof Date) return cell.toISOString().slice(0, 10);
+  return String(cell).replace(/\r?\n/g, ' ').trim();
+}
+
+export function extraerTablaDeHoja(data: unknown[][]): TablaExtraida | null {
+  if (!Array.isArray(data) || data.length === 0) return null;
+  let bestIdx = -1;
+  let bestScore = -1;
+  const maxScan = Math.min(data.length, 25);
+
+  for (let i = 0; i < maxScan; i++) {
+    const row = Array.isArray(data[i]) ? data[i] : [];
+    const cells = row.map(celdaATexto).filter(Boolean);
+    if (cells.length < 2) continue;
+    const textCells = cells.filter((c) => /[a-zA-ZáéíóúñÁÉÍÓÚÑ]/.test(c) && !/^\d+([.,]\d+)?$/.test(c));
+    const score = textCells.length * 3 + cells.length;
+    if (score > bestScore) {
+      bestScore = score;
+      bestIdx = i;
+    }
+  }
+
+  if (bestIdx < 0) {
+    bestIdx = data.findIndex((r) => Array.isArray(r) && r.some((c) => celdaATexto(c) !== ''));
+    if (bestIdx < 0) return null;
+  }
+
+  const rawHeaderRow = Array.isArray(data[bestIdx]) ? data[bestIdx] : [];
+  let maxCols = rawHeaderRow.length;
+  for (let i = bestIdx + 1; i < data.length; i++) {
+    const r = Array.isArray(data[i]) ? data[i] : [];
+    if (r.length > maxCols) maxCols = r.length;
+  }
+  while (
+    maxCols > 0 &&
+    !rawHeaderRow[maxCols - 1] &&
+    data.slice(bestIdx + 1).every((r) => !Array.isArray(r) || !celdaATexto(r[maxCols - 1]))
+  ) {
+    maxCols -= 1;
+  }
+  if (maxCols === 0) return null;
+
+  const headers = Array.from({ length: maxCols }, (_, c) => {
+    const label = celdaATexto(rawHeaderRow[c]);
+    return label || `Columna ${c + 1}`;
+  });
+
+  const rows: string[][] = [];
+  for (let i = bestIdx + 1; i < data.length; i++) {
+    const rawRow = Array.isArray(data[i]) ? data[i] : [];
+    const normalized = Array.from({ length: maxCols }, (_, c) => celdaATexto(rawRow[c]));
+    if (normalized.some(Boolean)) {
+      rows.push(normalized);
+    }
+  }
+
+  return { headerRowIndex: bestIdx, headers, rows };
+}
+
+function splitDelimitedLine(line: string, delim: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"';
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === delim && !inQuotes) {
+      out.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  out.push(cur.trim());
+  return out;
+}
+
+export function extraerTablaDeTextoCsv(raw: string): TablaExtraida | null {
+  const lines = raw
+    .replace(/^\uFEFF/, '')
+    .split(/\r?\n/)
+    .map((l) => l.trimEnd())
+    .filter((l) => l.trim().length > 0);
+  if (lines.length === 0) return null;
+
+  const sample = lines.slice(0, 5).join('\n');
+  const semiCount = (sample.match(/;/g) ?? []).length;
+  const tabCount = (sample.match(/\t/g) ?? []).length;
+  const commaCount = (sample.match(/,/g) ?? []).length;
+  const delim = tabCount >= semiCount && tabCount >= commaCount && tabCount > 0
+    ? '\t'
+    : semiCount >= commaCount && semiCount > 0
+      ? ';'
+      : ',';
+
+  const matrix = lines.map((l) => splitDelimitedLine(l, delim));
+  return extraerTablaDeHoja(matrix);
+}
+
+export function sugerirMapeoColumnas(
+  headers: string[],
+  kind: MappableCsvKind,
+): Record<number, string> {
+  const campos = CAMPOS_MAPEO_CSV[kind];
+  const mapping: Record<number, string> = {};
+  const usados = new Set<string>();
+
+  const normalizedHeaders = headers.map((h) => normalizarClaveMapeo(h));
+
+  // Paso 1: coincidencias exactas con alias
+  normalizedHeaders.forEach((norm, colIdx) => {
+    if (!norm) return;
+    for (const campo of campos) {
+      if (usados.has(campo.key)) continue;
+      if (campo.aliases.some((alias) => norm === normalizarClaveMapeo(alias))) {
+        mapping[colIdx] = campo.key;
+        usados.add(campo.key);
+        break;
+      }
+    }
+  });
+
+  // Paso 2: coincidencias parciales (>= 4 caracteres)
+  normalizedHeaders.forEach((norm, colIdx) => {
+    if (!norm || mapping[colIdx]) return;
+    for (const campo of campos) {
+      if (usados.has(campo.key)) continue;
+      if (
+        campo.aliases.some((alias) => {
+          const na = normalizarClaveMapeo(alias);
+          return na.length >= 4 && (norm.includes(na) || na.includes(norm));
+        })
+      ) {
+        mapping[colIdx] = campo.key;
+        usados.add(campo.key);
+        break;
+      }
+    }
+  });
+
+  return mapping;
+}
+
+function escaparCeldaCsv(valor: string): string {
+  const clean = valor.replace(/\r?\n/g, ' ').trim();
+  if (clean.includes(';') || clean.includes('"')) {
+    return `"${clean.replace(/"/g, '""')}"`;
+  }
+  return clean;
+}
+
+export function aplicarMapeoComoCsv(
+  kind: MappableCsvKind,
+  rows: string[][],
+  mapping: Record<number, string>,
+): string {
+  const campos = CAMPOS_MAPEO_CSV[kind];
+  const activeCols: Array<{ colIdx: number; key: string }> = [];
+  const seenKeys = new Set<string>();
+
+  Object.entries(mapping).forEach(([idxStr, key]) => {
+    const colIdx = Number(idxStr);
+    if (!Number.isInteger(colIdx) || !key || seenKeys.has(key)) return;
+    seenKeys.add(key);
+    activeCols.push({ colIdx, key });
+  });
+
+  const colByKey = new Map<string, number>();
+  activeCols.forEach(({ colIdx, key }) => colByKey.set(key, colIdx));
+
+  const targetKeys = campos.map((c) => c.key).filter((k) => {
+    if (colByKey.has(k)) return true;
+    if (
+      kind === 'unidades' &&
+      (k === 'codigo_unidad' ||
+        k === 'numero' ||
+        k === 'propietario_documento' ||
+        k === 'propietario_telefono' ||
+        k === 'arrendatario_documento')
+    ) {
+      return true;
+    }
+    return false;
+  });
+
+  const lines: string[] = [targetKeys.join(';')];
+
+  rows.forEach((row, rowIdx) => {
+    const record: Record<string, string> = {};
+    for (const [key, colIdx] of colByKey.entries()) {
+      record[key] = (row[colIdx] ?? '').trim();
+    }
+
+    if (kind === 'unidades') {
+      if (!record.codigo_unidad) {
+        if (record.torre && record.numero) {
+          record.codigo_unidad = `${record.torre}-${record.numero}`;
+        } else if (record.numero) {
+          record.codigo_unidad = record.numero;
+        }
+      }
+      if (!record.numero && record.codigo_unidad) {
+        record.numero = record.codigo_unidad;
+      }
+      const codeClean = (record.codigo_unidad || String(rowIdx + 1)).replace(/[^0-9A-Za-z]/g, '');
+      if (record.propietario_nombre && !record.propietario_documento) {
+        record.propietario_documento = `SINDOC${codeClean}`;
+      }
+      if (record.propietario_email && !record.propietario_email.includes('@')) {
+        if (!record.propietario_telefono && /\d{6,}/.test(record.propietario_email)) {
+          record.propietario_telefono = record.propietario_email;
+        }
+        record.propietario_email = '';
+      }
+      if (record.arrendatario_nombre && !record.arrendatario_documento) {
+        record.arrendatario_documento = `ARR${codeClean}`;
+      }
+    }
+
+    const values = targetKeys.map((k) => escaparCeldaCsv(record[k] ?? ''));
+    if (values.some(Boolean)) {
+      lines.push(values.join(';'));
+    }
+  });
+
+  return lines.join('\r\n');
+}
+

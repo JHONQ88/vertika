@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  aplicarMapeoComoCsv,
+  CAMPOS_MAPEO_CSV,
   descargarPlantillaCsv,
+  extraerTablaDeHoja,
+  extraerTablaDeTextoCsv,
   matchUnidadCodigo,
   parseBlindajePhSheets,
   parseBlindajePhTexto,
@@ -23,9 +27,11 @@ import {
   PLANTILLA_SALDOS_CSV,
   PLANTILLA_TERCEROS_CSV,
   PLANTILLA_UNIDADES_CSV,
+  sugerirMapeoColumnas,
   type BlindajePhParseResult,
   type CensoIntegralParseResult,
   type CsvImportKind,
+  type MappableCsvKind,
   type OperacionPhParseResult,
   type RecaudosParseResult,
   type RubrosParseResult,
@@ -117,6 +123,12 @@ export function ImportarCsvModal({
   const [xlsxSheets, setXlsxSheets] = useState<Array<{ sheet: string; data: unknown[][] }> | null>(
     null,
   );
+  const [rawSheetsBackup, setRawSheetsBackup] = useState<Array<{ sheet: string; data: unknown[][] }> | null>(
+    null,
+  );
+  const [mapperOpen, setMapperOpen] = useState(false);
+  const [mapperSheetIdx, setMapperSheetIdx] = useState(0);
+  const [colMapping, setColMapping] = useState<Record<number, string>>({});
   const [fechaApertura, setFechaApertura] = useState(`${estado.periodo}-01`);
   const [cuentaBanco, setCuentaBanco] = useState<'111005' | '110505'>('111005');
   const [reemplazarRubros, setReemplazarRubros] = useState(false);
@@ -367,6 +379,9 @@ export function ImportarCsvModal({
             .join(';'),
         );
         setXlsxSheets(null);
+        setRawSheetsBackup(sheets);
+        setMapperSheetIdx(0);
+        setMapperOpen(false);
         setRawText(lines.join('\r\n'));
       } catch (e: unknown) {
         toast({
@@ -378,6 +393,9 @@ export function ImportarCsvModal({
       return;
     }
     setXlsxSheets(null);
+    setRawSheetsBackup(null);
+    setMapperSheetIdx(0);
+    setMapperOpen(false);
     const text = await file.text();
     setRawText(text);
   };
@@ -385,6 +403,10 @@ export function ImportarCsvModal({
   const resetModal = () => {
     setRawText('');
     setXlsxSheets(null);
+    setRawSheetsBackup(null);
+    setMapperSheetIdx(0);
+    setMapperOpen(false);
+    setColMapping({});
     setErrorImportacion(null);
     setResumen(null);
     setProgresoPct(null);
@@ -911,6 +933,38 @@ export function ImportarCsvModal({
               ? blindajeTotalCount
               : (parsed?.rows.length ?? 0);
 
+  const mappableKind: MappableCsvKind | null =
+    kind === 'unidades' ||
+    kind === 'recaudos' ||
+    kind === 'terceros' ||
+    kind === 'rubros' ||
+    kind === 'saldos'
+      ? kind
+      : null;
+
+  const mapperSheets = xlsxSheets ?? rawSheetsBackup;
+  const tablaMapeable = useMemo(() => {
+    if (!mappableKind) return null;
+    if (mapperSheets && mapperSheets.length > 0) {
+      const sheet = mapperSheets[Math.min(mapperSheetIdx, mapperSheets.length - 1)];
+      return extraerTablaDeHoja(sheet?.data ?? []);
+    }
+    if (rawText.trim()) {
+      return extraerTablaDeTextoCsv(rawText);
+    }
+    return null;
+  }, [mappableKind, mapperSheets, mapperSheetIdx, rawText]);
+
+  useEffect(() => {
+    if (!mappableKind || !tablaMapeable) {
+      setColMapping({});
+      return;
+    }
+    setColMapping(sugerirMapeoColumnas(tablaMapeable.headers, mappableKind));
+  }, [mappableKind, tablaMapeable]);
+
+  const showMapper = Boolean(mappableKind && tablaMapeable && (mapperOpen || totalCount === 0));
+
   return (
     <Modal open={open} onClose={onClose} title={cfg.title} subtitle={cfg.subtitle} width={780}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -1100,6 +1154,7 @@ export function ImportarCsvModal({
             value={rawText}
             onChange={(e) => {
               setXlsxSheets(null);
+              setRawSheetsBackup(null);
               setRawText(e.target.value);
             }}
             placeholder={cfg.plantilla}
@@ -1114,6 +1169,151 @@ export function ImportarCsvModal({
             }}
           />
         </label>
+
+        {mappableKind && tablaMapeable && !showMapper && (
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <button
+              type="button"
+              className="btn ghost"
+              style={{ fontSize: 12, padding: '4px 10px' }}
+              onClick={() => setMapperOpen(true)}
+            >
+              Mapear columnas manualmente
+            </button>
+          </div>
+        )}
+
+        {showMapper && mappableKind && tablaMapeable && (
+          <div
+            style={{
+              border: '1px solid #cbd5e1',
+              background: '#f8fafc',
+              borderRadius: 8,
+              padding: 12,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 13 }}>
+                  Mapeador universal de columnas ({tablaMapeable.rows.length} fila(s) detectada(s))
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--ink-soft)' }}>
+                  Empareja las columnas de tu archivo con los campos de Vértika. Los campos opcionales vacíos se completan o se omiten automáticamente.
+                </div>
+              </div>
+              {mapperOpen && totalCount > 0 && (
+                <button
+                  type="button"
+                  className="btn ghost"
+                  style={{ fontSize: 12, padding: '4px 10px' }}
+                  onClick={() => setMapperOpen(false)}
+                >
+                  Ocultar mapeador
+                </button>
+              )}
+            </div>
+
+            {mapperSheets && mapperSheets.length > 1 && (
+              <label className="field" style={{ maxWidth: 340 }}>
+                <span>Hoja del Excel a mapear</span>
+                <select
+                  value={mapperSheetIdx}
+                  onChange={(e) => setMapperSheetIdx(Number(e.target.value))}
+                >
+                  {mapperSheets.map((s, idx) => (
+                    <option key={s.sheet} value={idx}>
+                      {s.sheet} ({Math.max(0, s.data.length - 1)} filas)
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            <div style={{ maxHeight: 240, overflowY: 'auto', border: '1px solid var(--line)', borderRadius: 6, background: '#fff' }}>
+              <table className="table" style={{ fontSize: 12, margin: 0 }}>
+                <thead>
+                  <tr>
+                    <th>Columna en tu archivo</th>
+                    <th>Ejemplo (1ª fila)</th>
+                    <th>Campo en Vértika</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {tablaMapeable.headers.map((header, colIdx) => {
+                    const ejemplo = tablaMapeable.rows[0]?.[colIdx] ?? '';
+                    return (
+                      <tr key={`${colIdx}-${header}`}>
+                        <td style={{ fontWeight: 600 }}>{header}</td>
+                        <td className="mono" style={{ color: 'var(--ink-soft)', maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {ejemplo || '—'}
+                        </td>
+                        <td>
+                          <select
+                            value={colMapping[colIdx] ?? ''}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setColMapping((prev) => {
+                                const next = { ...prev };
+                                if (!val) {
+                                  delete next[colIdx];
+                                } else {
+                                  Object.keys(next).forEach((k) => {
+                                    if (next[Number(k)] === val) delete next[Number(k)];
+                                  });
+                                  next[colIdx] = val;
+                                }
+                                return next;
+                              });
+                            }}
+                            style={{ width: '100%', fontSize: 12 }}
+                          >
+                            <option value="">-- Omitir columna --</option>
+                            {CAMPOS_MAPEO_CSV[mappableKind].map((campo) => (
+                              <option key={campo.key} value={campo.key}>
+                                {campo.label}{campo.required ? ' *' : ''}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 11.5, color: 'var(--ink-soft)' }}>
+                {Object.keys(colMapping).length} columna(s) asignada(s) · Al aplicar, podrás previsualizar e importar al instante.
+              </span>
+              <button
+                type="button"
+                className="btn primary"
+                disabled={Object.keys(colMapping).length === 0 || tablaMapeable.rows.length === 0}
+                onClick={() => {
+                  const csvGenerado = aplicarMapeoComoCsv(
+                    mappableKind,
+                    tablaMapeable.rows,
+                    colMapping,
+                  );
+                  setXlsxSheets(null);
+                  setRawText(csvGenerado);
+                  setMapperOpen(false);
+                  toast({
+                    tone: 'ok',
+                    title: 'Columnas mapeadas',
+                    msg: 'Revisa la vista previa abajo y pulsa Importar para guardar.',
+                  });
+                }}
+              >
+                Aplicar mapeo y previsualizar
+              </button>
+            </div>
+          </div>
+        )}
 
         {kind === 'unidades' && censoParsed && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

@@ -6,7 +6,9 @@ import {
   PLANTILLA_SALDOS_CSV,
   PLANTILLA_TERCEROS_CSV,
   PLANTILLA_UNIDADES_CSV,
+  aplicarMapeoComoCsv,
   deriveCodigoUnidad,
+  extraerTablaDeHoja,
   matchUnidadCodigo,
   normalizeCodigoTorre,
   normalizeHeader,
@@ -18,6 +20,7 @@ import {
   parseSaldosInicialesCsv,
   parseTercerosCsv,
   parseUnidadesCsv,
+  sugerirMapeoColumnas,
 } from '../src/domain/csvImport';
 import type { Unidad } from '../src/domain/types';
 
@@ -123,5 +126,76 @@ describe('Módulo 04 · Importación CSV/Excel: Censo, Recaudos, Terceros, Saldo
     assert.equal(puc.rows.length, 4);
     assert.equal(puc.rows[0].tipo, 'GASTO');
     assert.equal(puc.rows[0].requiereTercero, true);
+  });
+
+  it('mapea hojas Excel con encabezados propios y sin documento hacia censo integral válido', () => {
+    const hojaArbitraria: unknown[][] = [
+      ['TORRES SAN PEDRO PH'],
+      ['Censo oficial de unidades'],
+      [],
+      [
+        'ID_Unidad',
+        'Ubicación / Torre',
+        'Tipo_Unidad',
+        'Nomenclatura',
+        'Matrícula_Inmob',
+        'Propietario_Titular',
+        'Área_Privada_m2',
+        'Coeficiente_Ley675',
+        'Cuota_Ordinaria_Mensual',
+        'Estado_Ocupación',
+        'Arrendatario_Residente',
+        'Contacto_Notificación',
+      ],
+      [
+        'T1-101',
+        'Torre 1',
+        'Apartamento',
+        '101',
+        '50N-201001',
+        'Carlos Gómez',
+        '68.5',
+        '50',
+        '320000',
+        'Propietario',
+        '',
+        'carlos@ejemplo.co',
+      ],
+      [
+        'T1-102',
+        'Torre 1',
+        'Apartamento',
+        '102',
+        '50N-201002',
+        'Laura Díaz',
+        '72',
+        '50',
+        '340000',
+        'Arrendado',
+        'Pedro Ruiz',
+        '3105551234',
+      ],
+    ];
+
+    const tabla = extraerTablaDeHoja(hojaArbitraria);
+    assert.ok(tabla);
+    assert.equal(tabla.headerRowIndex, 3);
+    assert.equal(tabla.rows.length, 2);
+
+    const mapping = sugerirMapeoColumnas(tabla.headers, 'unidades');
+    assert.equal(mapping[0], 'codigo_unidad');
+    assert.equal(mapping[5], 'propietario_nombre');
+    assert.equal(mapping[11], 'propietario_email');
+
+    const csv = aplicarMapeoComoCsv('unidades', tabla.rows, mapping);
+    const censo = parseCensoIntegralTexto(csv);
+    assert.equal(censo.errors.length, 0);
+    assert.equal(censo.unidades.length, 2);
+    assert.equal(censo.unidades[0].codigoUnidad, 'T1-101');
+    assert.equal(censo.unidades[0].propietarioNombre, 'Carlos Gómez');
+    assert.equal(censo.unidades[0].propietarioDocumento, 'SINDOCT1101');
+    assert.equal(censo.unidades[0].propietarioEmail, 'carlos@ejemplo.co');
+    assert.equal(censo.unidades[1].arrendatarioNombre, 'Pedro Ruiz');
+    assert.equal(censo.unidades[1].propietarioTelefono, '3105551234');
   });
 });
