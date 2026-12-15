@@ -13,12 +13,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@ai-sdk/google": "^4.0.125",
-    "@ai-sdk/groq": "^4.0.86",
     "@fontsource-variable/archivo": "^5.3.1",
-    "@vercel/connect": "2.7.0",
-    "ai": "^7.0.172",
-    "eve": "^1.1.0",
     "lucide-react": "^1.90.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
