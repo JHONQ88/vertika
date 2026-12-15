@@ -49,7 +49,15 @@ export function Inicio(props: VistaProps) {
   // E1 (QA): si el resumen del servidor falla, los KPIs NO deben verse como
   // $ 0 silenciosos: se avisa explícitamente que no cargaron.
   const [errorResumen, setErrorResumen] = useState<string | null>(null);
-  const [guiaOculta, setGuiaOculta] = useState(false);
+  const [ocultasIds, setOcultasIds] = useState<Record<string, boolean>>({});
+  const guiaOculta = (() => {
+    if (ocultasIds[empresa.id]) return true;
+    try {
+      return localStorage.getItem(`vertika.guia_oculta.${empresa.id}`) === '1';
+    } catch {
+      return false;
+    }
+  })();
 
   useEffect(() => {
     if (!sinLibros) return;
@@ -528,8 +536,9 @@ export function Inicio(props: VistaProps) {
       {!esLectura &&
         !guiaOculta &&
         (unidadesEmpresa.length === 0 ||
-          !(empresa.numeroCuentaRecaudo ?? '').trim() ||
-          (resumenCartera.total === 0 && disponiblesBancos === 0)) && (() => {
+          (resumenCartera.total === 0 &&
+            disponiblesBancos === 0 &&
+            !estado.comprobantes.some((c) => c.empresaId === empresa.id && c.tipo === 'CC'))) && (() => {
           const pasoCuentaOk = Boolean((empresa.numeroCuentaRecaudo ?? '').trim());
           const pasoUnidadesOk = unidadesEmpresa.length > 0;
           const pasoPresupuestoOk =
@@ -545,7 +554,18 @@ export function Inicio(props: VistaProps) {
               title="Puesta en marcha · Cómo empezar paso a paso"
               subtitle={`Sigue este orden para dejar ${empresa.nombreCorto} operando sin reprocesos (${completados}/4 completados)`}
               actions={
-                <Btn size="xs" variant="ghost" onClick={() => setGuiaOculta(true)}>
+                <Btn
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => {
+                    try {
+                      localStorage.setItem(`vertika.guia_oculta.${empresa.id}`, '1');
+                    } catch {
+                      /* noop */
+                    }
+                    setOcultasIds((prev) => ({ ...prev, [empresa.id]: true }));
+                  }}
+                >
                   Ocultar guía
                 </Btn>
               }
