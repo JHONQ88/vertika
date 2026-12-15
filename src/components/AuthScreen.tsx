@@ -195,9 +195,16 @@ export function AuthScreen({
           display: flex;
           flex-direction: column;
           align-items: center;
-          justify-content: center;
+          justify-content: flex-start;
           padding: 24px 16px;
           overflow-y: auto;
+        }
+        .auth-shell {
+          width: 100%;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          margin: auto 0;
         }
         .auth-brand {
           display: flex;
@@ -226,6 +233,21 @@ export function AuthScreen({
           box-shadow: 0 20px 40px rgba(0, 0, 0, 0.35);
           animation: authCardEnter 200ms cubic-bezier(0.22, 1, 0.36, 1);
           color: #0F172A;
+        }
+        .auth-card.auth-card-register {
+          max-width: 460px;
+          padding: 24px 28px;
+        }
+        .auth-card-register .auth-header p {
+          margin-bottom: 16px;
+        }
+        .auth-card-register .auth-form {
+          gap: 12px;
+        }
+        .auth-grid-2 {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 12px;
         }
         @keyframes authCardEnter {
           from { opacity: 0; transform: scale(0.97) translateY(4px); }
@@ -281,7 +303,8 @@ export function AuthScreen({
           display: flex;
           align-items: center;
         }
-        .auth-field input {
+        .auth-field input,
+        .auth-field select {
           width: 100%;
           height: 40px;
           padding: 0 12px;
@@ -295,7 +318,8 @@ export function AuthScreen({
         .auth-input-wrap input {
           padding-right: 68px;
         }
-        .auth-field input:focus {
+        .auth-field input:focus,
+        .auth-field select:focus {
           outline: none;
           border-color: #108A5E;
           box-shadow: 0 0 0 3px rgba(16, 138, 94, 0.14);
@@ -377,13 +401,20 @@ export function AuthScreen({
           color: #64748B;
           text-align: center;
         }
+        @media (max-width: 520px) {
+          .auth-grid-2 {
+            grid-template-columns: 1fr;
+          }
+        }
         @media (max-width: 440px) {
-          .auth-card {
+          .auth-card,
+          .auth-card.auth-card-register {
             padding: 24px 20px;
           }
         }
       `}</style>
 
+      <div className="auth-shell">
       <div className="auth-brand">
         <LogoMark size={36} />
         <div>
@@ -392,7 +423,7 @@ export function AuthScreen({
         </div>
       </div>
 
-      <main className="auth-card">
+      <main className={modo === 'register' ? 'auth-card auth-card-register' : 'auth-card'}>
         <header className="auth-header">
           <h1>
             {modo === 'forgot'
@@ -538,31 +569,33 @@ export function AuthScreen({
                 Al registrarte podrás crear tu conjunto de inmediato.
               </small>
             )}
-            <div className="auth-field">
-              <label htmlFor="auth-reg-pw">Contraseña</label>
-              <input
-                id="auth-reg-pw"
-                type={verClave ? 'text' : 'password'}
-                placeholder="Mínimo 8 caracteres"
-                autoComplete="new-password"
-                minLength={8}
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
-            </div>
-            <div className="auth-field">
-              <label htmlFor="auth-reg-pw2">Confirmar contraseña</label>
-              <input
-                id="auth-reg-pw2"
-                type="password"
-                placeholder="••••••••"
-                autoComplete="new-password"
-                minLength={8}
-                required
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-              />
+            <div className="auth-grid-2">
+              <div className="auth-field">
+                <label htmlFor="auth-reg-pw">Contraseña</label>
+                <input
+                  id="auth-reg-pw"
+                  type={verClave ? 'text' : 'password'}
+                  placeholder="Mínimo 8 caracteres"
+                  autoComplete="new-password"
+                  minLength={8}
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+              </div>
+              <div className="auth-field">
+                <label htmlFor="auth-reg-pw2">Confirmar contraseña</label>
+                <input
+                  id="auth-reg-pw2"
+                  type="password"
+                  placeholder="••••••••"
+                  autoComplete="new-password"
+                  minLength={8}
+                  required
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                />
+              </div>
             </div>
             <label
               style={{
@@ -796,6 +829,7 @@ export function AuthScreen({
       </main>
 
       <footer className="auth-footer">Contabilidad NIIF según el grupo de tu copropiedad · Validación XML DIAN</footer>
+      </div>
       {legalModal && (
         <div
           role="dialog"
