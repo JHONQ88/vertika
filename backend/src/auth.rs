@@ -165,6 +165,10 @@ pub struct CreateContadorRequest {
     pub dias_prueba: Option<i32>,
     #[serde(default, alias = "company_ids")]
     pub company_ids: Option<Vec<String>>,
+    #[serde(default)]
+    pub telefono: Option<String>,
+    #[serde(skip)]
+    pub acepto_datos_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 /// Registro público self-service (P1): la firma/contador se autoregistra desde la
@@ -184,6 +188,10 @@ pub struct RegisterRequest {
     /// ADMINISTRADOR (autogestión de su conjunto, prueba para 1 copropiedad).
     #[serde(default)]
     pub rol: Option<String>,
+    #[serde(default)]
+    pub telefono: Option<String>,
+    #[serde(default, alias = "acepto_datos")]
+    pub acepto_datos: Option<bool>,
 }
 
 /// Checkout de suscripción (P2): crea la transacción PENDIENTE y devuelve los
@@ -270,6 +278,10 @@ pub struct AdminContadorItem {
     pub id: String,
     pub email: String,
     pub nombre: String,
+    #[serde(default)]
+    pub telefono: String,
+    #[serde(default)]
+    pub acepto_datos_at: Option<String>,
     pub activo: bool,
     pub plan_nombre: String,
     pub max_copropiedades: i32,
@@ -333,6 +345,10 @@ pub struct AdminUserDirectoryItem {
     pub id: String,
     pub email: String,
     pub nombre: String,
+    #[serde(default)]
+    pub telefono: String,
+    #[serde(default)]
+    pub acepto_datos_at: Option<String>,
     pub rol: Role,
     pub activo: bool,
     pub plan_nombre: String,

@@ -69,6 +69,26 @@ pub async fn auth_register(
     if req.nombre.trim().is_empty() {
         return Err(ApiError::unprocessable("El nombre es obligatorio."));
     }
+    let telefono_raw = req.telefono.as_deref().unwrap_or("").trim();
+    let telefono_digits: String = telefono_raw.chars().filter(|c| c.is_ascii_digit()).collect();
+    if telefono_digits.len() < 7 || telefono_digits.len() > 15 || telefono_raw.len() > 32 {
+        return Err(ApiError::unprocessable(
+            "Ingresa un número de WhatsApp o celular válido (7 a 15 dígitos).",
+        ));
+    }
+    let telefono_norm = if telefono_raw.starts_with('+') {
+        format!("+{telefono_digits}")
+    } else {
+        telefono_raw
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    if req.acepto_datos != Some(true) {
+        return Err(ApiError::unprocessable(
+            "Debes aceptar los Términos de uso y la Política de tratamiento de datos (Ley 1581).",
+        ));
+    }
     let (ip_key, email_key) = auth::login_rate_keys(&headers, &format!("register:{email}"));
     state.login_limiter.check(&ip_key, &email_key)?;
 
@@ -139,6 +159,8 @@ pub async fn auth_register(
                 max_copropiedades: Some(max_registro),
                 dias_prueba: Some(30),
                 company_ids: None,
+                telefono: Some(telefono_norm),
+                acepto_datos_at: Some(chrono::Utc::now()),
             },
             rol_registro,
         )

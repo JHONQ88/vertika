@@ -374,6 +374,8 @@ export interface RegisterPayload {
   nombre: string;
   email: string;
   password: string;
+  telefono: string;
+  aceptoDatos: boolean;
   rol?: string;
   planCodigo?: string;
   unidades?: number;
@@ -687,6 +689,8 @@ export interface AdminContadorItem {
   id: string;
   email: string;
   nombre: string;
+  telefono?: string;
+  aceptoDatosAt?: string | null;
   activo: boolean;
   planNombre: string;
   maxCopropiedades: number;
@@ -715,6 +719,8 @@ export interface AdminUserDirectoryItem {
   id: string;
   email: string;
   nombre: string;
+  telefono?: string;
+  aceptoDatosAt?: string | null;
   rol: UserRole;
   activo: boolean;
   planNombre: string;

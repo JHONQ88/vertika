@@ -696,6 +696,8 @@ export const acciones = {
     nombre: string;
     email: string;
     password: string;
+    telefono: string;
+    aceptoDatos: boolean;
     rol?: string;
     planCodigo?: string;
     unidades?: number;

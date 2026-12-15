@@ -1878,7 +1878,9 @@ mod tests {
                             "email": "admin.p9@vertika.co",
                             "password": "claveSegura2026",
                             "rol": "ADMINISTRADOR",
-                            "planCodigo": "ENTERPRISE"
+                            "planCodigo": "ENTERPRISE",
+                            "telefono": "3001234567",
+                            "aceptoDatos": true
                         })
                         .to_string(),
                     ))
@@ -1922,7 +1924,9 @@ mod tests {
                             "nombre": "Rol Malo P9",
                             "email": "rolmalo.p9@vertika.co",
                             "password": "claveSegura2026",
-                            "rol": "SUPER_ADMIN"
+                            "rol": "SUPER_ADMIN",
+                            "telefono": "3001234567",
+                            "aceptoDatos": true
                         })
                         .to_string(),
                     ))
@@ -1931,6 +1935,73 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(bad.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        // Sin teléfono o sin autorización Ley 1581 -> 422.
+        let no_tel = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/register")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "nombre": "Sin Tel P9",
+                            "email": "sintel.p9@vertika.co",
+                            "password": "claveSegura2026",
+                            "rol": "ADMINISTRADOR",
+                            "aceptoDatos": true
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(no_tel.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        let no_habeas = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/register")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "nombre": "Sin Habeas P9",
+                            "email": "sinhabeas.p9@vertika.co",
+                            "password": "claveSegura2026",
+                            "rol": "ADMINISTRADOR",
+                            "telefono": "3001234567",
+                            "aceptoDatos": false
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(no_habeas.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        // SuperAdmin ve teléfono y marca de autorización en /api/v1/admin/overview.
+        let sa_tok = login_as(&router, "superadmin@vertika.co").await;
+        let ov_resp = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/admin/overview")
+                    .header("authorization", format!("Bearer {sa_tok}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ov_resp.status(), StatusCode::OK);
+        let ov_json = json_body(ov_resp).await;
+        let p9_user = ov_json["usuarios"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|u| u["email"] == "admin.p9@vertika.co")
+            .expect("admin.p9 en /api/v1/admin/overview");
+        assert_eq!(p9_user["telefono"], "3001234567");
+        assert!(p9_user["aceptoDatosAt"].as_str().is_some_and(|s| !s.is_empty()));
 
         // El Administrador autogestionado crea SU conjunto (rol ADMINISTRADOR en él).
         let co = router
@@ -2174,7 +2245,9 @@ mod tests {
                             "nombre": "Firma P5",
                             "email": "firma.p5@vertika.co",
                             "password": "claveSegura2026",
-                            "planCodigo": "BASICO"
+                            "planCodigo": "BASICO",
+                            "telefono": "3009998877",
+                            "aceptoDatos": true
                         })
                         .to_string(),
                     ))
@@ -2198,7 +2271,9 @@ mod tests {
                         json!({
                             "nombre": "Firma P5 Otra",
                             "email": "firma.p5@vertika.co",
-                            "password": "claveSegura2026"
+                            "password": "claveSegura2026",
+                            "telefono": "3009998877",
+                            "aceptoDatos": true
                         })
                         .to_string(),
                     ))

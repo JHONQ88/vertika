@@ -69,6 +69,8 @@ struct StoredUser {
     created_by: Option<String>,
     created_at: String,
     precio_mensual_override: Option<Decimal>,
+    telefono: String,
+    acepto_datos_at: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -304,6 +306,8 @@ impl MemoryRepo {
                 },
                 created_at: now_iso.clone(),
                 precio_mensual_override: None,
+                telefono: String::new(),
+                acepto_datos_at: None,
             })
             .collect();
 
@@ -331,6 +335,8 @@ impl MemoryRepo {
             created_by: None,
             created_at: now_iso,
             precio_mensual_override: None,
+            telefono: String::new(),
+            acepto_datos_at: None,
         });
 
         let company_owners = company_ids
@@ -519,6 +525,8 @@ impl MemoryRepo {
                 created_by: created_by.map(str::to_string),
                 created_at: Utc::now().to_rfc3339(),
                 precio_mensual_override: None,
+                telefono: String::new(),
+                acepto_datos_at: None,
             });
             return Ok(user);
         }
@@ -570,6 +578,8 @@ impl MemoryRepo {
             created_by: created_by.map(str::to_string),
             created_at: Utc::now().to_rfc3339(),
             precio_mensual_override: None,
+            telefono: String::new(),
+            acepto_datos_at: None,
         });
         Ok(user)
     }
@@ -672,6 +682,14 @@ impl MemoryRepo {
             token_version: 1,
         };
         let salt = format!("salt-{}", Uuid::new_v4().simple());
+        let telefono: String = req
+            .telefono
+            .as_deref()
+            .unwrap_or("")
+            .trim()
+            .chars()
+            .take(32)
+            .collect();
         g.users.push(StoredUser {
             user: user.clone(),
             password_hash: auth::hash_password(password, &salt),
@@ -679,6 +697,8 @@ impl MemoryRepo {
             created_by: Some(created_by.to_string()),
             created_at: Utc::now().to_rfc3339(),
             precio_mensual_override: None,
+            telefono,
+            acepto_datos_at: req.acepto_datos_at.map(|dt| dt.to_rfc3339()),
         });
         Ok(user)
     }
@@ -805,6 +825,8 @@ impl MemoryRepo {
             created_by: Some(created_by.to_string()),
             created_at: Utc::now().to_rfc3339(),
             precio_mensual_override: None,
+            telefono: String::new(),
+            acepto_datos_at: None,
         });
         let ev = Self::make_audit(
             &company_id,
@@ -873,6 +895,8 @@ impl MemoryRepo {
             id: su.user.id.clone(),
             email: su.user.email.clone(),
             nombre: su.user.nombre.clone(),
+            telefono: su.telefono.clone(),
+            acepto_datos_at: su.acepto_datos_at.clone(),
             activo: su.activo,
             plan_nombre: su.user.plan_nombre.clone(),
             max_copropiedades: su.user.max_copropiedades,
@@ -973,6 +997,8 @@ impl MemoryRepo {
                     id: u.user.id.clone(),
                     email: u.user.email.clone(),
                     nombre: u.user.nombre.clone(),
+                    telefono: u.telefono.clone(),
+                    acepto_datos_at: u.acepto_datos_at.clone(),
                     rol: u.user.rol,
                     activo: u.activo,
                     plan_nombre: u.user.plan_nombre.clone(),

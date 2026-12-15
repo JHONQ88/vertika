@@ -52,6 +52,14 @@ function fmtFechaCorta(iso: string | null): string {
   });
 }
 
+function buildWhatsappHref(tel?: string, nombre?: string): string | null {
+  const digits = (tel ?? '').replace(/\D/g, '');
+  if (digits.length < 7) return null;
+  const normalized = digits.length === 10 ? `57${digits}` : digits;
+  const saludo = `Hola${nombre ? ` ${nombre}` : ''}, te escribimos del equipo de Vértika para acompañarte en la puesta en marcha de tu copropiedad.`;
+  return `https://wa.me/${normalized}?text=${encodeURIComponent(saludo)}`;
+}
+
 function fmtFechaHoraCorta(iso: string | null): string {
   if (!iso) return 'Sin actividad';
   const d = new Date(iso);
@@ -764,6 +772,7 @@ export function AdminPanel({
       (c) =>
         c.nombre.toLowerCase().includes(q) ||
         c.email.toLowerCase().includes(q) ||
+        (c.telefono ?? '').toLowerCase().includes(q) ||
         c.planNombre.toLowerCase().includes(q),
     );
   }, [data, userSearch]);
@@ -777,6 +786,7 @@ export function AdminPanel({
       return (
         u.nombre.toLowerCase().includes(q) ||
         u.email.toLowerCase().includes(q) ||
+        (u.telefono ?? '').toLowerCase().includes(q) ||
         u.copropiedades.some((cid) => cid.toLowerCase().includes(q))
       );
     });
@@ -1187,6 +1197,33 @@ export function AdminPanel({
                           <div className="muted" style={{ fontSize: 12 }}>
                             {c.email}
                           </div>
+                          {(c.telefono || c.aceptoDatosAt) && (
+                            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginTop: 3, fontSize: 11.5 }}>
+                              {c.telefono && (() => {
+                                const waHref = buildWhatsappHref(c.telefono, c.nombre);
+                                return waHref ? (
+                                  <a
+                                    href={waHref}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    style={{ color: '#047857', fontWeight: 600, textDecoration: 'none' }}
+                                  >
+                                    WhatsApp · {c.telefono}
+                                  </a>
+                                ) : (
+                                  <span className="muted">{c.telefono}</span>
+                                );
+                              })()}
+                              {c.aceptoDatosAt && (
+                                <span
+                                  title={`Autorizó Ley 1581 el ${c.aceptoDatosAt}`}
+                                  style={{ color: '#0369A1', fontWeight: 600 }}
+                                >
+                                  Ley 1581 ✓
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </td>
                         <td>
                           {!c.activo ? (
@@ -1380,6 +1417,33 @@ export function AdminPanel({
                             <div className="muted" style={{ fontSize: 12 }}>
                               {u.email}
                             </div>
+                            {(u.telefono || u.aceptoDatosAt) && (
+                              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginTop: 3, fontSize: 11.5 }}>
+                                {u.telefono && (() => {
+                                  const waHref = buildWhatsappHref(u.telefono, u.nombre);
+                                  return waHref ? (
+                                    <a
+                                      href={waHref}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      style={{ color: '#047857', fontWeight: 600, textDecoration: 'none' }}
+                                    >
+                                      WhatsApp · {u.telefono}
+                                    </a>
+                                  ) : (
+                                    <span className="muted">{u.telefono}</span>
+                                  );
+                                })()}
+                                {u.aceptoDatosAt && (
+                                  <span
+                                    title={`Autorizó Ley 1581 el ${u.aceptoDatosAt}`}
+                                    style={{ color: '#0369A1', fontWeight: 600 }}
+                                  >
+                                    Ley 1581 ✓
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </td>
                           <td>
                             <Badge tone="neutral">{etiquetaRol(u.rol)}</Badge>

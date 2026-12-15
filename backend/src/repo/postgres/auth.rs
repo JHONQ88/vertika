@@ -471,8 +471,8 @@ impl PostgresRepo {
         sqlx::query(
             "INSERT INTO usuarios (
                 id, email, nombre, password_hash, activo,
-                is_super_admin, max_copropiedades, plan_nombre, expires_at, created_by, rol_registro
-            ) VALUES ($1, $2, $3, $4, TRUE, FALSE, $5, $6, $7, $8, $9)",
+                is_super_admin, max_copropiedades, plan_nombre, expires_at, created_by, rol_registro, telefono, acepto_datos_at
+            ) VALUES ($1, $2, $3, $4, TRUE, FALSE, $5, $6, $7, $8, $9, $10, $11)",
         )
         .bind(uid)
         .bind(&email)
@@ -481,6 +481,8 @@ impl PostgresRepo {
         .bind(max_copropiedades)
         .bind(&plan_nombre)
         .bind(expires_at)
+        .bind(req.telefono.as_deref().unwrap_or("").trim().chars().take(32).collect::<String>())
+        .bind(req.acepto_datos_at)
         .bind(creator_uuid)
         .bind(rol.as_str())
         .execute(&mut *tx)

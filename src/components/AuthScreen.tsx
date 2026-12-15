@@ -25,7 +25,10 @@ export function AuthScreen({
     return 'login';
   });
   const [regNombre, setRegNombre] = useState('');
-  const [regRol, setRegRol] = useState<'CONTADOR' | 'ADMINISTRADOR'>('CONTADOR');
+  const [regTelefono, setRegTelefono] = useState('');
+  const [regAceptoDatos, setRegAceptoDatos] = useState(false);
+  const [legalModal, setLegalModal] = useState<'datos' | 'terminos' | null>(null);
+  const [regRol, setRegRol] = useState<'CONTADOR' | 'ADMINISTRADOR'>('ADMINISTRADOR');
   const [regPlan, setRegPlan] = useState<string>(() => {
     if (typeof window === 'undefined') return 'PRUEBA';
     return new URLSearchParams(window.location.search).get('registro') ?? 'PRUEBA';
@@ -126,6 +129,15 @@ export function AuthScreen({
       setErrorMsg('La contraseña debe tener al menos 8 caracteres.');
       return;
     }
+    const telDigits = regTelefono.replace(/\D/g, '');
+    if (telDigits.length < 7 || telDigits.length > 15) {
+      setErrorMsg('Ingresa un número de WhatsApp o celular válido (7 a 15 dígitos).');
+      return;
+    }
+    if (!regAceptoDatos) {
+      setErrorMsg('Debes aceptar los Términos de uso y la Política de tratamiento de datos (Ley 1581).');
+      return;
+    }
     if (password !== confirmPassword) {
       setErrorMsg('Las contraseñas no coinciden.');
       return;
@@ -137,6 +149,8 @@ export function AuthScreen({
         nombre: regNombre.trim(),
         email: email.trim(),
         password,
+        telefono: regTelefono.trim(),
+        aceptoDatos: regAceptoDatos,
         rol: regRol,
         planCodigo: regRol === 'CONTADOR' ? regPlan || undefined : undefined,
         unidades:
@@ -443,17 +457,21 @@ export function AuthScreen({
                 value={regRol}
                 onChange={(e) => setRegRol(e.target.value as 'CONTADOR' | 'ADMINISTRADOR')}
               >
-                <option value="CONTADOR">Contador / Firma contable</option>
                 <option value="ADMINISTRADOR">Administrador del conjunto</option>
+                <option value="CONTADOR">Contador / Firma contable</option>
               </select>
             </div>
             <div className="auth-field">
-              <label htmlFor="auth-reg-nombre">Nombre completo o razón social</label>
+              <label htmlFor="auth-reg-nombre">
+                {regRol === 'ADMINISTRADOR' ? 'Nombre completo' : 'Nombre completo o firma contable'}
+              </label>
               <input
                 id="auth-reg-nombre"
                 type="text"
-                placeholder="Tu nombre o el de tu firma"
-                autoComplete="organization"
+                placeholder={
+                  regRol === 'ADMINISTRADOR' ? 'Tu nombre completo' : 'Tu nombre o el de tu firma'
+                }
+                autoComplete="name"
                 required
                 value={regNombre}
                 onChange={(e) => setRegNombre(e.target.value)}
@@ -464,12 +482,27 @@ export function AuthScreen({
               <input
                 id="auth-reg-email"
                 type="email"
-                placeholder="contador@firma.co"
+                placeholder="tu@correo.com"
                 autoComplete="email"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
               />
+            </div>
+            <div className="auth-field">
+              <label htmlFor="auth-reg-tel">WhatsApp / Celular</label>
+              <input
+                id="auth-reg-tel"
+                type="tel"
+                placeholder="Ej. 300 123 4567"
+                autoComplete="tel"
+                required
+                value={regTelefono}
+                onChange={(e) => setRegTelefono(e.target.value)}
+              />
+              <small style={{ color: 'var(--ink-2)', fontSize: 11.5, marginTop: 3 }}>
+                Lo usamos solo para soporte y acompañamiento en tu arranque.
+              </small>
             </div>
             {regRol === 'CONTADOR' ? (
               <>
@@ -531,6 +564,46 @@ export function AuthScreen({
                 onChange={(e) => setConfirmPassword(e.target.value)}
               />
             </div>
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 8,
+                fontSize: 12.5,
+                lineHeight: 1.45,
+                color: 'var(--ink-2)',
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={regAceptoDatos}
+                onChange={(e) => setRegAceptoDatos(e.target.checked)}
+                required
+                style={{ marginTop: 3, flexShrink: 0 }}
+              />
+              <span>
+                Acepto los{' '}
+                <button
+                  type="button"
+                  className="auth-link-subtle"
+                  style={{ display: 'inline', padding: 0, fontSize: 'inherit' }}
+                  onClick={() => setLegalModal('terminos')}
+                >
+                  Términos de uso
+                </button>{' '}
+                y autorizo el tratamiento de mis datos personales (
+                <button
+                  type="button"
+                  className="auth-link-subtle"
+                  style={{ display: 'inline', padding: 0, fontSize: 'inherit' }}
+                  onClick={() => setLegalModal('datos')}
+                >
+                  Ley 1581 de 2012
+                </button>
+                ) para soporte, acompañamiento y comunicaciones de Vértika.
+              </span>
+            </label>
             <button type="submit" className="auth-btn-primary" disabled={cargando}>
               {cargando ? 'Creando tu cuenta…' : 'Crear cuenta y empezar'}
             </button>
@@ -723,6 +796,55 @@ export function AuthScreen({
       </main>
 
       <footer className="auth-footer">Contabilidad NIIF según el grupo de tu copropiedad · Validación XML DIAN</footer>
+      {legalModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.55)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+            zIndex: 60,
+          }}
+        >
+          <div
+            style={{
+              background: '#fff',
+              color: '#0f172a',
+              borderRadius: 12,
+              maxWidth: 520,
+              width: '100%',
+              padding: 20,
+              boxShadow: '0 20px 50px rgba(15, 23, 42, 0.25)',
+            }}
+          >
+            <h3 style={{ margin: '0 0 10px', fontSize: 16 }}>
+              {legalModal === 'datos'
+                ? 'Tratamiento de datos personales (Ley 1581 de 2012)'
+                : 'Términos de uso de Vértika'}
+            </h3>
+            <p style={{ margin: '0 0 14px', fontSize: 13.5, lineHeight: 1.55, color: '#334155' }}>
+              {legalModal === 'datos'
+                ? 'De conformidad con la Ley 1581 de 2012 y el Decreto 1377 de 2013, al registrarte autorizas a Vértika a tratar tu nombre, correo electrónico y WhatsApp/celular exclusivamente para habilitar tu acceso, brindarte soporte y acompañamiento en la puesta en marcha de tu copropiedad, y enviarte comunicaciones operativas o comerciales relacionadas con el servicio. Puedes solicitar la actualización o supresión de tus datos en cualquier momento escribiendo a contacto@vertikaph.com.'
+                : 'La cuenta de prueba gratuita de 30 días te permite configurar y operar tu copropiedad en Vértika bajo la Ley 675 de 2001. La información contable, financiera y de residentes que cargues es de propiedad exclusiva de la copropiedad o firma titular y no se comparte con terceros.'}
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                className="auth-btn-primary"
+                style={{ width: 'auto', padding: '8px 18px' }}
+                onClick={() => setLegalModal(null)}
+              >
+                Entendido
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       <ToastStack toasts={toasts} />
     </div>
   );

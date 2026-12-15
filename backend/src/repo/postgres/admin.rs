@@ -37,7 +37,8 @@ impl PostgresRepo {
         plans: &[AdminPlanItem],
     ) -> Result<AdminContadorItem, ApiError> {
         let row = sqlx::query(
-            "SELECT id, email, nombre, activo, plan_nombre, max_copropiedades, expires_at, created_at,
+            "SELECT id, email, nombre, COALESCE(telefono, '') AS telefono, acepto_datos_at,
+                    activo, plan_nombre, max_copropiedades, expires_at, created_at,
                     precio_mensual_override
                FROM usuarios
               WHERE id = $1",
@@ -83,12 +84,15 @@ impl PostgresRepo {
             resolve_effective_plan_price(&plan_nombre, precio_mensual_override, plans);
         let expires_at_dt: Option<DateTime<Utc>> = row.try_get("expires_at")?;
         let created_at_dt: DateTime<Utc> = row.try_get("created_at")?;
+        let acepto_datos_dt: Option<DateTime<Utc>> = row.try_get("acepto_datos_at")?;
         let vencido = expires_at_dt.is_some_and(|dt| dt < Utc::now());
 
         Ok(AdminContadorItem {
             id: uid.to_string(),
             email: row.try_get("email")?,
             nombre: row.try_get("nombre")?,
+            telefono: row.try_get("telefono")?,
+            acepto_datos_at: acepto_datos_dt.map(|dt| dt.to_rfc3339()),
             activo: row.try_get("activo")?,
             plan_nombre,
             max_copropiedades: row.try_get("max_copropiedades")?,
@@ -203,7 +207,8 @@ impl PostgresRepo {
         let arr_cop = ledger::round_cop(mrr_cop * Decimal::from(12));
 
         let user_rows = sqlx::query(
-            "SELECT u.id, u.email, u.nombre, u.activo, u.plan_nombre, u.expires_at, u.created_at,
+            "SELECT u.id, u.email, u.nombre, COALESCE(u.telefono, '') AS telefono, u.acepto_datos_at,
+                    u.activo, u.plan_nombre, u.expires_at, u.created_at,
                     COALESCE((
                         SELECT r.rol
                           FROM usuario_copropiedad_roles r
@@ -215,7 +220,7 @@ impl PostgresRepo {
                              ELSE 4
                          END
                          LIMIT 1
-                    ), 'CONTADOR') AS rol_principal,
+                    ), NULLIF(u.rol_registro, ''), 'CONTADOR') AS rol_principal,
                     COALESCE(ARRAY(
                         SELECT DISTINCT COALESCE(co.slug, co.id::text)
                           FROM copropiedades co
@@ -238,11 +243,14 @@ impl PostgresRepo {
             let rol = Role::from_str_code(&rol_str).unwrap_or(Role::Contador);
             let exp_dt: Option<DateTime<Utc>> = ur.try_get("expires_at")?;
             let cr_dt: DateTime<Utc> = ur.try_get("created_at")?;
+            let acepto_dt: Option<DateTime<Utc>> = ur.try_get("acepto_datos_at")?;
             let comp_slugs: Vec<String> = ur.try_get("comp_slugs")?;
             usuarios.push(AdminUserDirectoryItem {
                 id: uid.to_string(),
                 email: ur.try_get("email")?,
                 nombre: ur.try_get("nombre")?,
+                telefono: ur.try_get("telefono")?,
+                acepto_datos_at: acepto_dt.map(|dt| dt.to_rfc3339()),
                 rol,
                 activo: ur.try_get("activo")?,
                 plan_nombre: ur.try_get("plan_nombre")?,
