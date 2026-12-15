@@ -394,6 +394,39 @@ export function Presupuesto(props: VistaProps) {
         />
       </div>
 
+      <div
+        style={{
+          border: '1px solid var(--line)',
+          background: '#F8FAFC',
+          borderRadius: 10,
+          padding: '10px 14px',
+          marginBottom: 12,
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 10,
+        }}
+      >
+        <div style={{ fontSize: 12.5, color: 'var(--ink-2)', lineHeight: 1.45, flex: '1 1 360px' }}>
+          <strong>¿Cómo se alimenta esta tabla?</strong> Aquí solo defines el <strong>Presupuestado</strong> (techos
+          aprobados por asamblea). La columna <strong>Ejecutado</strong> se calcula en vivo desde las facturas
+          contabilizadas en Proveedores / Comprobantes y el acumulado de corte en Saldos iniciales.
+        </div>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <Btn size="xs" variant="outline" onClick={() => setView('proveedores-pagar')}>
+            Registrar factura / gasto
+          </Btn>
+          <Btn
+            size="xs"
+            variant="ghost"
+            onClick={() => setView(auth.user.rol === 'ADMINISTRADOR' ? 'ajustes' : 'maestros')}
+          >
+            {auth.user.rol === 'ADMINISTRADOR' ? 'Invitar contador' : 'Saldos iniciales'}
+          </Btn>
+        </div>
+      </div>
+
       <div className="toolbar" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
           {(
@@ -465,7 +498,7 @@ export function Presupuesto(props: VistaProps) {
             <Empty
               icon="pie"
               title="Aún no has cargado los rubros de tu presupuesto"
-              text={`Tu copropiedad tiene un presupuesto anual declarado de ${fmtMoney(empresa.presupuestoAnual)}, pero todavía no has definido en qué rubros se distribuye.`}
+              text={`Tu copropiedad tiene un presupuesto anual declarado de ${fmtMoney(empresa.presupuestoAnual)}, pero todavía no has definido en qué rubros se distribuye. Aquí defines los techos aprobados por asamblea; el ejecutado se alimenta automáticamente al contabilizar gastos en Proveedores o Comprobantes.`}
             />
             {puedeEditar && (
               <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap', marginTop: 12 }}>

@@ -101,9 +101,9 @@ const CONFIG: Record<
     plantilla: PLANTILLA_RECAUDOS_CSV,
   },
   rubros: {
-    title: 'Importar presupuesto flexible (Excel / CSV)',
+    title: 'Importar presupuesto aprobado por rubros (Excel / CSV)',
     subtitle:
-      'Lee tu hoja Presupuesto_Ejecucion (o CSV), infiere cuentas PUC ESAL y asocia cada proveedor habitual al rubro',
+      'Carga únicamente los techos del presupuesto aprobado por asamblea (no egresos pagados). El ejecutado se calcula automáticamente al contabilizar facturas en Proveedores o Comprobantes.',
     filename: 'plantilla-presupuesto-vertika.csv',
     plantilla: PLANTILLA_RUBROS_CSV,
   },

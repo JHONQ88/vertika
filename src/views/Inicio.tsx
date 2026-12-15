@@ -620,13 +620,13 @@ export function Inicio(props: VistaProps) {
                     </Badge>
                   </div>
                   <p style={{ margin: '0 0 8px', fontSize: 12, color: 'var(--ink-2)' }}>
-                    Ajusta los rubros del año e invita al Contador (en Ajustes) para cargar saldos iniciales antes de facturar.
+                    Admin: define los techos del presupuesto anual aprobado por asamblea. Contador: carga el Balance de corte (Saldos iniciales) antes de operar el mes.
                   </p>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     <Btn size="xs" variant="outline" onClick={() => setView('presupuesto')}>
                       Presupuesto
                     </Btn>
-                    <Btn size="xs" variant="ghost" onClick={() => setView(esAdmin ? 'ajustes' : 'comprobantes')}>
+                    <Btn size="xs" variant="ghost" onClick={() => setView(esAdmin ? 'ajustes' : 'maestros')}>
                       {esAdmin ? 'Invitar contador' : 'Saldos iniciales'}
                     </Btn>
                   </div>
