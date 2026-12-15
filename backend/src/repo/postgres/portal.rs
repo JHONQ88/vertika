@@ -704,12 +704,13 @@ impl PostgresRepo {
         }
         let adjunto = req.comprobante_base64.trim().to_string();
         if !adjunto.is_empty() {
-            let es_imagen = adjunto.starts_with("data:image/jpeg")
+            let es_soporte_valido = adjunto.starts_with("data:image/jpeg")
                 || adjunto.starts_with("data:image/png")
-                || adjunto.starts_with("data:image/webp");
-            if !es_imagen {
+                || adjunto.starts_with("data:image/webp")
+                || adjunto.starts_with("data:application/pdf");
+            if !es_soporte_valido {
                 return Err(ApiError::unprocessable(
-                    "El comprobante adjunto debe ser una imagen (JPG, PNG o WEBP).",
+                    "El comprobante adjunto debe ser una imagen (JPG, PNG, WEBP) o PDF.",
                 ));
             }
             if adjunto.len() > 2_800_000 {
@@ -718,6 +719,11 @@ impl PostgresRepo {
                 ));
             }
         }
+        let comprobante_hash = if adjunto.is_empty() {
+            String::new()
+        } else {
+            crate::auth::sha256_hex(&adjunto)
+        };
         let referencia = req.referencia.trim().to_string();
         let canal = {
             let c = req.canal_pago.trim().to_uppercase();
@@ -749,8 +755,24 @@ impl PostgresRepo {
         .ok_or_else(|| ApiError::NotFound("Unidad no encontrada.".into()))?;
         let unit_uuid: Uuid = unit_row.try_get("unit_uuid")?;
         let tercero_uuid: Option<Uuid> = unit_row.try_get("tercero_uuid")?;
+        if !comprobante_hash.is_empty() {
+            let dup_hash: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM pagos_reportados
+                 WHERE copropiedad_id = $1 AND estado IN ('PENDIENTE', 'APROBADO')
+                   AND comprobante_hash = $2)",
+            )
+            .bind(row.uuid)
+            .bind(&comprobante_hash)
+            .fetch_one(&self.db.pool)
+            .await?;
+            if dup_hash {
+                return Err(ApiError::Conflict(
+                    "Este comprobante ya fue utilizado en otro reporte de pago. Adjunta el soporte de la nueva transferencia.".into(),
+                ));
+            }
+        }
         if !referencia.is_empty() {
-            let dup: bool = sqlx::query_scalar(
+            let dup_pend: bool = sqlx::query_scalar(
                 "SELECT EXISTS(SELECT 1 FROM pagos_reportados
                  WHERE copropiedad_id = $1 AND unidad_id = $2 AND estado = 'PENDIENTE'
                    AND UPPER(referencia) = UPPER($3))",
@@ -760,10 +782,29 @@ impl PostgresRepo {
             .bind(&referencia)
             .fetch_one(&self.db.pool)
             .await?;
-            if dup {
+            if dup_pend {
                 return Err(ApiError::Conflict(
                     "Ya existe un reporte pendiente con esta referencia para la unidad.".into(),
                 ));
+            }
+            let es_codigo_unidad = referencia.eq_ignore_ascii_case(&unit.codigo_unidad)
+                || referencia.eq_ignore_ascii_case(&format!("{}-{}", unit.torre, unit.numero))
+                || referencia.len() < 4;
+            if !es_codigo_unidad {
+                let dup_aprob: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM pagos_reportados
+                     WHERE copropiedad_id = $1 AND estado = 'APROBADO'
+                       AND UPPER(referencia) = UPPER($2))",
+                )
+                .bind(row.uuid)
+                .bind(&referencia)
+                .fetch_one(&self.db.pool)
+                .await?;
+                if dup_aprob {
+                    return Err(ApiError::Conflict(
+                        "Esta referencia de pago ya fue aprobada anteriormente en la copropiedad. Verifica el número de aprobación.".into(),
+                    ));
+                }
             }
         }
         let pagador = datos
@@ -781,10 +822,10 @@ impl PostgresRepo {
             .unwrap_or_default();
         let out_row = sqlx::query(
             "INSERT INTO pagos_reportados
-                (copropiedad_id, unidad_id, tercero_id, pagador, monto, referencia, fecha_pago, canal_pago, nota, comprobante_adjunto)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-             RETURNING id, $11::text AS company_slug, $12::text AS unit_ext,
-                       $13::text AS unidad_codigo, $3 AS tercero_uuid,
+                (copropiedad_id, unidad_id, tercero_id, pagador, monto, referencia, fecha_pago, canal_pago, nota, comprobante_adjunto, comprobante_hash)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+             RETURNING id, $12::text AS company_slug, $13::text AS unit_ext,
+                       $14::text AS unidad_codigo, $3 AS tercero_uuid,
                        pagador, monto, referencia, fecha_pago, canal_pago, nota, estado,
                        motivo_rechazo, comprobante_rc_id, comprobante_adjunto, created_at",
         )
@@ -798,6 +839,7 @@ impl PostgresRepo {
         .bind(&canal)
         .bind(req.nota.trim())
         .bind(&adjunto)
+        .bind(&comprobante_hash)
         .bind(company.id.clone())
         .bind(unit.id.clone())
         .bind(unit.codigo_unidad.clone())

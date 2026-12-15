@@ -3334,12 +3334,13 @@ impl MemoryRepo {
         }
         let adjunto = req.comprobante_base64.trim().to_string();
         if !adjunto.is_empty() {
-            let es_imagen = adjunto.starts_with("data:image/jpeg")
+            let es_soporte_valido = adjunto.starts_with("data:image/jpeg")
                 || adjunto.starts_with("data:image/png")
-                || adjunto.starts_with("data:image/webp");
-            if !es_imagen {
+                || adjunto.starts_with("data:image/webp")
+                || adjunto.starts_with("data:application/pdf");
+            if !es_soporte_valido {
                 return Err(ApiError::unprocessable(
-                    "El comprobante adjunto debe ser una imagen (JPG, PNG o WEBP).",
+                    "El comprobante adjunto debe ser una imagen (JPG, PNG, WEBP) o PDF.",
                 ));
             }
             if adjunto.len() > 2_800_000 {
@@ -3347,18 +3348,43 @@ impl MemoryRepo {
                     "El comprobante adjunto supera el tamaño máximo (2 MB).",
                 ));
             }
+            let nuevo_hash = crate::auth::sha256_hex(&adjunto);
+            if g.pagos_reportados.iter().any(|p| {
+                p.company_id == company.id
+                    && (p.estado == "PENDIENTE" || p.estado == "APROBADO")
+                    && !p.comprobante_adjunto.is_empty()
+                    && crate::auth::sha256_hex(&p.comprobante_adjunto) == nuevo_hash
+            }) {
+                return Err(ApiError::Conflict(
+                    "Este comprobante ya fue utilizado en otro reporte de pago. Adjunta el soporte de la nueva transferencia.".into(),
+                ));
+            }
         }
         let referencia = req.referencia.trim().to_string();
-        if !referencia.is_empty()
-            && g.pagos_reportados.iter().any(|p| {
+        if !referencia.is_empty() {
+            if g.pagos_reportados.iter().any(|p| {
                 p.unit_id == unit.id
                     && p.estado == "PENDIENTE"
                     && p.referencia.eq_ignore_ascii_case(&referencia)
-            })
-        {
-            return Err(ApiError::Conflict(
-                "Ya existe un reporte pendiente con esta referencia para la unidad.".into(),
-            ));
+            }) {
+                return Err(ApiError::Conflict(
+                    "Ya existe un reporte pendiente con esta referencia para la unidad.".into(),
+                ));
+            }
+            let es_codigo_unidad = referencia.eq_ignore_ascii_case(&unit.codigo_unidad)
+                || referencia.eq_ignore_ascii_case(&format!("{}-{}", unit.torre, unit.numero))
+                || referencia.len() < 4;
+            if !es_codigo_unidad
+                && g.pagos_reportados.iter().any(|p| {
+                    p.company_id == company.id
+                        && p.estado == "APROBADO"
+                        && p.referencia.eq_ignore_ascii_case(&referencia)
+                })
+            {
+                return Err(ApiError::Conflict(
+                    "Esta referencia de pago ya fue aprobada anteriormente en la copropiedad. Verifica el número de aprobación.".into(),
+                ));
+            }
         }
         let pagador_id = unit
             .arrendatario_id

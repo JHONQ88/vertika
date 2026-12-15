@@ -15,7 +15,7 @@ import { fmtCoef, fmtFecha, fmtMoney, fmtPeriodo } from '../domain/format';
 import { descargarArchivo, generarCuentaDeCobroHTML, generarPazYSalvoHTML } from '../domain/reports';
 import { Icon } from '../components/Icon';
 import { Badge, Btn, Logo, Modal } from '../components/ui';
-import { asegurarContrasteBlanco } from '../lib/imageUpload';
+import { asegurarContrasteBlanco, compressImageToDataUrl } from '../lib/imageUpload';
 
 type TurnstileApi = {
   render: (
@@ -121,17 +121,39 @@ export function PortalResidente({
   );
   const referenciaRecaudo = stmt ? referenciaRecaudoPortal(stmt) : '';
 
-  const onAdjuntoReporte = (file: File | null) => {
+  const onAdjuntoReporte = async (file: File | null) => {
     if (!file) return;
+    const esPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
     const esImagen =
       file.type.startsWith('image/') ||
-      /\.(png|jpe?g|webp|gif|bmp|svg|heic|heif|avif|jfif)$/i.test(file.name);
-    if (!esImagen) {
-      setError(`El archivo "${file.name}" no es una imagen compatible (JPG, PNG o WebP).`);
+      /\.(png|jpe?g|webp|gif|bmp|heic|heif|avif|jfif)$/i.test(file.name);
+    if (!esImagen && !esPdf) {
+      setError(`El archivo "${file.name}" no es compatible. Sube una imagen (JPG, PNG, WebP) o un PDF.`);
       return;
     }
-    if (file.size > 2_000_000) {
-      setError('El comprobante supera los 2 MB. Toma una foto más liviana o recórtala.');
+    if (esPdf) {
+      if (file.size > 2_000_000) {
+        setError('El PDF supera los 2 MB. Comprímelo o sube un pantallazo.');
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        setReporteAdjunto(String(reader.result ?? ''));
+        setReporteAdjuntoNombre(file.name);
+        setError(null);
+      };
+      reader.readAsDataURL(file);
+      return;
+    }
+    if (file.size > 900_000) {
+      try {
+        const compressed = await compressImageToDataUrl(file, 1400, 'image/jpeg', 0.82, 1_800_000);
+        setReporteAdjunto(compressed);
+        setReporteAdjuntoNombre(`${file.name} (optimizado)`);
+        setError(null);
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : 'No se pudo procesar la imagen.');
+      }
       return;
     }
     const reader = new FileReader();
@@ -1776,39 +1798,41 @@ export function PortalResidente({
                     gap: 16,
                   }}
                 >
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, textAlign: 'center' }}>
-                    {[
-                      { step: 1 as const, label: 'Seleccionar factura' },
-                      { step: 2 as const, label: gatewayConfigurada ? 'Método de pago' : 'Datos para pagar' },
-                      { step: 3 as const, label: 'Confirmación' },
-                    ].map((s) => {
-                      const active = seleccionActiva.length === 0 ? s.step === 1 : pasoPago >= s.step;
-                      return (
-                        <div key={s.step} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
-                          <span
-                            style={{
-                              width: 24,
-                              height: 24,
-                              borderRadius: 999,
-                              border: `2px solid ${active ? '#0F766E' : '#CBD5E1'}`,
-                              background: active ? '#F0FDFA' : '#FFFFFF',
-                              color: active ? '#0F766E' : '#94A3B8',
-                              fontSize: 12,
-                              fontWeight: 700,
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                            }}
-                          >
-                            {s.step}
-                          </span>
-                          <span style={{ fontSize: 11, color: active ? '#161236' : '#71717A', lineHeight: 1.25 }}>
-                            {s.label}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
+                  {gatewayConfigurada && (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, textAlign: 'center' }}>
+                      {[
+                        { step: 1 as const, label: 'Seleccionar factura' },
+                        { step: 2 as const, label: 'Método de pago' },
+                        { step: 3 as const, label: 'Confirmación' },
+                      ].map((s) => {
+                        const active = seleccionActiva.length === 0 ? s.step === 1 : pasoPago >= s.step;
+                        return (
+                          <div key={s.step} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+                            <span
+                              style={{
+                                width: 24,
+                                height: 24,
+                                borderRadius: 999,
+                                border: `2px solid ${active ? '#0F766E' : '#CBD5E1'}`,
+                                background: active ? '#F0FDFA' : '#FFFFFF',
+                                color: active ? '#0F766E' : '#94A3B8',
+                                fontSize: 12,
+                                fontWeight: 700,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                              }}
+                            >
+                              {s.step}
+                            </span>
+                            <span style={{ fontSize: 11, color: active ? '#161236' : '#71717A', lineHeight: 1.25 }}>
+                              {s.label}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
 
                   {stmt.saldoActual <= 0 ? (
                     <div
@@ -1872,6 +1896,30 @@ export function PortalResidente({
                     </div>
                   ) : pasoPago <= 2 ? (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                      {!gatewayConfigurada && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <span
+                            style={{
+                              width: 22,
+                              height: 22,
+                              borderRadius: 999,
+                              background: '#0F766E',
+                              color: '#FFFFFF',
+                              fontSize: 12,
+                              fontWeight: 700,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              flexShrink: 0,
+                            }}
+                          >
+                            1
+                          </span>
+                          <strong style={{ fontSize: 13.5, color: '#161236' }}>
+                            Selecciona el valor a pagar
+                          </strong>
+                        </div>
+                      )}
                       <div
                         style={{
                           padding: 12,
@@ -1984,10 +2032,29 @@ export function PortalResidente({
                           </Btn>
                         </>
                       ) : (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                          <span style={{ fontSize: 12, fontWeight: 600, color: '#52525B' }}>
-                            Paga desde tu banco, Nequi o un corresponsal y luego reporta el pago
-                          </span>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <span
+                              style={{
+                                width: 22,
+                                height: 22,
+                                borderRadius: 999,
+                                background: '#0F766E',
+                                color: '#FFFFFF',
+                                fontSize: 12,
+                                fontWeight: 700,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                flexShrink: 0,
+                              }}
+                            >
+                              2
+                            </span>
+                            <strong style={{ fontSize: 13.5, color: '#161236' }}>
+                              Elige cómo pagar ({fmtMoney(valorFinalAPagar)})
+                            </strong>
+                          </div>
 
                           {(stmt.bancoRecaudo || stmt.numeroCuentaRecaudo || stmt.llaveBreB) && (
                             <div
@@ -2002,7 +2069,10 @@ export function PortalResidente({
                                 gap: 8,
                               }}
                             >
-                              <strong>Transferencia o Llave Bre-B</strong>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                <Icon name="wallet" size={16} />
+                                <strong>Transferencia bancaria o Llave Bre-B</strong>
+                              </div>
                               {(stmt.bancoRecaudo || stmt.numeroCuentaRecaudo) && (
                                 <>
                                   <div>
@@ -2031,7 +2101,7 @@ export function PortalResidente({
                               )}
                               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                                 <span>
-                                  Referencia (escríbela en el concepto):{' '}
+                                  Referencia:{' '}
                                   <code className="mono" style={{ fontSize: 14, fontWeight: 700 }}>
                                     {referenciaRecaudo}
                                   </code>
@@ -2042,7 +2112,7 @@ export function PortalResidente({
                                   type="button"
                                   onClick={() => void navigator.clipboard?.writeText(referenciaRecaudo)}
                                 >
-                                  Copiar referencia
+                                  Copiar ref.
                                 </Btn>
                               </div>
                               {stmt.llaveBreB && (
@@ -2060,10 +2130,6 @@ export function PortalResidente({
                                   </Btn>
                                 </div>
                               )}
-                              <div style={{ color: '#475569' }}>
-                                Valor exacto: <strong>{fmtMoney(valorFinalAPagar)}</strong>. Al terminar,
-                                vuelve aquí y oprime «Ya pagué».
-                              </div>
                             </div>
                           )}
 
@@ -2080,13 +2146,16 @@ export function PortalResidente({
                                 gap: 8,
                               }}
                             >
-                              <strong>Convenio bancario (corresponsal o app «Pagar facturas»)</strong>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                <Icon name="receipt" size={16} />
+                                <strong>Convenio bancario (PAC o app «Pagar facturas»)</strong>
+                              </div>
                               <div>
                                 Entidad: <strong>{stmt.convenioEntidad || stmt.bancoRecaudo || 'Banco del conjunto'}</strong>
                               </div>
                               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                                 <span>
-                                  Código de convenio:{' '}
+                                  Convenio:{' '}
                                   <code className="mono" style={{ fontSize: 15, fontWeight: 700 }}>
                                     {stmt.codigoConvenio}
                                   </code>
@@ -2102,7 +2171,7 @@ export function PortalResidente({
                               </div>
                               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                                 <span>
-                                  Referencia de tu unidad:{' '}
+                                  Referencia:{' '}
                                   <code className="mono" style={{ fontSize: 14, fontWeight: 700 }}>
                                     {referenciaRecaudo}
                                   </code>
@@ -2113,14 +2182,52 @@ export function PortalResidente({
                                   type="button"
                                   onClick={() => void navigator.clipboard?.writeText(referenciaRecaudo)}
                                 >
-                                  Copiar referencia
+                                  Copiar ref.
                                 </Btn>
-                              </div>
-                              <div style={{ color: '#475569' }}>
-                                Valor exacto: <strong>{fmtMoney(valorFinalAPagar)}</strong>.
                               </div>
                             </div>
                           )}
+
+                          {stmt.linkPagoExterno && /^https?:\/\//i.test(stmt.linkPagoExterno) && (() => {
+                            const urlLower = stmt.linkPagoExterno.toLowerCase();
+                            const esWompi = urlLower.includes('wompi');
+                            const esBold = urlLower.includes('bold');
+                            const proveedor = esWompi ? 'Wompi' : esBold ? 'Bold' : 'pasarela segura';
+                            return (
+                              <div
+                                style={{
+                                  border: '1px solid #C4B5FD',
+                                  background: '#F5F3FF',
+                                  borderRadius: 10,
+                                  padding: '12px 14px',
+                                  fontSize: 12.5,
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: 8,
+                                }}
+                              >
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#4C1D95', fontWeight: 700, fontSize: 13 }}>
+                                    <Icon name="card" size={16} />
+                                    Pagar en línea con {proveedor}
+                                  </span>
+                                  <Badge tone="info">PSE · Nequi · Tarjetas</Badge>
+                                </div>
+                                <span style={{ color: '#5B21B6', lineHeight: 1.4 }}>
+                                  Serás redirigido a <strong>{proveedor}</strong> en una pestaña segura para pagar {fmtMoney(valorFinalAPagar)}. Al terminar, vuelve aquí y reporta el comprobante abajo.
+                                </span>
+                                <Btn
+                                  variant="outline"
+                                  onClick={() => window.open(stmt.linkPagoExterno!, '_blank', 'noopener,noreferrer')}
+                                  style={{ width: '100%', justifyContent: 'center', borderColor: '#7C3AED', color: '#4C1D95', background: '#FFFFFF' }}
+                                >
+                                  <Icon name="lock" size={14} />
+                                  Ir a pagar en {proveedor}
+                                  <Icon name="arrowRight" size={14} />
+                                </Btn>
+                              </div>
+                            );
+                          })()}
 
                           {!stmt.bancoRecaudo &&
                             !stmt.numeroCuentaRecaudo &&
@@ -2133,16 +2240,6 @@ export function PortalResidente({
                               </p>
                             )}
 
-                          {stmt.linkPagoExterno && /^https?:\/\//i.test(stmt.linkPagoExterno) && (
-                            <Btn
-                              variant="outline"
-                              onClick={() => window.open(stmt.linkPagoExterno!, '_blank', 'noopener,noreferrer')}
-                              style={{ width: '100%', justifyContent: 'center' }}
-                            >
-                              Pagar en línea (link del conjunto)
-                            </Btn>
-                          )}
-
                           {(stmt.bancoRecaudo ||
                             stmt.numeroCuentaRecaudo ||
                             stmt.llaveBreB ||
@@ -2150,11 +2247,44 @@ export function PortalResidente({
                             stmt.linkPagoExterno) && (
                             <form
                               onSubmit={(e) => void enviarReportePago(e)}
-                              style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
+                              style={{
+                                border: '1.5px solid #93C5FD',
+                                background: '#EFF6FF',
+                                borderRadius: 12,
+                                padding: 14,
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: 10,
+                              }}
                             >
-                              <span style={{ fontSize: 12, fontWeight: 600, color: '#52525B' }}>
-                                ¿Ya pagaste? Reporta tu pago
-                              </span>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                  <span
+                                    style={{
+                                      width: 24,
+                                      height: 24,
+                                      borderRadius: 999,
+                                      background: '#1D4ED8',
+                                      color: '#FFFFFF',
+                                      fontSize: 12,
+                                      fontWeight: 700,
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      flexShrink: 0,
+                                    }}
+                                  >
+                                    3
+                                  </span>
+                                  <strong style={{ fontSize: 14, color: '#1E3A8A' }}>
+                                    ¿Ya pagaste? Reporta tu pago
+                                  </strong>
+                                </div>
+                                <Badge tone="info">Paso clave</Badge>
+                              </div>
+                              <p style={{ margin: 0, fontSize: 12, color: '#1E40AF', lineHeight: 1.4 }}>
+                                Registra el valor, el N.º de aprobación y adjunta la foto o PDF del comprobante (banco, Wompi o tirilla PAC) para aplicar tu pago en cartera.
+                              </p>
                               <label className="field">
                                 <span>Valor pagado (COP)</span>
                                 <input
@@ -2167,21 +2297,21 @@ export function PortalResidente({
                                 />
                               </label>
                               <label className="field">
-                                <span>Canal</span>
+                                <span>Canal usado</span>
                                 <select value={reporteCanal} onChange={(e) => setReporteCanal(e.target.value)}>
                                   <option value="TRANSFERENCIA">Transferencia desde mi banco</option>
-                                  <option value="NEQUI_BREB">Nequi / Bre-B</option>
-                                  <option value="CORRESPONSAL_PAC">Convenio bancario / Corresponsal</option>
+                                  <option value="NEQUI_BREB">Llave Bre-B / Nequi</option>
+                                  <option value="CORRESPONSAL_PAC">Convenio bancario / Corresponsal PAC</option>
+                                  <option value="LINK_EXTERNO">Wompi / Link de pago en línea</option>
                                   <option value="PSE">PSE</option>
-                                  <option value="LINK_EXTERNO">Link de pago del conjunto</option>
                                 </select>
                               </label>
                               <label className="field">
-                                <span>N.º de referencia o confirmación (opcional)</span>
+                                <span>N.º de aprobación o referencia bancaria</span>
                                 <input
                                   value={reporteRef}
                                   onChange={(e) => setReporteRef(e.target.value)}
-                                  placeholder={referenciaRecaudo}
+                                  placeholder={`Ej. ${referenciaRecaudo} o N.º de aprobación`}
                                 />
                               </label>
                               <label className="field">
@@ -2193,22 +2323,28 @@ export function PortalResidente({
                                 />
                               </label>
                               <label className="field">
-                                <span>Foto del comprobante (opcional)</span>
+                                <span>Comprobante del banco o tirilla PAC (foto o PDF · opcional)</span>
                                 <input
                                   type="file"
-                                  onChange={(e) => onAdjuntoReporte(e.target.files?.[0] ?? null)}
+                                  accept="image/*,application/pdf"
+                                  onChange={(e) => void onAdjuntoReporte(e.target.files?.[0] ?? null)}
                                 />
-                                {reporteAdjuntoNombre && (
-                                  <small style={{ color: '#52525B' }}>{reporteAdjuntoNombre}</small>
+                                {reporteAdjuntoNombre ? (
+                                  <small style={{ color: '#1E40AF', fontWeight: 600 }}>Adjunto: {reporteAdjuntoNombre}</small>
+                                ) : (
+                                  <small style={{ color: '#3B82F6', fontSize: 11.5 }}>
+                                    Si tu app bancaria solo deja compartir por WhatsApp, puedes escribir arriba el N.º de aprobación o enviarlo directo por WhatsApp abajo.
+                                  </small>
                                 )}
                               </label>
                               <Btn
                                 type="submit"
                                 variant="primary"
                                 disabled={reporteEnviando}
-                                style={{ width: '100%', justifyContent: 'center' }}
+                                style={{ width: '100%', justifyContent: 'center', padding: '10px 14px', fontSize: 13.5 }}
                               >
-                                {reporteEnviando ? 'Enviando reporte…' : 'Ya pagué · enviar reporte'}
+                                <Icon name="check" size={15} />
+                                {reporteEnviando ? 'Enviando reporte…' : 'Enviar comprobante para verificación'}
                               </Btn>
                               {(stmt.portalWhatsappSoporte || brandWhatsappHref) && (
                                 <a
@@ -2220,9 +2356,22 @@ export function PortalResidente({
                                   })()}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  style={{ textAlign: 'center', fontSize: 12.5, textDecoration: 'underline' }}
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    gap: 6,
+                                    padding: '8px 12px',
+                                    borderRadius: 8,
+                                    border: '1px solid #86EFAC',
+                                    background: '#F0FDF4',
+                                    color: '#166534',
+                                    fontSize: 12.5,
+                                    fontWeight: 600,
+                                    textDecoration: 'none',
+                                  }}
                                 >
-                                  o envía el comprobante por WhatsApp con los datos listos
+                                  Enviar comprobante por WhatsApp a la administración
                                 </a>
                               )}
                             </form>

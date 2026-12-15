@@ -775,35 +775,52 @@ export function Cartera(props: VistaProps) {
           <strong style={{ fontSize: 14 }}>
             Pagos por verificar ({pagosPendientes.length}) — reportes «Ya pagué» de residentes
           </strong>
-          {pagosPendientes.map((p) => (
-            <div
-              key={p.id}
-              style={{
-                display: 'flex',
-                gap: 10,
-                flexWrap: 'wrap',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                background: '#FFFFFF',
-                border: '1px solid #FDE68A',
-                borderRadius: 8,
-                padding: '8px 10px',
-                fontSize: 12.5,
-              }}
-            >
-              <span>
-                <strong>{p.unidadCodigo || p.unitId}</strong> · {p.pagador || 'Residente'} ·{' '}
-                <strong>{fmtMoney(p.monto)}</strong>
-                {p.referencia ? ` · Ref ${p.referencia}` : ''} · {p.canalPago} · {p.fechaPago || p.createdAt?.slice(0, 10)}
-                {p.comprobanteAdjunto && (
-                  <>
-                    {' · '}
-                    <a href={p.comprobanteAdjunto} download="comprobante.jpg" target="_blank" rel="noopener noreferrer">
-                      Ver comprobante
-                    </a>
-                  </>
-                )}
-              </span>
+          <span style={{ fontSize: 12, color: '#92400E' }}>
+            Antes de aprobar, verifica en el extracto bancario del conjunto que el dinero ingresó por el mismo monto y fecha.
+          </span>
+          {pagosPendientes.map((p) => {
+            const fechaRep = (p.fechaPago || '').slice(0, 10);
+            const esMesAnterior = Boolean(fechaRep && fechaRep.slice(0, 7) < estado.periodo);
+            const diasAntiguedad = fechaRep
+              ? Math.floor((Date.now() - new Date(`${fechaRep}T00:00:00Z`).getTime()) / 86_400_000)
+              : 0;
+            const fechaSospechosa = esMesAnterior || diasAntiguedad > 30;
+            const esPdf = Boolean(p.comprobanteAdjunto?.startsWith('data:application/pdf'));
+            return (
+              <div
+                key={p.id}
+                style={{
+                  display: 'flex',
+                  gap: 10,
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  background: '#FFFFFF',
+                  border: `1px solid ${fechaSospechosa ? '#FCA5A5' : '#FDE68A'}`,
+                  borderRadius: 8,
+                  padding: '8px 10px',
+                  fontSize: 12.5,
+                }}
+              >
+                <span style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <strong>{p.unidadCodigo || p.unitId}</strong> · {p.pagador || 'Residente'} ·{' '}
+                  <strong>{fmtMoney(p.monto)}</strong>
+                  {p.referencia ? ` · Ref ${p.referencia}` : ''} · {p.canalPago} · {p.fechaPago || p.createdAt?.slice(0, 10)}
+                  {fechaSospechosa && <Badge tone="error">Fecha anterior / revisar extracto</Badge>}
+                  {p.comprobanteAdjunto && (
+                    <>
+                      {' · '}
+                      <a
+                        href={p.comprobanteAdjunto}
+                        download={esPdf ? 'comprobante.pdf' : 'comprobante.jpg'}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        {esPdf ? 'Ver comprobante (PDF)' : 'Ver comprobante'}
+                      </a>
+                    </>
+                  )}
+                </span>
               <span style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                 <input
                   value={motivoRechazo[p.id] ?? ''}
@@ -819,7 +836,8 @@ export function Cartera(props: VistaProps) {
                 </Btn>
               </span>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -1132,9 +1150,10 @@ export function Cartera(props: VistaProps) {
               padding: '8px 10px',
             }}
           >
-            <strong>Advertencia:</strong> este conjunto aún no tiene saldos iniciales cargados.
-            Si los importas después de facturar, la cartera inicial puede duplicarse con esta
-            causación. Se recomienda importar primero el balance de apertura desde Comprobantes.
+            <strong>Advertencia:</strong> este conjunto aún no tiene saldos iniciales cargados. Si arranca desde
+            cero puedes continuar directo; si ya venía operando en otro software, pide al <strong>Contador</strong>{' '}
+            que cargue primero el balance de corte del mes anterior en <em>Maestros → Saldos iniciales</em> para no
+            duplicar cartera.
           </p>
         )}
         <div className="checklist" style={{ marginBottom: 14 }}>

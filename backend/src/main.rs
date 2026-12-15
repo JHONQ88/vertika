@@ -8234,4 +8234,119 @@ mod tests {
             .collect();
         assert_eq!(debits_2, vec![400000.0, 250000.0]);
     }
+
+    #[tokio::test]
+    async fn p8_pago_reportado_antifraude_pdf_y_duplicados_work() {
+        let router = app();
+        let tok_admin = login_as(&router, "admin@vertika.co").await;
+
+        let links_res = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/companies/altavista/portal-links")
+                    .header("authorization", format!("Bearer {tok_admin}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(links_res.status(), StatusCode::OK);
+        let links_body = json_body(links_res).await;
+        let mut unidades_con_saldo: Vec<(String, f64, String)> = Vec::new();
+        for item in links_body["links"].as_array().unwrap() {
+            let tok = item["token"].as_str().unwrap().to_string();
+            let cod = item["codigoUnidad"].as_str().unwrap_or("").to_string();
+            let st = router
+                .clone()
+                .oneshot(Request::get(format!("/api/v1/portal/unit/{tok}")).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let st_json = json_body(st).await;
+            let saldo = st_json["saldoActual"].as_f64().unwrap_or(0.0);
+            if saldo > 10000.0 {
+                unidades_con_saldo.push((tok, saldo, cod));
+                if unidades_con_saldo.len() >= 2 {
+                    break;
+                }
+            }
+        }
+        assert!(!unidades_con_saldo.is_empty());
+        let (tok1, saldo1, _cod1) = &unidades_con_saldo[0];
+        let pdf_b64 = "data:application/pdf;base64,JVBERi0xLjQKMSAwIG9iago=";
+
+        // 1. Acepta comprobante PDF
+        let r1 = router
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/v1/portal/unit/{tok1}/report-payment"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "monto": (saldo1 / 2.0).round().max(1000.0),
+                            "referencia": "APR-998877",
+                            "canalPago": "TRANSFERENCIA",
+                            "comprobanteBase64": pdf_b64
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r1.status(), StatusCode::OK);
+        let r1_body = json_body(r1).await;
+        let pr_id = r1_body["id"].as_str().unwrap().to_string();
+
+        // 2. Rechaza mismo comprobante (mismo SHA-256) incluso con otra referencia
+        let r_dup_hash = router
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/v1/portal/unit/{tok1}/report-payment"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "monto": 5000,
+                            "referencia": "APR-OTRA-001",
+                            "canalPago": "TRANSFERENCIA",
+                            "comprobanteBase64": pdf_b64
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_dup_hash.status(), StatusCode::CONFLICT);
+
+        // 3. Aprobar primer reporte y verificar que la referencia aprobada NO se puede reusar
+        let apr = router
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/v1/companies/altavista/pagos-reportados/{pr_id}/aprobar"))
+                    .header("authorization", format!("Bearer {tok_admin}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(apr.status(), StatusCode::OK);
+
+        let r_dup_ref = router
+            .oneshot(
+                Request::post(format!("/api/v1/portal/unit/{tok1}/report-payment"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "monto": 5000,
+                            "referencia": "apr-998877",
+                            "canalPago": "TRANSFERENCIA"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_dup_ref.status(), StatusCode::CONFLICT);
+    }
 }

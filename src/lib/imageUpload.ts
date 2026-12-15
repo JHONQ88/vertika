@@ -53,6 +53,7 @@ export async function compressImageToDataUrl(
   maxWidth: number,
   mimeType: 'image/png' | 'image/jpeg',
   quality = 0.82,
+  maxChars = 260_000,
 ): Promise<string> {
   const objectUrl = URL.createObjectURL(file);
   try {
@@ -78,17 +79,17 @@ export async function compressImageToDataUrl(
     };
 
     let dataUrl = render(curW, curH, mimeType, quality);
-    // El backend limita data URLs a 300.000 caracteres (~220 KB); si un PNG detallado excede,
-    // reducimos escala y/o pasamos a WebP conservando transparencia.
+    // El backend limita data URLs según maxChars (por defecto 260.000 chars para logos);
+    // si un archivo detallado excede, reducimos escala y/o pasamos a WebP conservando transparencia.
     let intentos = 0;
-    while (dataUrl.length > 260_000 && intentos < 4) {
+    while (dataUrl.length > maxChars && intentos < 4) {
       curW = Math.max(96, Math.round(curW * 0.72));
       curH = Math.max(1, Math.round((rawH * curW) / Math.max(1, rawW)));
       const nextMime = mimeType === 'image/png' && intentos >= 1 ? 'image/webp' : mimeType;
       dataUrl = render(curW, curH, nextMime, 0.82);
       intentos += 1;
     }
-    if (dataUrl.length > 290_000) {
+    if (dataUrl.length > maxChars + 30_000) {
       dataUrl = render(Math.min(curW, 240), Math.max(1, Math.round((rawH * Math.min(curW, 240)) / Math.max(1, rawW))), 'image/jpeg', 0.78);
     }
     return dataUrl;
