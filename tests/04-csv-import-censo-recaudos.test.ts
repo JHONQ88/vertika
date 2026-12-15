@@ -6,6 +6,7 @@ import {
   PLANTILLA_SALDOS_CSV,
   PLANTILLA_TERCEROS_CSV,
   PLANTILLA_UNIDADES_CSV,
+  analizarCoeficientesMapeados,
   aplicarMapeoComoCsv,
   deriveCodigoUnidad,
   extraerTablaDeHoja,
@@ -197,5 +198,29 @@ describe('Módulo 04 · Importación CSV/Excel: Censo, Recaudos, Terceros, Saldo
     assert.equal(censo.unidades[0].propietarioEmail, 'carlos@ejemplo.co');
     assert.equal(censo.unidades[1].arrendatarioNombre, 'Pedro Ruiz');
     assert.equal(censo.unidades[1].propietarioTelefono, '3105551234');
+  });
+
+  it('calcula coeficientes proporcionales al área m² cuando la columna coeficiente viene vacía', () => {
+    const hojaSinCoef: unknown[][] = [
+      ['ID_Unidad', 'Ubicación / Torre', 'Nomenclatura', 'Propietario_Titular', 'Área_Privada_m2', 'Coeficiente_Ley675', 'Estado_Ocupación', 'Arrendatario_Residente'],
+      ['TSP-001', 'Torre 1', 'T1-101', 'Diana Ospina', 60, null, 'Propietario', 'N/A'],
+      ['TSP-002', 'Torre 1', 'T1-102', 'Andrés Cardona', 40, null, 'Propietario', 'N/A'],
+    ];
+
+    const tabla = extraerTablaDeHoja(hojaSinCoef);
+    assert.ok(tabla);
+    const mapping = sugerirMapeoColumnas(tabla.headers, 'unidades');
+    const analisis = analizarCoeficientesMapeados(tabla.rows, mapping);
+    assert.equal(analisis.sinCoeficiente, 2);
+    assert.equal(analisis.conArea, 2);
+    assert.equal(analisis.areaTotal, 100);
+
+    const csv = aplicarMapeoComoCsv('unidades', tabla.rows, mapping, { calcularCoefDesdeArea: true });
+    const censo = parseCensoIntegralTexto(csv);
+    assert.equal(censo.errors.length, 0);
+    assert.equal(censo.unidades.length, 2);
+    assert.equal(censo.unidades[0].coeficiente, 60);
+    assert.equal(censo.unidades[1].coeficiente, 40);
+    assert.equal(censo.unidades[0].arrendatarioNombre, '');
   });
 });

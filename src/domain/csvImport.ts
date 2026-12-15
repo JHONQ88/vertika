@@ -2296,10 +2296,53 @@ function escaparCeldaCsv(valor: string): string {
   return clean;
 }
 
+export interface AnalisisCoeficientesMapeo {
+  totalFilas: number;
+  sinCoeficiente: number;
+  conArea: number;
+  areaTotal: number;
+}
+
+export function analizarCoeficientesMapeados(
+  rows: string[][],
+  mapping: Record<number, string>,
+): AnalisisCoeficientesMapeo {
+  let coefCol = -1;
+  let areaCol = -1;
+  Object.entries(mapping).forEach(([idxStr, key]) => {
+    const colIdx = Number(idxStr);
+    if (key === 'coeficiente') coefCol = colIdx;
+    if (key === 'area_m2') areaCol = colIdx;
+  });
+
+  let sinCoeficiente = 0;
+  let conArea = 0;
+  let areaTotal = 0;
+
+  for (const row of rows) {
+    if (!row.some((c) => c.trim() !== '')) continue;
+    const coefVal = coefCol >= 0 ? parseColombianNumber(row[coefCol] ?? '') : 0;
+    const areaVal = areaCol >= 0 ? parseColombianNumber(row[areaCol] ?? '') : 0;
+    if (coefVal <= 0) sinCoeficiente += 1;
+    if (areaVal > 0) {
+      conArea += 1;
+      areaTotal += areaVal;
+    }
+  }
+
+  return {
+    totalFilas: rows.length,
+    sinCoeficiente,
+    conArea,
+    areaTotal,
+  };
+}
+
 export function aplicarMapeoComoCsv(
   kind: MappableCsvKind,
   rows: string[][],
   mapping: Record<number, string>,
+  options?: { calcularCoefDesdeArea?: boolean },
 ): string {
   const campos = CAMPOS_MAPEO_CSV[kind];
   const activeCols: Array<{ colIdx: number; key: string }> = [];
@@ -2315,12 +2358,23 @@ export function aplicarMapeoComoCsv(
   const colByKey = new Map<string, number>();
   activeCols.forEach(({ colIdx, key }) => colByKey.set(key, colIdx));
 
+  const calcularCoef = Boolean(kind === 'unidades' && options?.calcularCoefDesdeArea);
+  const areaColIdx = colByKey.get('area_m2');
+  let areaTotal = 0;
+  if (calcularCoef && areaColIdx !== undefined) {
+    for (const row of rows) {
+      const a = parseColombianNumber(row[areaColIdx] ?? '');
+      if (a > 0) areaTotal += a;
+    }
+  }
+
   const targetKeys = campos.map((c) => c.key).filter((k) => {
     if (colByKey.has(k)) return true;
     if (
       kind === 'unidades' &&
       (k === 'codigo_unidad' ||
         k === 'numero' ||
+        (calcularCoef && k === 'coeficiente') ||
         k === 'propietario_documento' ||
         k === 'propietario_telefono' ||
         k === 'arrendatario_documento')
@@ -2331,6 +2385,7 @@ export function aplicarMapeoComoCsv(
   });
 
   const lines: string[] = [targetKeys.join(';')];
+  const vacios = new Set(['N/A', 'NA', 'NO APLICA', 'NINGUNO', 'SIN ARRENDATARIO', '-', '—']);
 
   rows.forEach((row, rowIdx) => {
     const record: Record<string, string> = {};
@@ -2348,6 +2403,15 @@ export function aplicarMapeoComoCsv(
       }
       if (!record.numero && record.codigo_unidad) {
         record.numero = record.codigo_unidad;
+      }
+      if (calcularCoef && parseColombianNumber(record.coeficiente ?? '') <= 0 && areaTotal > 0) {
+        const areaVal = parseColombianNumber(record.area_m2 ?? '');
+        if (areaVal > 0) {
+          record.coeficiente = ((areaVal / areaTotal) * 100).toFixed(6);
+        }
+      }
+      if (record.arrendatario_nombre && vacios.has(record.arrendatario_nombre.toUpperCase())) {
+        record.arrendatario_nombre = '';
       }
       const codeClean = (record.codigo_unidad || String(rowIdx + 1)).replace(/[^0-9A-Za-z]/g, '');
       if (record.propietario_nombre && !record.propietario_documento) {

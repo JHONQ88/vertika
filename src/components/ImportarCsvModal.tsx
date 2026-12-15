@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  analizarCoeficientesMapeados,
   aplicarMapeoComoCsv,
   CAMPOS_MAPEO_CSV,
   descargarPlantillaCsv,
@@ -129,6 +130,7 @@ export function ImportarCsvModal({
   const [mapperOpen, setMapperOpen] = useState(false);
   const [mapperSheetIdx, setMapperSheetIdx] = useState(0);
   const [colMapping, setColMapping] = useState<Record<number, string>>({});
+  const [calcularCoefDesdeArea, setCalcularCoefDesdeArea] = useState(true);
   const [fechaApertura, setFechaApertura] = useState(`${estado.periodo}-01`);
   const [cuentaBanco, setCuentaBanco] = useState<'111005' | '110505'>('111005');
   const [reemplazarRubros, setReemplazarRubros] = useState(false);
@@ -348,6 +350,17 @@ export function ImportarCsvModal({
           kind === 'blindaje'
         ) {
           setXlsxSheets(sheets);
+          setRawSheetsBackup(sheets);
+          const idxSugerida = sheets.findIndex((s) => {
+            const n = s.sheet.toLowerCase();
+            if (kind === 'unidades') return /unidad|censo|coef|apto|inmueble/.test(n);
+            if (kind === 'recaudos') return /recaudo|cartera|pago|banco/.test(n);
+            if (kind === 'rubros') return /rubro|presup|egreso|gasto/.test(n);
+            return false;
+          });
+          setMapperSheetIdx(idxSugerida >= 0 ? idxSugerida : 0);
+          setMapperOpen(false);
+          setCalcularCoefDesdeArea(true);
           const summary = sheets.map((s) => `${s.sheet} (${s.data.length} filas)`).join(' · ');
           setRawText(`[Excel cargado: ${file.name}]\nHojas detectadas: ${summary}`);
           return;
@@ -963,6 +976,15 @@ export function ImportarCsvModal({
     setColMapping(sugerirMapeoColumnas(tablaMapeable.headers, mappableKind));
   }, [mappableKind, tablaMapeable]);
 
+  const analisisCoef = useMemo(() => {
+    if (mappableKind !== 'unidades' || !tablaMapeable) return null;
+    return analizarCoeficientesMapeados(tablaMapeable.rows, colMapping);
+  }, [mappableKind, tablaMapeable, colMapping]);
+
+  const necesitaCoefPorArea = Boolean(
+    analisisCoef && analisisCoef.sinCoeficiente > 0 && analisisCoef.conArea > 0,
+  );
+
   const showMapper = Boolean(mappableKind && tablaMapeable && (mapperOpen || totalCount === 0));
 
   return (
@@ -1285,6 +1307,35 @@ export function ImportarCsvModal({
               </table>
             </div>
 
+            {necesitaCoefPorArea && analisisCoef && (
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 8,
+                  padding: '8px 10px',
+                  borderRadius: 6,
+                  border: '1px solid #f59e0b',
+                  background: '#fffbeb',
+                  color: '#78350f',
+                  fontSize: 12,
+                  cursor: 'pointer',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={calcularCoefDesdeArea}
+                  onChange={(e) => setCalcularCoefDesdeArea(e.target.checked)}
+                  style={{ marginTop: 2 }}
+                />
+                <span>
+                  <strong>Detectamos {analisisCoef.sinCoeficiente} fila(s) con coeficiente vacío (0)</strong> — suele pasar cuando el Excel tiene fórmulas sin valor guardado.{' '}
+                  Como tu archivo sí trae <strong>Área m²</strong> ({analisisCoef.conArea} unidades, total {analisisCoef.areaTotal.toFixed(2)} m²),{' '}
+                  <strong>calcularemos automáticamente el coeficiente proporcional al área</strong> (puedes ajustarlo luego si tu reglamento aplica ponderación mixta).
+                </span>
+              </label>
+            )}
+
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <span style={{ fontSize: 11.5, color: 'var(--ink-soft)' }}>
                 {Object.keys(colMapping).length} columna(s) asignada(s) · Al aplicar, podrás previsualizar e importar al instante.
@@ -1298,6 +1349,7 @@ export function ImportarCsvModal({
                     mappableKind,
                     tablaMapeable.rows,
                     colMapping,
+                    { calcularCoefDesdeArea: necesitaCoefPorArea && calcularCoefDesdeArea },
                   );
                   setXlsxSheets(null);
                   setRawText(csvGenerado);
