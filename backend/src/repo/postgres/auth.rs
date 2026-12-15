@@ -481,10 +481,10 @@ impl PostgresRepo {
         .bind(max_copropiedades)
         .bind(&plan_nombre)
         .bind(expires_at)
-        .bind(req.telefono.as_deref().unwrap_or("").trim().chars().take(32).collect::<String>())
-        .bind(req.acepto_datos_at)
         .bind(creator_uuid)
         .bind(rol.as_str())
+        .bind(req.telefono.as_deref().unwrap_or("").trim().chars().take(32).collect::<String>())
+        .bind(req.acepto_datos_at)
         .execute(&mut *tx)
         .await?;
 
