@@ -1974,8 +1974,9 @@ impl PostgresRepo {
                 representante_legal, contador_nombre, contador_tp,
                 revisor_fiscal_nombre, revisor_fiscal_tp, codigo_dane_mpio,
                 depreciacion_mensual_cop, plan_codigo, max_unidades_plan,
-                banco_recaudo, tipo_cuenta_recaudo, numero_cuenta_recaudo, titular_cuenta_recaudo, link_pago_externo
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,10,0,'',$12,$13,'{}'::jsonb,1,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35)",
+                banco_recaudo, tipo_cuenta_recaudo, numero_cuenta_recaudo, titular_cuenta_recaudo, link_pago_externo,
+                codigo_convenio, convenio_entidad
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,10,0,'',$12,$13,'{}'::jsonb,1,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37)",
         )
         .bind(cid)
         .bind(&slug)
@@ -2012,6 +2013,8 @@ impl PostgresRepo {
         .bind(req.numero_cuenta_recaudo.as_deref().map(str::trim).unwrap_or(""))
         .bind(req.titular_cuenta_recaudo.as_deref().map(str::trim).unwrap_or(""))
         .bind(req.link_pago_externo.as_deref().map(str::trim).unwrap_or(""))
+        .bind(req.codigo_convenio.as_deref().map(str::trim).unwrap_or("").chars().take(64).collect::<String>())
+        .bind(req.convenio_entidad.as_deref().map(str::trim).unwrap_or("").chars().take(100).collect::<String>())
         .execute(&mut *tx)
         .await?;
 
@@ -2151,6 +2154,8 @@ impl PostgresRepo {
             numero_cuenta_recaudo: req.numero_cuenta_recaudo.as_deref().map(str::trim).unwrap_or("").into(),
             titular_cuenta_recaudo: req.titular_cuenta_recaudo.as_deref().map(str::trim).unwrap_or("").into(),
             link_pago_externo: req.link_pago_externo.as_deref().map(str::trim).unwrap_or("").into(),
+            codigo_convenio: req.codigo_convenio.as_deref().map(str::trim).unwrap_or("").chars().take(64).collect(),
+            convenio_entidad: req.convenio_entidad.as_deref().map(str::trim).unwrap_or("").chars().take(100).collect(),
             presupuesto_anual: presupuesto,
             depreciacion_mensual,
             periodo_actual: periodo,
@@ -2238,6 +2243,8 @@ impl PostgresRepo {
                     tasa_mora_mensual, nit, razon_social, COALESCE(nombre_corto, razon_social) AS nombre_corto,
                     sigla, ciudad, direccion, grupo_niif, COALESCE(dia_corte_pronto_pago, 10::smallint) AS dia_corte,
                     COALESCE(descuento_pronto_pago_pct, 0) AS desc_pct, COALESCE(llave_bre_b, '') AS llave_bre_b,
+                    COALESCE(codigo_convenio, '') AS codigo_convenio,
+                    COALESCE(convenio_entidad, '') AS convenio_entidad,
                     color, COALESCE(wompi_public_key, '') AS wompi_public_key,
                     COALESCE(wompi_sandbox, TRUE) AS wompi_sandbox,
                     (COALESCE(wompi_public_key, '') <> '' AND COALESCE(wompi_integrity_secret, '') <> '') AS wompi_configurado,
@@ -2286,6 +2293,8 @@ impl PostgresRepo {
             numero_cuenta_recaudo: comp_meta.try_get("numero_cuenta_recaudo").unwrap_or_default(),
             titular_cuenta_recaudo: comp_meta.try_get("titular_cuenta_recaudo").unwrap_or_default(),
             link_pago_externo: comp_meta.try_get("link_pago_externo").unwrap_or_default(),
+            codigo_convenio: comp_meta.try_get("codigo_convenio").unwrap_or_default(),
+            convenio_entidad: comp_meta.try_get("convenio_entidad").unwrap_or_default(),
             presupuesto_anual: comp_meta.try_get("presupuesto_anual")?,
             depreciacion_mensual: company_row.depreciacion_mensual,
             periodo_actual: company_row.periodo_actual.clone(),

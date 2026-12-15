@@ -659,6 +659,8 @@ export interface CreateCompanyPayload {
   numeroCuentaRecaudo?: string;
   titularCuentaRecaudo?: string;
   linkPagoExterno?: string;
+  codigoConvenio?: string;
+  convenioEntidad?: string;
 }
 
 export interface CreateCompanyResponse {
@@ -1498,6 +1500,8 @@ export interface UpdateCompanySettingsPayload
       | 'numeroCuentaRecaudo'
       | 'titularCuentaRecaudo'
       | 'linkPagoExterno'
+      | 'codigoConvenio'
+      | 'convenioEntidad'
       | 'wompiPublicKey'
       | 'wompiSandbox'
       | 'pasarelaActiva'
@@ -1597,6 +1601,8 @@ export interface PortalUnitStatement {
   numeroCuentaRecaudo?: string;
   titularCuentaRecaudo?: string;
   linkPagoExterno?: string;
+  codigoConvenio?: string;
+  convenioEntidad?: string;
   tasaMoraMensual: number;
   diaCorteProntoPago: number;
   descuentoProntoPagoPct: number;

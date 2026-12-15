@@ -52,6 +52,8 @@ export interface Copropiedad {
   numeroCuentaRecaudo?: string;
   titularCuentaRecaudo?: string;
   linkPagoExterno?: string;
+  codigoConvenio?: string;
+  convenioEntidad?: string;
   presupuestoAnual: number;
   depreciacionMensual?: number;
   periodoActual: string;

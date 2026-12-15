@@ -88,6 +88,10 @@ pub struct FrontendCopropiedad {
     /// Link de pago externo (panel de Wompi/Bold/PayU del conjunto) opcional.
     #[serde(default, rename = "linkPagoExterno")]
     pub link_pago_externo: String,
+    #[serde(default, rename = "codigoConvenio")]
+    pub codigo_convenio: String,
+    #[serde(default, rename = "convenioEntidad")]
+    pub convenio_entidad: String,
     #[serde(rename = "presupuestoAnual")]
     pub presupuesto_anual: Decimal,
     #[serde(default = "default_depreciacion_mensual", rename = "depreciacionMensual")]
@@ -1107,6 +1111,10 @@ pub struct UpdateCompanySettingsRequest {
     pub titular_cuenta_recaudo: Option<String>,
     #[serde(rename = "linkPagoExterno", alias = "link_pago_externo", default)]
     pub link_pago_externo: Option<String>,
+    #[serde(rename = "codigoConvenio", alias = "codigo_convenio", default)]
+    pub codigo_convenio: Option<String>,
+    #[serde(rename = "convenioEntidad", alias = "convenio_entidad", default)]
+    pub convenio_entidad: Option<String>,
     #[serde(rename = "inboundRemitentesAutorizados", alias = "inbound_remitentes_autorizados", default)]
     pub inbound_remitentes_autorizados: Option<String>,
 }
@@ -1238,6 +1246,10 @@ pub struct CreateCompanyRequest {
     pub titular_cuenta_recaudo: Option<String>,
     #[serde(default, alias = "link_pago_externo")]
     pub link_pago_externo: Option<String>,
+    #[serde(default, alias = "codigo_convenio")]
+    pub codigo_convenio: Option<String>,
+    #[serde(default, alias = "convenio_entidad")]
+    pub convenio_entidad: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1492,6 +1504,10 @@ pub struct PortalUnitStatement {
     pub titular_cuenta_recaudo: String,
     #[serde(default)]
     pub link_pago_externo: String,
+    #[serde(default, rename = "codigoConvenio")]
+    pub codigo_convenio: String,
+    #[serde(default, rename = "convenioEntidad")]
+    pub convenio_entidad: String,
     pub tasa_mora_mensual: Decimal,
     pub dia_corte_pronto_pago: i16,
     pub descuento_pronto_pago_pct: Decimal,

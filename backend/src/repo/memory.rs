@@ -2236,6 +2236,8 @@ impl MemoryRepo {
             numero_cuenta_recaudo: req.numero_cuenta_recaudo.as_deref().map(str::trim).unwrap_or("").into(),
             titular_cuenta_recaudo: req.titular_cuenta_recaudo.as_deref().map(str::trim).unwrap_or("").into(),
             link_pago_externo: req.link_pago_externo.as_deref().map(str::trim).unwrap_or("").into(),
+            codigo_convenio: req.codigo_convenio.as_deref().map(str::trim).unwrap_or("").chars().take(64).collect(),
+            convenio_entidad: req.convenio_entidad.as_deref().map(str::trim).unwrap_or("").chars().take(100).collect(),
             presupuesto_anual: presupuesto,
             depreciacion_mensual: req
                 .depreciacion_mensual
@@ -4880,7 +4882,22 @@ impl MemoryRepo {
             c.titular_cuenta_recaudo = v.trim().to_string();
         }
         if let Some(v) = req.link_pago_externo {
-            c.link_pago_externo = v.trim().to_string();
+            let clean = v.trim().to_string();
+            if !clean.is_empty()
+                && !clean.starts_with("https://")
+                && !clean.starts_with("http://")
+            {
+                return Err(ApiError::unprocessable(
+                    "El link de pago externo debe iniciar con https:// o http://",
+                ));
+            }
+            c.link_pago_externo = clean;
+        }
+        if let Some(v) = req.codigo_convenio {
+            c.codigo_convenio = v.trim().chars().take(64).collect();
+        }
+        if let Some(v) = req.convenio_entidad {
+            c.convenio_entidad = v.trim().chars().take(100).collect();
         }
         if let Some(v) = req.wompi_public_key {
             c.wompi_public_key = v.trim().to_string();
@@ -5228,6 +5245,8 @@ impl MemoryRepo {
             numero_cuenta_recaudo: company.numero_cuenta_recaudo.clone(),
             titular_cuenta_recaudo: company.titular_cuenta_recaudo.clone(),
             link_pago_externo: company.link_pago_externo.clone(),
+            codigo_convenio: company.codigo_convenio.clone(),
+            convenio_entidad: company.convenio_entidad.clone(),
             tasa_mora_mensual: company.tasa_mora_mensual,
             dia_corte_pronto_pago: company.dia_corte_pronto_pago,
             descuento_pronto_pago_pct: company.descuento_pronto_pago_pct,

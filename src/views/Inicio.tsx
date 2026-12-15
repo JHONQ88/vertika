@@ -539,7 +539,13 @@ export function Inicio(props: VistaProps) {
           (resumenCartera.total === 0 &&
             disponiblesBancos === 0 &&
             !estado.comprobantes.some((c) => c.empresaId === empresa.id && c.tipo === 'CC'))) && (() => {
-          const pasoCuentaOk = Boolean((empresa.numeroCuentaRecaudo ?? '').trim());
+          const canalesActivos: string[] = [];
+          if ((empresa.llaveBreB ?? '').trim()) canalesActivos.push('Bre-B');
+          if ((empresa.numeroCuentaRecaudo ?? '').trim()) canalesActivos.push('Cuenta bancaria');
+          if ((empresa.codigoConvenio ?? '').trim()) canalesActivos.push('Convenio');
+          if ((empresa.linkPagoExterno ?? '').trim()) canalesActivos.push('Link de pago');
+          if (empresa.wompiConfigurado || empresa.placetopayConfigurado) canalesActivos.push('Pasarela automática');
+          const pasoCuentaOk = canalesActivos.length > 0;
           const pasoUnidadesOk = unidadesEmpresa.length > 0;
           const pasoPresupuestoOk =
             resumenPresupuesto.presupuesto > 0 ||
@@ -574,14 +580,16 @@ export function Inicio(props: VistaProps) {
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
                 <div style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '10px 12px', background: pasoCuentaOk ? '#F0FDF4' : '#FAFAFA' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                    <strong style={{ fontSize: 13 }}>1. Cuenta recaudadora</strong>
+                    <strong style={{ fontSize: 13 }}>1. Canales de recaudo</strong>
                     <Badge tone={pasoCuentaOk ? 'ok' : 'warn'}>{pasoCuentaOk ? 'Listo' : 'Pendiente'}</Badge>
                   </div>
                   <p style={{ margin: '0 0 8px', fontSize: 12, color: 'var(--ink-2)' }}>
-                    Registra el banco y número de cuenta donde consignan los residentes (sin comisiones de pasarela).
+                    {pasoCuentaOk
+                      ? `Activos: ${canalesActivos.join(' · ')}.`
+                      : 'Activa al menos un canal (Llave Bre-B, cuenta bancaria, convenio o link de pago) para que el residente pueda pagar.'}
                   </p>
                   <Btn size="xs" variant={pasoCuentaOk ? 'ghost' : 'outline'} onClick={() => setView('ajustes')}>
-                    {pasoCuentaOk ? 'Revisar en Ajustes' : 'Configurar cuenta'}
+                    {pasoCuentaOk ? 'Revisar canales' : 'Configurar recaudo'}
                   </Btn>
                 </div>
 

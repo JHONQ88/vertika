@@ -1989,7 +1989,7 @@ export function PortalResidente({
                             Paga desde tu banco, Nequi o un corresponsal y luego reporta el pago
                           </span>
 
-                          {(stmt.bancoRecaudo || stmt.numeroCuentaRecaudo) && (
+                          {(stmt.bancoRecaudo || stmt.numeroCuentaRecaudo || stmt.llaveBreB) && (
                             <div
                               style={{
                                 border: '1px solid #A7F3D0',
@@ -2002,26 +2002,32 @@ export function PortalResidente({
                                 gap: 8,
                               }}
                             >
-                              <strong>Cuenta del conjunto</strong>
-                              <div>
-                                Banco: <strong>{stmt.bancoRecaudo || '—'}</strong> ·{' '}
-                                {stmt.tipoCuentaRecaudo === 'CORRIENTE' ? 'Corriente' : 'Ahorros'}
-                              </div>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                                <code className="mono" style={{ fontSize: 15, fontWeight: 700 }}>
-                                  {stmt.numeroCuentaRecaudo}
-                                </code>
-                                <Btn
-                                  size="xs"
-                                  variant="outline"
-                                  type="button"
-                                  onClick={() => void navigator.clipboard?.writeText(stmt.numeroCuentaRecaudo ?? '')}
-                                >
-                                  Copiar cuenta
-                                </Btn>
-                              </div>
-                              {stmt.titularCuentaRecaudo && (
-                                <div style={{ color: '#475569' }}>Titular: {stmt.titularCuentaRecaudo}</div>
+                              <strong>Transferencia o Llave Bre-B</strong>
+                              {(stmt.bancoRecaudo || stmt.numeroCuentaRecaudo) && (
+                                <>
+                                  <div>
+                                    Banco: <strong>{stmt.bancoRecaudo || '—'}</strong> ·{' '}
+                                    {stmt.tipoCuentaRecaudo === 'CORRIENTE' ? 'Corriente' : 'Ahorros'}
+                                  </div>
+                                  {stmt.numeroCuentaRecaudo && (
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                      <code className="mono" style={{ fontSize: 15, fontWeight: 700 }}>
+                                        {stmt.numeroCuentaRecaudo}
+                                      </code>
+                                      <Btn
+                                        size="xs"
+                                        variant="outline"
+                                        type="button"
+                                        onClick={() => void navigator.clipboard?.writeText(stmt.numeroCuentaRecaudo ?? '')}
+                                      >
+                                        Copiar cuenta
+                                      </Btn>
+                                    </div>
+                                  )}
+                                  {stmt.titularCuentaRecaudo && (
+                                    <div style={{ color: '#475569' }}>Titular: {stmt.titularCuentaRecaudo}</div>
+                                  )}
+                                </>
                               )}
                               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                                 <span>
@@ -2061,24 +2067,87 @@ export function PortalResidente({
                             </div>
                           )}
 
-                          {!stmt.bancoRecaudo && !stmt.numeroCuentaRecaudo && !stmt.llaveBreB && !stmt.linkPagoExterno && (
-                            <p style={{ fontSize: 12.5, color: '#52525B', margin: 0 }}>
-                              Este conjunto aún no registra cuenta recaudadora ni link de pago. Comunícate
-                              con la administración para confirmar cómo pagar.
-                            </p>
+                          {stmt.codigoConvenio && (
+                            <div
+                              style={{
+                                border: '1px solid #BAE6FD',
+                                background: '#F0F9FF',
+                                borderRadius: 10,
+                                padding: '12px 14px',
+                                fontSize: 13,
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: 8,
+                              }}
+                            >
+                              <strong>Convenio bancario (corresponsal o app «Pagar facturas»)</strong>
+                              <div>
+                                Entidad: <strong>{stmt.convenioEntidad || stmt.bancoRecaudo || 'Banco del conjunto'}</strong>
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                <span>
+                                  Código de convenio:{' '}
+                                  <code className="mono" style={{ fontSize: 15, fontWeight: 700 }}>
+                                    {stmt.codigoConvenio}
+                                  </code>
+                                </span>
+                                <Btn
+                                  size="xs"
+                                  variant="outline"
+                                  type="button"
+                                  onClick={() => void navigator.clipboard?.writeText(stmt.codigoConvenio ?? '')}
+                                >
+                                  Copiar convenio
+                                </Btn>
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                <span>
+                                  Referencia de tu unidad:{' '}
+                                  <code className="mono" style={{ fontSize: 14, fontWeight: 700 }}>
+                                    {referenciaRecaudo}
+                                  </code>
+                                </span>
+                                <Btn
+                                  size="xs"
+                                  variant="outline"
+                                  type="button"
+                                  onClick={() => void navigator.clipboard?.writeText(referenciaRecaudo)}
+                                >
+                                  Copiar referencia
+                                </Btn>
+                              </div>
+                              <div style={{ color: '#475569' }}>
+                                Valor exacto: <strong>{fmtMoney(valorFinalAPagar)}</strong>.
+                              </div>
+                            </div>
                           )}
 
-                          {stmt.linkPagoExterno && (
+                          {!stmt.bancoRecaudo &&
+                            !stmt.numeroCuentaRecaudo &&
+                            !stmt.llaveBreB &&
+                            !stmt.codigoConvenio &&
+                            !stmt.linkPagoExterno && (
+                              <p style={{ fontSize: 12.5, color: '#52525B', margin: 0 }}>
+                                Este conjunto aún no registra canales de recaudo ni link de pago. Comunícate
+                                con la administración para confirmar cómo pagar.
+                              </p>
+                            )}
+
+                          {stmt.linkPagoExterno && /^https?:\/\//i.test(stmt.linkPagoExterno) && (
                             <Btn
                               variant="outline"
-                              onClick={() => window.open(stmt.linkPagoExterno!, '_blank', 'noopener')}
+                              onClick={() => window.open(stmt.linkPagoExterno!, '_blank', 'noopener,noreferrer')}
                               style={{ width: '100%', justifyContent: 'center' }}
                             >
                               Pagar en línea (link del conjunto)
                             </Btn>
                           )}
 
-                          {(stmt.bancoRecaudo || stmt.numeroCuentaRecaudo || stmt.linkPagoExterno) && (
+                          {(stmt.bancoRecaudo ||
+                            stmt.numeroCuentaRecaudo ||
+                            stmt.llaveBreB ||
+                            stmt.codigoConvenio ||
+                            stmt.linkPagoExterno) && (
                             <form
                               onSubmit={(e) => void enviarReportePago(e)}
                               style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
@@ -2102,7 +2171,7 @@ export function PortalResidente({
                                 <select value={reporteCanal} onChange={(e) => setReporteCanal(e.target.value)}>
                                   <option value="TRANSFERENCIA">Transferencia desde mi banco</option>
                                   <option value="NEQUI_BREB">Nequi / Bre-B</option>
-                                  <option value="CORRESPONSAL_PAC">Corresponsal / PAC (efectivo)</option>
+                                  <option value="CORRESPONSAL_PAC">Convenio bancario / Corresponsal</option>
                                   <option value="PSE">PSE</option>
                                   <option value="LINK_EXTERNO">Link de pago del conjunto</option>
                                 </select>

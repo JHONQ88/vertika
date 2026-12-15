@@ -1640,6 +1640,55 @@ mod tests {
         }
         let (portal_token, saldo) = chosen.expect("debe haber una unidad con saldo en Altavista");
 
+        // Convenio bancario y validación de esquema en linkPagoExterno.
+        let bad_link = router
+            .clone()
+            .oneshot(
+                Request::patch("/api/v1/companies/altavista/settings")
+                    .header("authorization", format!("Bearer {tok_admin}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "linkPagoExterno": "javascript:alert(1)" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_link.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        let conv_res = router
+            .clone()
+            .oneshot(
+                Request::patch("/api/v1/companies/altavista/settings")
+                    .header("authorization", format!("Bearer {tok_admin}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "codigoConvenio": "84521",
+                            "convenioEntidad": "Bancolombia",
+                            "linkPagoExterno": "https://checkout.wompi.co/p/demo"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(conv_res.status(), StatusCode::OK);
+        let conv_json = json_body(conv_res).await;
+        assert_eq!(conv_json["codigoConvenio"], "84521");
+        assert_eq!(conv_json["convenioEntidad"], "Bancolombia");
+
+        let st_conv = router
+            .clone()
+            .oneshot(Request::get(format!("/api/v1/portal/unit/{portal_token}")).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(st_conv.status(), StatusCode::OK);
+        let st_conv_json = json_body(st_conv).await;
+        assert_eq!(st_conv_json["codigoConvenio"], "84521");
+        assert_eq!(st_conv_json["convenioEntidad"], "Bancolombia");
+
         // Token inválido -> 401.
         let bad = router
             .clone()

@@ -1240,6 +1240,27 @@ impl PostgresRepo {
                 ));
             }
         }
+        let link_pago_opt = req
+            .link_pago_externo
+            .map(|s| {
+                let clean = s.trim().to_string();
+                if !clean.is_empty()
+                    && !clean.starts_with("https://")
+                    && !clean.starts_with("http://")
+                {
+                    return Err(ApiError::unprocessable(
+                        "El link de pago externo debe iniciar con https:// o http://",
+                    ));
+                }
+                Ok(clean)
+            })
+            .transpose()?;
+        let codigo_convenio_opt = req
+            .codigo_convenio
+            .map(|s| s.trim().chars().take(64).collect::<String>());
+        let convenio_entidad_opt = req
+            .convenio_entidad
+            .map(|s| s.trim().chars().take(100).collect::<String>());
 
         let r = sqlx::query(
             "UPDATE copropiedades
@@ -1289,7 +1310,9 @@ impl PostgresRepo {
                     tipo_cuenta_recaudo = COALESCE($41, tipo_cuenta_recaudo),
                     numero_cuenta_recaudo = COALESCE($42, numero_cuenta_recaudo),
                     titular_cuenta_recaudo = COALESCE($43, titular_cuenta_recaudo),
-                    link_pago_externo = COALESCE($44, link_pago_externo)
+                    link_pago_externo = COALESCE($44, link_pago_externo),
+                    codigo_convenio = COALESCE($45, codigo_convenio),
+                    convenio_entidad = COALESCE($46, convenio_entidad)
               WHERE id = $1
              RETURNING nit, razon_social, COALESCE(nombre_corto, razon_social) AS nombre_corto,
                        sigla, ciudad, direccion, grupo_niif,
@@ -1331,7 +1354,9 @@ impl PostgresRepo {
                        COALESCE(tipo_cuenta_recaudo, '') AS tipo_cuenta_recaudo,
                        COALESCE(numero_cuenta_recaudo, '') AS numero_cuenta_recaudo,
                        COALESCE(titular_cuenta_recaudo, '') AS titular_cuenta_recaudo,
-                       COALESCE(link_pago_externo, '') AS link_pago_externo",
+                       COALESCE(link_pago_externo, '') AS link_pago_externo,
+                       COALESCE(codigo_convenio, '') AS codigo_convenio,
+                       COALESCE(convenio_entidad, '') AS convenio_entidad",
         )
         .bind(company.uuid)
         .bind(req.razon_social)
@@ -1376,7 +1401,9 @@ impl PostgresRepo {
         .bind(req.tipo_cuenta_recaudo.map(|s| s.trim().to_string()))
         .bind(req.numero_cuenta_recaudo.map(|s| s.trim().to_string()))
         .bind(req.titular_cuenta_recaudo.map(|s| s.trim().to_string()))
-        .bind(req.link_pago_externo.map(|s| s.trim().to_string()))
+        .bind(link_pago_opt)
+        .bind(codigo_convenio_opt)
+        .bind(convenio_entidad_opt)
         .fetch_one(&mut *tx)
         .await?;
 
@@ -1439,6 +1466,8 @@ impl PostgresRepo {
             numero_cuenta_recaudo: r.try_get("numero_cuenta_recaudo").unwrap_or_default(),
             titular_cuenta_recaudo: r.try_get("titular_cuenta_recaudo").unwrap_or_default(),
             link_pago_externo: r.try_get("link_pago_externo").unwrap_or_default(),
+            codigo_convenio: r.try_get("codigo_convenio").unwrap_or_default(),
+            convenio_entidad: r.try_get("convenio_entidad").unwrap_or_default(),
         })
     }
 

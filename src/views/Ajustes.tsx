@@ -182,6 +182,8 @@ export function Ajustes(props: VistaProps) {
     numeroCuentaRecaudo: empresa.numeroCuentaRecaudo ?? '',
     titularCuentaRecaudo: empresa.titularCuentaRecaudo ?? '',
     linkPagoExterno: empresa.linkPagoExterno ?? '',
+    codigoConvenio: empresa.codigoConvenio ?? '',
+    convenioEntidad: empresa.convenioEntidad ?? '',
     pasarelaActiva: (empresa.pasarelaActiva ?? 'PLACETOPAY') as 'PLACETOPAY' | 'WOMPI',
     placetopayLogin: empresa.placetopayLogin ?? '',
     placetopaySecretKey: '',
@@ -252,6 +254,8 @@ export function Ajustes(props: VistaProps) {
     numeroCuentaRecaudo: empresa.numeroCuentaRecaudo ?? '',
     titularCuentaRecaudo: empresa.titularCuentaRecaudo ?? '',
     linkPagoExterno: empresa.linkPagoExterno ?? '',
+    codigoConvenio: empresa.codigoConvenio ?? '',
+    convenioEntidad: empresa.convenioEntidad ?? '',
       pasarelaActiva: (empresa.pasarelaActiva ?? 'PLACETOPAY') as 'PLACETOPAY' | 'WOMPI',
       placetopayLogin: empresa.placetopayLogin ?? '',
       placetopaySecretKey: '',
@@ -350,6 +354,8 @@ export function Ajustes(props: VistaProps) {
         numeroCuentaRecaudo: formEmpresa.numeroCuentaRecaudo.trim(),
         titularCuentaRecaudo: formEmpresa.titularCuentaRecaudo.trim(),
         linkPagoExterno: formEmpresa.linkPagoExterno.trim(),
+        codigoConvenio: formEmpresa.codigoConvenio.trim(),
+        convenioEntidad: formEmpresa.convenioEntidad.trim(),
         ...(esTecnico
           ? {
               pasarelaActiva: formEmpresa.pasarelaActiva,
@@ -571,290 +577,437 @@ export function Ajustes(props: VistaProps) {
                     style={{ width: '100%', marginTop: 4 }}
                   />
                 </label>
-                <label className="campo">
-                  <small>Llave Bre-B</small>
-                  <input
-                    value={formEmpresa.llaveBreB}
-                    onChange={(e) => setFormEmpresa((prev) => ({ ...prev, llaveBreB: e.target.value }))}
-                    style={{ width: '100%', marginTop: 4 }}
-                  />
-                </label>
                 <div
                   style={{
                     gridColumn: '1 / -1',
-                    background: '#FFFBEB',
-                    border: '1px solid #FDE68A',
-                    borderRadius: 8,
-                    padding: '10px 12px',
-                    fontSize: 12.5,
-                    color: '#92400E',
-                    lineHeight: 1.45,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 12,
+                    marginTop: 4,
+                    paddingTop: 12,
+                    borderTop: '1px solid #E4E4E7',
                   }}
                 >
-                  <strong>Cuenta recaudadora (solo informativa · sin acceso a tu banco):</strong> estos
-                  datos únicamente se muestran al residente en su cuenta de cobro para que transfiera
-                  desde su propio banco y reporte el pago. Vértika nunca accede ni debita tu cuenta.
-                </div>
-                <label className="campo">
-                  <small>Banco recaudador</small>
-                  <input
-                    value={formEmpresa.bancoRecaudo}
-                    onChange={(e) => setFormEmpresa((prev) => ({ ...prev, bancoRecaudo: e.target.value }))}
-                    placeholder="Ej. Bancolombia"
-                    style={{ width: '100%', marginTop: 4 }}
-                  />
-                </label>
-                <label className="campo">
-                  <small>Tipo de cuenta recaudadora</small>
-                  <select
-                    value={formEmpresa.tipoCuentaRecaudo}
-                    onChange={(e) => setFormEmpresa((prev) => ({ ...prev, tipoCuentaRecaudo: e.target.value }))}
-                    style={{ width: '100%', marginTop: 4 }}
+                  <div>
+                    <strong style={{ fontSize: 13.5 }}>¿Cómo pagan los residentes? (Canales de recaudo)</strong>
+                    <small style={{ display: 'block', color: 'var(--ink-2)', marginTop: 2 }}>
+                      Activa uno o varios canales; todos los que configures aparecerán automáticamente en el Portal de residentes.
+                    </small>
+                  </div>
+
+                  {/* Tarjeta 1: Transferencia bancaria o Llave Bre-B */}
+                  <div
+                    style={{
+                      border: '1px solid #E2E8F0',
+                      borderRadius: 10,
+                      padding: 14,
+                      background: '#FFFFFF',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 10,
+                    }}
                   >
-                    <option value="AHORROS">Ahorros</option>
-                    <option value="CORRIENTE">Corriente</option>
-                  </select>
-                </label>
-                <label className="campo">
-                  <small>Número de cuenta recaudadora</small>
-                  <input
-                    value={formEmpresa.numeroCuentaRecaudo}
-                    onChange={(e) => setFormEmpresa((prev) => ({ ...prev, numeroCuentaRecaudo: e.target.value }))}
-                    placeholder="432-891045-12"
-                    style={{ width: '100%', marginTop: 4 }}
-                  />
-                </label>
-                <label className="campo">
-                  <small>Titular de la cuenta recaudadora</small>
-                  <input
-                    value={formEmpresa.titularCuentaRecaudo}
-                    onChange={(e) => setFormEmpresa((prev) => ({ ...prev, titularCuentaRecaudo: e.target.value }))}
-                    placeholder="Nombre del titular"
-                    style={{ width: '100%', marginTop: 4 }}
-                  />
-                </label>
-                <label className="campo" style={{ gridColumn: '1 / -1' }}>
-                  <small>Link de pago externo manual (opcional · enlace fijo de tu panel Wompi/Bold/PayU; no concilia automático)</small>
-                  <input
-                    value={formEmpresa.linkPagoExterno}
-                    onChange={(e) => setFormEmpresa((prev) => ({ ...prev, linkPagoExterno: e.target.value }))}
-                    placeholder="https://checkout.wompi.co/p/..."
-                    style={{ width: '100%', marginTop: 4 }}
-                  />
-                  <small style={{ color: 'var(--ink-2)' }}>
-                    Aparecerá como botón «Pagar en línea» en el portal. El residente reporta el pago
-                    igual («Ya pagué») para que quede registrado.
-                  </small>
-                </label>
-                {esTecnico ? (
-                  <>
-                    <label className="campo" style={{ gridColumn: '1 / -1' }}>
-                      <small>Pasarela de pagos en línea del conjunto</small>
-                      <select
-                        value={formEmpresa.pasarelaActiva}
-                        onChange={(e) =>
-                          setFormEmpresa((prev) => ({
-                            ...prev,
-                            pasarelaActiva: (e.target.value === 'WOMPI' ? 'WOMPI' : 'PLACETOPAY'),
-                          }))
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <div>
+                        <strong style={{ fontSize: 13 }}>1. Transferencia bancaria o Llave Bre-B</strong>
+                        <small style={{ display: 'block', color: 'var(--ink-2)' }}>
+                          Sin comisiones de pasarela · El residente paga desde su banco y reporta el comprobante.
+                        </small>
+                      </div>
+                      <Badge
+                        tone={
+                          formEmpresa.llaveBreB.trim() || formEmpresa.numeroCuentaRecaudo.trim()
+                            ? 'ok'
+                            : 'neutral'
                         }
-                        style={{ width: '100%', marginTop: 4 }}
                       >
-                        <option value="PLACETOPAY">PlacetoPay / Evertec (Recomendado: recaudo directo al banco del conjunto)</option>
-                        <option value="WOMPI">Wompi (PSE / Nequi / Tarjetas)</option>
-                      </select>
+                        {formEmpresa.llaveBreB.trim() || formEmpresa.numeroCuentaRecaudo.trim()
+                          ? 'Activo'
+                          : 'Sin configurar'}
+                      </Badge>
+                    </div>
+                    <div
+                      style={{
+                        background: '#FFFBEB',
+                        border: '1px solid #FDE68A',
+                        borderRadius: 8,
+                        padding: '8px 10px',
+                        fontSize: 12,
+                        color: '#92400E',
+                      }}
+                    >
+                      Solo informativo para mostrar en la cuenta de cobro. Vértika nunca accede ni debita tu cuenta.
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 10 }}>
+                      <label className="campo">
+                        <small>Llave Bre-B (opcional)</small>
+                        <input
+                          value={formEmpresa.llaveBreB}
+                          onChange={(e) => setFormEmpresa((prev) => ({ ...prev, llaveBreB: e.target.value }))}
+                          placeholder="Ej. @torressanpedro, NIT o celular"
+                          style={{ width: '100%', marginTop: 4 }}
+                        />
+                      </label>
+                      <label className="campo">
+                        <small>Banco recaudador</small>
+                        <input
+                          value={formEmpresa.bancoRecaudo}
+                          onChange={(e) => setFormEmpresa((prev) => ({ ...prev, bancoRecaudo: e.target.value }))}
+                          placeholder="Ej. Bancolombia"
+                          style={{ width: '100%', marginTop: 4 }}
+                        />
+                      </label>
+                      <label className="campo">
+                        <small>Tipo de cuenta</small>
+                        <select
+                          value={formEmpresa.tipoCuentaRecaudo}
+                          onChange={(e) => setFormEmpresa((prev) => ({ ...prev, tipoCuentaRecaudo: e.target.value }))}
+                          style={{ width: '100%', marginTop: 4 }}
+                        >
+                          <option value="AHORROS">Ahorros</option>
+                          <option value="CORRIENTE">Corriente</option>
+                        </select>
+                      </label>
+                      <label className="campo">
+                        <small>Número de cuenta</small>
+                        <input
+                          value={formEmpresa.numeroCuentaRecaudo}
+                          onChange={(e) => setFormEmpresa((prev) => ({ ...prev, numeroCuentaRecaudo: e.target.value }))}
+                          placeholder="432-891045-12"
+                          style={{ width: '100%', marginTop: 4 }}
+                        />
+                      </label>
+                      <label className="campo">
+                        <small>Titular de la cuenta</small>
+                        <input
+                          value={formEmpresa.titularCuentaRecaudo}
+                          onChange={(e) => setFormEmpresa((prev) => ({ ...prev, titularCuentaRecaudo: e.target.value }))}
+                          placeholder="Nombre del conjunto / titular"
+                          style={{ width: '100%', marginTop: 4 }}
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Tarjeta 2: Convenio de recaudo bancario */}
+                  <div
+                    style={{
+                      border: '1px solid #E2E8F0',
+                      borderRadius: 10,
+                      padding: 14,
+                      background: '#FFFFFF',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 10,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <div>
+                        <strong style={{ fontSize: 13 }}>2. Convenio de recaudo bancario</strong>
+                        <small style={{ display: 'block', color: 'var(--ink-2)' }}>
+                          Para conjuntos con convenio en corresponsal o app bancaria («Pagar facturas»). El residente paga con el código de convenio y su referencia de unidad.
+                        </small>
+                      </div>
+                      <Badge tone={formEmpresa.codigoConvenio.trim() ? 'ok' : 'neutral'}>
+                        {formEmpresa.codigoConvenio.trim() ? 'Activo' : 'Sin configurar'}
+                      </Badge>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 10 }}>
+                      <label className="campo">
+                        <small>Entidad / Banco del convenio</small>
+                        <input
+                          value={formEmpresa.convenioEntidad}
+                          onChange={(e) => setFormEmpresa((prev) => ({ ...prev, convenioEntidad: e.target.value }))}
+                          placeholder="Ej. Bancolombia / Corresponsal"
+                          style={{ width: '100%', marginTop: 4 }}
+                        />
+                      </label>
+                      <label className="campo">
+                        <small>Código de convenio</small>
+                        <input
+                          value={formEmpresa.codigoConvenio}
+                          onChange={(e) => setFormEmpresa((prev) => ({ ...prev, codigoConvenio: e.target.value }))}
+                          placeholder="Ej. 84521"
+                          style={{ width: '100%', marginTop: 4 }}
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Tarjeta 3: Pago en línea (PSE, Nequi, Tarjetas) */}
+                  <div
+                    style={{
+                      border: '1px solid #E2E8F0',
+                      borderRadius: 10,
+                      padding: 14,
+                      background: '#FFFFFF',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 12,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <div>
+                        <strong style={{ fontSize: 13 }}>3. Pago en línea (PSE, Nequi, Tarjetas)</strong>
+                        <small style={{ display: 'block', color: 'var(--ink-2)' }}>
+                          Usa tu propio link de pago rápido o activa una pasarela automática por API.
+                        </small>
+                      </div>
+                      <Badge
+                        tone={
+                          empresa.wompiConfigurado || empresa.placetopayConfigurado
+                            ? 'ok'
+                            : formEmpresa.linkPagoExterno.trim()
+                              ? 'info'
+                              : 'neutral'
+                        }
+                      >
+                        {empresa.wompiConfigurado || empresa.placetopayConfigurado
+                          ? 'Pasarela automática'
+                          : formEmpresa.linkPagoExterno.trim()
+                            ? 'Link externo'
+                            : 'Sin configurar'}
+                      </Badge>
+                    </div>
+
+                    <label className="campo">
+                      <small>Opción A · Link de pago propio (rápido, sin API)</small>
+                      <input
+                        value={formEmpresa.linkPagoExterno}
+                        onChange={(e) => setFormEmpresa((prev) => ({ ...prev, linkPagoExterno: e.target.value }))}
+                        placeholder="https://checkout.wompi.co/p/..."
+                        style={{ width: '100%', marginTop: 4 }}
+                      />
+                      <small style={{ color: 'var(--ink-2)' }}>
+                        Agrega el botón «Pagar en línea» en el portal usando tu enlace fijo de Wompi/Bold/PayU; el residente reporta su comprobante.
+                      </small>
                     </label>
 
-                    {formEmpresa.pasarelaActiva === 'PLACETOPAY' ? (
-                      <>
+                    <div style={{ borderTop: '1px dashed #E2E8F0', paddingTop: 10 }}>
+                      <strong style={{ fontSize: 12.5, display: 'block', marginBottom: 4 }}>
+                        Opción B · Pasarela automática (Wompi API / PlacetoPay)
+                      </strong>
+                      {esTecnico ? (
+                        <details open={Boolean(empresa.wompiConfigurado || empresa.placetopayConfigurado)}>
+                          <summary style={{ cursor: 'pointer', fontSize: 12.5, color: '#0F766E', fontWeight: 600 }}>
+                            Configurar llaves técnicas de pasarela (Wompi / PlacetoPay)
+                          </summary>
+                          <div className="form-grid" style={{ marginTop: 10 }}>
+                            <label className="campo" style={{ gridColumn: '1 / -1' }}>
+                              <small>Pasarela de pagos en línea del conjunto</small>
+                              <select
+                                value={formEmpresa.pasarelaActiva}
+                                onChange={(e) =>
+                                  setFormEmpresa((prev) => ({
+                                    ...prev,
+                                    pasarelaActiva: (e.target.value === 'WOMPI' ? 'WOMPI' : 'PLACETOPAY'),
+                                  }))
+                                }
+                                style={{ width: '100%', marginTop: 4 }}
+                              >
+                                <option value="PLACETOPAY">PlacetoPay / Evertec (Recomendado: recaudo directo al banco del conjunto)</option>
+                                <option value="WOMPI">Wompi (PSE / Nequi / Tarjetas)</option>
+                              </select>
+                            </label>
+
+                            {formEmpresa.pasarelaActiva === 'PLACETOPAY' ? (
+                              <>
+                                <div
+                                  style={{
+                                    gridColumn: '1 / -1',
+                                    background: '#ECFDF5',
+                                    border: '1px solid #A7F3D0',
+                                    borderRadius: 8,
+                                    padding: '10px 12px',
+                                    fontSize: 12.5,
+                                    color: '#065F46',
+                                    lineHeight: 1.45,
+                                  }}
+                                >
+                                  <strong>Recaudo directo por copropiedad:</strong> con PlacetoPay cada conjunto usa su propio convenio bancario
+                                  (Login + Secret Key / tranKey), por lo que los pagos por PSE, Nequi o tarjeta ingresan directamente a la cuenta
+                                  de la copropiedad sin pasar por cuentas de terceros.
+                                </div>
+                                <label className="campo">
+                                  <small>PlacetoPay Login</small>
+                                  <input
+                                    value={formEmpresa.placetopayLogin}
+                                    onChange={(e) =>
+                                      setFormEmpresa((prev) => ({ ...prev, placetopayLogin: e.target.value }))
+                                    }
+                                    placeholder="Site login entregado por Evertec / Banco"
+                                    style={{ width: '100%', marginTop: 4 }}
+                                  />
+                                </label>
+                                <label className="campo">
+                                  <small>PlacetoPay Secret Key (tranKey)</small>
+                                  <input
+                                    type="password"
+                                    value={formEmpresa.placetopaySecretKey}
+                                    onChange={(e) =>
+                                      setFormEmpresa((prev) => ({ ...prev, placetopaySecretKey: e.target.value }))
+                                    }
+                                    placeholder="Dejar vacío para conservar"
+                                    style={{ width: '100%', marginTop: 4 }}
+                                  />
+                                </label>
+                                <label className="campo">
+                                  <small>URL personalizada PlacetoPay / Banco (opcional)</small>
+                                  <input
+                                    value={formEmpresa.placetopayBaseUrl}
+                                    onChange={(e) =>
+                                      setFormEmpresa((prev) => ({ ...prev, placetopayBaseUrl: e.target.value }))
+                                    }
+                                    placeholder="Por defecto: checkout-test.placetopay.com / checkout.placetopay.com"
+                                    style={{ width: '100%', marginTop: 4 }}
+                                  />
+                                </label>
+                                <div className="campo">
+                                  <small>Modo pasarela PlacetoPay</small>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
+                                    <Toggle
+                                      checked={formEmpresa.placetopaySandbox}
+                                      onChange={(v) =>
+                                        setFormEmpresa((prev) => ({ ...prev, placetopaySandbox: v }))
+                                      }
+                                    />
+                                    <span style={{ fontSize: 12.5 }}>
+                                      {formEmpresa.placetopaySandbox ? 'Pruebas (Sandbox)' : 'Producción en vivo'}
+                                    </span>
+                                  </div>
+                                </div>
+                                <div className="campo" style={{ gridColumn: '1 / -1' }}>
+                                  <small>URL de Webhook / Notificación PlacetoPay (configurar en el portal de Evertec / banco)</small>
+                                  <div style={{ display: 'flex', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
+                                    <input
+                                      readOnly
+                                      value={webhookPlacetoPayUrl}
+                                      className="mono"
+                                      style={{ flex: 1, minWidth: 220, fontSize: 12 }}
+                                    />
+                                    <Btn
+                                      type="button"
+                                      size="xs"
+                                      variant="outline"
+                                      onClick={() => {
+                                        void navigator.clipboard?.writeText(webhookPlacetoPayUrl);
+                                        toast({ tone: 'ok', title: 'Webhook URL PlacetoPay copiada' });
+                                      }}
+                                    >
+                                      Copiar
+                                    </Btn>
+                                    <Btn
+                                      type="button"
+                                      size="xs"
+                                      variant="outline"
+                                      disabled={probandoP2p}
+                                      onClick={() => void probarPlacetoPay()}
+                                    >
+                                      {probandoP2p ? 'Probando…' : 'Probar conexión PlacetoPay'}
+                                    </Btn>
+                                  </div>
+                                  {p2pTestResult && (
+                                    <small
+                                      style={{
+                                        display: 'block',
+                                        marginTop: 6,
+                                        color: p2pTestResult.ok ? '#065F46' : '#B91C1C',
+                                      }}
+                                    >
+                                      {p2pTestResult.ok ? 'OK · ' : 'Error · '}
+                                      {p2pTestResult.environment} ({p2pTestResult.baseUrl}): {p2pTestResult.message}
+                                    </small>
+                                  )}
+                                </div>
+                              </>
+                            ) : (
+                              <>
+                                <label className="campo">
+                                  <small>Wompi Public Key (pub_test_... / pub_prod_...)</small>
+                                  <input
+                                    value={formEmpresa.wompiPublicKey}
+                                    onChange={(e) => setFormEmpresa((prev) => ({ ...prev, wompiPublicKey: e.target.value }))}
+                                    placeholder="pub_test_..."
+                                    style={{ width: '100%', marginTop: 4 }}
+                                  />
+                                </label>
+                                <label className="campo">
+                                  <small>Wompi Integrity Secret</small>
+                                  <input
+                                    type="password"
+                                    value={formEmpresa.wompiIntegritySecret}
+                                    onChange={(e) => setFormEmpresa((prev) => ({ ...prev, wompiIntegritySecret: e.target.value }))}
+                                    placeholder="Dejar vacío para conservar"
+                                    style={{ width: '100%', marginTop: 4 }}
+                                  />
+                                </label>
+                                <label className="campo">
+                                  <small>Wompi Events Secret (Webhook)</small>
+                                  <input
+                                    type="password"
+                                    value={formEmpresa.wompiEventsSecret}
+                                    onChange={(e) => setFormEmpresa((prev) => ({ ...prev, wompiEventsSecret: e.target.value }))}
+                                    placeholder="Dejar vacío para conservar"
+                                    style={{ width: '100%', marginTop: 4 }}
+                                  />
+                                </label>
+                                <div className="campo">
+                                  <small>Modo pasarela Wompi</small>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
+                                    <Toggle
+                                      checked={formEmpresa.wompiSandbox}
+                                      onChange={(v) => setFormEmpresa((prev) => ({ ...prev, wompiSandbox: v }))}
+                                    />
+                                    <span style={{ fontSize: 12.5 }}>
+                                      {formEmpresa.wompiSandbox ? 'Pruebas (Sandbox)' : 'Producción en vivo'}
+                                    </span>
+                                  </div>
+                                </div>
+                                <div className="campo" style={{ gridColumn: '1 / -1' }}>
+                                  <small>URL de Webhook Wompi (copiar en tu panel Wompi)</small>
+                                  <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+                                    <input readOnly value={webhookUrl} className="mono" style={{ flex: 1, fontSize: 12 }} />
+                                    <Btn
+                                      type="button"
+                                      size="xs"
+                                      variant="outline"
+                                      onClick={() => {
+                                        void navigator.clipboard?.writeText(webhookUrl);
+                                        toast({ tone: 'ok', title: 'Webhook URL copiada' });
+                                      }}
+                                    >
+                                      Copiar
+                                    </Btn>
+                                  </div>
+                                </div>
+                              </>
+                            )}
+                          </div>
+                        </details>
+                      ) : (
                         <div
                           style={{
-                            gridColumn: '1 / -1',
-                            background: '#ECFDF5',
-                            border: '1px solid #A7F3D0',
+                            background: '#F8FAFC',
+                            border: '1px solid #E2E8F0',
                             borderRadius: 8,
-                            padding: '10px 12px',
-                            fontSize: 12.5,
-                            color: '#065F46',
+                            padding: '8px 10px',
+                            fontSize: 12,
+                            color: '#334155',
                             lineHeight: 1.45,
                           }}
                         >
-                          <strong>Recaudo directo por copropiedad:</strong> con PlacetoPay cada conjunto usa su propio convenio bancario
-                          (Login + Secret Key / tranKey), por lo que los pagos por PSE, Nequi o tarjeta ingresan directamente a la cuenta
-                          de la copropiedad sin pasar por cuentas de terceros.
+                          Estado:{' '}
+                          <strong>
+                            {empresa.wompiConfigurado || empresa.placetopayConfigurado
+                              ? 'Pasarela automática activa'
+                              : 'No activada'}
+                          </strong>
+                          . Con pasarela automática el portal cobra el saldo exacto y crea el Recibo de Caja solo. Si ya tienes cuenta Wompi o PlacetoPay, el equipo técnico de Vértika o tu contador puede vincular las llaves.
                         </div>
-                        <label className="campo">
-                          <small>PlacetoPay Login</small>
-                          <input
-                            value={formEmpresa.placetopayLogin}
-                            onChange={(e) =>
-                              setFormEmpresa((prev) => ({ ...prev, placetopayLogin: e.target.value }))
-                            }
-                            placeholder="Site login entregado por Evertec / Banco"
-                            style={{ width: '100%', marginTop: 4 }}
-                          />
-                        </label>
-                        <label className="campo">
-                          <small>PlacetoPay Secret Key (tranKey)</small>
-                          <input
-                            type="password"
-                            value={formEmpresa.placetopaySecretKey}
-                            onChange={(e) =>
-                              setFormEmpresa((prev) => ({ ...prev, placetopaySecretKey: e.target.value }))
-                            }
-                            placeholder="Dejar vacío para conservar"
-                            style={{ width: '100%', marginTop: 4 }}
-                          />
-                        </label>
-                        <label className="campo">
-                          <small>URL personalizada PlacetoPay / Banco (opcional)</small>
-                          <input
-                            value={formEmpresa.placetopayBaseUrl}
-                            onChange={(e) =>
-                              setFormEmpresa((prev) => ({ ...prev, placetopayBaseUrl: e.target.value }))
-                            }
-                            placeholder="Por defecto: checkout-test.placetopay.com / checkout.placetopay.com"
-                            style={{ width: '100%', marginTop: 4 }}
-                          />
-                        </label>
-                        <div className="campo">
-                          <small>Modo pasarela PlacetoPay</small>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
-                            <Toggle
-                              checked={formEmpresa.placetopaySandbox}
-                              onChange={(v) =>
-                                setFormEmpresa((prev) => ({ ...prev, placetopaySandbox: v }))
-                              }
-                            />
-                            <span style={{ fontSize: 12.5 }}>
-                              {formEmpresa.placetopaySandbox ? 'Pruebas (Sandbox)' : 'Producción en vivo'}
-                            </span>
-                          </div>
-                        </div>
-                        <div className="campo" style={{ gridColumn: '1 / -1' }}>
-                          <small>URL de Webhook / Notificación PlacetoPay (configurar en el portal de Evertec / banco)</small>
-                          <div style={{ display: 'flex', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
-                            <input
-                              readOnly
-                              value={webhookPlacetoPayUrl}
-                              className="mono"
-                              style={{ flex: 1, minWidth: 220, fontSize: 12 }}
-                            />
-                            <Btn
-                              type="button"
-                              size="xs"
-                              variant="outline"
-                              onClick={() => {
-                                void navigator.clipboard?.writeText(webhookPlacetoPayUrl);
-                                toast({ tone: 'ok', title: 'Webhook URL PlacetoPay copiada' });
-                              }}
-                            >
-                              Copiar
-                            </Btn>
-                            <Btn
-                              type="button"
-                              size="xs"
-                              variant="outline"
-                              disabled={probandoP2p}
-                              onClick={() => void probarPlacetoPay()}
-                            >
-                              {probandoP2p ? 'Probando…' : 'Probar conexión PlacetoPay'}
-                            </Btn>
-                          </div>
-                          {p2pTestResult && (
-                            <small
-                              style={{
-                                display: 'block',
-                                marginTop: 6,
-                                color: p2pTestResult.ok ? '#065F46' : '#B91C1C',
-                              }}
-                            >
-                              {p2pTestResult.ok ? 'OK · ' : 'Error · '}
-                              {p2pTestResult.environment} ({p2pTestResult.baseUrl}): {p2pTestResult.message}
-                            </small>
-                          )}
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <label className="campo">
-                          <small>Wompi Public Key (pub_test_... / pub_prod_...)</small>
-                          <input
-                            value={formEmpresa.wompiPublicKey}
-                            onChange={(e) => setFormEmpresa((prev) => ({ ...prev, wompiPublicKey: e.target.value }))}
-                            placeholder="pub_test_..."
-                            style={{ width: '100%', marginTop: 4 }}
-                          />
-                        </label>
-                        <label className="campo">
-                          <small>Wompi Integrity Secret</small>
-                          <input
-                            type="password"
-                            value={formEmpresa.wompiIntegritySecret}
-                            onChange={(e) => setFormEmpresa((prev) => ({ ...prev, wompiIntegritySecret: e.target.value }))}
-                            placeholder="Dejar vacío para conservar"
-                            style={{ width: '100%', marginTop: 4 }}
-                          />
-                        </label>
-                        <label className="campo">
-                          <small>Wompi Events Secret (Webhook)</small>
-                          <input
-                            type="password"
-                            value={formEmpresa.wompiEventsSecret}
-                            onChange={(e) => setFormEmpresa((prev) => ({ ...prev, wompiEventsSecret: e.target.value }))}
-                            placeholder="Dejar vacío para conservar"
-                            style={{ width: '100%', marginTop: 4 }}
-                          />
-                        </label>
-                        <div className="campo">
-                          <small>Modo pasarela Wompi</small>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
-                            <Toggle
-                              checked={formEmpresa.wompiSandbox}
-                              onChange={(v) => setFormEmpresa((prev) => ({ ...prev, wompiSandbox: v }))}
-                            />
-                            <span style={{ fontSize: 12.5 }}>
-                              {formEmpresa.wompiSandbox ? 'Pruebas (Sandbox)' : 'Producción en vivo'}
-                            </span>
-                          </div>
-                        </div>
-                        <div className="campo" style={{ gridColumn: '1 / -1' }}>
-                          <small>URL de Webhook Wompi (copiar en tu panel Wompi)</small>
-                          <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
-                            <input readOnly value={webhookUrl} className="mono" style={{ flex: 1, fontSize: 12 }} />
-                            <Btn
-                              type="button"
-                              size="xs"
-                              variant="outline"
-                              onClick={() => {
-                                void navigator.clipboard?.writeText(webhookUrl);
-                                toast({ tone: 'ok', title: 'Webhook URL copiada' });
-                              }}
-                            >
-                              Copiar
-                            </Btn>
-                          </div>
-                        </div>
-                      </>
-                    )}
-                  </>
-                ) : (
-                  <div
-                    style={{
-                      gridColumn: '1 / -1',
-                      background: '#F8FAFC',
-                      border: '1px solid #E2E8F0',
-                      borderRadius: 8,
-                      padding: '10px 12px',
-                      fontSize: 12.5,
-                      color: '#334155',
-                      lineHeight: 1.45,
-                    }}
-                  >
-                    <strong>Pagos en línea (PSE / Nequi / Tarjetas):</strong> la conexión bancaria y llaves de pasarela son configuradas
-                    por el equipo técnico de <strong>Vértika</strong>. Aquí solo necesitas mantener tu <strong>Llave Bre-B</strong> y los datos del conjunto.
+                      )}
+                    </div>
                   </div>
-                )}
+                </div>
 
                 <div
                   className="campo"
