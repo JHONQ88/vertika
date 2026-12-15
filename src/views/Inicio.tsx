@@ -11,6 +11,12 @@ import { descargarArchivo, generarInformeConsejoMensualHTML } from '../domain/re
 import { fmtMoney, fmtNum, fmtPeriodo, hoyISO } from '../domain/format';
 import { puedeFuncion, useMatrizRoles, type PermisoFuncion } from '../domain/roles';
 import { PagoSuscripcionModal } from '../components/PagoSuscripcionModal';
+import {
+  calcularEstadoPuestaEnMarcha,
+  estaGuiaOculta,
+  marcarCobroIniciado,
+  ocultarGuia,
+} from '../domain/onboarding';
 import { saludoPorRol } from '../domain/texto';
 import {
   acciones,
@@ -49,15 +55,15 @@ export function Inicio(props: VistaProps) {
   // E1 (QA): si el resumen del servidor falla, los KPIs NO deben verse como
   // $ 0 silenciosos: se avisa explícitamente que no cargaron.
   const [errorResumen, setErrorResumen] = useState<string | null>(null);
-  const [ocultasIds, setOcultasIds] = useState<Record<string, boolean>>({});
-  const guiaOculta = (() => {
-    if (ocultasIds[empresa.id]) return true;
-    try {
-      return localStorage.getItem(`vertika.guia_oculta.${empresa.id}`) === '1';
-    } catch {
-      return false;
-    }
-  })();
+  const [guiaTick, setGuiaTick] = useState(0);
+  const guiaOculta = estaGuiaOculta(empresa.id) && guiaTick >= 0;
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onUpdate = () => setGuiaTick((t) => t + 1);
+    window.addEventListener('vertika:guia-updated', onUpdate);
+    return () => window.removeEventListener('vertika:guia-updated', onUpdate);
+  }, []);
 
   useEffect(() => {
     if (!sinLibros) return;
@@ -318,6 +324,12 @@ export function Inicio(props: VistaProps) {
     ? (resumenApi?.bancosDisponible ?? 0)
     : disponiblesBancosLocal;
 
+  useEffect(() => {
+    if (resumenCartera.total > 0 || disponiblesBancos > 0) {
+      marcarCobroIniciado(empresa.id);
+    }
+  }, [empresa.id, resumenCartera.total, disponiblesBancos]);
+
   const saldoFondoImprevistos = useMemo(
     () =>
       sinLibros
@@ -535,116 +547,99 @@ export function Inicio(props: VistaProps) {
 
       {!esLectura &&
         !guiaOculta &&
-        (unidadesEmpresa.length === 0 ||
-          (resumenCartera.total === 0 &&
-            disponiblesBancos === 0 &&
-            !estado.comprobantes.some((c) => c.empresaId === empresa.id && c.tipo === 'CC'))) && (() => {
-          const canalesActivos: string[] = [];
-          if ((empresa.llaveBreB ?? '').trim()) canalesActivos.push('Bre-B');
-          if ((empresa.numeroCuentaRecaudo ?? '').trim()) canalesActivos.push('Cuenta bancaria');
-          if ((empresa.codigoConvenio ?? '').trim()) canalesActivos.push('Convenio');
-          if ((empresa.linkPagoExterno ?? '').trim()) canalesActivos.push('Link de pago');
-          if (empresa.wompiConfigurado || empresa.placetopayConfigurado) canalesActivos.push('Pasarela automática');
-          const pasoCuentaOk = canalesActivos.length > 0;
-          const pasoUnidadesOk = unidadesEmpresa.length > 0;
-          const pasoPresupuestoOk =
-            resumenPresupuesto.presupuesto > 0 ||
-            DATOS.rubros.some((r) => r.empresaId === empresa.id && r.presupuestoAnual > 0);
-          const pasoCobroOk =
-            resumenCartera.total > 0 ||
-            disponiblesBancos > 0 ||
-            estado.comprobantes.some((c) => c.empresaId === empresa.id && c.tipo === 'CC');
-          const completados = [pasoCuentaOk, pasoUnidadesOk, pasoPresupuestoOk, pasoCobroOk].filter(Boolean).length;
+        (() => {
+          const p = calcularEstadoPuestaEnMarcha(empresa, estado, {
+            resumenCarteraTotal: resumenCartera.total,
+            disponiblesBancos,
+            resumenPresupuesto: resumenPresupuesto.presupuesto,
+          });
+          if (!p.debeMostrarse) return null;
           return (
             <Card
               title="Puesta en marcha · Cómo empezar paso a paso"
-              subtitle={`Sigue este orden para dejar ${empresa.nombreCorto} operando sin reprocesos (${completados}/4 completados)`}
+              subtitle={`Sigue este orden para dejar ${empresa.nombreCorto} operando sin reprocesos (${p.completados}/4 completados)`}
               actions={
-                <Btn
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => {
-                    try {
-                      localStorage.setItem(`vertika.guia_oculta.${empresa.id}`, '1');
-                    } catch {
-                      /* noop */
-                    }
-                    setOcultasIds((prev) => ({ ...prev, [empresa.id]: true }));
-                  }}
-                >
+                <Btn size="xs" variant="ghost" onClick={() => ocultarGuia(empresa.id)}>
                   Ocultar guía
                 </Btn>
               }
               padded
             >
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
-                <div style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '10px 12px', background: pasoCuentaOk ? '#F0FDF4' : '#FAFAFA' }}>
+                <div style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '10px 12px', background: p.pasoUnidadesOk ? '#F0FDF4' : '#FAFAFA' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                    <strong style={{ fontSize: 13 }}>1. Canales de recaudo</strong>
-                    <Badge tone={pasoCuentaOk ? 'ok' : 'warn'}>{pasoCuentaOk ? 'Listo' : 'Pendiente'}</Badge>
-                  </div>
-                  <p style={{ margin: '0 0 8px', fontSize: 12, color: 'var(--ink-2)' }}>
-                    {pasoCuentaOk
-                      ? `Activos: ${canalesActivos.join(' · ')}.`
-                      : 'Activa al menos un canal (Llave Bre-B, cuenta bancaria, convenio o link de pago) para que el residente pueda pagar.'}
-                  </p>
-                  <Btn size="xs" variant={pasoCuentaOk ? 'ghost' : 'outline'} onClick={() => setView('ajustes')}>
-                    {pasoCuentaOk ? 'Revisar canales' : 'Configurar recaudo'}
-                  </Btn>
-                </div>
-
-                <div style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '10px 12px', background: pasoUnidadesOk ? '#F0FDF4' : '#FAFAFA' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                    <strong style={{ fontSize: 13 }}>2. Unidades y propietarios</strong>
-                    <Badge tone={pasoUnidadesOk ? 'ok' : 'warn'}>
-                      {pasoUnidadesOk ? `${unidadesEmpresa.length} uds` : 'Pendiente'}
+                    <strong style={{ fontSize: 13 }}>1. Unidades y propietarios</strong>
+                    <Badge tone={p.pasoUnidadesOk ? 'ok' : 'warn'}>
+                      {p.pasoUnidadesOk ? `${p.unidadesCount} uds` : 'Pendiente'}
                     </Badge>
                   </div>
                   <p style={{ margin: '0 0 8px', fontSize: 12, color: 'var(--ink-2)' }}>
-                    Importa tu Excel de censo (crea apartamentos y propietarios a la vez) o créalos uno a uno.
+                    Importa tu Excel de censo (crea apartamentos, coeficientes y propietarios a la vez) o créalos uno a uno.
                   </p>
                   <Btn
                     size="xs"
-                    variant={pasoUnidadesOk ? 'ghost' : 'primary'}
+                    variant={p.pasoUnidadesOk ? 'ghost' : 'primary'}
                     onClick={() => setView('unidades')}
                   >
-                    {pasoUnidadesOk ? 'Ver unidades' : 'Cargar censo / unidades'}
+                    {p.pasoUnidadesOk ? 'Ver unidades' : 'Cargar censo / unidades'}
                   </Btn>
                 </div>
 
-                <div style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '10px 12px', background: pasoPresupuestoOk ? '#F0FDF4' : '#FAFAFA' }}>
+                <div style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '10px 12px', background: p.pasoPresupuestoOk ? '#F0FDF4' : '#FAFAFA' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                    <strong style={{ fontSize: 13 }}>3. Presupuesto y Contador</strong>
-                    <Badge tone={pasoPresupuestoOk ? 'ok' : 'neutral'}>
-                      {pasoPresupuestoOk ? 'Base lista' : 'Revisar'}
+                    <strong style={{ fontSize: 13 }}>2. Presupuesto y cuota</strong>
+                    <Badge tone={p.pasoPresupuestoOk ? 'ok' : 'neutral'}>
+                      {p.pasoPresupuestoOk ? 'Base lista' : 'Pendiente'}
                     </Badge>
                   </div>
                   <p style={{ margin: '0 0 8px', fontSize: 12, color: 'var(--ink-2)' }}>
-                    Admin: define los techos del presupuesto anual aprobado por asamblea. Contador: carga el Balance de corte (Saldos iniciales) antes de operar el mes.
+                    Carga los rubros del presupuesto anual aprobado y define si cobras por coeficiente o cuota fija.
                   </p>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                    <Btn size="xs" variant="outline" onClick={() => setView('presupuesto')}>
+                    <Btn size="xs" variant={p.pasoPresupuestoOk ? 'ghost' : 'primary'} onClick={() => setView('presupuesto')}>
                       Presupuesto
                     </Btn>
-                    <Btn size="xs" variant="ghost" onClick={() => setView(esAdmin ? 'ajustes' : 'maestros')}>
-                      {esAdmin ? 'Invitar contador' : 'Saldos iniciales'}
+                    <Btn size="xs" variant="outline" onClick={() => setView('ajustes')}>
+                      Modalidad de cobro
                     </Btn>
                   </div>
                 </div>
 
-                <div style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '10px 12px', background: pasoCobroOk ? '#F0FDF4' : '#FAFAFA' }}>
+                <div style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '10px 12px', background: p.pasoRecaudoOk ? '#F0FDF4' : '#FAFAFA' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <strong style={{ fontSize: 13 }}>3. Canales de recaudo y Contador</strong>
+                    <Badge tone={p.pasoRecaudoOk ? 'ok' : 'warn'}>{p.pasoRecaudoOk ? 'Listo' : 'Pendiente'}</Badge>
+                  </div>
+                  <p style={{ margin: '0 0 8px', fontSize: 12, color: 'var(--ink-2)' }}>
+                    {p.pasoRecaudoOk
+                      ? `Activos: ${p.canalesActivos.join(' · ')}. Si trabajas con contador, invítalo para subir Saldos iniciales.`
+                      : 'Configura dónde pagan los residentes (Bre-B, banco, convenio o Wompi) e invita al Contador para cargar Saldos iniciales.'}
+                  </p>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <Btn size="xs" variant={p.pasoRecaudoOk ? 'ghost' : 'primary'} onClick={() => setView('ajustes')}>
+                      {p.pasoRecaudoOk ? 'Revisar recaudo / Contador' : 'Configurar recaudo'}
+                    </Btn>
+                    {!esAdmin && (
+                      <Btn size="xs" variant="outline" onClick={() => setView('maestros')}>
+                        Saldos iniciales
+                      </Btn>
+                    )}
+                  </div>
+                </div>
+
+                <div style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '10px 12px', background: p.pasoCobroOk ? '#F0FDF4' : '#FAFAFA' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                     <strong style={{ fontSize: 13 }}>4. Primer cobro y Portal</strong>
-                    <Badge tone={pasoCobroOk ? 'ok' : 'neutral'}>{pasoCobroOk ? 'Listo' : 'Siguiente'}</Badge>
+                    <Badge tone={p.pasoCobroOk ? 'ok' : 'neutral'}>{p.pasoCobroOk ? 'Listo' : 'Siguiente'}</Badge>
                   </div>
                   <p style={{ margin: '0 0 8px', fontSize: 12, color: 'var(--ink-2)' }}>
                     Causa las cuotas del mes en Cartera y comparte el enlace del Portal de residentes por WhatsApp o correo.
                   </p>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                    <Btn size="xs" variant="outline" onClick={() => setView('cartera')}>
+                    <Btn size="xs" variant={p.pasoCobroOk ? 'ghost' : 'primary'} onClick={() => setView('cartera')}>
                       Ir a Cartera
                     </Btn>
-                    <Btn size="xs" variant="ghost" onClick={() => setView('portal-cobros')}>
+                    <Btn size="xs" variant="outline" onClick={() => setView('portal-cobros')}>
                       Portal cobros
                     </Btn>
                   </div>

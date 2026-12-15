@@ -1581,6 +1581,16 @@ export const acciones = {
           comprobantes: [...state.comprobantes, res.comprobante],
           auditoria: [res.auditoria, ...state.auditoria].slice(0, 200),
         });
+        try {
+          if (typeof localStorage !== 'undefined') {
+            localStorage.setItem(`vertika.cobro_iniciado.${empresa.id}`, '1');
+          }
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('vertika:guia-updated'));
+          }
+        } catch {
+          /* noop */
+        }
         setSyncStatus({ syncing: false, lastError: null });
         return {
           ok: true,
@@ -1731,6 +1741,16 @@ export const acciones = {
       comprobantes: [...state.comprobantes, comp],
       auditoria: [ev, ...state.auditoria].slice(0, 200),
     });
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(`vertika.cobro_iniciado.${empresa.id}`, '1');
+      }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('vertika:guia-updated'));
+      }
+    } catch {
+      /* noop */
+    }
     return { ok: true, comprobante: comp, detalle: `${comp.tipo}-${comp.consecutivo} · ${units.length} unidades` };
   },
 

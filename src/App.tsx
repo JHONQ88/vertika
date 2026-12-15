@@ -11,6 +11,7 @@ import { apiEnabled, DEMO_MODE_ENABLED, type AdminSupportSessionResponse } from 
 import { AuthModal } from './components/AuthModal';
 import { AuthScreen } from './components/AuthScreen';
 import { NuevaCopropiedadModal } from './components/NuevaCopropiedadModal';
+import { OnboardingBar } from './components/OnboardingBar';
 import { Badge, Btn, ErrorBoundary, ToastStack } from './components/ui';
 import { MODO_COUNT, vistaPermitidaParaRol, type FiltrosVista, type Toast, type ToastData, type ViewKey, type VistaProps } from './ui-types';
 import { Inicio } from './views/Inicio';
@@ -579,11 +580,20 @@ export default function App() {
               </div>
             </div>
           ) : (
-            <Suspense fallback={<div className="vista"><div className="card">Cargando módulo…</div></div>}>
-              <ErrorBoundary key={`${view}-${empresa.id}`} nombreVista={view}>
-                {renderVista()}
-              </ErrorBoundary>
-            </Suspense>
+            <>
+              <OnboardingBar
+                empresa={empresa}
+                estado={estado}
+                view={view}
+                setView={irA}
+                userRole={auth.user.rol}
+              />
+              <Suspense fallback={<div className="vista"><div className="card">Cargando módulo…</div></div>}>
+                <ErrorBoundary key={`${view}-${empresa.id}`} nombreVista={view}>
+                  {renderVista()}
+                </ErrorBoundary>
+              </Suspense>
+            </>
           )}
         </main>
       </div>
