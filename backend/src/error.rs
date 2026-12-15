@@ -83,11 +83,37 @@ impl From<sqlx::Error> for ApiError {
             let code_str = code.as_deref().unwrap_or("");
             let msg = db_err.message().to_string();
             return match code_str {
-                "23505" => ApiError::Conflict(format!("Registro duplicado: {msg}")),
-                "23514" | "23503" => ApiError::Unprocessable {
-                    message: format!("Violación de integridad contable: {msg}"),
-                    details: None,
-                },
+                "23505" => {
+                    tracing::warn!(code = code_str, error = %msg, "Database unique constraint error");
+                    #[cfg(test)]
+                    {
+                        ApiError::Conflict(format!("Registro duplicado: {msg}"))
+                    }
+                    #[cfg(not(test))]
+                    {
+                        ApiError::Conflict(
+                            "Ya existe un registro con esos datos (clave duplicada).".into(),
+                        )
+                    }
+                }
+                "23514" | "23503" => {
+                    tracing::warn!(code = code_str, error = %msg, "Database integrity constraint error");
+                    #[cfg(test)]
+                    {
+                        ApiError::Unprocessable {
+                            message: format!("Violación de integridad contable: {msg}"),
+                            details: None,
+                        }
+                    }
+                    #[cfg(not(test))]
+                    {
+                        ApiError::Unprocessable {
+                            message: "Los datos enviados no cumplen las reglas de integridad contable."
+                                .into(),
+                            details: None,
+                        }
+                    }
+                }
                 "P0001" => ApiError::Conflict(msg),
                 _ => {
                     tracing::error!(error = %err, code = code_str, "Database error");

@@ -763,6 +763,12 @@ pub struct UpsertUnitRequest {
     pub parqueadero: String,
     #[serde(rename = "cuartoUtil", alias = "cuarto_util", default)]
     pub cuarto_util: String,
+    #[serde(rename = "propietarioDocumento", alias = "propietario_documento", default)]
+    pub propietario_documento: Option<String>,
+    #[serde(rename = "propietarioTelefono", alias = "propietario_telefono", default)]
+    pub propietario_telefono: Option<String>,
+    #[serde(rename = "propietarioEmail", alias = "propietario_email", default)]
+    pub propietario_email: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

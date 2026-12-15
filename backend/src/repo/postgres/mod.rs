@@ -696,17 +696,52 @@ impl PostgresRepo {
 
     pub(super) async fn resolve_optional_fk(
         tx: &mut Transaction<'_, Postgres>,
+        company_uuid: Uuid,
         table: &str,
         external_id: Option<&str>,
     ) -> Result<Option<Uuid>, ApiError> {
         let Some(ext) = external_id.filter(|s| !s.trim().is_empty()) else {
             return Ok(None);
         };
-        let query = format!("SELECT id FROM {table} WHERE clave_externa = $1 OR id::text = $1 LIMIT 1");
-        let uuid: Option<Uuid> = sqlx::query_scalar(&query)
-            .bind(ext)
-            .fetch_optional(&mut **tx)
-            .await?;
+        let uuid: Option<Uuid> = match table {
+            "terceros" => {
+                sqlx::query_scalar(
+                    "SELECT id FROM terceros
+                      WHERE (copropiedad_id = $2 OR copropiedad_id IS NULL)
+                        AND (clave_externa = $1 OR id::text = $1)
+                      LIMIT 1",
+                )
+                .bind(ext)
+                .bind(company_uuid)
+                .fetch_optional(&mut **tx)
+                .await?
+            }
+            "unidades_inmobiliarias" => {
+                sqlx::query_scalar(
+                    "SELECT id FROM unidades_inmobiliarias
+                      WHERE copropiedad_id = $2
+                        AND (clave_externa = $1 OR id::text = $1)
+                      LIMIT 1",
+                )
+                .bind(ext)
+                .bind(company_uuid)
+                .fetch_optional(&mut **tx)
+                .await?
+            }
+            "rubros_presupuestales" => {
+                sqlx::query_scalar(
+                    "SELECT id FROM rubros_presupuestales
+                      WHERE copropiedad_id = $2
+                        AND (clave_externa = $1 OR id::text = $1)
+                      LIMIT 1",
+                )
+                .bind(ext)
+                .bind(company_uuid)
+                .fetch_optional(&mut **tx)
+                .await?
+            }
+            _ => return Err(ApiError::Internal("Tabla FK no permitida.".into())),
+        };
         Ok(uuid)
     }
 
@@ -809,14 +844,23 @@ impl PostgresRepo {
         .await?;
 
         for (idx, l) in normalized.iter().enumerate() {
-            let unit_uuid =
-                Self::resolve_optional_fk(tx, "unidades_inmobiliarias", l.unidad_id.as_deref())
-                    .await?;
+            let unit_uuid = Self::resolve_optional_fk(
+                tx,
+                company.uuid,
+                "unidades_inmobiliarias",
+                l.unidad_id.as_deref(),
+            )
+            .await?;
             let tp_uuid =
-                Self::resolve_optional_fk(tx, "terceros", l.tercero_id.as_deref()).await?;
-            let rub_uuid =
-                Self::resolve_optional_fk(tx, "rubros_presupuestales", l.rubro_id.as_deref())
+                Self::resolve_optional_fk(tx, company.uuid, "terceros", l.tercero_id.as_deref())
                     .await?;
+            let rub_uuid = Self::resolve_optional_fk(
+                tx,
+                company.uuid,
+                "rubros_presupuestales",
+                l.rubro_id.as_deref(),
+            )
+            .await?;
 
             sqlx::query(
                 "INSERT INTO movimientos_ledger (

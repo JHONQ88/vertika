@@ -4103,11 +4103,19 @@ impl MemoryRepo {
         if req.coeficiente <= Decimal::ZERO {
             return Err(ApiError::unprocessable("El coeficiente debe ser mayor a cero."));
         }
-        if !g.datos.terceros.iter().any(|t| t.id == req.propietario_id) {
+        if !g.datos.terceros.iter().any(|t| {
+            t.id == req.propietario_id
+                && (t.empresa_id.as_deref() == Some(company_id) || t.empresa_id.is_none())
+        }) {
             return Err(ApiError::BadRequest("El propietario indicado no existe.".into()));
         }
         if let Some(arr) = &req.arrendatario_id {
-            if !arr.is_empty() && !g.datos.terceros.iter().any(|t| &t.id == arr) {
+            if !arr.trim().is_empty()
+                && !g.datos.terceros.iter().any(|t| {
+                    &t.id == arr
+                        && (t.empresa_id.as_deref() == Some(company_id) || t.empresa_id.is_none())
+                })
+            {
                 return Err(ApiError::BadRequest("El arrendatario indicado no existe.".into()));
             }
         }
@@ -4171,8 +4179,26 @@ impl MemoryRepo {
         if req.coeficiente <= Decimal::ZERO {
             return Err(ApiError::unprocessable("El coeficiente debe ser mayor a cero."));
         }
-        if !g.datos.terceros.iter().any(|t| t.id == req.propietario_id) {
+        if !g.datos.terceros.iter().any(|t| {
+            t.id == req.propietario_id
+                && (t.empresa_id.as_deref() == Some(company_id) || t.empresa_id.is_none())
+        }) {
             return Err(ApiError::BadRequest("El propietario indicado no existe.".into()));
+        }
+        if let Some(arr) = &req.arrendatario_id {
+            if !arr.trim().is_empty()
+                && !g.datos.terceros.iter().any(|t| {
+                    &t.id == arr
+                        && (t.empresa_id.as_deref() == Some(company_id) || t.empresa_id.is_none())
+                })
+            {
+                return Err(ApiError::BadRequest("El arrendatario indicado no existe.".into()));
+            }
+        }
+        if matches!(req.propietario_documento.as_deref().map(str::trim), Some("")) {
+            return Err(ApiError::unprocessable(
+                "El documento del propietario no puede quedar vacío.",
+            ));
         }
         let idx = g
             .datos
@@ -4182,7 +4208,12 @@ impl MemoryRepo {
             .ok_or_else(|| ApiError::NotFound(format!("Unidad '{unit_id}' no encontrada.")))?;
 
         let arr_clean = req.arrendatario_id.filter(|s| !s.trim().is_empty());
-        let codigo_unidad = derive_codigo_unidad(&req.torre, &req.numero, &req.codigo_unidad);
+        let existing_codigo = g.datos.units[idx].codigo_unidad.trim().to_string();
+        let codigo_unidad = if existing_codigo.is_empty() {
+            derive_codigo_unidad(&req.torre, &req.numero, &req.codigo_unidad)
+        } else {
+            existing_codigo
+        };
         let tipo_ocupacion = normalize_tipo_ocupacion(&req.tipo_ocupacion, arr_clean.is_some());
         g.datos.units[idx].torre = req.torre.trim().into();
         g.datos.units[idx].numero = req.numero.trim().into();
@@ -4190,7 +4221,7 @@ impl MemoryRepo {
         g.datos.units[idx].area = req.area;
         g.datos.units[idx].coeficiente = req.coeficiente;
         g.datos.units[idx].matricula = req.matricula.trim().into();
-        g.datos.units[idx].propietario_id = req.propietario_id;
+        g.datos.units[idx].propietario_id = req.propietario_id.clone();
         g.datos.units[idx].arrendatario_id = arr_clean;
         g.datos.units[idx].cartera_congelada = req.cartera_congelada;
         g.datos.units[idx].codigo_unidad = codigo_unidad;
@@ -4201,6 +4232,26 @@ impl MemoryRepo {
         g.datos.units[idx].parqueadero = req.parqueadero.trim().into();
         g.datos.units[idx].cuarto_util = req.cuarto_util.trim().into();
         let updated = g.datos.units[idx].clone();
+
+        if req.propietario_documento.is_some()
+            || req.propietario_telefono.is_some()
+            || req.propietario_email.is_some()
+        {
+            if let Some(tp) = g.datos.terceros.iter_mut().find(|t| {
+                t.id == req.propietario_id
+                    && (t.empresa_id.as_deref() == Some(company_id) || t.empresa_id.is_none())
+            }) {
+                if let Some(doc) = req.propietario_documento.as_deref().map(str::trim) {
+                    tp.documento = doc.to_string();
+                }
+                if let Some(tel) = req.propietario_telefono.as_deref().map(str::trim) {
+                    tp.telefono = tel.to_string();
+                }
+                if let Some(email) = req.propietario_email.as_deref().map(str::trim) {
+                    tp.email = email.to_string();
+                }
+            }
+        }
 
         let ev = Self::make_audit(
             company_id,

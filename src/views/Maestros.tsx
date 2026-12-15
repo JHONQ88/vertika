@@ -695,55 +695,46 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
       parqueadero: unidadForm.parqueadero.trim(),
       cuartoUtil: unidadForm.cuartoUtil.trim(),
     };
+    const contactoExtra: {
+      propietarioDocumento?: string;
+      propietarioTelefono?: string;
+      propietarioEmail?: string;
+    } = {};
+    if (editandoUnidadId && unidadForm.propietarioId) {
+      const propActual = todosTerceros.find((t) => t.id === unidadForm.propietarioId);
+      const docNuevo = propContactoForm.documento.trim();
+      const telNuevo = propContactoForm.telefono.trim();
+      const emailNuevo = propContactoForm.email.trim();
+      if (propActual) {
+        if (!docNuevo) {
+          toast({
+            tone: 'error',
+            title: 'Cédula / NIT requerido',
+            msg: 'El documento del propietario no puede quedar vacío.',
+          });
+          return;
+        }
+        if (
+          docNuevo !== propActual.documento ||
+          telNuevo !== (propActual.telefono ?? '') ||
+          emailNuevo !== (propActual.email ?? '')
+        ) {
+          contactoExtra.propietarioDocumento = docNuevo;
+          contactoExtra.propietarioTelefono = telNuevo;
+          contactoExtra.propietarioEmail = emailNuevo;
+        }
+      }
+    }
     setGuardando(true);
     try {
       const res = editandoUnidadId
-        ? await acciones.actualizarUnidad(editandoUnidadId, payload)
+        ? await acciones.actualizarUnidad(editandoUnidadId, { ...payload, ...contactoExtra })
         : await acciones.crearUnidad(payload);
       if (res.ok) {
-        let avisoContacto = '';
-        if (editandoUnidadId && unidadForm.propietarioId) {
-          const propActual = todosTerceros.find((t) => t.id === unidadForm.propietarioId);
-          const docNuevo = propContactoForm.documento.trim();
-          const telNuevo = propContactoForm.telefono.trim();
-          const emailNuevo = propContactoForm.email.trim();
-          if (
-            propActual &&
-            docNuevo &&
-            (docNuevo !== propActual.documento ||
-              telNuevo !== (propActual.telefono ?? '') ||
-              emailNuevo !== (propActual.email ?? ''))
-          ) {
-            const resProp = await acciones.actualizarTercero(propActual.id, {
-              nombre: propActual.nombre,
-              tipo: propActual.tipo,
-              documento: docNuevo,
-              dv: propActual.dv,
-              email: emailNuevo,
-              telefono: telNuevo,
-              ciudad: propActual.ciudad,
-              retefuentePct: propActual.retefuentePct,
-              reteicaPct: propActual.reteicaPct,
-              reteivaPct: propActual.reteivaPct,
-              noObligado: propActual.noObligado,
-              regimenEspecial: propActual.regimenEspecial,
-              tipoDocumento: propActual.tipoDocumento,
-              direccion: propActual.direccion,
-              codigoDaneMpio: propActual.codigoDaneMpio,
-              codigoPais: propActual.codigoPais,
-              banco: propActual.banco,
-              tipoCuenta: propActual.tipoCuenta,
-              cuentaBancaria: propActual.cuentaBancaria,
-            });
-            if (!resProp.ok) {
-              avisoContacto = ` (contacto no actualizado: ${resProp.error})`;
-            }
-          }
-        }
         toast({
-          tone: avisoContacto ? 'info' : 'ok',
+          tone: 'ok',
           title: editandoUnidadId ? 'Unidad actualizada' : 'Unidad creada',
-          msg: `${res.detalle}${avisoContacto}`,
+          msg: res.detalle,
         });
         setModalUnidad(false);
       } else {

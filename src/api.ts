@@ -239,6 +239,9 @@ export interface UpsertUnitPayload {
   numResidentes?: number;
   parqueadero?: string;
   cuartoUtil?: string;
+  propietarioDocumento?: string;
+  propietarioTelefono?: string;
+  propietarioEmail?: string;
 }
 
 export interface UpsertThirdPartyPayload {

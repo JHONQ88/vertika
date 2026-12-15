@@ -12,12 +12,17 @@ impl PostgresRepo {
         }
         let mut tx = self.db.pool.begin().await?;
         let company = Self::resolve_company_tx(&mut tx, company_id).await?;
-        let prop_uuid = Self::resolve_optional_fk(&mut tx, "terceros", Some(&req.propietario_id))
-            .await?
-            .ok_or_else(|| ApiError::BadRequest("El propietario indicado no existe.".into()))?;
+        let prop_uuid = Self::resolve_optional_fk(
+            &mut tx,
+            company.uuid,
+            "terceros",
+            Some(&req.propietario_id),
+        )
+        .await?
+        .ok_or_else(|| ApiError::BadRequest("El propietario indicado no existe.".into()))?;
         let arr_uuid = match req.arrendatario_id.as_deref().filter(|s| !s.trim().is_empty()) {
             Some(arr) => Some(
-                Self::resolve_optional_fk(&mut tx, "terceros", Some(arr))
+                Self::resolve_optional_fk(&mut tx, company.uuid, "terceros", Some(arr))
                     .await?
                     .ok_or_else(|| ApiError::BadRequest("El arrendatario indicado no existe.".into()))?,
             ),
@@ -127,10 +132,17 @@ impl PostgresRepo {
         if req.coeficiente <= Decimal::ZERO {
             return Err(ApiError::unprocessable("El coeficiente debe ser mayor a cero."));
         }
+        let prop_doc_opt = req.propietario_documento.as_deref().map(str::trim);
+        if matches!(prop_doc_opt, Some("")) {
+            return Err(ApiError::unprocessable(
+                "El documento del propietario no puede quedar vacío.",
+            ));
+        }
         let mut tx = self.db.pool.begin().await?;
         let company = Self::resolve_company_tx(&mut tx, company_id).await?;
         let unit_row = sqlx::query(
-            "SELECT id, COALESCE(clave_externa, id::text) AS ext_id
+            "SELECT id, COALESCE(clave_externa, id::text) AS ext_id,
+                    COALESCE(codigo_unidad, '') AS codigo_unidad
                FROM unidades_inmobiliarias
               WHERE copropiedad_id = $1 AND (clave_externa = $2 OR id::text = $2)",
         )
@@ -141,20 +153,30 @@ impl PostgresRepo {
         .ok_or_else(|| ApiError::NotFound(format!("Unidad '{unit_id}' no encontrada.")))?;
         let uid: Uuid = unit_row.try_get("id")?;
         let ext_id: String = unit_row.try_get("ext_id")?;
+        let existing_codigo: String = unit_row.try_get("codigo_unidad")?;
 
-        let prop_uuid = Self::resolve_optional_fk(&mut tx, "terceros", Some(&req.propietario_id))
-            .await?
-            .ok_or_else(|| ApiError::BadRequest("El propietario indicado no existe.".into()))?;
+        let prop_uuid = Self::resolve_optional_fk(
+            &mut tx,
+            company.uuid,
+            "terceros",
+            Some(&req.propietario_id),
+        )
+        .await?
+        .ok_or_else(|| ApiError::BadRequest("El propietario indicado no existe.".into()))?;
         let arr_uuid = match req.arrendatario_id.as_deref().filter(|s| !s.trim().is_empty()) {
             Some(arr) => Some(
-                Self::resolve_optional_fk(&mut tx, "terceros", Some(arr))
+                Self::resolve_optional_fk(&mut tx, company.uuid, "terceros", Some(arr))
                     .await?
                     .ok_or_else(|| ApiError::BadRequest("El arrendatario indicado no existe.".into()))?,
             ),
             None => None,
         };
 
-        let codigo_unidad = derive_codigo_unidad(&req.torre, &req.numero, &req.codigo_unidad);
+        let codigo_unidad = if existing_codigo.trim().is_empty() {
+            derive_codigo_unidad(&req.torre, &req.numero, &req.codigo_unidad)
+        } else {
+            existing_codigo.trim().to_string()
+        };
         let tipo_ocupacion = normalize_tipo_ocupacion(&req.tipo_ocupacion, arr_uuid.is_some());
         let inmob = req.inmobiliaria.trim().to_string();
         let parq = req.parqueadero.trim().to_string();
@@ -208,6 +230,28 @@ impl PostgresRepo {
             )
             .bind(uid)
             .bind(arr_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        if prop_doc_opt.is_some()
+            || req.propietario_telefono.is_some()
+            || req.propietario_email.is_some()
+        {
+            let prop_tel_opt = req.propietario_telefono.as_deref().map(str::trim);
+            let prop_email_opt = req.propietario_email.as_deref().map(str::trim);
+            sqlx::query(
+                "UPDATE terceros
+                    SET documento = COALESCE($2, documento),
+                        telefono  = COALESCE($3, telefono),
+                        email     = COALESCE($4, email)
+                  WHERE id = $1 AND (copropiedad_id = $5 OR copropiedad_id IS NULL)",
+            )
+            .bind(prop_uuid)
+            .bind(prop_doc_opt)
+            .bind(prop_tel_opt)
+            .bind(prop_email_opt)
+            .bind(company.uuid)
             .execute(&mut *tx)
             .await?;
         }
@@ -1499,6 +1543,36 @@ impl PostgresRepo {
         let mut new_units = Vec::new();
         let mut new_terceros = Vec::new();
 
+        let mut tp_ids: Vec<Uuid> = Vec::new();
+        let mut tp_exts: Vec<String> = Vec::new();
+        let mut tp_nombres: Vec<String> = Vec::new();
+        let mut tp_tipos: Vec<String> = Vec::new();
+        let mut tp_docs: Vec<String> = Vec::new();
+        let mut tp_emails: Vec<String> = Vec::new();
+        let mut tp_tels: Vec<String> = Vec::new();
+
+        let mut u_ids: Vec<Uuid> = Vec::new();
+        let mut u_exts: Vec<String> = Vec::new();
+        let mut u_torres: Vec<String> = Vec::new();
+        let mut u_numeros: Vec<String> = Vec::new();
+        let mut u_tipos: Vec<String> = Vec::new();
+        let mut u_areas: Vec<Decimal> = Vec::new();
+        let mut u_matriculas: Vec<String> = Vec::new();
+        let mut u_coefs: Vec<Decimal> = Vec::new();
+        let mut u_arrendados: Vec<bool> = Vec::new();
+        let mut u_congeladas: Vec<bool> = Vec::new();
+        let mut u_codigos: Vec<String> = Vec::new();
+        let mut u_pisos: Vec<Option<i16>> = Vec::new();
+        let mut u_ocupaciones: Vec<String> = Vec::new();
+        let mut u_inmobs: Vec<String> = Vec::new();
+        let mut u_num_res: Vec<i16> = Vec::new();
+        let mut u_parqs: Vec<String> = Vec::new();
+        let mut u_cus: Vec<String> = Vec::new();
+
+        let mut v_unit_ids: Vec<Uuid> = Vec::new();
+        let mut v_tp_ids: Vec<Uuid> = Vec::new();
+        let mut v_roles: Vec<String> = Vec::new();
+
         for (idx, row) in rows.into_iter().enumerate() {
             let torre = row.torre.trim().to_string();
             let numero = row.numero.trim().to_string();
@@ -1540,23 +1614,13 @@ impl PostgresRepo {
                     };
                     let email = row.propietario_email.trim().to_string();
                     let telefono = row.propietario_telefono.trim().to_string();
-                    sqlx::query(
-                        "INSERT INTO terceros (
-                            id, clave_externa, copropiedad_id, nombre, tipo, documento, dv,
-                            email, telefono, ciudad, retefuente_pct, reteica_pct, reteiva_pct,
-                            regimen_especial, no_obligado
-                        ) VALUES ($1,$2,$3,$4,'PROPIETARIO',$5,NULL,$6,$7,$8,0,0,0,FALSE,TRUE)",
-                    )
-                    .bind(tid)
-                    .bind(&t_ext)
-                    .bind(company.uuid)
-                    .bind(&nombre)
-                    .bind(&raw_doc)
-                    .bind(&email)
-                    .bind(&telefono)
-                    .bind(&company_ciudad)
-                    .execute(&mut **tx)
-                    .await?;
+                    tp_ids.push(tid);
+                    tp_exts.push(t_ext.clone());
+                    tp_nombres.push(nombre.clone());
+                    tp_tipos.push("PROPIETARIO".to_string());
+                    tp_docs.push(raw_doc.clone());
+                    tp_emails.push(email.clone());
+                    tp_tels.push(telefono.clone());
 
                     new_terceros.push(FrontendTercero {
                         id: t_ext.clone(),
@@ -1622,23 +1686,13 @@ impl PostgresRepo {
                     };
                     let email = row.arrendatario_email.trim().to_string();
                     let telefono = row.arrendatario_telefono.trim().to_string();
-                    sqlx::query(
-                        "INSERT INTO terceros (
-                            id, clave_externa, copropiedad_id, nombre, tipo, documento, dv,
-                            email, telefono, ciudad, retefuente_pct, reteica_pct, reteiva_pct,
-                            regimen_especial, no_obligado
-                        ) VALUES ($1,$2,$3,$4,'ARRENDATARIO',$5,NULL,$6,$7,$8,0,0,0,FALSE,TRUE)",
-                    )
-                    .bind(tid)
-                    .bind(&t_ext)
-                    .bind(company.uuid)
-                    .bind(&nombre)
-                    .bind(&arr_raw_doc)
-                    .bind(&email)
-                    .bind(&telefono)
-                    .bind(&company_ciudad)
-                    .execute(&mut **tx)
-                    .await?;
+                    tp_ids.push(tid);
+                    tp_exts.push(t_ext.clone());
+                    tp_nombres.push(nombre.clone());
+                    tp_tipos.push("ARRENDATARIO".to_string());
+                    tp_docs.push(arr_raw_doc.clone());
+                    tp_emails.push(email.clone());
+                    tp_tels.push(telefono.clone());
 
                     new_terceros.push(FrontendTercero {
                         id: t_ext.clone(),
@@ -1686,52 +1740,32 @@ impl PostgresRepo {
             let num_res = row.num_residentes.max(0);
             let esta_arrendado = arr_pair.is_some() || tipo_ocupacion == "ARRENDADO";
 
-            sqlx::query(
-                "INSERT INTO unidades_inmobiliarias (
-                    id, clave_externa, copropiedad_id, grupo_torre, numero_unidad, tipo,
-                    area, matricula_inmobiliaria, coeficiente, esta_arrendado, cartera_congelada,
-                    codigo_unidad, piso, tipo_ocupacion, inmobiliaria, num_residentes, parqueadero, cuarto_util
-                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)",
-            )
-            .bind(uid)
-            .bind(&u_ext)
-            .bind(company.uuid)
-            .bind(&torre)
-            .bind(&numero)
-            .bind(&tipo)
-            .bind(row.area)
-            .bind(&matricula)
-            .bind(row.coeficiente)
-            .bind(esta_arrendado)
-            .bind(row.cartera_congelada)
-            .bind(&codigo_unidad)
-            .bind(row.piso)
-            .bind(&tipo_ocupacion)
-            .bind(&inmob)
-            .bind(num_res)
-            .bind(&parq)
-            .bind(&cu)
-            .execute(&mut **tx)
-            .await?;
+            u_ids.push(uid);
+            u_exts.push(u_ext.clone());
+            u_torres.push(torre.clone());
+            u_numeros.push(numero.clone());
+            u_tipos.push(tipo.clone());
+            u_areas.push(row.area);
+            u_matriculas.push(matricula.clone());
+            u_coefs.push(row.coeficiente);
+            u_arrendados.push(esta_arrendado);
+            u_congeladas.push(row.cartera_congelada);
+            u_codigos.push(codigo_unidad.clone());
+            u_pisos.push(row.piso);
+            u_ocupaciones.push(tipo_ocupacion.clone());
+            u_inmobs.push(inmob.clone());
+            u_num_res.push(num_res);
+            u_parqs.push(parq.clone());
+            u_cus.push(cu.clone());
 
-            sqlx::query(
-                "INSERT INTO vinculos_unidad_tercero (unidad_id, tercero_id, rol_en_unidad)
-                 VALUES ($1, $2, 'PROPIETARIO')",
-            )
-            .bind(uid)
-            .bind(prop_uuid)
-            .execute(&mut **tx)
-            .await?;
+            v_unit_ids.push(uid);
+            v_tp_ids.push(prop_uuid);
+            v_roles.push("PROPIETARIO".to_string());
 
             let arr_ext = if let Some((aid, a_ext)) = arr_pair {
-                sqlx::query(
-                    "INSERT INTO vinculos_unidad_tercero (unidad_id, tercero_id, rol_en_unidad)
-                     VALUES ($1, $2, 'ARRENDATARIO')",
-                )
-                .bind(uid)
-                .bind(aid)
-                .execute(&mut **tx)
-                .await?;
+                v_unit_ids.push(uid);
+                v_tp_ids.push(aid);
+                v_roles.push("ARRENDATARIO".to_string());
                 Some(a_ext)
             } else {
                 None
@@ -1773,6 +1807,88 @@ impl PostgresRepo {
             });
             existing_units.insert(u_key);
             creadas += 1;
+        }
+
+        if !tp_ids.is_empty() {
+            sqlx::query(
+                "INSERT INTO terceros (
+                    id, clave_externa, copropiedad_id, nombre, tipo, documento, dv,
+                    email, telefono, ciudad, retefuente_pct, reteica_pct, reteiva_pct,
+                    regimen_especial, no_obligado
+                )
+                SELECT t.id, t.clave_externa, $8, t.nombre, t.tipo, t.documento, NULL,
+                       t.email, t.telefono, $9, 0, 0, 0, FALSE, TRUE
+                  FROM UNNEST($1::uuid[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[])
+                    AS t(id, clave_externa, nombre, tipo, documento, email, telefono)",
+            )
+            .bind(&tp_ids)
+            .bind(&tp_exts)
+            .bind(&tp_nombres)
+            .bind(&tp_tipos)
+            .bind(&tp_docs)
+            .bind(&tp_emails)
+            .bind(&tp_tels)
+            .bind(company.uuid)
+            .bind(&company_ciudad)
+            .execute(&mut **tx)
+            .await?;
+        }
+
+        if !u_ids.is_empty() {
+            sqlx::query(
+                "INSERT INTO unidades_inmobiliarias (
+                    id, clave_externa, copropiedad_id, grupo_torre, numero_unidad, tipo,
+                    area, matricula_inmobiliaria, coeficiente, esta_arrendado, cartera_congelada,
+                    codigo_unidad, piso, tipo_ocupacion, inmobiliaria, num_residentes, parqueadero, cuarto_util
+                )
+                SELECT u.id, u.clave_externa, $18, u.torre, u.numero, u.tipo,
+                       u.area, u.matricula, u.coeficiente, u.arrendado, u.congelada,
+                       u.codigo_unidad, u.piso, u.tipo_ocupacion, u.inmobiliaria, u.num_residentes, u.parqueadero, u.cuarto_util
+                  FROM UNNEST(
+                       $1::uuid[], $2::text[], $3::text[], $4::text[], $5::text[],
+                       $6::numeric[], $7::text[], $8::numeric[], $9::boolean[], $10::boolean[],
+                       $11::text[], $12::smallint[], $13::text[], $14::text[], $15::smallint[],
+                       $16::text[], $17::text[]
+                  ) AS u(
+                       id, clave_externa, torre, numero, tipo,
+                       area, matricula, coeficiente, arrendado, congelada,
+                       codigo_unidad, piso, tipo_ocupacion, inmobiliaria, num_residentes, parqueadero, cuarto_util
+                  )",
+            )
+            .bind(&u_ids)
+            .bind(&u_exts)
+            .bind(&u_torres)
+            .bind(&u_numeros)
+            .bind(&u_tipos)
+            .bind(&u_areas)
+            .bind(&u_matriculas)
+            .bind(&u_coefs)
+            .bind(&u_arrendados)
+            .bind(&u_congeladas)
+            .bind(&u_codigos)
+            .bind(&u_pisos)
+            .bind(&u_ocupaciones)
+            .bind(&u_inmobs)
+            .bind(&u_num_res)
+            .bind(&u_parqs)
+            .bind(&u_cus)
+            .bind(company.uuid)
+            .execute(&mut **tx)
+            .await?;
+        }
+
+        if !v_unit_ids.is_empty() {
+            sqlx::query(
+                "INSERT INTO vinculos_unidad_tercero (unidad_id, tercero_id, rol_en_unidad)
+                 SELECT v.unidad_id, v.tercero_id, v.rol_en_unidad
+                   FROM UNNEST($1::uuid[], $2::uuid[], $3::text[])
+                     AS v(unidad_id, tercero_id, rol_en_unidad)",
+            )
+            .bind(&v_unit_ids)
+            .bind(&v_tp_ids)
+            .bind(&v_roles)
+            .execute(&mut **tx)
+            .await?;
         }
 
         Ok((

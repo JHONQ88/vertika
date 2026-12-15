@@ -7746,4 +7746,167 @@ mod tests {
             .unwrap();
         assert_eq!(estandar["propiedadesEnPlan"], 1);
     }
+
+    #[tokio::test]
+    async fn update_unit_preserves_codigo_unidad_updates_owner_atomically_and_blocks_cross_tenant_fk() {
+        let state = Arc::new(AppState::demo_for_tests_with_auth(true));
+        let router = build_router(state);
+        let tok = login_as(&router, "admin@vertika.co").await;
+
+        // 1. Crear tercero propietario en altavista
+        let tp_alt_res = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/third-parties")
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "nombre": "Propietario Prueba Seguridad",
+                            "tipo": "PROPIETARIO",
+                            "documento": "SINDOCSEC1",
+                            "email": "",
+                            "telefono": ""
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(tp_alt_res.status(), StatusCode::CREATED);
+        let tp_alt = json_body(tp_alt_res).await;
+        let tp_alt_id = tp_alt["id"].as_str().unwrap().to_string();
+
+        // 2. Crear unidad en altavista
+        let unit_res = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/units")
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "torre": "Torre 8",
+                            "numero": "801",
+                            "tipo": "APARTAMENTO",
+                            "area": 70.0,
+                            "coeficiente": 1.25,
+                            "matricula": "50N-801",
+                            "propietarioId": tp_alt_id,
+                            "codigoUnidad": "T8-801"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unit_res.status(), StatusCode::CREATED);
+        let created_unit = json_body(unit_res).await;
+        let unit_id = created_unit["id"].as_str().unwrap().to_string();
+        assert_eq!(created_unit["codigoUnidad"], "T8-801");
+
+        // 3. Intentar cambiar codigoUnidad (debe preservar T8-801) + actualizar contacto atómicamente
+        let upd_res = router
+            .clone()
+            .oneshot(
+                Request::put(format!("/api/v1/companies/altavista/units/{unit_id}"))
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "torre": "Torre 8",
+                            "numero": "801",
+                            "tipo": "APARTAMENTO",
+                            "area": 71.5,
+                            "coeficiente": 1.25,
+                            "matricula": "50N-801",
+                            "propietarioId": tp_alt_id,
+                            "codigoUnidad": "HACK-999",
+                            "propietarioDocumento": "79001122",
+                            "propietarioTelefono": "3109998877",
+                            "propietarioEmail": "nuevo@ejemplo.co"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(upd_res.status(), StatusCode::OK);
+        let updated_unit = json_body(upd_res).await;
+        assert_eq!(updated_unit["codigoUnidad"], "T8-801");
+
+        let tps_res = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/bootstrap?companyId=altavista")
+                    .header("authorization", format!("Bearer {tok}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(tps_res.status(), StatusCode::OK);
+        let boot = json_body(tps_res).await;
+        let updated_tp = boot["datos"]["terceros"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["id"] == tp_alt_id)
+            .unwrap();
+        assert_eq!(updated_tp["documento"], "79001122");
+        assert_eq!(updated_tp["telefono"], "3109998877");
+        assert_eq!(updated_tp["email"], "nuevo@ejemplo.co");
+
+        // 4. Crear tercero exclusivo en otra copropiedad (colina) e intentar enlazarlo en altavista
+        let tp_col_res = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/colina/third-parties")
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "nombre": "Tercero Exclusivo Colina",
+                            "tipo": "PROPIETARIO",
+                            "documento": "900123456",
+                            "email": "colina@ejemplo.co",
+                            "telefono": "3001112233"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(tp_col_res.status(), StatusCode::CREATED);
+        let tp_col = json_body(tp_col_res).await;
+        let tp_col_id = tp_col["id"].as_str().unwrap().to_string();
+
+        let cross_res = router
+            .oneshot(
+                Request::put(format!("/api/v1/companies/altavista/units/{unit_id}"))
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "torre": "Torre 8",
+                            "numero": "801",
+                            "tipo": "APARTAMENTO",
+                            "area": 71.5,
+                            "coeficiente": 1.25,
+                            "matricula": "50N-801",
+                            "propietarioId": tp_col_id,
+                            "codigoUnidad": "T8-801"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cross_res.status(), StatusCode::BAD_REQUEST);
+    }
 }

@@ -2995,10 +2995,38 @@ export const acciones = {
       return { ok: false, error: `El rol ${authSession.user.rol} no puede editar maestros.` };
     }
     const empresa = empresaActiva(state);
+    const hasContactoUpdate =
+      payload.propietarioDocumento !== undefined ||
+      payload.propietarioTelefono !== undefined ||
+      payload.propietarioEmail !== undefined;
     if (apiEnabled) {
       try {
         const unit = await updateUnitApi(empresa.id, unitId, payload);
-        DATOS = { ...DATOS, units: DATOS.units.map((u) => (u.id === unitId ? unit : u)) };
+        DATOS = {
+          ...DATOS,
+          units: DATOS.units.map((u) => (u.id === unitId ? unit : u)),
+          terceros: hasContactoUpdate
+            ? DATOS.terceros.map((t) =>
+                t.id === unit.propietarioId
+                  ? {
+                      ...t,
+                      documento:
+                        payload.propietarioDocumento !== undefined
+                          ? payload.propietarioDocumento.trim()
+                          : t.documento,
+                      telefono:
+                        payload.propietarioTelefono !== undefined
+                          ? payload.propietarioTelefono.trim()
+                          : t.telefono,
+                      email:
+                        payload.propietarioEmail !== undefined
+                          ? payload.propietarioEmail.trim()
+                          : t.email,
+                    }
+                  : t,
+              )
+            : DATOS.terceros,
+        };
         commitLocal({ ...state });
         return { ok: true, detalle: `${unit.torre} ${unit.numero}` };
       } catch (e: unknown) {
@@ -3006,6 +3034,9 @@ export const acciones = {
       }
     }
     if (payload.coeficiente <= 0) return { ok: false, error: 'El coeficiente debe ser mayor a cero.' };
+    if (payload.propietarioDocumento !== undefined && !payload.propietarioDocumento.trim()) {
+      return { ok: false, error: 'El documento del propietario no puede quedar vacío.' };
+    }
     DATOS = {
       ...DATOS,
       units: DATOS.units.map((u) =>
@@ -3013,6 +3044,7 @@ export const acciones = {
           ? {
               ...u,
               ...payload,
+              codigoUnidad: u.codigoUnidad?.trim() ? u.codigoUnidad : payload.codigoUnidad,
               torre: payload.torre.trim(),
               numero: payload.numero.trim(),
               matricula: payload.matricula.trim(),
@@ -3020,6 +3052,27 @@ export const acciones = {
             }
           : u,
       ),
+      terceros: hasContactoUpdate
+        ? DATOS.terceros.map((t) =>
+            t.id === payload.propietarioId
+              ? {
+                  ...t,
+                  documento:
+                    payload.propietarioDocumento !== undefined
+                      ? payload.propietarioDocumento.trim()
+                      : t.documento,
+                  telefono:
+                    payload.propietarioTelefono !== undefined
+                      ? payload.propietarioTelefono.trim()
+                      : t.telefono,
+                  email:
+                    payload.propietarioEmail !== undefined
+                      ? payload.propietarioEmail.trim()
+                      : t.email,
+                }
+              : t,
+          )
+        : DATOS.terceros,
     };
     saveDatosLocal();
     const ev = evento(actorActual(), 'Actualizó unidad', `${payload.torre} ${payload.numero}`);
