@@ -598,7 +598,7 @@ export function Inicio(props: VistaProps) {
                   <Btn
                     size="xs"
                     variant={pasoUnidadesOk ? 'ghost' : 'primary'}
-                    onClick={() => setView(esAdmin ? 'unidades' : 'maestros')}
+                    onClick={() => setView('unidades')}
                   >
                     {pasoUnidadesOk ? 'Ver unidades' : 'Cargar censo / unidades'}
                   </Btn>
