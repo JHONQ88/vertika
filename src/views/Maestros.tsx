@@ -89,6 +89,12 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
   const [editandoUnidadId, setEditandoUnidadId] = useState<string | null>(null);
   const [subTabUnidades, setSubTabUnidades] = useState<SubTabUnidades>('censo');
   const [soloVacunacionPendiente, setSoloVacunacionPendiente] = useState(false);
+  const [soloContactoPendiente, setSoloContactoPendiente] = useState(false);
+  const [propContactoForm, setPropContactoForm] = useState({
+    documento: '',
+    telefono: '',
+    email: '',
+  });
   const [inlineTerceroRol, setInlineTerceroRol] = useState<'PROPIETARIO' | 'ARRENDATARIO' | null>(null);
   const [inlineTerceroForm, setInlineTerceroForm] = useState({
     nombre: '',
@@ -236,16 +242,25 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
     (c) => !needle || `${c.codigo} ${c.nombre}`.toLowerCase().includes(needle),
   );
 
+  const esDocTemporal = (doc?: string) => !doc || doc.trim().toUpperCase().startsWith('SINDOC');
+
   const unidades = todasUnidades.filter((u) => {
-    if (!needle) return true;
     const prop = todosTerceros.find((t) => t.id === u.propietarioId);
+    if (soloContactoPendiente) {
+      const faltaAlgo =
+        esDocTemporal(prop?.documento) ||
+        !prop?.telefono?.trim() ||
+        !prop?.email?.trim();
+      if (!faltaAlgo) return false;
+    }
+    if (!needle) return true;
     const arr = u.arrendatarioId ? todosTerceros.find((t) => t.id === u.arrendatarioId) : undefined;
-    return `${u.codigoUnidad ?? ''} ${u.torre} ${u.numero} ${u.matricula} ${u.parqueadero ?? ''} ${prop?.nombre ?? ''} ${arr?.nombre ?? ''}`
+    return `${u.codigoUnidad ?? ''} ${u.torre} ${u.numero} ${u.matricula} ${u.parqueadero ?? ''} ${prop?.nombre ?? ''} ${prop?.documento ?? ''} ${arr?.nombre ?? ''}`
       .toLowerCase()
       .includes(needle);
   });
 
-  const clavePaginaMaestros = `${empresa.id}|${q}|${tab}|${subTabUnidades}|${soloVacunacionPendiente ? 1 : 0}`;
+  const clavePaginaMaestros = `${empresa.id}|${q}|${tab}|${subTabUnidades}|${soloVacunacionPendiente ? 1 : 0}|${soloContactoPendiente ? 1 : 0}`;
   const limiteMaestros =
     paginaMaestrosEstado.clave === clavePaginaMaestros
       ? paginaMaestrosEstado.limite
@@ -329,10 +344,12 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
       parqueadero: '',
       cuartoUtil: '',
     });
+    setPropContactoForm({ documento: '', telefono: '', email: '' });
     setModalUnidad(true);
   };
 
   const abrirEditarUnidad = (u: Unidad) => {
+    const prop = todosTerceros.find((t) => t.id === u.propietarioId);
     setEditandoUnidadId(u.id);
     setUnidadForm({
       torre: u.torre,
@@ -351,6 +368,11 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
       numResidentes: String(u.numResidentes ?? 0),
       parqueadero: u.parqueadero ?? '',
       cuartoUtil: u.cuartoUtil ?? '',
+    });
+    setPropContactoForm({
+      documento: prop?.documento ?? '',
+      telefono: prop?.telefono ?? '',
+      email: prop?.email ?? '',
     });
     setModalUnidad(true);
   };
@@ -679,10 +701,49 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
         ? await acciones.actualizarUnidad(editandoUnidadId, payload)
         : await acciones.crearUnidad(payload);
       if (res.ok) {
+        let avisoContacto = '';
+        if (editandoUnidadId && unidadForm.propietarioId) {
+          const propActual = todosTerceros.find((t) => t.id === unidadForm.propietarioId);
+          const docNuevo = propContactoForm.documento.trim();
+          const telNuevo = propContactoForm.telefono.trim();
+          const emailNuevo = propContactoForm.email.trim();
+          if (
+            propActual &&
+            docNuevo &&
+            (docNuevo !== propActual.documento ||
+              telNuevo !== (propActual.telefono ?? '') ||
+              emailNuevo !== (propActual.email ?? ''))
+          ) {
+            const resProp = await acciones.actualizarTercero(propActual.id, {
+              nombre: propActual.nombre,
+              tipo: propActual.tipo,
+              documento: docNuevo,
+              dv: propActual.dv,
+              email: emailNuevo,
+              telefono: telNuevo,
+              ciudad: propActual.ciudad,
+              retefuentePct: propActual.retefuentePct,
+              reteicaPct: propActual.reteicaPct,
+              reteivaPct: propActual.reteivaPct,
+              noObligado: propActual.noObligado,
+              regimenEspecial: propActual.regimenEspecial,
+              tipoDocumento: propActual.tipoDocumento,
+              direccion: propActual.direccion,
+              codigoDaneMpio: propActual.codigoDaneMpio,
+              codigoPais: propActual.codigoPais,
+              banco: propActual.banco,
+              tipoCuenta: propActual.tipoCuenta,
+              cuentaBancaria: propActual.cuentaBancaria,
+            });
+            if (!resProp.ok) {
+              avisoContacto = ` (contacto no actualizado: ${resProp.error})`;
+            }
+          }
+        }
         toast({
-          tone: 'ok',
+          tone: avisoContacto ? 'info' : 'ok',
           title: editandoUnidadId ? 'Unidad actualizada' : 'Unidad creada',
-          msg: res.detalle,
+          msg: `${res.detalle}${avisoContacto}`,
         });
         setModalUnidad(false);
       } else {
@@ -812,7 +873,16 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
                     </Btn>
                   </>
                 )}
-                {subTabUnidades === 'mascotas' && (
+                {subTabUnidades === 'censo' && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Toggle
+                  checked={soloContactoPendiente}
+                  onChange={setSoloContactoPendiente}
+                />
+                <small>Faltantes de cédula / WhatsApp / correo</small>
+              </div>
+            )}
+            {subTabUnidades === 'mascotas' && (
                   <Btn variant="primary" size="sm" icon="plus" onClick={abrirNuevaMascota}>
                     Nueva mascota
                   </Btn>
@@ -959,6 +1029,15 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
                 Mascotas ({mascotasFiltradas.length})
               </button>
             </div>
+            {subTabUnidades === 'censo' && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Toggle
+                  checked={soloContactoPendiente}
+                  onChange={setSoloContactoPendiente}
+                />
+                <small>Faltantes de cédula / WhatsApp / correo</small>
+              </div>
+            )}
             {subTabUnidades === 'mascotas' && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <Toggle
@@ -982,7 +1061,7 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
                     <th>Propietario</th>
                     <th>Arrendatario / Inmob.</th>
                     <th>Parq. / C. Útil</th>
-                    <th>Estado</th>
+                    <th>Cartera / Mora</th>
                     {puedeEditarMaestros && <th>Acciones</th>}
                   </tr>
                 </thead>
@@ -1030,7 +1109,15 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
                         </td>
                         <td className="celda-tercero">
                           <span>{prop?.nombre}</span>
-                          <small>{prop?.documento}</small>
+                          <small>
+                            {esDocTemporal(prop?.documento) ? 'Sin cédula real' : prop?.documento}
+                            {prop?.telefono ? ` · ${prop.telefono}` : ''}
+                          </small>
+                          {esDocTemporal(prop?.documento) ? (
+                            <Badge tone="warn">Falta cédula (portal)</Badge>
+                          ) : !prop?.telefono?.trim() && !prop?.email?.trim() ? (
+                            <Badge tone="neutral">Sin WhatsApp/correo</Badge>
+                          ) : null}
                         </td>
                         <td className="celda-tercero">
                           {arr || u.inmobiliaria ? (
@@ -1049,7 +1136,7 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
                           {u.carteraCongelada ? (
                             <Badge tone="info">Acuerdo / Congelada</Badge>
                           ) : (
-                            <Badge tone="neutral">Normal</Badge>
+                            <Badge tone="neutral">Mora activa</Badge>
                           )}
                         </td>
                         {puedeEditarMaestros && (
@@ -1482,10 +1569,22 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
               <small>Código único (ej. T1-101)</small>
               <input
                 value={unidadForm.codigoUnidad}
+                readOnly={Boolean(editandoUnidadId)}
+                disabled={Boolean(editandoUnidadId)}
                 placeholder="Se autogenera si queda vacío"
                 onChange={(e) => setUnidadForm((prev) => ({ ...prev, codigoUnidad: e.target.value.toUpperCase() }))}
-                style={{ width: '100%', marginTop: 4 }}
+                style={{
+                  width: '100%',
+                  marginTop: 4,
+                  background: editandoUnidadId ? '#f1f5f9' : undefined,
+                  cursor: editandoUnidadId ? 'not-allowed' : undefined,
+                }}
               />
+              {editandoUnidadId && (
+                <small style={{ display: 'block', marginTop: 2, color: 'var(--ink-soft)', fontSize: 11 }}>
+                  Fijo tras crear (protege cruces de cartera y recaudos).
+                </small>
+              )}
             </label>
             <label className="campo">
               <small>Torre / Sector</small>
@@ -1550,8 +1649,8 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
               <input
                 required
                 type="number"
-                step="0.0001"
-                min="0.0001"
+                step="any"
+                min="0.000001"
                 value={unidadForm.coeficiente}
                 onChange={(e) => setUnidadForm((prev) => ({ ...prev, coeficiente: e.target.value }))}
                 style={{ width: '100%', marginTop: 4 }}
@@ -1637,7 +1736,16 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
               <select
                 required
                 value={unidadForm.propietarioId}
-                onChange={(e) => setUnidadForm((prev) => ({ ...prev, propietarioId: e.target.value }))}
+                onChange={(e) => {
+                  const idSel = e.target.value;
+                  const propSel = todosTerceros.find((t) => t.id === idSel);
+                  setUnidadForm((prev) => ({ ...prev, propietarioId: idSel }));
+                  setPropContactoForm({
+                    documento: propSel?.documento ?? '',
+                    telefono: propSel?.telefono ?? '',
+                    email: propSel?.email ?? '',
+                  });
+                }}
                 style={{ width: '100%', marginTop: 4 }}
               >
                 <option value="">
@@ -1682,6 +1790,56 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
               </select>
             </label>
           </div>
+          {editandoUnidadId && unidadForm.propietarioId && !inlineTerceroRol && (
+            <div
+              style={{
+                border: `1px solid ${esDocTemporal(propContactoForm.documento) ? '#f59e0b' : 'var(--line)'}`,
+                background: esDocTemporal(propContactoForm.documento) ? '#fffbeb' : '#f8fafc',
+                borderRadius: 8,
+                padding: '10px 12px',
+                marginBottom: 12,
+              }}
+            >
+              <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>
+                Datos del propietario para Portal de Recaudo y cobros
+              </div>
+              <div className="campos" style={{ gridTemplateColumns: '1fr 1fr 1fr', marginBottom: 0 }}>
+                <label className="campo">
+                  <small>Cédula / NIT *</small>
+                  <input
+                    value={propContactoForm.documento}
+                    onChange={(e) => setPropContactoForm((p) => ({ ...p, documento: e.target.value }))}
+                    placeholder="Ej. 79654321"
+                    style={{ width: '100%', marginTop: 4 }}
+                  />
+                </label>
+                <label className="campo">
+                  <small>Teléfono / WhatsApp</small>
+                  <input
+                    value={propContactoForm.telefono}
+                    onChange={(e) => setPropContactoForm((p) => ({ ...p, telefono: e.target.value }))}
+                    placeholder="Ej. 3001112233"
+                    style={{ width: '100%', marginTop: 4 }}
+                  />
+                </label>
+                <label className="campo">
+                  <small>Correo electrónico</small>
+                  <input
+                    type="email"
+                    value={propContactoForm.email}
+                    onChange={(e) => setPropContactoForm((p) => ({ ...p, email: e.target.value }))}
+                    placeholder="correo@ejemplo.co"
+                    style={{ width: '100%', marginTop: 4 }}
+                  />
+                </label>
+              </div>
+              {esDocTemporal(propContactoForm.documento) && (
+                <small style={{ display: 'block', marginTop: 6, color: '#92400e' }}>
+                  Este código ({propContactoForm.documento || 'vacío'}) es temporal. Cámbialo por la cédula real para que el propietario pueda entrar al portal.
+                </small>
+              )}
+            </div>
+          )}
           {inlineTerceroRol && (
             <div
               style={{
