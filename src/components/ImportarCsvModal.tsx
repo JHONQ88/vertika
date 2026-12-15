@@ -20,6 +20,8 @@ import {
   parseRubrosPresupuestoTexto,
   parseSaldosInicialesCsv,
   parseTercerosCsv,
+  parseVehiculosObjects,
+  parseVehiculosTexto,
   PLANTILLA_BLINDAJE_CSV,
   PLANTILLA_OPERACION_CSV,
   PLANTILLA_PUC_CSV,
@@ -28,6 +30,7 @@ import {
   PLANTILLA_SALDOS_CSV,
   PLANTILLA_TERCEROS_CSV,
   PLANTILLA_UNIDADES_CSV,
+  PLANTILLA_VEHICULOS_CSV,
   sugerirMapeoColumnas,
   type BlindajePhParseResult,
   type CensoIntegralParseResult,
@@ -36,6 +39,7 @@ import {
   type OperacionPhParseResult,
   type RecaudosParseResult,
   type RubrosParseResult,
+  type VehiculoCsvRow,
 } from '../domain/csvImport';
 import { CUENTAS } from '../domain/puc';
 import { compararImportacionRubros } from '../domain/presupuestoImport';
@@ -53,9 +57,16 @@ const CONFIG: Record<
   unidades: {
     title: 'Importar Censo P.H. (Excel / CSV)',
     subtitle:
-      'Lee todas las hojas del Excel (Unidades, Arrendatarios, Parqueaderos y Mascotas) y normaliza coeficientes a % (0–100)',
+      'Lee todas las hojas del Excel o pega la tabla desde Excel (Ctrl+V). Respeta los coeficientes de escritura y permite mapear cualquier formato',
     filename: 'plantilla-censo-ph-vertika.csv',
     plantilla: PLANTILLA_UNIDADES_CSV,
+  },
+  vehiculos: {
+    title: 'Importar vehículos y portería (Excel / Pegar tabla)',
+    subtitle:
+      'Carga placas de carro/moto y Tags RFID desde cualquier Excel o pegando la tabla con Ctrl+V',
+    filename: 'plantilla-vehiculos-vertika.csv',
+    plantilla: PLANTILLA_VEHICULOS_CSV,
   },
   terceros: {
     title: 'Importar terceros y proveedores (Excel / CSV)',
@@ -131,6 +142,7 @@ export function ImportarCsvModal({
   const [mapperSheetIdx, setMapperSheetIdx] = useState(0);
   const [colMapping, setColMapping] = useState<Record<number, string>>({});
   const [calcularCoefDesdeArea, setCalcularCoefDesdeArea] = useState(true);
+  const [reescalarA100, setReescalarA100] = useState(false);
   const [fechaApertura, setFechaApertura] = useState(`${estado.periodo}-01`);
   const [cuentaBanco, setCuentaBanco] = useState<'111005' | '110505'>('111005');
   const [reemplazarRubros, setReemplazarRubros] = useState(false);
@@ -160,10 +172,21 @@ export function ImportarCsvModal({
   const censoParsed = useMemo<CensoIntegralParseResult | null>(() => {
     if (kind !== 'unidades') return null;
     if (xlsxSheets && xlsxSheets.length > 0) {
-      return parseCensoIntegralSheets(xlsxSheets);
+      return parseCensoIntegralSheets(xlsxSheets, { reescalarA100 });
     }
     if (!rawText.trim()) return null;
-    return parseCensoIntegralTexto(rawText);
+    return parseCensoIntegralTexto(rawText, { reescalarA100 });
+  }, [kind, xlsxSheets, rawText, reescalarA100]);
+
+  const vehiculosParsed = useMemo<VehiculoCsvRow[]>(() => {
+    if (kind !== 'vehiculos') return [];
+    if (xlsxSheets && xlsxSheets.length > 0) {
+      return parseCensoIntegralSheets(xlsxSheets).vehiculos;
+    }
+    if (!rawText.trim()) return [];
+    const directo = parseVehiculosTexto(rawText);
+    if (directo.length > 0) return directo;
+    return parseVehiculosObjects([]);
   }, [kind, xlsxSheets, rawText]);
 
   const operacionParsed = useMemo<OperacionPhParseResult | null>(() => {
@@ -344,6 +367,7 @@ export function ImportarCsvModal({
         const sheets = await mod.default(file);
         if (
           kind === 'unidades' ||
+          kind === 'vehiculos' ||
           kind === 'operacion' ||
           kind === 'recaudos' ||
           kind === 'rubros' ||
@@ -354,6 +378,7 @@ export function ImportarCsvModal({
           const idxSugerida = sheets.findIndex((s) => {
             const n = s.sheet.toLowerCase();
             if (kind === 'unidades') return /unidad|censo|coef|apto|inmueble/.test(n);
+            if (kind === 'vehiculos') return /vehic|placa|parq|rfid|porter/.test(n);
             if (kind === 'recaudos') return /recaudo|cartera|pago|banco/.test(n);
             if (kind === 'rubros') return /rubro|presup|egreso|gasto/.test(n);
             return false;
@@ -361,6 +386,7 @@ export function ImportarCsvModal({
           setMapperSheetIdx(idxSugerida >= 0 ? idxSugerida : 0);
           setMapperOpen(false);
           setCalcularCoefDesdeArea(true);
+          setReescalarA100(false);
           const summary = sheets.map((s) => `${s.sheet} (${s.data.length} filas)`).join(' · ');
           setRawText(`[Excel cargado: ${file.name}]\nHojas detectadas: ${summary}`);
           return;
@@ -420,6 +446,7 @@ export function ImportarCsvModal({
     setMapperSheetIdx(0);
     setMapperOpen(false);
     setColMapping({});
+    setReescalarA100(false);
     setErrorImportacion(null);
     setResumen(null);
     setProgresoPct(null);
@@ -504,6 +531,41 @@ export function ImportarCsvModal({
       } finally {
         setImportando(false);
         setProgreso(''); setProgresoPct(null);
+      }
+      return;
+    }
+
+    if (kind === 'vehiculos') {
+      if (vehiculosParsed.length === 0) return;
+      setImportando(true);
+      setProgresoPct(null);
+      setProgreso(`Cargando ${vehiculosParsed.length} vehículo(s) y tags RFID…`);
+      try {
+        const res = await acciones.importarCensoIntegral({
+          units: [],
+          vehiculos: vehiculosParsed,
+          mascotas: [],
+        });
+        if (res.ok) {
+          const d = res.data;
+          toast({
+            tone: d.errores.length > 0 && d.vehiculosCreados === 0 ? 'error' : 'ok',
+            title: 'Vehículos importados',
+            msg: `${d.vehiculosCreados} vehículo(s) / RFID registrados`,
+          });
+          mostrarResumen(
+            'Vehículos importados',
+            [{ label: 'Vehículos / RFID creados', valor: String(d.vehiculosCreados) }],
+            d.errores,
+          );
+        } else {
+          registrarErrorImportacion('Error al importar vehículos', res);
+          toast({ tone: 'error', title: 'Error al importar vehículos', msg: res.error });
+        }
+      } finally {
+        setImportando(false);
+        setProgreso('');
+        setProgresoPct(null);
       }
       return;
     }
@@ -936,18 +998,21 @@ export function ImportarCsvModal({
   const totalCount =
     kind === 'unidades'
       ? censoTotalCount
-      : kind === 'operacion'
-        ? operacionTotalCount
-        : kind === 'recaudos'
-          ? (recaudosParsed?.rows.length ?? 0)
-          : kind === 'rubros'
-            ? (rubrosParsed?.rows.length ?? 0)
-            : kind === 'blindaje'
-              ? blindajeTotalCount
-              : (parsed?.rows.length ?? 0);
+      : kind === 'vehiculos'
+        ? vehiculosParsed.length
+        : kind === 'operacion'
+          ? operacionTotalCount
+          : kind === 'recaudos'
+            ? (recaudosParsed?.rows.length ?? 0)
+            : kind === 'rubros'
+              ? (rubrosParsed?.rows.length ?? 0)
+              : kind === 'blindaje'
+                ? blindajeTotalCount
+                : (parsed?.rows.length ?? 0);
 
   const mappableKind: MappableCsvKind | null =
     kind === 'unidades' ||
+    kind === 'vehiculos' ||
     kind === 'recaudos' ||
     kind === 'terceros' ||
     kind === 'rubros' ||
@@ -1103,7 +1168,7 @@ export function ImportarCsvModal({
           }}
         >
           <div style={{ fontSize: 12.5, color: 'var(--ink-2)' }}>
-            Sube el <strong>Excel completo (.xlsx)</strong>, <strong>CSV (;/,)</strong> o pega las filas desde Excel.
+            Sube un <strong>Excel (.xlsx / .csv)</strong> o <strong>pega directo desde Excel con Ctrl+V</strong> (pegar conserva resultados de fórmulas automáticamente).
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <Btn
@@ -1277,14 +1342,17 @@ export function ImportarCsvModal({
                             value={colMapping[colIdx] ?? ''}
                             onChange={(e) => {
                               const val = e.target.value;
+                              const campoMeta = CAMPOS_MAPEO_CSV[mappableKind].find((c) => c.key === val);
                               setColMapping((prev) => {
                                 const next = { ...prev };
                                 if (!val) {
                                   delete next[colIdx];
                                 } else {
-                                  Object.keys(next).forEach((k) => {
-                                    if (next[Number(k)] === val) delete next[Number(k)];
-                                  });
+                                  if (!campoMeta?.allowMultiple) {
+                                    Object.keys(next).forEach((k) => {
+                                      if (next[Number(k)] === val) delete next[Number(k)];
+                                    });
+                                  }
                                   next[colIdx] = val;
                                 }
                                 return next;
@@ -1380,7 +1448,35 @@ export function ImportarCsvModal({
               {censoParsed.mascotas.length > 0 && (
                 <Badge tone="info">{censoParsed.mascotas.length} mascotas</Badge>
               )}
-              {censoParsed.unidades.length > 0 && (
+              {censoParsed.unidades.length >= 2 && (Math.abs(coefTotal - 100) > 0.05 || reescalarA100) && (
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 8,
+                  padding: '8px 10px',
+                  borderRadius: 6,
+                  border: '1px solid #f59e0b',
+                  background: '#fffbeb',
+                  color: '#78350f',
+                  fontSize: 12,
+                  cursor: 'pointer',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={reescalarA100}
+                  onChange={(e) => setReescalarA100(e.target.checked)}
+                  style={{ marginTop: 2 }}
+                />
+                <span>
+                  <strong>Reescalar coeficientes proporcionalmente al 100%</strong> (actual: {coefTotal.toFixed(4)}%).{' '}
+                  Desmarcado por defecto para respetar la Escritura Pública (Ley 675) en cargas parciales o por torres. Márcalo solo si estás cargando una muestra de prueba.
+                </span>
+              </label>
+            )}
+
+            {censoParsed.unidades.length > 0 && (
                 <Badge tone={Math.abs(coefTotal - 100) < 0.05 ? 'ok' : 'warn'}>
                   Suma coeficientes: {coefTotal.toFixed(6)} %
                   {censoParsed.coefNormalizadoDeDecimal ? ' (convertido de 0–1)' : ''}
@@ -1416,6 +1512,34 @@ export function ImportarCsvModal({
               </div>
             )}
 
+            {censoParsed.unidades.length >= 2 && (Math.abs(coefTotal - 100) > 0.05 || reescalarA100) && (
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 8,
+                  padding: '8px 10px',
+                  borderRadius: 6,
+                  border: '1px solid #f59e0b',
+                  background: '#fffbeb',
+                  color: '#78350f',
+                  fontSize: 12,
+                  cursor: 'pointer',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={reescalarA100}
+                  onChange={(e) => setReescalarA100(e.target.checked)}
+                  style={{ marginTop: 2 }}
+                />
+                <span>
+                  <strong>Reescalar coeficientes proporcionalmente al 100%</strong> (actual: {coefTotal.toFixed(4)}%).{' '}
+                  Desmarcado por defecto para respetar la Escritura Pública (Ley 675) en cargas parciales o por torres. Márcalo solo si estás cargando una muestra de prueba.
+                </span>
+              </label>
+            )}
+
             {censoParsed.unidades.length > 0 && (
               <div className="table-scroll" style={{ maxHeight: 190, border: '1px solid var(--line)', borderRadius: 6 }}>
                 <table className="data-table">
@@ -1449,6 +1573,40 @@ export function ImportarCsvModal({
                 </table>
               </div>
             )}
+          </div>
+        )}
+
+        {kind === 'vehiculos' && vehiculosParsed.length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <Badge tone="info">{vehiculosParsed.length} vehículo(s) / RFID detectados</Badge>
+            </div>
+            <div className="table-scroll" style={{ maxHeight: 190, border: '1px solid var(--line)', borderRadius: 6 }}>
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Unidad</th>
+                    <th>Celda</th>
+                    <th>Placa Auto / Moto</th>
+                    <th>Tag RFID</th>
+                    <th>Responsable</th>
+                    <th>Estado</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {vehiculosParsed.slice(0, 12).map((v, i) => (
+                    <tr key={i}>
+                      <td className="mono">{v.codigoUnidad}</td>
+                      <td className="mono">{v.celdaParqueadero || '—'}</td>
+                      <td className="mono">{[v.placaAuto, v.placaMoto].filter(Boolean).join(' / ') || '—'}</td>
+                      <td className="mono">{v.tagRfid || '—'}</td>
+                      <td>{v.responsableNombre || '—'}</td>
+                      <td>{v.estadoAutorizacion}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
 

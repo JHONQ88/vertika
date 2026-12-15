@@ -90,6 +90,7 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
   const [subTabUnidades, setSubTabUnidades] = useState<SubTabUnidades>('censo');
   const [soloVacunacionPendiente, setSoloVacunacionPendiente] = useState(false);
   const [soloContactoPendiente, setSoloContactoPendiente] = useState(false);
+  const [filtroTipoUnidad, setFiltroTipoUnidad] = useState<'TODOS' | 'APARTAMENTO' | 'LOCAL' | 'CASA' | 'PARQUEADERO' | 'DEPOSITO'>('TODOS');
   const [propContactoForm, setPropContactoForm] = useState({
     documento: '',
     telefono: '',
@@ -186,7 +187,7 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
 
   const [modalTercero, setModalTercero] = useState(false);
   const [modalCopiarTerceros, setModalCopiarTerceros] = useState(false);
-  const [importCsvKind, setImportCsvKind] = useState<'unidades' | 'terceros' | 'puc' | 'saldos' | null>(null);
+  const [importCsvKind, setImportCsvKind] = useState<'unidades' | 'vehiculos' | 'terceros' | 'puc' | 'saldos' | null>(null);
   const [origenCopiaId, setOrigenCopiaId] = useState('');
   const [copiandoTerceros, setCopiandoTerceros] = useState(false);
   const otrasCopropiedades = DATOS.companies.filter((c) => c.id !== empresa.id);
@@ -244,7 +245,10 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
 
   const esDocTemporal = (doc?: string) => !doc || doc.trim().toUpperCase().startsWith('SINDOC');
 
+  const tiposUnidadPresentes = Array.from(new Set(todasUnidades.map((u) => u.tipo)));
+
   const unidades = todasUnidades.filter((u) => {
+    if (filtroTipoUnidad !== 'TODOS' && u.tipo !== filtroTipoUnidad) return false;
     const prop = todosTerceros.find((t) => t.id === u.propietarioId);
     if (soloContactoPendiente) {
       const faltaAlgo =
@@ -260,7 +264,7 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
       .includes(needle);
   });
 
-  const clavePaginaMaestros = `${empresa.id}|${q}|${tab}|${subTabUnidades}|${soloVacunacionPendiente ? 1 : 0}|${soloContactoPendiente ? 1 : 0}`;
+  const clavePaginaMaestros = `${empresa.id}|${q}|${tab}|${subTabUnidades}|${filtroTipoUnidad}|${soloVacunacionPendiente ? 1 : 0}|${soloContactoPendiente ? 1 : 0}`;
   const limiteMaestros =
     paginaMaestrosEstado.clave === clavePaginaMaestros
       ? paginaMaestrosEstado.limite
@@ -851,11 +855,16 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
             )}
             {tab === 'unidades' && puedeEditarMaestros && (
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <Btn variant="outline" size="sm" icon="download" onClick={() => setImportCsvKind('unidades')}>
-                  Importar Censo P.H. (Excel / CSV)
-                </Btn>
+                {subTabUnidades !== 'vehiculos' && (
+                  <Btn variant="outline" size="sm" icon="download" onClick={() => setImportCsvKind('unidades')}>
+                    Importar Censo P.H. (Excel / CSV)
+                  </Btn>
+                )}
                 {subTabUnidades === 'vehiculos' && (
                   <>
+                    <Btn variant="outline" size="sm" icon="download" onClick={() => setImportCsvKind('vehiculos')}>
+                      Importar vehículos (Excel / Pegar)
+                    </Btn>
                     <Btn variant="outline" size="sm" icon="download" onClick={exportarPorteriaCsv}>
                       Exportar portería CSV
                     </Btn>
@@ -864,7 +873,33 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
                     </Btn>
                   </>
                 )}
-                {subTabUnidades === 'censo' && (
+                {subTabUnidades === 'censo' && tiposUnidadPresentes.length > 1 && (
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+              {(
+                [
+                  { id: 'TODOS', label: `Todos (${todasUnidades.length})` },
+                  { id: 'APARTAMENTO', label: 'Apartamentos' },
+                  { id: 'LOCAL', label: 'Locales' },
+                  { id: 'CASA', label: 'Casas' },
+                  { id: 'PARQUEADERO', label: 'Parqueaderos' },
+                  { id: 'DEPOSITO', label: 'Cuartos útiles' },
+                ] as const
+              )
+                .filter((opt) => opt.id === 'TODOS' || tiposUnidadPresentes.includes(opt.id))
+                .map((opt) => (
+                  <Btn
+                    key={opt.id}
+                    size="xs"
+                    variant={filtroTipoUnidad === opt.id ? 'primary' : 'outline'}
+                    onClick={() => setFiltroTipoUnidad(opt.id)}
+                  >
+                    {opt.label}
+                  </Btn>
+                ))}
+            </div>
+          )}
+
+          {subTabUnidades === 'censo' && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <Toggle
                   checked={soloContactoPendiente}
@@ -878,7 +913,33 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
                     Nueva mascota
                   </Btn>
                 )}
-                {subTabUnidades === 'censo' && (
+                {subTabUnidades === 'censo' && tiposUnidadPresentes.length > 1 && (
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+              {(
+                [
+                  { id: 'TODOS', label: `Todos (${todasUnidades.length})` },
+                  { id: 'APARTAMENTO', label: 'Apartamentos' },
+                  { id: 'LOCAL', label: 'Locales' },
+                  { id: 'CASA', label: 'Casas' },
+                  { id: 'PARQUEADERO', label: 'Parqueaderos' },
+                  { id: 'DEPOSITO', label: 'Cuartos útiles' },
+                ] as const
+              )
+                .filter((opt) => opt.id === 'TODOS' || tiposUnidadPresentes.includes(opt.id))
+                .map((opt) => (
+                  <Btn
+                    key={opt.id}
+                    size="xs"
+                    variant={filtroTipoUnidad === opt.id ? 'primary' : 'outline'}
+                    onClick={() => setFiltroTipoUnidad(opt.id)}
+                  >
+                    {opt.label}
+                  </Btn>
+                ))}
+            </div>
+          )}
+
+          {subTabUnidades === 'censo' && (
                   <Btn variant="primary" size="sm" icon="plus" onClick={abrirNuevaUnidad}>
                     Nueva unidad
                   </Btn>
@@ -1011,7 +1072,7 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
                 className={subTabUnidades === 'vehiculos' ? 'is-active' : ''}
                 onClick={() => setSubTabUnidades('vehiculos')}
               >
-                Parqueaderos y vehículos ({vehiculosFiltrados.length})
+                Vehículos y portería ({vehiculosFiltrados.length})
               </button>
               <button
                 className={subTabUnidades === 'mascotas' ? 'is-active' : ''}
@@ -1020,7 +1081,33 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
                 Mascotas ({mascotasFiltradas.length})
               </button>
             </div>
-            {subTabUnidades === 'censo' && (
+            {subTabUnidades === 'censo' && tiposUnidadPresentes.length > 1 && (
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+              {(
+                [
+                  { id: 'TODOS', label: `Todos (${todasUnidades.length})` },
+                  { id: 'APARTAMENTO', label: 'Apartamentos' },
+                  { id: 'LOCAL', label: 'Locales' },
+                  { id: 'CASA', label: 'Casas' },
+                  { id: 'PARQUEADERO', label: 'Parqueaderos' },
+                  { id: 'DEPOSITO', label: 'Cuartos útiles' },
+                ] as const
+              )
+                .filter((opt) => opt.id === 'TODOS' || tiposUnidadPresentes.includes(opt.id))
+                .map((opt) => (
+                  <Btn
+                    key={opt.id}
+                    size="xs"
+                    variant={filtroTipoUnidad === opt.id ? 'primary' : 'outline'}
+                    onClick={() => setFiltroTipoUnidad(opt.id)}
+                  >
+                    {opt.label}
+                  </Btn>
+                ))}
+            </div>
+          )}
+
+          {subTabUnidades === 'censo' && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <Toggle
                   checked={soloContactoPendiente}
@@ -1039,6 +1126,32 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
               </div>
             )}
           </div>
+
+          {subTabUnidades === 'censo' && tiposUnidadPresentes.length > 1 && (
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+              {(
+                [
+                  { id: 'TODOS', label: `Todos (${todasUnidades.length})` },
+                  { id: 'APARTAMENTO', label: 'Apartamentos' },
+                  { id: 'LOCAL', label: 'Locales' },
+                  { id: 'CASA', label: 'Casas' },
+                  { id: 'PARQUEADERO', label: 'Parqueaderos' },
+                  { id: 'DEPOSITO', label: 'Cuartos útiles' },
+                ] as const
+              )
+                .filter((opt) => opt.id === 'TODOS' || tiposUnidadPresentes.includes(opt.id))
+                .map((opt) => (
+                  <Btn
+                    key={opt.id}
+                    size="xs"
+                    variant={filtroTipoUnidad === opt.id ? 'primary' : 'outline'}
+                    onClick={() => setFiltroTipoUnidad(opt.id)}
+                  >
+                    {opt.label}
+                  </Btn>
+                ))}
+            </div>
+          )}
 
           {subTabUnidades === 'censo' && (
             <div className="table-wrap">
@@ -1181,7 +1294,8 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
                   {vehiculosFiltrados.length === 0 ? (
                     <tr>
                       <td colSpan={puedeEditarMaestros ? 7 : 6} style={{ textAlign: 'center', color: 'var(--ink-2)', padding: 20 }}>
-                        No hay vehículos ni tags RFID registrados para esta búsqueda.
+                        No hay placas ni Tags RFID registrados aún. Los parqueaderos asignados o privados se gestionan en{' '}
+                        <strong>Unidades y residentes</strong>; aquí puedes registrar o importar las placas de carros/motos para control de portería.
                       </td>
                     </tr>
                   ) : (

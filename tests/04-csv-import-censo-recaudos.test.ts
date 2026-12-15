@@ -21,6 +21,7 @@ import {
   parseSaldosInicialesCsv,
   parseTercerosCsv,
   parseUnidadesCsv,
+  parseVehiculosTexto,
   sugerirMapeoColumnas,
 } from '../src/domain/csvImport';
 import type { Unidad } from '../src/domain/types';
@@ -64,8 +65,13 @@ describe('Módulo 04 · Importación CSV/Excel: Censo, Recaudos, Terceros, Saldo
   });
 
   it('importa censo integral (unidades, vehículos y mascotas) y omite filas TOTAL', () => {
-    const unidadesRes = parseUnidadesCsv(PLANTILLA_UNIDADES_CSV);
-    // H2: la plantilla de ejemplo suma 3,52%; ahora se reescala a 100% con aviso.
+    // Por defecto respeta los coeficientes exactos de escritura (no reescala a 100%).
+    const unidadesExactas = parseUnidadesCsv(PLANTILLA_UNIDADES_CSV);
+    assert.equal(unidadesExactas.errors.length, 0);
+    assert.ok(Math.abs(unidadesExactas.rows.reduce((s, r) => s + r.coeficiente, 0) - 3.52) < 0.000001);
+
+    // Con reescalarA100=true (muestras de prueba) sí ajusta proporcionalmente a 100%.
+    const unidadesRes = parseUnidadesCsv(PLANTILLA_UNIDADES_CSV, { reescalarA100: true });
     assert.equal(unidadesRes.errors.length, 1);
     assert.ok(unidadesRes.errors[0].includes('reescalados'));
     assert.ok(Math.abs(unidadesRes.rows.reduce((s, r) => s + r.coeficiente, 0) - 100) < 0.000001);
@@ -222,5 +228,97 @@ describe('Módulo 04 · Importación CSV/Excel: Censo, Recaudos, Terceros, Saldo
     assert.equal(censo.unidades[0].coeficiente, 60);
     assert.equal(censo.unidades[1].coeficiente, 40);
     assert.equal(censo.unidades[0].arrendatarioNombre, '');
+  });
+
+  it('mapea censo con celdas compuestas, parqueaderos, coeficientes parciales y vehículos', () => {
+    const hojaMixta: unknown[][] = [
+      [
+        'Unidad Principal',
+        'Matrícula Apto/Local',
+        'Parqueaderos Vinculados',
+        'Cuarto Útil',
+        'Coef. Apto/Local',
+        'Coef. Parqueaderos',
+        'Coef. Útil',
+        'Coeficiente Total',
+        'Propietario / Razón Social',
+        'NIT / CC',
+        'Contacto / Estado Ocupación',
+      ],
+      [
+        'T1-Apto 101',
+        '020-220101',
+        'P-005 (Mat. 020-220505)',
+        'Sin cuarto útil',
+        '0.4200%',
+        '0.0500%',
+        '0.0150%',
+        null,
+        'Roberto Carlos Mejía',
+        '71.789.451',
+        'Propietario Residente | 310 445 8812',
+      ],
+      [
+        'Local 01',
+        '020-220951',
+        'P-001 (Mat. 020-220501)',
+        'Exento Cuota Extra',
+        '0.4600%',
+        '0.0500%',
+        '0.0000%',
+        null,
+        'Comercializadora El Sol SAS',
+        '901.004.112-3',
+        'Arrendado (Inmobiliaria) | 311 334 5566',
+      ],
+    ];
+
+    const tabla = extraerTablaDeHoja(hojaMixta);
+    assert.ok(tabla);
+    const mapping = sugerirMapeoColumnas(tabla.headers, 'unidades');
+    assert.equal(mapping[2], 'parqueadero');
+    assert.equal(mapping[3], 'cuarto_util');
+    assert.equal(mapping[4], 'coeficiente_parcial');
+    assert.equal(mapping[5], 'coeficiente_parcial');
+    assert.equal(mapping[6], 'coeficiente_parcial');
+    assert.equal(mapping[7], 'coeficiente');
+
+    const analisis = analizarCoeficientesMapeados(tabla.rows, mapping);
+    assert.equal(analisis.sinCoeficiente, 0);
+
+    const csv = aplicarMapeoComoCsv('unidades', tabla.rows, mapping);
+    const censo = parseCensoIntegralTexto(csv);
+    assert.equal(censo.errors.length, 0);
+    assert.equal(censo.unidades.length, 2);
+    assert.equal(censo.unidades[0].torre, 'Torre 1');
+    assert.equal(censo.unidades[0].tipo, 'APARTAMENTO');
+    assert.equal(censo.unidades[0].parqueadero, 'P-005 (Mat. 020-220505)');
+    assert.equal(censo.unidades[0].cuartoUtil, '');
+    assert.ok(Math.abs(censo.unidades[0].coeficiente - 0.485) < 0.000001);
+    assert.equal(censo.unidades[0].propietarioTelefono, '3104458812');
+
+    assert.equal(censo.unidades[1].torre, 'Locales');
+    assert.equal(censo.unidades[1].tipo, 'LOCAL');
+    assert.equal(censo.unidades[1].cuartoUtil, '');
+    assert.ok(Math.abs(censo.unidades[1].coeficiente - 0.51) < 0.000001);
+    assert.equal(censo.unidades[1].tipoOcupacion, 'ARRENDADO');
+    assert.equal(censo.unidades[1].inmobiliaria, 'Inmobiliaria');
+    assert.equal(censo.unidades[1].propietarioTelefono, '3113345566');
+
+    // Mapeador de vehículos desde Excel/pegado propio
+    const hojaVeh: unknown[][] = [
+      ['Apto', 'Celda', 'Placa', 'Tag', 'Residente', 'Celular'],
+      ['T1-101', 'P-005', 'KLM908', 'TAG-55', 'Roberto Mejía', '3104458812'],
+    ];
+    const tVeh = extraerTablaDeHoja(hojaVeh);
+    assert.ok(tVeh);
+    const mapVeh = sugerirMapeoColumnas(tVeh.headers, 'vehiculos');
+    const csvVeh = aplicarMapeoComoCsv('vehiculos', tVeh.rows, mapVeh);
+    const vehs = parseVehiculosTexto(csvVeh);
+    assert.equal(vehs.length, 1);
+    assert.equal(vehs[0].codigoUnidad, 'T1-101');
+    assert.equal(vehs[0].celdaParqueadero, 'P-005');
+    assert.equal(vehs[0].placaAuto, 'KLM908');
+    assert.equal(vehs[0].tagRfid, 'TAG-55');
   });
 });

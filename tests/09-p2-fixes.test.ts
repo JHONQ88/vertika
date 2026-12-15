@@ -111,8 +111,8 @@ describe('Módulo 09 · Correcciones P2 (paginación, saludo, sesión)', () => {
     assert.equal(conBase.depreciacion, round100(1_000_000 * base.escala));
   });
 
-  it('H2 · el censo reescala coeficientes a 100% con aviso y no toca una sola fila', () => {
-    const res = parseUnidadesCsv(PLANTILLA_UNIDADES_CSV);
+  it('H2 · el censo reescala coeficientes a 100% con aviso solo cuando se solicita y no toca una sola fila', () => {
+    const res = parseUnidadesCsv(PLANTILLA_UNIDADES_CSV, { reescalarA100: true });
     assert.equal(res.rows.length, 3);
     const suma = res.rows.reduce((s, r) => s + r.coeficiente, 0);
     assert.ok(Math.abs(suma - 100) < 0.000001, `la suma debe ser 100, fue ${suma}`);
@@ -125,7 +125,7 @@ describe('Módulo 09 · Correcciones P2 (paginación, saludo, sesión)', () => {
       'codigo_unidad;torre;piso;numero;tipo;area;coeficiente;matricula;propietario_nombre;propietario_documento',
       'T1-101;Torre 1;1;101;APARTAMENTO;68;0.5796;50N-20101;Ana María Torres;52123456',
     ].join('\n');
-    const resUna = parseUnidadesCsv(unaFila);
+    const resUna = parseUnidadesCsv(unaFila, { reescalarA100: true });
     assert.equal(resUna.rows.length, 1);
     assert.equal(resUna.rows[0].coeficiente, 57.96);
   });

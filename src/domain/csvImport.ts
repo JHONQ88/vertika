@@ -3,6 +3,7 @@ import { repararMojibake } from './texto';
 
 export type CsvImportKind =
   | 'unidades'
+  | 'vehiculos'
   | 'terceros'
   | 'saldos'
   | 'puc'
@@ -233,6 +234,12 @@ export const PLANTILLA_UNIDADES_CSV = [
   'T2-201;Torre 2;2;201;LOCAL;45;0.950000;50N-20201;Desocupado;N/A;0;N/A;N/A;Inversiones Norte S.A.S.;900888777;gerencia@invnorte.co;3153334455;;;',
 ].join('\r\n');
 
+export const PLANTILLA_VEHICULOS_CSV = [
+  'codigo_unidad;celda_parqueadero;placa_auto;placa_moto;tag_rfid;responsable;celular;estado',
+  'T1-101;P-001;ABC123;;TAG-001;Ana María Torres;3001112233;Activo',
+  'T1-102;P-002;;XYZ45G;TAG-002;Andrés Reyes;3008707870;Activo',
+].join('\r\n');
+
 export const PLANTILLA_TERCEROS_CSV = [
   'nombre;tipo;documento;dv;email;telefono;ciudad;retefuentePct;reteicaPct;reteivaPct;noObligado',
   'Vigilancia Segura Ltda.;PROVEEDOR;900112233;4;facturacion@vigsegura.co;6015550101;Bogotá D.C.;2;0.966;0;NO',
@@ -401,7 +408,21 @@ function normalizeIsoDate(raw: string): string {
 function cleanSentinel(raw: string): string {
   const t = raw.trim();
   const up = t.toUpperCase();
-  if (!t || up === 'N/A' || up === 'NA' || up === 'SIN ASIGNAR' || up === 'NINGUNO' || up === '-') {
+  if (
+    !t ||
+    up === 'N/A' ||
+    up === 'NA' ||
+    up === 'SIN ASIGNAR' ||
+    up === 'NINGUNO' ||
+    up === 'NINGUNA' ||
+    up === 'SIN CUARTO UTIL' ||
+    up === 'SIN CUARTO ÚTIL' ||
+    up === 'SIN PARQUEADERO' ||
+    up === 'EXENTO CUOTA EXTRA' ||
+    up === 'NO TIENE' ||
+    up === '-' ||
+    up === '—'
+  ) {
     return '';
   }
   return t;
@@ -713,18 +734,20 @@ export function parseTercerosCsv(raw: string): { rows: TerceroCsvRow[]; errors: 
 
 export function parseUnidadesObjects(
   objs: Record<string, string>[],
+  options?: { reescalarA100?: boolean },
 ): { rows: UnidadCsvRow[]; coefNormalizadoDeDecimal: boolean; errors: string[] } {
   const rawRows: UnidadCsvRow[] = [];
   const errors: string[] = [];
+  let hadPercentSign = false;
 
   objs.forEach((r, idx) => {
     const line = idx + 2;
     const codigoExplicit = pick(r, ['codigounidad', 'codigo']);
     const torre = pick(r, ['torre', 'bloque', 'etapa', 'grupo']) || 'Torre 1';
     const numero = pick(r, ['numero', 'apartamento', 'apto', 'unidad', 'inmueble']);
-    const coef = parseColombianNumber(
-      pick(r, ['coeficiente', 'coeficientecopropiedad', 'coef', 'porcentaje']),
-    );
+    const coefRawStr = pick(r, ['coeficiente', 'coeficientecopropiedad', 'coef', 'porcentaje']);
+    if (coefRawStr.includes('%')) hadPercentSign = true;
+    const coef = parseColombianNumber(coefRawStr);
     if (!numero) {
       errors.push(`Fila ${line}: falta el número de unidad/apartamento.`);
       return;
@@ -795,8 +818,9 @@ export function parseUnidadesObjects(
   });
 
   // Normalización por lote hacia base 0-100 (ej. 0.005796 -> 0.579600)
+  // Solo aplica cuando el archivo no trae signo '%' explícito.
   const rawSum = rawRows.reduce((s, r) => s + r.coeficiente, 0);
-  const coefNormalizadoDeDecimal = rawSum > 0 && rawSum <= 1.1;
+  const coefNormalizadoDeDecimal = !hadPercentSign && rawSum > 0 && rawSum <= 1.1;
   const rows = rawRows.map((r) => ({
     ...r,
     coeficiente: coefNormalizadoDeDecimal
@@ -804,11 +828,10 @@ export function parseUnidadesObjects(
       : Number(r.coeficiente.toFixed(6)),
   }));
 
-  // H2: el censo integral es la foto completa del conjunto. Si los coeficientes
-  // en % no suman 100, se reescalan proporcionalmente (con aviso): sin esto,
-  // una plantilla parcial (ej. 3,52%) subfactura el mes en la misma proporción.
-  // Una sola fila no se reescala (puede ser un alta parcial legítima).
-  if (rows.length >= 2) {
+  // Ley 675: por defecto se respetan exactamente los coeficientes de la escritura.
+  // Solo si el usuario marca explícitamente reescalarA100 (muestras de prueba),
+  // se ajusta proporcionalmente al 100%.
+  if (options?.reescalarA100 && rows.length >= 2) {
     const sumPct = rows.reduce((s, r) => s + r.coeficiente, 0);
     if (sumPct > 0 && Math.abs(sumPct - 100) > 0.001) {
       const factor = 100 / sumPct;
@@ -820,7 +843,7 @@ export function parseUnidadesObjects(
       const residual = Number((100 - rows.reduce((s, r) => s + r.coeficiente, 0)).toFixed(6));
       rows[idxMax].coeficiente = Number((rows[idxMax].coeficiente + residual).toFixed(6));
       errors.push(
-        `Coeficientes reescalados proporcionalmente de ${sumPct.toFixed(6)}% a 100% (normalización del censo).`,
+        `Coeficientes reescalados proporcionalmente de ${sumPct.toFixed(6)}% a 100% (muestra de prueba).`,
       );
     }
   }
@@ -830,9 +853,10 @@ export function parseUnidadesObjects(
 
 export function parseUnidadesCsv(
   raw: string,
+  options?: { reescalarA100?: boolean },
 ): { rows: UnidadCsvRow[]; coefNormalizadoDeDecimal: boolean; errors: string[] } {
   const objs = parseCsvObjects(raw, KNOWN_UNIDADES_HEADERS);
-  const res = parseUnidadesObjects(objs);
+  const res = parseUnidadesObjects(objs, options);
   if (objs.length === 0) {
     res.errors.push('No se encontraron filas de unidades. Asegúrate de incluir los encabezados.');
   }
@@ -877,6 +901,12 @@ export function parseVehiculosObjects(objs: Record<string, string>[]): VehiculoC
     });
   }
   return out;
+}
+
+export function parseVehiculosTexto(raw: string): VehiculoCsvRow[] {
+  const matrix = rawToMatrix(raw);
+  const objs = matrixToObjects(matrix, KNOWN_VEHICULOS_HEADERS, 2);
+  return parseVehiculosObjects(objs);
 }
 
 export function parseMascotasObjects(objs: Record<string, string>[]): MascotaCsvRow[] {
@@ -963,6 +993,7 @@ function classifyMatrix(
 
 export function parseCensoIntegralSheets(
   sheets: Array<{ sheet: string; data: unknown[][] }>,
+  options?: { reescalarA100?: boolean },
 ): CensoIntegralParseResult {
   const unidadesObjs: Record<string, string>[] = [];
   const vehiculosObjs: Record<string, string>[] = [];
@@ -987,7 +1018,7 @@ export function parseCensoIntegralSheets(
     }
   }
 
-  const uRes = parseUnidadesObjects(unidadesObjs);
+  const uRes = parseUnidadesObjects(unidadesObjs, options);
   const vehiculos = parseVehiculosObjects(vehiculosObjs);
   const mascotas = parseMascotasObjects(mascotasObjs);
   const arrendatariosDetectados = uRes.rows.filter((r) => Boolean(r.arrendatarioDocumento)).length;
@@ -1006,7 +1037,10 @@ export function parseCensoIntegralSheets(
 /**
  * Permite pegar texto CSV/TSV con una o varias secciones concatenadas (unidades, parqueaderos, mascotas).
  */
-export function parseCensoIntegralTexto(raw: string): CensoIntegralParseResult {
+export function parseCensoIntegralTexto(
+  raw: string,
+  options?: { reescalarA100?: boolean },
+): CensoIntegralParseResult {
   const lines = raw
     .replace(/^\uFEFF/, '')
     .replace(/\r\n/g, '\n')
@@ -1037,7 +1071,7 @@ export function parseCensoIntegralTexto(raw: string): CensoIntegralParseResult {
     sheet: sec.name,
     data: rawToMatrix(sec.lines.join('\n')),
   }));
-  return parseCensoIntegralSheets(sheets);
+  return parseCensoIntegralSheets(sheets, options);
 }
 
 export function parseOperacionPhSheets(
@@ -1900,12 +1934,13 @@ export function parsePucCsv(raw: string): { rows: PucCsvRow[]; errors: string[] 
   return { rows, errors };
 }
 
-export type MappableCsvKind = 'unidades' | 'recaudos' | 'terceros' | 'rubros' | 'saldos';
+export type MappableCsvKind = 'unidades' | 'vehiculos' | 'recaudos' | 'terceros' | 'rubros' | 'saldos';
 
 export interface CampoMapeoCsv {
   key: string;
   label: string;
   required?: boolean;
+  allowMultiple?: boolean;
   aliases: string[];
 }
 
@@ -1921,7 +1956,7 @@ export const CAMPOS_MAPEO_CSV: Record<MappableCsvKind, CampoMapeoCsv[]> = {
       key: 'codigo_unidad',
       label: 'Código único de unidad (ej. T1-101, 101)',
       required: true,
-      aliases: ['unidad_codigo', 'codigo_unidad', 'id_unidad', 'idunidad', 'codigo', 'unidad', 'nomenclatura', 'apartamento', 'apto', 'inmueble', 'local', 'casa'],
+      aliases: ['unidad_codigo', 'codigo_unidad', 'unidad_principal', 'id_unidad', 'idunidad', 'codigo', 'unidad', 'nomenclatura', 'apartamento', 'apto', 'inmueble', 'local', 'casa'],
     },
     {
       key: 'torre',
@@ -1939,19 +1974,40 @@ export const CAMPOS_MAPEO_CSV: Record<MappableCsvKind, CampoMapeoCsv[]> = {
       aliases: ['unidad_numero', 'numero', 'nomenclatura', 'nro'],
     },
     {
+      key: 'piso',
+      label: 'Piso / Nivel',
+      aliases: ['piso', 'nivel'],
+    },
+    {
       key: 'area_m2',
       label: 'Área privada (m²)',
       aliases: ['area_privada_m2', 'area_m2', 'aream2', 'area', 'metros', 'm2'],
     },
     {
       key: 'coeficiente',
-      label: 'Coeficiente (%)',
-      aliases: ['coeficiente_ley675', 'coeficiente', 'coef', 'participacion'],
+      label: 'Coeficiente total (%)',
+      aliases: ['coeficiente_total', 'coef_total', 'coeficiente_ley675', 'coeficiente', 'coef', 'participacion'],
+    },
+    {
+      key: 'coeficiente_parcial',
+      label: 'Coeficiente parcial (se suma si no hay total)',
+      allowMultiple: true,
+      aliases: ['coef_apto_local', 'coef_apto', 'coef_parqueaderos', 'coef_parqueadero', 'coef_util', 'coef_deposito', 'coef_adicional'],
     },
     {
       key: 'matricula',
       label: 'Matrícula inmobiliaria',
-      aliases: ['matricula_inmob', 'matricula', 'folio'],
+      aliases: ['matricula_inmob', 'matricula_apto_local', 'matricula', 'folio'],
+    },
+    {
+      key: 'parqueadero',
+      label: 'Parqueadero(s) vinculados',
+      aliases: ['parqueaderos_vinculados', 'parqueadero', 'parqueaderos', 'celda_parqueadero', 'celda', 'garaje', 'parq'],
+    },
+    {
+      key: 'cuarto_util',
+      label: 'Cuarto útil / Depósito',
+      aliases: ['cuarto_util', 'cuartoutil', 'deposito', 'bodega', 'util'],
     },
     {
       key: 'cuota_fija_mensual',
@@ -1964,14 +2020,24 @@ export const CAMPOS_MAPEO_CSV: Record<MappableCsvKind, CampoMapeoCsv[]> = {
       aliases: ['estado_ocupacion', 'ocupacion', 'estado'],
     },
     {
+      key: 'inmobiliaria',
+      label: 'Inmobiliaria',
+      aliases: ['inmobiliaria', 'agencia'],
+    },
+    {
+      key: 'num_residentes',
+      label: 'No. residentes',
+      aliases: ['num_residentes', 'no_residentes', 'residentes'],
+    },
+    {
       key: 'propietario_nombre',
       label: 'Propietario titular (nombre)',
-      aliases: ['propietario_titular', 'propietario_nombre', 'propietario', 'titular', 'dueno'],
+      aliases: ['propietario_razon_social', 'propietario_titular', 'propietario_nombre', 'propietario', 'titular', 'dueno'],
     },
     {
       key: 'propietario_documento',
       label: 'Documento del propietario',
-      aliases: ['propietario_documento', 'documento_propietario', 'cedula_propietario', 'documento', 'cedula', 'nit'],
+      aliases: ['propietario_documento', 'documento_propietario', 'cedula_propietario', 'nit_cc', 'documento', 'cedula', 'nit'],
     },
     {
       key: 'propietario_email',
@@ -1981,7 +2047,7 @@ export const CAMPOS_MAPEO_CSV: Record<MappableCsvKind, CampoMapeoCsv[]> = {
     {
       key: 'propietario_telefono',
       label: 'Teléfono del propietario',
-      aliases: ['propietario_telefono', 'telefono_propietario', 'celular', 'telefono', 'whatsapp'],
+      aliases: ['contacto_estado_ocupacion', 'propietario_telefono', 'telefono_propietario', 'celular', 'telefono', 'whatsapp'],
     },
     {
       key: 'arrendatario_nombre',
@@ -1992,6 +2058,49 @@ export const CAMPOS_MAPEO_CSV: Record<MappableCsvKind, CampoMapeoCsv[]> = {
       key: 'arrendatario_documento',
       label: 'Documento del arrendatario',
       aliases: ['arrendatario_documento', 'documento_arrendatario', 'cedula_arrendatario'],
+    },
+  ],
+  vehiculos: [
+    {
+      key: 'codigo_unidad',
+      label: 'Unidad / Apartamento',
+      required: true,
+      aliases: ['codigo_unidad', 'unidad_principal', 'unidad', 'apartamento', 'apto', 'inmueble'],
+    },
+    {
+      key: 'celda_parqueadero',
+      label: 'Celda / Parqueadero',
+      aliases: ['celda_parqueadero', 'parqueaderos_vinculados', 'parqueadero', 'celda', 'garaje'],
+    },
+    {
+      key: 'placa_auto',
+      label: 'Placa automóvil',
+      aliases: ['placa_auto', 'placa_automovil', 'placa', 'automovil', 'carro', 'vehiculo', 'auto'],
+    },
+    {
+      key: 'placa_moto',
+      label: 'Placa motocicleta',
+      aliases: ['placa_moto', 'placa_motocicleta', 'moto', 'motocicleta'],
+    },
+    {
+      key: 'tag_rfid',
+      label: 'Tag RFID / Control',
+      aliases: ['tag_rfid', 'tag_vehicular_rfid', 'tag', 'rfid', 'control'],
+    },
+    {
+      key: 'responsable',
+      label: 'Responsable / Residente',
+      aliases: ['responsable', 'residente_propietario', 'propietario', 'residente', 'nombre'],
+    },
+    {
+      key: 'celular',
+      label: 'Teléfono / Celular',
+      aliases: ['celular', 'telefono', 'whatsapp', 'contacto'],
+    },
+    {
+      key: 'estado',
+      label: 'Estado autorización',
+      aliases: ['estado_autorizacion', 'estado'],
     },
   ],
   recaudos: [
@@ -2258,10 +2367,10 @@ export function sugerirMapeoColumnas(
   normalizedHeaders.forEach((norm, colIdx) => {
     if (!norm) return;
     for (const campo of campos) {
-      if (usados.has(campo.key)) continue;
+      if (!campo.allowMultiple && usados.has(campo.key)) continue;
       if (campo.aliases.some((alias) => norm === normalizarClaveMapeo(alias))) {
         mapping[colIdx] = campo.key;
-        usados.add(campo.key);
+        if (!campo.allowMultiple) usados.add(campo.key);
         break;
       }
     }
@@ -2271,7 +2380,7 @@ export function sugerirMapeoColumnas(
   normalizedHeaders.forEach((norm, colIdx) => {
     if (!norm || mapping[colIdx]) return;
     for (const campo of campos) {
-      if (usados.has(campo.key)) continue;
+      if (!campo.allowMultiple && usados.has(campo.key)) continue;
       if (
         campo.aliases.some((alias) => {
           const na = normalizarClaveMapeo(alias);
@@ -2279,7 +2388,7 @@ export function sugerirMapeoColumnas(
         })
       ) {
         mapping[colIdx] = campo.key;
-        usados.add(campo.key);
+        if (!campo.allowMultiple) usados.add(campo.key);
         break;
       }
     }
@@ -2309,10 +2418,12 @@ export function analizarCoeficientesMapeados(
 ): AnalisisCoeficientesMapeo {
   let coefCol = -1;
   let areaCol = -1;
+  const partialCoefCols: number[] = [];
   Object.entries(mapping).forEach(([idxStr, key]) => {
     const colIdx = Number(idxStr);
     if (key === 'coeficiente') coefCol = colIdx;
     if (key === 'area_m2') areaCol = colIdx;
+    if (key === 'coeficiente_parcial') partialCoefCols.push(colIdx);
   });
 
   let sinCoeficiente = 0;
@@ -2321,7 +2432,10 @@ export function analizarCoeficientesMapeados(
 
   for (const row of rows) {
     if (!row.some((c) => c.trim() !== '')) continue;
-    const coefVal = coefCol >= 0 ? parseColombianNumber(row[coefCol] ?? '') : 0;
+    let coefVal = coefCol >= 0 ? parseColombianNumber(row[coefCol] ?? '') : 0;
+    if (coefVal <= 0 && partialCoefCols.length > 0) {
+      coefVal = partialCoefCols.reduce((s, cIdx) => s + parseColombianNumber(row[cIdx] ?? ''), 0);
+    }
     const areaVal = areaCol >= 0 ? parseColombianNumber(row[areaCol] ?? '') : 0;
     if (coefVal <= 0) sinCoeficiente += 1;
     if (areaVal > 0) {
@@ -2338,6 +2452,33 @@ export function analizarCoeficientesMapeados(
   };
 }
 
+function deducirMetaDesdeCodigo(codigo: string): { torre: string; tipo: string; numero: string } {
+  const c = codigo.trim();
+  const up = c.toUpperCase();
+  let torre = '';
+  const mTorre = up.match(/^T(\d+)\b/) || up.match(/^TORRE\s*(\d+)\b/);
+  const mBloque = up.match(/^B([A-Z0-9]+)\b/) || up.match(/^BLOQUE\s*([A-Z0-9]+)\b/);
+  if (mTorre) torre = `Torre ${mTorre[1]}`;
+  else if (mBloque) torre = `Bloque ${mBloque[1]}`;
+  else if (up.startsWith('LOCAL')) torre = 'Locales';
+
+  let tipo = 'APARTAMENTO';
+  if (up.includes('LOCAL') || up.includes('OFI')) tipo = 'LOCAL';
+  else if (up.includes('CASA')) tipo = 'CASA';
+  else if (up.includes('PARQ')) tipo = 'PARQUEADERO';
+  else if (up.startsWith('CU-') || up.includes('DEP') || up.includes('UTIL')) tipo = 'DEPOSITO';
+
+  let numero = c;
+  const mNum = c.match(/^(?:T\d+|TORRE\s*\d+|B[A-Z0-9]+|BLOQUE\s*[A-Z0-9]+)[-\s]+(?:APTO|APT|APARTAMENTO|LOCAL|CASA)?\s*(.+)$/i);
+  if (mNum && mNum[1].trim()) {
+    numero = mNum[1].trim();
+  } else {
+    const mLocal = c.match(/^(?:LOCAL|CASA)\s+(.+)$/i);
+    if (mLocal && mLocal[1].trim()) numero = mLocal[1].trim();
+  }
+  return { torre, tipo, numero };
+}
+
 export function aplicarMapeoComoCsv(
   kind: MappableCsvKind,
   rows: string[][],
@@ -2346,11 +2487,17 @@ export function aplicarMapeoComoCsv(
 ): string {
   const campos = CAMPOS_MAPEO_CSV[kind];
   const activeCols: Array<{ colIdx: number; key: string }> = [];
+  const partialCoefCols: number[] = [];
   const seenKeys = new Set<string>();
 
   Object.entries(mapping).forEach(([idxStr, key]) => {
     const colIdx = Number(idxStr);
-    if (!Number.isInteger(colIdx) || !key || seenKeys.has(key)) return;
+    if (!Number.isInteger(colIdx) || !key) return;
+    if (key === 'coeficiente_parcial') {
+      partialCoefCols.push(colIdx);
+      return;
+    }
+    if (seenKeys.has(key)) return;
     seenKeys.add(key);
     activeCols.push({ colIdx, key });
   });
@@ -2368,21 +2515,29 @@ export function aplicarMapeoComoCsv(
     }
   }
 
-  const targetKeys = campos.map((c) => c.key).filter((k) => {
-    if (colByKey.has(k)) return true;
-    if (
-      kind === 'unidades' &&
-      (k === 'codigo_unidad' ||
-        k === 'numero' ||
-        (calcularCoef && k === 'coeficiente') ||
-        k === 'propietario_documento' ||
-        k === 'propietario_telefono' ||
-        k === 'arrendatario_documento')
-    ) {
-      return true;
-    }
-    return false;
-  });
+  const targetKeys = campos
+    .map((c) => c.key)
+    .filter((k) => k !== 'coeficiente_parcial')
+    .filter((k) => {
+      if (colByKey.has(k)) return true;
+      if (
+        kind === 'unidades' &&
+        (k === 'codigo_unidad' ||
+          k === 'torre' ||
+          k === 'tipo' ||
+          k === 'numero' ||
+          k === 'ocupacion' ||
+          k === 'inmobiliaria' ||
+          ((calcularCoef || partialCoefCols.length > 0) && k === 'coeficiente') ||
+          k === 'propietario_documento' ||
+          k === 'propietario_telefono' ||
+          k === 'propietario_email' ||
+          k === 'arrendatario_documento')
+      ) {
+        return true;
+      }
+      return false;
+    });
 
   const lines: string[] = [targetKeys.join(';')];
   const vacios = new Set(['N/A', 'NA', 'NO APLICA', 'NINGUNO', 'SIN ARRENDATARIO', '-', '—']);
@@ -2401,27 +2556,66 @@ export function aplicarMapeoComoCsv(
           record.codigo_unidad = record.numero;
         }
       }
-      if (!record.numero && record.codigo_unidad) {
-        record.numero = record.codigo_unidad;
+      if (record.codigo_unidad) {
+        const meta = deducirMetaDesdeCodigo(record.codigo_unidad);
+        if (!record.torre && meta.torre) record.torre = meta.torre;
+        if (!record.tipo) record.tipo = meta.tipo;
+        if (!record.numero) record.numero = meta.numero;
       }
+
+      if (parseColombianNumber(record.coeficiente ?? '') <= 0 && partialCoefCols.length > 0) {
+        let sumParcial = 0;
+        let hadPct = false;
+        for (const cIdx of partialCoefCols) {
+          const rawP = (row[cIdx] ?? '').trim();
+          if (rawP.includes('%')) hadPct = true;
+          sumParcial += parseColombianNumber(rawP);
+        }
+        if (sumParcial > 0) {
+          record.coeficiente = `${sumParcial.toFixed(6)}${hadPct ? '%' : ''}`;
+        }
+      }
+
       if (calcularCoef && parseColombianNumber(record.coeficiente ?? '') <= 0 && areaTotal > 0) {
         const areaVal = parseColombianNumber(record.area_m2 ?? '');
         if (areaVal > 0) {
-          record.coeficiente = ((areaVal / areaTotal) * 100).toFixed(6);
+          record.coeficiente = `${((areaVal / areaTotal) * 100).toFixed(6)}%`;
         }
       }
+
+      const textoMixto = [record.ocupacion, record.propietario_email, record.propietario_telefono]
+        .filter(Boolean)
+        .join(' | ');
+      if (textoMixto) {
+        const emailMatch = textoMixto.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
+        const telMatch = textoMixto.match(/(?:\+?57[\s.-]*)?(?:3\d{2}[\s.-]*\d{3}[\s.-]*\d{4}|\d{7,10})/);
+        if (emailMatch && !record.propietario_email.includes('@')) {
+          record.propietario_email = emailMatch[0];
+        } else if (record.propietario_email && !record.propietario_email.includes('@')) {
+          record.propietario_email = '';
+        }
+        if (telMatch) {
+          const digits = telMatch[0].replace(/\D/g, '');
+          if (digits.length >= 7) {
+            record.propietario_telefono = digits;
+          }
+        }
+        const upMix = textoMixto.toUpperCase();
+        if (!record.ocupacion) {
+          if (upMix.includes('ARREND') || upMix.includes('INQUIL')) record.ocupacion = 'Arrendado';
+          else if (upMix.includes('DESOCUP') || upMix.includes('VACI')) record.ocupacion = 'Desocupado';
+        }
+        if (!record.inmobiliaria && upMix.includes('INMOBILIARIA')) {
+          record.inmobiliaria = 'Inmobiliaria';
+        }
+      }
+
       if (record.arrendatario_nombre && vacios.has(record.arrendatario_nombre.toUpperCase())) {
         record.arrendatario_nombre = '';
       }
       const codeClean = (record.codigo_unidad || String(rowIdx + 1)).replace(/[^0-9A-Za-z]/g, '');
       if (record.propietario_nombre && !record.propietario_documento) {
         record.propietario_documento = `SINDOC${codeClean}`;
-      }
-      if (record.propietario_email && !record.propietario_email.includes('@')) {
-        if (!record.propietario_telefono && /\d{6,}/.test(record.propietario_email)) {
-          record.propietario_telefono = record.propietario_email;
-        }
-        record.propietario_email = '';
       }
       if (record.arrendatario_nombre && !record.arrendatario_documento) {
         record.arrendatario_documento = `ARR${codeClean}`;
