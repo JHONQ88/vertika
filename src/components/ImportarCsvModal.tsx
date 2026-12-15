@@ -1833,6 +1833,25 @@ export function ImportarCsvModal({
                 {rubrosParsed.sheetsOmitidas.join(' · ')}
               </div>
             )}
+            {rubrosParsed.avisos && rubrosParsed.avisos.length > 0 && (
+              <div
+                style={{
+                  border: '1px solid #bfdbfe',
+                  background: '#eff6ff',
+                  color: '#1e40af',
+                  borderRadius: 6,
+                  padding: '8px 10px',
+                  fontSize: 12,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 4,
+                }}
+              >
+                {rubrosParsed.avisos.map((av, i) => (
+                  <div key={i}>{av}</div>
+                ))}
+              </div>
+            )}
             <div
               style={{
                 display: 'grid',

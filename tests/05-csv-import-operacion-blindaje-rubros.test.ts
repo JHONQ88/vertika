@@ -5,8 +5,10 @@ import {
   PLANTILLA_OPERACION_CSV,
   PLANTILLA_RUBROS_CSV,
   parseBlindajePhTexto,
+  parseColombianMoney,
   parseOperacionPhSheets,
   parseOperacionPhTexto,
+  parseRubrosPresupuestoSheets,
   parseRubrosPresupuestoTexto,
   parseSaldosInicialesCsv,
 } from '../src/domain/csvImport';
@@ -120,5 +122,64 @@ describe('Módulo 05 · Importación Operación P.H., PQRS, Blindaje y Presupues
     assert.equal(saldosCop.errors.length, 0);
     assert.equal(saldosCop.rows[0].debito, 450000);
     assert.equal(saldosCop.rows[1].credito, 450000);
+  });
+
+  it('parsea presupuestos multi-sección con abreviaturas Ppto., omite ingresos 4xxxx y respeta PUC propio', () => {
+    assert.equal(parseColombianMoney('($4,450,000)'), -4450000);
+
+    const sheetReal = [
+      ['EJECUCIÓN PRESUPUESTAL — CONJUNTO PRUEBA P.H.'],
+      ['1. EJECUCIÓN DE INGRESOS OPERACIONALES'],
+      ['Código PUC', 'Rubro de Ingreso', 'Ppto. Mensual', 'Causado Nov', 'Ppto. Acum (Ene-Nov)'],
+      ['413501', 'Cuotas Ordinarias de Administración', '$68,500,000', '$68,500,000', '$753,500,000'],
+      ['413502', 'Descuento Pronto Pago', '($4,450,000)', '($4,385,000)', '($48,950,000)'],
+      ['TOTAL INGRESOS', '', '$64,050,000', '$64,115,000', '$704,550,000'],
+      ['2. EJECUCIÓN DE GASTOS OPERATIVOS Y RESERVAS'],
+      ['Código PUC', 'Rubro Presupuestal de Gasto', 'Ppto. Mensual', 'Ejecutado Nov', 'Ppto. Acum (Ene-Nov)'],
+      ['513505', 'Vigilancia y Seguridad Privada 24/7', '$28,400,000', '$28,400,000', '$312,400,000'],
+      ['514520', 'Mantenimiento Preventivo Ascensores', '$4,200,000', '$4,880,000', '$46,200,000'],
+      ['511005', 'Honorarios Administración', '$4,800,000', '$4,800,000', '$52,800,000'],
+      ['511010', 'Honorarios Contabilidad', '$1,950,000', '$1,950,000', '$21,450,000'],
+      ['519595', 'Apropiación Reserva Legal Fondo de Imprevistos (1%)', '$685,000', '$685,000', '$7,535,000'],
+      ['TOTAL GASTOS Y RESERVAS', '', '$40,035,000', '$40,715,000', '$440,385,000'],
+      ['3. RESULTADO PRESUPUESTAL NETO'],
+      ['', 'Excedente / (Déficit) Operacional', '$24,015,000', '$23,400,000', '$264,165,000'],
+    ];
+
+    // 1. Con PUC estándar (sin subcuentas 514520/511010/519595): mapea a equivalentes válidos e informa en avisos
+    const resBase = parseRubrosPresupuestoSheets([{ sheet: 'Ejecucion_Presupuestal_Nov2026', data: sheetReal }]);
+    assert.equal(resBase.errors.length, 0);
+    assert.equal(resBase.rows.length, 5);
+    assert.equal(resBase.totalMensual, 40_035_000);
+    assert.equal(resBase.totalAnual, 40_035_000 * 12);
+    assert.equal(resBase.rows[0].cuenta, '513505');
+    assert.equal(resBase.rows[1].cuenta, '514505'); // 514520 -> Ascensores
+    assert.equal(resBase.rows[2].cuenta, '511005'); // Honorarios Administración -> Honorarios
+    assert.equal(resBase.rows[3].cuenta, '511005'); // 511010 -> Honorarios
+    assert.equal(resBase.rows[4].cuenta, '519905'); // 519595 -> Imprevistos
+    assert.ok((resBase.avisos?.length ?? 0) >= 2);
+
+    // 2. Si el contador ya cargó su PUC propio (incluye 514520 y 511010), se respetan exactas
+    const pucPropio = new Set(['513505', '514520', '511005', '511010', '519595']);
+    const resPropio = parseRubrosPresupuestoSheets(
+      [{ sheet: 'Ejecucion_Presupuestal_Nov2026', data: sheetReal }],
+      pucPropio,
+    );
+    assert.equal(resPropio.errors.length, 0);
+    assert.equal(resPropio.rows[1].cuenta, '514520');
+    assert.equal(resPropio.rows[3].cuenta, '511010');
+
+    // 3. Tabla sencilla de administrador (solo Concepto + Presupuesto 2026 anual sin PUC)
+    const simpleCsv = [
+      'Concepto;Presupuesto 2026',
+      'Vigilancia 24 horas;$120.000.000',
+      'Seguros áreas comunes;$24.000.000',
+    ].join('\r\n');
+    const resSimple = parseRubrosPresupuestoTexto(simpleCsv);
+    assert.equal(resSimple.errors.length, 0);
+    assert.equal(resSimple.rows.length, 2);
+    assert.equal(resSimple.rows[0].presupuestoMensual, 10_000_000);
+    assert.equal(resSimple.rows[0].cuenta, '513505');
+    assert.equal(resSimple.rows[1].cuenta, '513010');
   });
 });

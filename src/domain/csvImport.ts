@@ -1,4 +1,5 @@
 import type { CuentaPuc, MascotaUnidad, Tercero, TipoOcupacion, Unidad, VehiculoUnidad } from './types';
+import { CUENTA_MAP } from './puc';
 import { repararMojibake } from './texto';
 
 export type CsvImportKind =
@@ -27,6 +28,7 @@ export interface RubrosParseResult {
   totalMensual: number;
   totalAnual: number;
   sheetsOmitidas: string[];
+  avisos?: string[];
   errors: string[];
 }
 
@@ -513,13 +515,6 @@ const KNOWN_RECAUDOS_HEADERS = new Set([
   'descuento',
 ]);
 
-const KNOWN_RUBROS_HEADERS = new Set([
-  'codigorubro', 'codigo', 'clave', 'concepto', 'conceptoorubropresupuestal', 'conceptorubropresupuestal',
-  'rubropresupuestal', 'nombre', 'rubro', 'proveedor', 'proveedorcontratista', 'contratista',
-  'presupuestomensual', 'presupuestoanual', 'presupuesto', 'ejecutadomes', 'cuentapuc', 'cuenta',
-  'centrodecosto', 'centrocosto', 'centro',
-]);
-
 const KNOWN_CONTRATOS_HEADERS = new Set([
   'codigo', 'codigocontrato', 'tipo', 'nombre', 'objeto', 'aseguradora', 'aseguradoraproveedor',
   'proveedor', 'contratista', 'npolizacontrato', 'nopolizacontrato', 'numeropoliza', 'numerocontrato',
@@ -643,6 +638,7 @@ export function parseColombianNumber(raw: string | undefined): number {
 
 export function parseColombianMoney(raw: string | undefined): number {
   if (!raw) return 0;
+  const negParens = /^\s*\([^)]*\)\s*$/.test(raw);
   let s = raw.replace(/[^0-9.,-]/g, '').trim();
   if (!s) return 0;
   const lastComma = s.lastIndexOf(',');
@@ -661,7 +657,8 @@ export function parseColombianMoney(raw: string | undefined): number {
     }
   }
   const n = Number(s);
-  return Number.isFinite(n) ? n : 0;
+  if (!Number.isFinite(n)) return 0;
+  return negParens && n > 0 ? -n : n;
 }
 
 function pick(row: Record<string, string>, keys: string[]): string {
@@ -1516,7 +1513,8 @@ function inferirCuentaYCentroRubro(
   nombre: string,
   cuentaExplicit: string,
   centroExplicit: string,
-): { cuenta: string; centro: string } {
+  cuentasValidas: Set<string> = new Set(Object.keys(CUENTA_MAP)),
+): { cuenta: string; centro: string; cuentaMapeadaDesde?: string } {
   const n = nombre
     .toLowerCase()
     .normalize('NFD')
@@ -1524,36 +1522,51 @@ function inferirCuentaYCentroRubro(
   const cleanExplicit = cuentaExplicit.replace(/[^0-9]/g, '');
   const cod = codigoRaw.toUpperCase();
 
-  let cuenta = cleanExplicit.length >= 4 ? cleanExplicit : '';
+  let cuenta = '';
+  let cuentaMapeadaDesde: string | undefined;
+  if (cleanExplicit.length >= 4 && cuentasValidas.has(cleanExplicit)) {
+    cuenta = cleanExplicit;
+  } else if (cleanExplicit.length >= 4) {
+    cuentaMapeadaDesde = cleanExplicit;
+  }
+
   let centro = centroExplicit.trim();
 
   if (!cuenta) {
-    if (n.includes('vigilanc') || n.includes('porteria') || cod.startsWith('5105-01')) {
+    if (n.includes('vigilanc') || n.includes('porteria') || n.includes('seguridad privada') || cod.startsWith('5105-01')) {
       cuenta = '513505';
-    } else if (n.includes('aseo') || n.includes('jardin') || n.includes('todero') || cod.startsWith('5105-02')) {
+    } else if (n.includes('jardin') && !n.includes('aseo')) {
+      cuenta = '514515';
+    } else if (n.includes('aseo') || n.includes('cafeteria') || n.includes('todero') || cod.startsWith('5105-02')) {
       cuenta = n.includes('insumo') || n.includes('papel') ? '519530' : '513510';
-    } else if (n.includes('administrac') || cod.startsWith('5110-01')) {
-      cuenta = '510506';
     } else if (n.includes('honorario') || n.includes('contab') || n.includes('revisor') || cod.startsWith('5110-02')) {
       cuenta = '511005';
-    } else if (n.includes('energia') || n.includes('electr') || cod.startsWith('5135-01')) {
-      cuenta = '513525';
+    } else if (n.includes('administrac') || n.includes('nomina') || n.includes('sueldo') || n.includes('salario') || cod.startsWith('5110-01')) {
+      cuenta = '510506';
     } else if (n.includes('acueducto') || n.includes('alcantarill') || n.includes('agua') || cod.startsWith('5135-02')) {
       cuenta = '513530';
-    } else if (n.includes('internet') || n.includes('citofon') || n.includes('cctv') || cod.startsWith('5135-03')) {
+    } else if (n.includes('energia') || n.includes('electr') || n.includes('servicios publicos') || cod.startsWith('5135-01')) {
+      cuenta = '513525';
+    } else if (n.includes('gas')) {
       cuenta = '513535';
+    } else if (n.includes('internet') || n.includes('citofon') || n.includes('cctv') || n.includes('telecom') || cod.startsWith('5135-03')) {
+      cuenta = '513540';
     } else if (n.includes('ascensor') || cod.startsWith('5145-01')) {
       cuenta = '514505';
     } else if (n.includes('poliza') || n.includes('seguro') || cod.startsWith('5130')) {
       cuenta = '513010';
-    } else if (n.includes('imprevist') || cod.startsWith('5305')) {
-      cuenta = '519905';
-    } else if (n.includes('manten') || n.includes('motobomb') || n.includes('piscin') || cod.startsWith('5145')) {
-      cuenta = '514510';
-    } else if (n.includes('asamblea') || n.includes('legal')) {
-      cuenta = '519510';
-    } else if (n.includes('financier') || n.includes('banc')) {
+    } else if (n.includes('gmf') || n.includes('4x1000') || n.includes('tributar') || n.includes('iva no descontable') || n.includes('impuesto')) {
+      cuenta = '540525';
+    } else if (n.includes('bancari') || n.includes('financier') || n.includes('comision')) {
       cuenta = '519505';
+    } else if (n.includes('imprevist') || n.includes('reserva legal') || n.includes('fondo de imprevistos') || cod.startsWith('5305')) {
+      cuenta = '519905';
+    } else if (n.includes('asamblea')) {
+      cuenta = '519520';
+    } else if (n.includes('legal') || n.includes('juridic') || n.includes('abogad') || n.includes('notarial')) {
+      cuenta = '519510';
+    } else if (n.includes('manten') || n.includes('motobomb') || n.includes('piscin') || n.includes('planta') || n.includes('locativ') || n.includes('ferreter') || n.includes('reparac') || cod.startsWith('5145')) {
+      cuenta = '514510';
     } else {
       cuenta = '519530';
     }
@@ -1562,94 +1575,326 @@ function inferirCuentaYCentroRubro(
   if (!centro) {
     if (cuenta === '513505') centro = 'Portería y seguridad';
     else if (cuenta === '514505' || cuenta === '514510') centro = 'Infraestructura';
-    else if (cuenta.startsWith('5135')) centro = 'Zonas comunes';
-    else if (cuenta === '519505') centro = 'Tesorería';
+    else if (cuenta.startsWith('5135') || cuenta === '514515') centro = 'Zonas comunes';
+    else if (cuenta === '519505' || cuenta === '540525') centro = 'Tesorería';
     else centro = 'Administración';
   }
 
-  return { cuenta, centro };
+  return { cuenta, centro, ...(cuentaMapeadaDesde ? { cuentaMapeadaDesde } : {}) };
+}
+
+interface RubroColMap {
+  nombreIdx: number;
+  codeIdx: number;
+  pucIdx: number;
+  centroIdx: number;
+  provIdx: number;
+  tipoIdx: number;
+  mensualIdx: number;
+  anualIdx: number;
+  inIncomeSection: boolean;
+}
+
+function esColumnaNombreRubro(h: string): boolean {
+  if (!h) return false;
+  if (
+    h === 'codigorubro' ||
+    h.startsWith('proveedor') ||
+    h.startsWith('contratista') ||
+    h.startsWith('observacion') ||
+    h.startsWith('estado') ||
+    h.startsWith('justificacion')
+  ) {
+    return false;
+  }
+  return (
+    h.startsWith('rubro') ||
+    h.startsWith('concepto') ||
+    h.startsWith('nombre') ||
+    h.startsWith('descripcion') ||
+    h.startsWith('detalle') ||
+    h.startsWith('partida') ||
+    h === 'cuentanombre' ||
+    h === 'nombredelacuenta'
+  );
+}
+
+function esColumnaPptoMensual(h: string): boolean {
+  if (!h) return false;
+  if (/(acum|ejecut|causad|var|dispon|exces|pagad|real|recaud|diferenc|pct|porcent)/.test(h)) {
+    return false;
+  }
+  if (
+    h === 'mensual' ||
+    h === 'pptomes' ||
+    h === 'pptomensual' ||
+    h === 'presupuestomensual' ||
+    h === 'presupuestomes'
+  ) {
+    return true;
+  }
+  return /^(ppto|presup|valor|cuota|monto).*(mensual|mes)$/.test(h);
+}
+
+function esColumnaPptoAnual(h: string): boolean {
+  if (!h) return false;
+  if (/(acum|ejecut|causad|var|dispon|exces|pagad|real|recaud|diferenc|pct|porcent|mensual|mes)/.test(h)) {
+    return false;
+  }
+  if (
+    h === 'anual' ||
+    h === 'presupuesto' ||
+    h === 'ppto' ||
+    h === 'presupuestoanual' ||
+    h === 'pptoanual' ||
+    h === 'valoranual' ||
+    h === 'presupuestoaprobado' ||
+    h === 'pptoaprobado'
+  ) {
+    return true;
+  }
+  return /^(ppto|presup|valor|total|monto).*(anual|anio|ano|aprob|total|20\d{2})$/.test(h);
+}
+
+function buildRubroHeaderMap(row: string[], sectionTitle: string): RubroColMap | null {
+  let nombreIdx = -1;
+  let codeIdx = -1;
+  let pucIdx = -1;
+  let centroIdx = -1;
+  let provIdx = -1;
+  let tipoIdx = -1;
+  let mensualIdx = -1;
+  let anualIdx = -1;
+
+  row.forEach((cell, idx) => {
+    const h = normalizeHeader(cell);
+    if (!h) return;
+    if (nombreIdx === -1 && esColumnaNombreRubro(h)) {
+      nombreIdx = idx;
+      return;
+    }
+    if (pucIdx === -1 && ['codigopuc', 'cuentapuc', 'cuenta', 'puc', 'subcuenta', 'codigocuenta', 'ctapuc', 'cuentacontable'].includes(h)) {
+      pucIdx = idx;
+      return;
+    }
+    if (codeIdx === -1 && ['codigorubro', 'codigo', 'clave', 'cod', 'item', 'ref', 'referencia'].includes(h)) {
+      codeIdx = idx;
+      return;
+    }
+    if (centroIdx === -1 && ['centrodecosto', 'centrocosto', 'centro', 'area', 'categoria', 'grupo'].includes(h)) {
+      centroIdx = idx;
+      return;
+    }
+    if (provIdx === -1 && ['proveedorcontratista', 'proveedor', 'contratista', 'tercero'].includes(h)) {
+      provIdx = idx;
+      return;
+    }
+    if (tipoIdx === -1 && ['tipo', 'clase', 'naturaleza', 'seccion'].includes(h)) {
+      tipoIdx = idx;
+      return;
+    }
+    if (mensualIdx === -1 && esColumnaPptoMensual(h)) {
+      mensualIdx = idx;
+      return;
+    }
+    if (anualIdx === -1 && esColumnaPptoAnual(h)) {
+      anualIdx = idx;
+    }
+  });
+
+  if (nombreIdx === -1 || (mensualIdx === -1 && anualIdx === -1)) {
+    return null;
+  }
+
+  const hdrNom = normalizeHeader(row[nombreIdx] ?? '');
+  const secNorm = normalizeHeader(sectionTitle);
+  const inIncomeSection =
+    (hdrNom.includes('ingreso') && !hdrNom.includes('gasto') && !hdrNom.includes('egreso')) ||
+    (secNorm.includes('ingreso') && !secNorm.includes('gasto') && !secNorm.includes('egreso'));
+
+  return {
+    nombreIdx,
+    codeIdx,
+    pucIdx,
+    centroIdx,
+    provIdx,
+    tipoIdx,
+    mensualIdx,
+    anualIdx,
+    inIncomeSection,
+  };
 }
 
 export function parseRubrosPresupuestoSheets(
   sheets: Array<{ sheet: string; data: unknown[][] }>,
+  cuentasValidas: Set<string> = new Set(Object.keys(CUENTA_MAP)),
 ): RubrosParseResult {
-  const objs: Record<string, string>[] = [];
-  const sheetsOmitidas: string[] = [];
-
-  for (const s of sheets) {
-    const matrix = s.data.map((row) => row.map(cellToString));
-    const hIdx = findHeaderRowIndex(matrix, KNOWN_RUBROS_HEADERS);
-    if (hIdx >= 0) {
-      const cols = matrix[hIdx].map(normalizeHeader);
-      const esRubros =
-        cols.some(
-          (c) =>
-            c.includes('rubropresupuestal') ||
-            c === 'codigorubro' ||
-            c.includes('presupuestomensual') ||
-            c.includes('presupuestoanual'),
-        ) && cols.some((c) => c.includes('concepto') || c.includes('rubro') || c === 'nombre');
-      if (esRubros) {
-        objs.push(...matrixToObjects(matrix, KNOWN_RUBROS_HEADERS));
-        continue;
-      }
-    }
-    sheetsOmitidas.push(`${s.sheet} (omitida: no corresponde a Presupuesto)`);
-  }
-
   const rows: RubroPresupuestoCsvRow[] = [];
   const errors: string[] = [];
+  const sheetsOmitidas: string[] = [];
+  const usedKeys = new Set<string>();
+  const cuentasMapeadas: Array<{ desde: string; hacia: string; nombre: string }> = [];
+  let ingresosOmitidos = 0;
   let totalMensual = 0;
   let totalAnual = 0;
 
-  objs.forEach((r, idx) => {
-    const keyRaw = cleanSentinel(pick(r, ['codigorubro', 'codigo', 'clave']));
-    const nombre = cleanSentinel(
-      pick(r, ['conceptorubropresupuestal', 'conceptoorubropresupuestal', 'rubropresupuestal', 'concepto', 'nombre', 'rubro']),
-    );
-    if (!keyRaw && (!nombre || /^TOTAL/i.test(nombre))) {
-      return;
-    }
-    if (!nombre) {
-      errors.push(`Rubro #${idx + 1}: falta el concepto o nombre del rubro.`);
-      return;
-    }
-    const mensualRaw = Math.round(parseColombianMoney(pick(r, ['presupuestomensual', 'mensual'])));
-    const anualRaw = Math.round(parseColombianMoney(pick(r, ['presupuestoanual', 'anual', 'presupuesto'])));
-    const presupuestoAnual = anualRaw > 0 ? anualRaw : Math.max(0, mensualRaw * 12);
-    const presupuestoMensual = mensualRaw > 0 ? mensualRaw : Math.round(presupuestoAnual / 12);
-    if (presupuestoAnual <= 0) {
-      errors.push(`Rubro #${idx + 1} (${nombre}): valor presupuestado inválido.`);
-      return;
-    }
-    const proveedorNombre = cleanSentinel(pick(r, ['proveedorcontratista', 'proveedor', 'contratista']));
-    const cuentaExp = cleanSentinel(pick(r, ['cuentapuc', 'cuenta']));
-    const centroExp = cleanSentinel(pick(r, ['centrodecosto', 'centrocosto', 'centro']));
-    const { cuenta, centro } = inferirCuentaYCentroRubro(keyRaw, nombre, cuentaExp, centroExp);
-    const key = (keyRaw || `RUB-${idx + 1}`).toUpperCase();
+  for (const s of sheets) {
+    const matrix = s.data.map((row) => row.map(cellToString));
+    let activeMap: RubroColMap | null = null;
+    let sectionTitle = '';
+    let sheetMatched = false;
 
-    totalMensual += presupuestoMensual;
-    totalAnual += presupuestoAnual;
-    rows.push({
-      key,
-      nombre,
-      centro,
-      cuenta,
-      presupuestoMensual,
-      presupuestoAnual,
-      proveedorNombre,
-    });
-  });
+    for (let rIdx = 0; rIdx < matrix.length; rIdx++) {
+      const row = matrix[rIdx];
+      const nonEmpty = row.filter((c) => c.trim().length > 0);
+      if (nonEmpty.length === 0) continue;
 
-  if (rows.length === 0 && errors.length === 0) {
-    errors.push('No se encontró una tabla de Presupuesto (Código Rubro, Concepto / Rubro Presupuestal, Presupuesto Mensual o Anual).');
+      const candidateMap = buildRubroHeaderMap(row, sectionTitle);
+      if (candidateMap) {
+        activeMap = candidateMap;
+        sheetMatched = true;
+        continue;
+      }
+
+      if (nonEmpty.length <= 2 && parseColombianMoney(nonEmpty[nonEmpty.length - 1]) === 0) {
+        sectionTitle = nonEmpty.join(' ');
+        const secNorm = normalizeHeader(sectionTitle);
+        if (/^(?:\d+\.?\s*)?(resultado|superavit|deficit|excedente|resumen)/.test(secNorm) || secNorm.includes('resultadopresupuestal')) {
+          activeMap = null;
+        }
+        continue;
+      }
+
+      if (!activeMap) continue;
+
+      const nombre = cleanSentinel(row[activeMap.nombreIdx] ?? '');
+      const codeRaw = activeMap.codeIdx >= 0 ? cleanSentinel(row[activeMap.codeIdx] ?? '') : '';
+      const pucRaw = activeMap.pucIdx >= 0 ? cleanSentinel(row[activeMap.pucIdx] ?? '') : '';
+      const tipoRaw = activeMap.tipoIdx >= 0 ? cleanSentinel(row[activeMap.tipoIdx] ?? '') : '';
+
+      const nombreNorm = nombre
+        .toUpperCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim();
+      const codeNorm = codeRaw
+        .toUpperCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim();
+
+      if (
+        /^(TOTAL|SUBTOTAL|SUMA|EXCEDENTE|DEFICIT|SUPERAVIT|RESULTADO|UTILIDAD|SALDO NETO)/.test(nombreNorm) ||
+        /^(TOTAL|SUBTOTAL|SUMA|EXCEDENTE|DEFICIT|SUPERAVIT|RESULTADO)/.test(codeNorm)
+      ) {
+        continue;
+      }
+
+      if (!nombre) {
+        continue;
+      }
+
+      const pucDigits = (pucRaw || (/^\d{4,8}$/.test(codeRaw.replace(/\D/g, '')) ? codeRaw : '')).replace(/\D/g, '');
+      const tipoNorm = tipoRaw.toLowerCase();
+      if (
+        pucDigits.startsWith('4') ||
+        tipoNorm.includes('ingreso') ||
+        (activeMap.inIncomeSection && !/^[56]\d{3,}/.test(pucDigits))
+      ) {
+        ingresosOmitidos++;
+        continue;
+      }
+
+      const mensualRaw = activeMap.mensualIdx >= 0 ? Math.round(parseColombianMoney(row[activeMap.mensualIdx])) : 0;
+      const anualRaw = activeMap.anualIdx >= 0 ? Math.round(parseColombianMoney(row[activeMap.anualIdx])) : 0;
+
+      if (mensualRaw < 0 || anualRaw < 0) {
+        ingresosOmitidos++;
+        continue;
+      }
+      if (mensualRaw <= 0 && anualRaw <= 0) {
+        continue;
+      }
+
+      const presupuestoAnual = anualRaw > 0 ? anualRaw : mensualRaw * 12;
+      const presupuestoMensual = mensualRaw > 0 ? mensualRaw : Math.round(presupuestoAnual / 12);
+
+      const proveedorNombre = activeMap.provIdx >= 0 ? cleanSentinel(row[activeMap.provIdx] ?? '') : '';
+      const centroExp = activeMap.centroIdx >= 0 ? cleanSentinel(row[activeMap.centroIdx] ?? '') : '';
+      const { cuenta, centro, cuentaMapeadaDesde } = inferirCuentaYCentroRubro(
+        codeRaw || pucDigits,
+        nombre,
+        pucDigits,
+        centroExp,
+        cuentasValidas,
+      );
+      if (cuentaMapeadaDesde) {
+        cuentasMapeadas.push({ desde: cuentaMapeadaDesde, hacia: cuenta, nombre });
+      }
+
+      const baseKey = (codeRaw || pucDigits || `RUB-${rows.length + 1}`).toUpperCase();
+      let key = baseKey;
+      let suffix = 2;
+      while (usedKeys.has(key)) {
+        key = `${baseKey}-${suffix++}`;
+      }
+      usedKeys.add(key);
+
+      totalMensual += presupuestoMensual;
+      totalAnual += presupuestoAnual;
+      rows.push({
+        key,
+        nombre,
+        centro,
+        cuenta,
+        presupuestoMensual,
+        presupuestoAnual,
+        proveedorNombre,
+      });
+    }
+
+    if (!sheetMatched) {
+      sheetsOmitidas.push(`${s.sheet} (omitida: no corresponde a Presupuesto)`);
+    }
   }
 
-  return { rows, totalMensual, totalAnual, sheetsOmitidas, errors };
+  const avisos: string[] = [];
+  if (ingresosOmitidos > 0) {
+    avisos.push(
+      `Se omitieron ${ingresosOmitidos} fila(s) de ingresos (4xxxx) o descuentos: en Ejecución presupuestal solo se cargan los rubros de gasto (5xxxx).`,
+    );
+  }
+  if (cuentasMapeadas.length > 0) {
+    const ejemplos = cuentasMapeadas
+      .slice(0, 3)
+      .map((m) => `${m.desde} → ${m.hacia} (${m.nombre})`)
+      .join(', ');
+    avisos.push(
+      `${cuentasMapeadas.length} subcuenta(s) del archivo no existían aún en el PUC de la copropiedad y se asociaron a cuentas P.H. equivalentes (${ejemplos}). Si tu contador maneja PUC propio, cárgalo primero en Maestros → Importar PUC.`,
+    );
+  }
+
+  if (rows.length === 0 && errors.length === 0) {
+    errors.push(
+      'No se encontró una tabla de Presupuesto (Rubro / Concepto y Ppto. Mensual o Presupuesto Anual).',
+    );
+  }
+
+  return {
+    rows,
+    totalMensual,
+    totalAnual,
+    sheetsOmitidas,
+    ...(avisos.length > 0 ? { avisos } : {}),
+    errors,
+  };
 }
 
-export function parseRubrosPresupuestoTexto(raw: string): RubrosParseResult {
-  return parseRubrosPresupuestoSheets([{ sheet: 'Presupuesto CSV', data: rawToMatrix(raw) }]);
+export function parseRubrosPresupuestoTexto(
+  raw: string,
+  cuentasValidas?: Set<string>,
+): RubrosParseResult {
+  return parseRubrosPresupuestoSheets([{ sheet: 'Presupuesto CSV', data: rawToMatrix(raw) }], cuentasValidas);
 }
 
 function parseBlindajeSectionFromMatrix(
