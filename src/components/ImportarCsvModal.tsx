@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   analizarCoeficientesMapeados,
   aplicarMapeoComoCsv,
@@ -161,6 +161,7 @@ export function ImportarCsvModal({
     lineas: Array<{ label: string; valor: string }>;
     errores: string[];
   } | null>(null);
+  const resumenRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setErrorImportacion(null);
@@ -458,7 +459,15 @@ export function ImportarCsvModal({
     lineas: Array<{ label: string; valor: string }>,
     errores: string[] = [],
   ) => {
+    if (errores.length === 0) {
+      resetModal();
+      onClose();
+      return;
+    }
     setResumen({ titulo, lineas, errores });
+    window.requestAnimationFrame(() => {
+      resumenRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
   };
 
   const registrarErrorImportacion = (titulo: string, res: { error?: string; errores?: string[] }) => {
@@ -1103,6 +1112,7 @@ export function ImportarCsvModal({
         )}
         {resumen && (
           <div
+            ref={resumenRef}
             role="status"
             style={{
               border: '1px solid #a7f3d0',
@@ -2133,23 +2143,37 @@ export function ImportarCsvModal({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
           <small className="mono" style={{ color: 'var(--ink-2)' }}>{progreso}</small>
           <div style={{ display: 'flex', gap: 8 }}>
-            <Btn type="button" variant="ghost" onClick={onClose} disabled={importando}>
-              Cancelar
-            </Btn>
-            <Btn
-              type="button"
-              variant="primary"
-              disabled={
-                importando ||
-                resumen !== null ||
-                totalCount === 0 ||
-                (parsed?.kind === 'saldos' && !saldosTotales?.cuadra) ||
-                (sumaRiesgosa && !confirmarSumaRubros)
-              }
-              onClick={() => void ejecutarImportacion()}
-            >
-              {importando ? 'Importando…' : `Importar ${totalCount} registro(s)`}
-            </Btn>
+            {resumen !== null ? (
+              <Btn
+                type="button"
+                variant="primary"
+                onClick={() => {
+                  resetModal();
+                  onClose();
+                }}
+              >
+                Cerrar y ver resultados
+              </Btn>
+            ) : (
+              <>
+                <Btn type="button" variant="ghost" onClick={onClose} disabled={importando}>
+                  Cancelar
+                </Btn>
+                <Btn
+                  type="button"
+                  variant="primary"
+                  disabled={
+                    importando ||
+                    totalCount === 0 ||
+                    (parsed?.kind === 'saldos' && !saldosTotales?.cuadra) ||
+                    (sumaRiesgosa && !confirmarSumaRubros)
+                  }
+                  onClick={() => void ejecutarImportacion()}
+                >
+                  {importando ? 'Importando…' : `Importar ${totalCount} registro(s)`}
+                </Btn>
+              </>
+            )}
           </div>
         </div>
       </div>
