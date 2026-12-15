@@ -127,6 +127,7 @@ export interface UnidadCsvRow {
   numResidentes: number;
   parqueadero: string;
   cuartoUtil: string;
+  cuotaFijaMensual: number;
   carteraCongelada: boolean;
   propietarioNombre: string;
   propietarioDocumento: string;
@@ -805,6 +806,14 @@ export function parseUnidadesObjects(
       numResidentes,
       parqueadero: cleanSentinel(pick(r, ['parqueadero', 'celda', 'parq'])),
       cuartoUtil: cleanSentinel(pick(r, ['cuartoutil', 'deposito', 'bodega'])),
+      cuotaFijaMensual: Math.max(
+        0,
+        Math.round(
+          parseColombianMoney(
+            pick(r, ['cuotafijamensual', 'cuotaordinariamensual', 'cuotafija', 'cuotamensual', 'cuota']),
+          ),
+        ),
+      ),
       carteraCongelada,
       propietarioNombre: propNombre,
       propietarioDocumento: propDoc,

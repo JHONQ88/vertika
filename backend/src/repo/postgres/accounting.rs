@@ -1975,8 +1975,8 @@ impl PostgresRepo {
                 revisor_fiscal_nombre, revisor_fiscal_tp, codigo_dane_mpio,
                 depreciacion_mensual_cop, plan_codigo, max_unidades_plan,
                 banco_recaudo, tipo_cuenta_recaudo, numero_cuenta_recaudo, titular_cuenta_recaudo, link_pago_externo,
-                codigo_convenio, convenio_entidad
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,10,0,'',$12,$13,'{}'::jsonb,1,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37)",
+                codigo_convenio, convenio_entidad, modo_liquidacion, cuota_fija_mensual
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,10,0,'',$12,$13,'{}'::jsonb,1,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39)",
         )
         .bind(cid)
         .bind(&slug)
@@ -2015,6 +2015,14 @@ impl PostgresRepo {
         .bind(req.link_pago_externo.as_deref().map(str::trim).unwrap_or(""))
         .bind(req.codigo_convenio.as_deref().map(str::trim).unwrap_or("").chars().take(64).collect::<String>())
         .bind(req.convenio_entidad.as_deref().map(str::trim).unwrap_or("").chars().take(100).collect::<String>())
+        .bind(
+            match req.modo_liquidacion.as_deref().map(|s| s.trim().to_ascii_uppercase()).as_deref() {
+                Some("CUOTA_FIJA") => "CUOTA_FIJA",
+                Some("CUOTA_POR_UNIDAD") => "CUOTA_POR_UNIDAD",
+                _ => "COEFICIENTE",
+            },
+        )
+        .bind(req.cuota_fija_mensual.filter(|v| *v >= Decimal::ZERO).unwrap_or(Decimal::ZERO))
         .execute(&mut *tx)
         .await?;
 
@@ -2156,6 +2164,12 @@ impl PostgresRepo {
             link_pago_externo: req.link_pago_externo.as_deref().map(str::trim).unwrap_or("").into(),
             codigo_convenio: req.codigo_convenio.as_deref().map(str::trim).unwrap_or("").chars().take(64).collect(),
             convenio_entidad: req.convenio_entidad.as_deref().map(str::trim).unwrap_or("").chars().take(100).collect(),
+            modo_liquidacion: match req.modo_liquidacion.as_deref().map(|s| s.trim().to_ascii_uppercase()).as_deref() {
+                Some("CUOTA_FIJA") => "CUOTA_FIJA".into(),
+                Some("CUOTA_POR_UNIDAD") => "CUOTA_POR_UNIDAD".into(),
+                _ => "COEFICIENTE".into(),
+            },
+            cuota_fija_mensual: req.cuota_fija_mensual.filter(|v| *v >= Decimal::ZERO).unwrap_or(Decimal::ZERO),
             presupuesto_anual: presupuesto,
             depreciacion_mensual,
             periodo_actual: periodo,
@@ -2245,6 +2259,8 @@ impl PostgresRepo {
                     COALESCE(descuento_pronto_pago_pct, 0) AS desc_pct, COALESCE(llave_bre_b, '') AS llave_bre_b,
                     COALESCE(codigo_convenio, '') AS codigo_convenio,
                     COALESCE(convenio_entidad, '') AS convenio_entidad,
+                    COALESCE(NULLIF(modo_liquidacion, ''), 'COEFICIENTE') AS modo_liquidacion,
+                    COALESCE(cuota_fija_mensual, 0) AS cuota_fija_mensual,
                     color, COALESCE(wompi_public_key, '') AS wompi_public_key,
                     COALESCE(wompi_sandbox, TRUE) AS wompi_sandbox,
                     (COALESCE(wompi_public_key, '') <> '' AND COALESCE(wompi_integrity_secret, '') <> '') AS wompi_configurado,
@@ -2295,6 +2311,8 @@ impl PostgresRepo {
             link_pago_externo: comp_meta.try_get("link_pago_externo").unwrap_or_default(),
             codigo_convenio: comp_meta.try_get("codigo_convenio").unwrap_or_default(),
             convenio_entidad: comp_meta.try_get("convenio_entidad").unwrap_or_default(),
+            modo_liquidacion: comp_meta.try_get("modo_liquidacion").unwrap_or_else(|_| "COEFICIENTE".into()),
+            cuota_fija_mensual: comp_meta.try_get("cuota_fija_mensual").unwrap_or(Decimal::ZERO),
             presupuesto_anual: comp_meta.try_get("presupuesto_anual")?,
             depreciacion_mensual: company_row.depreciacion_mensual,
             periodo_actual: company_row.periodo_actual.clone(),
@@ -2335,6 +2353,7 @@ impl PostgresRepo {
                     u.grupo_torre, u.numero_unidad, COALESCE(u.tipo, 'APARTAMENTO') AS tipo,
                     COALESCE(u.area, 0) AS area, u.coeficiente,
                     COALESCE(u.matricula_inmobiliaria, '') AS matricula, u.cartera_congelada,
+                    COALESCE(u.cuota_fija_mensual, 0) AS cuota_fija_mensual,
                     COALESCE((
                         SELECT COALESCE(t.clave_externa, t.id::text)
                           FROM vinculos_unidad_tercero v
@@ -2391,6 +2410,7 @@ impl PostgresRepo {
                 fecha_gestion_cobro: String::new(),
                 nota_cobro: String::new(),
                 suspender_zonas_comunes: false,
+                cuota_fija_mensual: ur.try_get("cuota_fija_mensual").unwrap_or(Decimal::ZERO),
             });
         }
 

@@ -2756,13 +2756,30 @@ pub fn build_billing_lines(
     let hundred = Decimal::from(100);
     let twelve = Decimal::from(12);
     let cuota_global = company.presupuesto_anual / twelve;
+    let modo = company.modo_liquidacion.trim().to_ascii_uppercase();
+    if modo == "CUOTA_FIJA" && company.cuota_fija_mensual <= Decimal::ZERO {
+        return Err(ApiError::unprocessable(
+            "Configura el valor de la cuota fija mensual en Configuración del conjunto.",
+        ));
+    }
 
     let mut lines = Vec::new();
     let mut total_expensas = Decimal::ZERO;
     let mut billed_units = 0usize;
 
     for u in units {
-        let cuota = ledger::round_cop(cuota_global * u.coeficiente / hundred);
+        let cuota = match modo.as_str() {
+            "CUOTA_FIJA" => ledger::round_cop(company.cuota_fija_mensual),
+            "CUOTA_POR_UNIDAD" => {
+                let base = if u.cuota_fija_mensual > Decimal::ZERO {
+                    u.cuota_fija_mensual
+                } else {
+                    company.cuota_fija_mensual
+                };
+                ledger::round_cop(base)
+            }
+            _ => ledger::round_cop(cuota_global * u.coeficiente / hundred),
+        };
         if cuota <= Decimal::ZERO {
             continue;
         }
@@ -2785,9 +2802,11 @@ pub fn build_billing_lines(
     }
 
     if total_expensas <= Decimal::ZERO {
-        return Err(ApiError::unprocessable(
-            "El valor calculado de expensas es cero; revisa el presupuesto anual y coeficientes.",
-        ));
+        return Err(ApiError::unprocessable(match modo.as_str() {
+            "CUOTA_FIJA" => "El valor de la cuota fija mensual debe ser mayor a cero.",
+            "CUOTA_POR_UNIDAD" => "Asigna una cuota fija mensual a las unidades (o una cuota base) antes de facturar.",
+            _ => "El valor calculado de expensas es cero; revisa el presupuesto anual y coeficientes.",
+        }));
     }
 
     let fondo = ledger::round_cop(total_expensas * company.fondo_imprevistos_pct / hundred);

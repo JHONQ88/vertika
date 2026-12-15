@@ -242,6 +242,7 @@ export interface UpsertUnitPayload {
   propietarioDocumento?: string;
   propietarioTelefono?: string;
   propietarioEmail?: string;
+  cuotaFijaMensual?: number;
 }
 
 export interface UpsertThirdPartyPayload {
@@ -661,6 +662,8 @@ export interface CreateCompanyPayload {
   linkPagoExterno?: string;
   codigoConvenio?: string;
   convenioEntidad?: string;
+  modoLiquidacion?: Copropiedad['modoLiquidacion'];
+  cuotaFijaMensual?: number;
 }
 
 export interface CreateCompanyResponse {
@@ -1502,6 +1505,8 @@ export interface UpdateCompanySettingsPayload
       | 'linkPagoExterno'
       | 'codigoConvenio'
       | 'convenioEntidad'
+      | 'modoLiquidacion'
+      | 'cuotaFijaMensual'
       | 'wompiPublicKey'
       | 'wompiSandbox'
       | 'pasarelaActiva'
@@ -1899,6 +1904,7 @@ export interface BulkImportUnitRow {
   arrendatarioDocumento?: string;
   arrendatarioTelefono?: string;
   arrendatarioEmail?: string;
+  cuotaFijaMensual?: number;
 }
 
 export interface BulkImportUnitsResult {

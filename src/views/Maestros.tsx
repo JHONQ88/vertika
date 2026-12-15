@@ -8,7 +8,7 @@ import {
 } from '../domain/exogena';
 import { deriveCodigoUnidad, descargarPlantillaCsv } from '../domain/csvImport';
 import { CUENTAS, TIPOS_CUENTA } from '../domain/puc';
-import { fmtCoef, fmtMoney } from '../domain/format';
+import { fmtCoef, fmtMoney, moneyAInput, parseMoneyInput } from '../domain/format';
 import type {
   CuentaPuc,
   MascotaUnidad,
@@ -122,6 +122,7 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
     numResidentes: string;
     parqueadero: string;
     cuartoUtil: string;
+    cuotaFijaMensual: string;
   }>({
     torre: 'Torre A',
     numero: '',
@@ -139,6 +140,7 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
     numResidentes: '1',
     parqueadero: '',
     cuartoUtil: '',
+    cuotaFijaMensual: '',
   });
 
   const [modalVehiculo, setModalVehiculo] = useState(false);
@@ -347,6 +349,7 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
       numResidentes: '1',
       parqueadero: '',
       cuartoUtil: '',
+      cuotaFijaMensual: '',
     });
     setPropContactoForm({ documento: '', telefono: '', email: '' });
     setModalUnidad(true);
@@ -372,6 +375,8 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
       numResidentes: String(u.numResidentes ?? 0),
       parqueadero: u.parqueadero ?? '',
       cuartoUtil: u.cuartoUtil ?? '',
+      cuotaFijaMensual:
+        u.cuotaFijaMensual && u.cuotaFijaMensual > 0 ? moneyAInput(u.cuotaFijaMensual) : '',
     });
     setPropContactoForm({
       documento: prop?.documento ?? '',
@@ -671,8 +676,15 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
     e.preventDefault();
     const area = Number(unidadForm.area);
     const coeficiente = Number(unidadForm.coeficiente);
+    const cuotaFijaMensual = unidadForm.cuotaFijaMensual.trim()
+      ? parseMoneyInput(unidadForm.cuotaFijaMensual)
+      : 0;
     if (!Number.isFinite(area) || area <= 0 || !Number.isFinite(coeficiente) || coeficiente <= 0) {
       toast({ tone: 'error', title: 'Datos inválidos', msg: 'Área y coeficiente deben ser mayores a cero.' });
+      return;
+    }
+    if (cuotaFijaMensual === null || cuotaFijaMensual < 0) {
+      toast({ tone: 'error', title: 'Cuota fija inválida', msg: 'La cuota fija mensual debe ser un valor mayor o igual a $0.' });
       return;
     }
     if (!unidadForm.propietarioId) {
@@ -685,6 +697,7 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
       tipo: unidadForm.tipo,
       area,
       coeficiente,
+      cuotaFijaMensual,
       matricula: unidadForm.matricula.trim(),
       propietarioId: unidadForm.propietarioId,
       arrendatarioId: unidadForm.arrendatarioId || undefined,
@@ -1161,6 +1174,7 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
                     <th>Código / Unidad</th>
                     <th>Área</th>
                     <th className="num">Coeficiente</th>
+                    <th className="num">Cuota mensual</th>
                     <th>Ocupación</th>
                     <th>Propietario</th>
                     <th>Arrendatario / Inmob.</th>
@@ -1175,6 +1189,15 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
                     const arr = u.arrendatarioId ? todosTerceros.find((t) => t.id === u.arrendatarioId) : undefined;
                     const cod = u.codigoUnidad || deriveCodigoUnidad(u.torre, u.numero);
                     const occ = u.tipoOcupacion ?? (arr ? 'ARRENDADO' : 'PROPIETARIO_RESIDENTE');
+                    const modo = empresa.modoLiquidacion ?? 'COEFICIENTE';
+                    const cuotaMensualUnidad =
+                      modo === 'CUOTA_FIJA'
+                        ? (empresa.cuotaFijaMensual ?? 0)
+                        : modo === 'CUOTA_POR_UNIDAD'
+                          ? (u.cuotaFijaMensual ?? 0) > 0
+                            ? u.cuotaFijaMensual!
+                            : (empresa.cuotaFijaMensual ?? 0)
+                          : Math.round(((empresa.presupuestoAnual || 0) / 12) * (u.coeficiente / 100));
                     return (
                       <tr key={u.id}>
                         <td>
@@ -1189,6 +1212,14 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
                         </td>
                         <td className="num">{u.area} m²</td>
                         <td className="num">{fmtCoef(u.coeficiente)}</td>
+                        <td className="num mono">
+                          {fmtMoney(cuotaMensualUnidad)}
+                          {modo === 'CUOTA_POR_UNIDAD' && (
+                            <small style={{ display: 'block', color: 'var(--texto-terciario)' }}>
+                              {(u.cuotaFijaMensual ?? 0) > 0 ? 'Individual' : 'Base'}
+                            </small>
+                          )}
+                        </td>
                         <td>
                           <Badge
                             tone={
@@ -1258,7 +1289,7 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
                   <tr>
                     <td colSpan={2}>Total {todasUnidades.length} unidades</td>
                     <td className="num">{coefTotal.toFixed(6)}%</td>
-                    <td colSpan={puedeEditarMaestros ? 6 : 5}>
+                    <td colSpan={puedeEditarMaestros ? 7 : 6}>
                       {Math.abs(coefTotal - 100) < 0.05 ? (
                         <Badge tone="ok">Coeficientes cuadran al 100%</Badge>
                       ) : (
@@ -1758,6 +1789,17 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
                 min="0.000001"
                 value={unidadForm.coeficiente}
                 onChange={(e) => setUnidadForm((prev) => ({ ...prev, coeficiente: e.target.value }))}
+                style={{ width: '100%', marginTop: 4 }}
+              />
+            </label>
+            <label className="campo">
+              <small>Cuota fija mensual (COP · opcional)</small>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={unidadForm.cuotaFijaMensual}
+                placeholder="Ej. 280.000 (solo modalidad por unidad)"
+                onChange={(e) => setUnidadForm((prev) => ({ ...prev, cuotaFijaMensual: e.target.value }))}
                 style={{ width: '100%', marginTop: 4 }}
               />
             </label>

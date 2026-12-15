@@ -1100,9 +1100,25 @@ export function Cartera(props: VistaProps) {
         width={520}
       >
         <p className="card-note" style={{ marginTop: 0 }}>
-          Se liquidará el presupuesto mensual ({fmtMoney(empresa.presupuestoAnual / 12)}) distribuido por
-          coeficiente entre {filas.length} unidades, apropiando {empresa.fondoImprevistosPct}% al fondo de imprevistos
-          (cuenta <span className="mono">281510</span>).
+          {(empresa.modoLiquidacion ?? 'COEFICIENTE') === 'CUOTA_FIJA' ? (
+            <>
+              Se liquidará la cuota fija de <strong>{fmtMoney(empresa.cuotaFijaMensual ?? 0)}</strong> por unidad para{' '}
+              {filas.length} unidades (total {fmtMoney((empresa.cuotaFijaMensual ?? 0) * filas.length)}), apropiando{' '}
+              {empresa.fondoImprevistosPct}% al fondo de imprevistos (cuenta <span className="mono">281510</span>).
+            </>
+          ) : empresa.modoLiquidacion === 'CUOTA_POR_UNIDAD' ? (
+            <>
+              Se liquidará la cuota fija asignada a cada unidad (o la base {fmtMoney(empresa.cuotaFijaMensual ?? 0)} si
+              está en $0) entre {filas.length} unidades, apropiando {empresa.fondoImprevistosPct}% al fondo de
+              imprevistos (cuenta <span className="mono">281510</span>).
+            </>
+          ) : (
+            <>
+              Se liquidará el presupuesto mensual ({fmtMoney(empresa.presupuestoAnual / 12)}) distribuido por
+              coeficiente entre {filas.length} unidades, apropiando {empresa.fondoImprevistosPct}% al fondo de
+              imprevistos (cuenta <span className="mono">281510</span>).
+            </>
+          )}
         </p>
         {!tieneSaldosIniciales && (
           <p

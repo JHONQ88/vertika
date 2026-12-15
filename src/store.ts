@@ -1613,13 +1613,23 @@ export const acciones = {
     if (units.length === 0) return { ok: false, error: 'No hay unidades registradas.' };
     const round100 = (n: number) => Math.round(n / 100) * 100;
     const cuotaGlobal = empresa.presupuestoAnual / 12;
+    const modo = empresa.modoLiquidacion ?? 'COEFICIENTE';
+    const cuotaBaseFija = empresa.cuotaFijaMensual ?? 0;
+    if (modo === 'CUOTA_FIJA' && cuotaBaseFija <= 0) {
+      return { ok: false, error: 'Configura el valor de la cuota fija mensual en Configuración del conjunto.' };
+    }
     const consecutivo = proximoConsecutivo(state.comprobantes, empresa.id, 'CC');
     const compId = `${empresa.id}-CC-${consecutivo}`;
     const lineas: Linea[] = [];
     let totalExp = 0;
 
     units.forEach((u, i) => {
-      const cuota = round100((cuotaGlobal * u.coeficiente) / 100);
+      const cuota =
+        modo === 'CUOTA_FIJA'
+          ? Math.round(cuotaBaseFija)
+          : modo === 'CUOTA_POR_UNIDAD'
+            ? Math.round((u.cuotaFijaMensual ?? 0) > 0 ? u.cuotaFijaMensual! : cuotaBaseFija)
+            : round100((cuotaGlobal * u.coeficiente) / 100);
       if (cuota <= 0) return;
       totalExp += cuota;
       lineas.push({

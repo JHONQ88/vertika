@@ -8033,4 +8033,205 @@ mod tests {
             .unwrap();
         assert_eq!(cross_res.status(), StatusCode::BAD_REQUEST);
     }
+
+    #[tokio::test]
+    async fn billing_supports_cuota_fija_and_cuota_por_unidad_and_validates_modo() {
+        let router = app();
+        let tok = login_as(&router, "superadmin@vertika.co").await;
+
+        // 1. Crear copropiedad limpia
+        let co_res = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies")
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "nit": "901777888-1",
+                            "razonSocial": "Conjunto Cuota Fija Test PH",
+                            "nombreCorto": "Cuota Fija Test",
+                            "presupuestoAnual": 60000000,
+                            "periodoActual": "2026-11"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(co_res.status(), StatusCode::CREATED);
+        let cid = json_body(co_res).await["copropiedad"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // 2. Importar 2 unidades (una con cuota individual 400.000, otra en 0)
+        let censo_res = router
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/v1/companies/{cid}/censo/import"))
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "units": [
+                                {
+                                    "torre": "Torre 1",
+                                    "numero": "101",
+                                    "coeficiente": 40,
+                                    "propietarioNombre": "Ana Prueba",
+                                    "propietarioDocumento": "52000101",
+                                    "cuotaFijaMensual": 400000
+                                },
+                                {
+                                    "torre": "Torre 1",
+                                    "numero": "102",
+                                    "coeficiente": 60,
+                                    "propietarioNombre": "Luis Prueba",
+                                    "propietarioDocumento": "79000102",
+                                    "cuotaFijaMensual": 0
+                                }
+                            ]
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(censo_res.status(), StatusCode::CREATED);
+
+        // 3. Validaciones en borde -> 422
+        let bad_modo = router
+            .clone()
+            .oneshot(
+                Request::patch(format!("/api/v1/companies/{cid}/settings"))
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "modoLiquidacion": "INVENTADO" }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_modo.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        let bad_cuota = router
+            .clone()
+            .oneshot(
+                Request::patch(format!("/api/v1/companies/{cid}/settings"))
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "cuotaFijaMensual": -5000 }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_cuota.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        // 4. Modo CUOTA_FIJA igual para todos ($250.000) -> ambos débitos 130505 = 250.000
+        let set_fija = router
+            .clone()
+            .oneshot(
+                Request::patch(format!("/api/v1/companies/{cid}/settings"))
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "modoLiquidacion": "CUOTA_FIJA",
+                            "cuotaFijaMensual": 250000
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(set_fija.status(), StatusCode::OK);
+
+        let bill_1 = router
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/v1/companies/{cid}/periods/2026-11/bill"))
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "incluirMora": false }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bill_1.status(), StatusCode::OK);
+        let b1 = json_body(bill_1).await;
+        let debits_1: Vec<f64> = b1["comprobante"]["lineas"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|l| l["cuenta"] == "130505")
+            .map(|l| l["debito"].as_f64().unwrap())
+            .collect();
+        assert_eq!(debits_1, vec![250000.0, 250000.0]);
+
+        // 5. Cambiar a CUOTA_POR_UNIDAD y facturar en periodo 2026-12:
+        //    unidad 101 usa 400.000 propia; unidad 102 usa base 250.000.
+        let set_por_u = router
+            .clone()
+            .oneshot(
+                Request::patch(format!("/api/v1/companies/{cid}/settings"))
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "modoLiquidacion": "CUOTA_POR_UNIDAD" }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(set_por_u.status(), StatusCode::OK);
+
+        let close_res = router
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/v1/companies/{cid}/periods/2026-11/close"))
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "depreciacion": true, "provision": true, "traslado": true }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(close_res.status(), StatusCode::OK);
+
+        let open_res = router
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/v1/companies/{cid}/periods/open-next"))
+                    .header("authorization", format!("Bearer {tok}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(open_res.status(), StatusCode::OK);
+
+        let bill_2 = router
+            .oneshot(
+                Request::post(format!("/api/v1/companies/{cid}/periods/2026-12/bill"))
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "incluirMora": false }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bill_2.status(), StatusCode::OK);
+        let b2 = json_body(bill_2).await;
+        let debits_2: Vec<f64> = b2["comprobante"]["lineas"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|l| l["cuenta"] == "130505")
+            .map(|l| l["debito"].as_f64().unwrap())
+            .collect();
+        assert_eq!(debits_2, vec![400000.0, 250000.0]);
+    }
 }

@@ -2238,6 +2238,12 @@ impl MemoryRepo {
             link_pago_externo: req.link_pago_externo.as_deref().map(str::trim).unwrap_or("").into(),
             codigo_convenio: req.codigo_convenio.as_deref().map(str::trim).unwrap_or("").chars().take(64).collect(),
             convenio_entidad: req.convenio_entidad.as_deref().map(str::trim).unwrap_or("").chars().take(100).collect(),
+            modo_liquidacion: match req.modo_liquidacion.as_deref().map(|s| s.trim().to_ascii_uppercase()).as_deref() {
+                Some("CUOTA_FIJA") => "CUOTA_FIJA".into(),
+                Some("CUOTA_POR_UNIDAD") => "CUOTA_POR_UNIDAD".into(),
+                _ => "COEFICIENTE".into(),
+            },
+            cuota_fija_mensual: req.cuota_fija_mensual.filter(|v| *v >= Decimal::ZERO).unwrap_or(Decimal::ZERO),
             presupuesto_anual: presupuesto,
             depreciacion_mensual: req
                 .depreciacion_mensual
@@ -4131,6 +4137,9 @@ impl MemoryRepo {
         if req.coeficiente <= Decimal::ZERO {
             return Err(ApiError::unprocessable("El coeficiente debe ser mayor a cero."));
         }
+        if req.cuota_fija_mensual < Decimal::ZERO {
+            return Err(ApiError::unprocessable("La cuota fija mensual no puede ser negativa."));
+        }
         if !g.datos.terceros.iter().any(|t| {
             t.id == req.propietario_id
                 && (t.empresa_id.as_deref() == Some(company_id) || t.empresa_id.is_none())
@@ -4182,6 +4191,7 @@ impl MemoryRepo {
             fecha_gestion_cobro: String::new(),
             nota_cobro: String::new(),
             suspender_zonas_comunes: false,
+            cuota_fija_mensual: req.cuota_fija_mensual,
         };
         let ev = Self::make_audit(
             company_id,
@@ -4206,6 +4216,9 @@ impl MemoryRepo {
         Self::find_company(&g.datos, company_id)?;
         if req.coeficiente <= Decimal::ZERO {
             return Err(ApiError::unprocessable("El coeficiente debe ser mayor a cero."));
+        }
+        if req.cuota_fija_mensual < Decimal::ZERO {
+            return Err(ApiError::unprocessable("La cuota fija mensual no puede ser negativa."));
         }
         if !g.datos.terceros.iter().any(|t| {
             t.id == req.propietario_id
@@ -4259,6 +4272,7 @@ impl MemoryRepo {
         g.datos.units[idx].num_residentes = req.num_residentes.max(0);
         g.datos.units[idx].parqueadero = req.parqueadero.trim().into();
         g.datos.units[idx].cuarto_util = req.cuarto_util.trim().into();
+        g.datos.units[idx].cuota_fija_mensual = req.cuota_fija_mensual;
         let updated = g.datos.units[idx].clone();
 
         if req.propietario_documento.is_some()
@@ -4898,6 +4912,23 @@ impl MemoryRepo {
         }
         if let Some(v) = req.convenio_entidad {
             c.convenio_entidad = v.trim().chars().take(100).collect();
+        }
+        if let Some(v) = req.modo_liquidacion {
+            let up = v.trim().to_ascii_uppercase();
+            if up != "COEFICIENTE" && up != "CUOTA_FIJA" && up != "CUOTA_POR_UNIDAD" {
+                return Err(ApiError::unprocessable(
+                    "modoLiquidacion debe ser COEFICIENTE, CUOTA_FIJA o CUOTA_POR_UNIDAD.",
+                ));
+            }
+            c.modo_liquidacion = up;
+        }
+        if let Some(v) = req.cuota_fija_mensual {
+            if v < Decimal::ZERO {
+                return Err(ApiError::unprocessable(
+                    "La cuota fija mensual no puede ser negativa.",
+                ));
+            }
+            c.cuota_fija_mensual = v;
         }
         if let Some(v) = req.wompi_public_key {
             c.wompi_public_key = v.trim().to_string();
@@ -6096,6 +6127,7 @@ impl MemoryRepo {
                 fecha_gestion_cobro: String::new(),
                 nota_cobro: String::new(),
                 suspender_zonas_comunes: false,
+                cuota_fija_mensual: row.cuota_fija_mensual.max(Decimal::ZERO),
             };
             g.datos.units.push(unit.clone());
             new_units.push(unit);

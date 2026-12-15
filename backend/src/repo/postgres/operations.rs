@@ -10,6 +10,9 @@ impl PostgresRepo {
         if req.coeficiente <= Decimal::ZERO {
             return Err(ApiError::unprocessable("El coeficiente debe ser mayor a cero."));
         }
+        if req.cuota_fija_mensual < Decimal::ZERO {
+            return Err(ApiError::unprocessable("La cuota fija mensual no puede ser negativa."));
+        }
         let mut tx = self.db.pool.begin().await?;
         let company = Self::resolve_company_tx(&mut tx, company_id).await?;
         let prop_uuid = Self::resolve_optional_fk(
@@ -42,8 +45,9 @@ impl PostgresRepo {
             "INSERT INTO unidades_inmobiliarias (
                 id, clave_externa, copropiedad_id, grupo_torre, numero_unidad, tipo,
                 area, matricula_inmobiliaria, coeficiente, esta_arrendado, cartera_congelada,
-                codigo_unidad, piso, tipo_ocupacion, inmobiliaria, num_residentes, parqueadero, cuarto_util
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)",
+                codigo_unidad, piso, tipo_ocupacion, inmobiliaria, num_residentes, parqueadero, cuarto_util,
+                cuota_fija_mensual
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)",
         )
         .bind(uid)
         .bind(&ext_id)
@@ -63,6 +67,7 @@ impl PostgresRepo {
         .bind(num_res)
         .bind(&parq)
         .bind(&cu)
+        .bind(req.cuota_fija_mensual)
         .execute(&mut *tx)
         .await?;
 
@@ -119,6 +124,7 @@ impl PostgresRepo {
             fecha_gestion_cobro: String::new(),
             nota_cobro: String::new(),
             suspender_zonas_comunes: false,
+            cuota_fija_mensual: req.cuota_fija_mensual,
         })
     }
 
@@ -131,6 +137,9 @@ impl PostgresRepo {
     ) -> Result<FrontendUnidad, ApiError> {
         if req.coeficiente <= Decimal::ZERO {
             return Err(ApiError::unprocessable("El coeficiente debe ser mayor a cero."));
+        }
+        if req.cuota_fija_mensual < Decimal::ZERO {
+            return Err(ApiError::unprocessable("La cuota fija mensual no puede ser negativa."));
         }
         let prop_doc_opt = req.propietario_documento.as_deref().map(str::trim);
         if matches!(prop_doc_opt, Some("")) {
@@ -189,7 +198,7 @@ impl PostgresRepo {
                     matricula_inmobiliaria = $6, coeficiente = $7, esta_arrendado = $8,
                     cartera_congelada = $9, codigo_unidad = $10, piso = $11,
                     tipo_ocupacion = $12, inmobiliaria = $13, num_residentes = $14,
-                    parqueadero = $15, cuarto_util = $16
+                    parqueadero = $15, cuarto_util = $16, cuota_fija_mensual = $17
               WHERE id = $1",
         )
         .bind(uid)
@@ -208,6 +217,7 @@ impl PostgresRepo {
         .bind(num_res)
         .bind(&parq)
         .bind(&cu)
+        .bind(req.cuota_fija_mensual)
         .execute(&mut *tx)
         .await?;
 
@@ -289,6 +299,7 @@ impl PostgresRepo {
             fecha_gestion_cobro: String::new(),
             nota_cobro: String::new(),
             suspender_zonas_comunes: false,
+            cuota_fija_mensual: req.cuota_fija_mensual,
         })
     }
 
@@ -1261,6 +1272,25 @@ impl PostgresRepo {
         let convenio_entidad_opt = req
             .convenio_entidad
             .map(|s| s.trim().chars().take(100).collect::<String>());
+        let modo_liquidacion_opt = req
+            .modo_liquidacion
+            .map(|s| {
+                let up = s.trim().to_ascii_uppercase();
+                match up.as_str() {
+                    "COEFICIENTE" | "CUOTA_FIJA" | "CUOTA_POR_UNIDAD" => Ok(up),
+                    _ => Err(ApiError::unprocessable(
+                        "modoLiquidacion debe ser COEFICIENTE, CUOTA_FIJA o CUOTA_POR_UNIDAD.",
+                    )),
+                }
+            })
+            .transpose()?;
+        if let Some(v) = req.cuota_fija_mensual {
+            if v < Decimal::ZERO {
+                return Err(ApiError::unprocessable(
+                    "La cuota fija mensual no puede ser negativa.",
+                ));
+            }
+        }
 
         let r = sqlx::query(
             "UPDATE copropiedades
@@ -1312,7 +1342,9 @@ impl PostgresRepo {
                     titular_cuenta_recaudo = COALESCE($43, titular_cuenta_recaudo),
                     link_pago_externo = COALESCE($44, link_pago_externo),
                     codigo_convenio = COALESCE($45, codigo_convenio),
-                    convenio_entidad = COALESCE($46, convenio_entidad)
+                    convenio_entidad = COALESCE($46, convenio_entidad),
+                    modo_liquidacion = COALESCE($47, modo_liquidacion),
+                    cuota_fija_mensual = COALESCE($48, cuota_fija_mensual)
               WHERE id = $1
              RETURNING nit, razon_social, COALESCE(nombre_corto, razon_social) AS nombre_corto,
                        sigla, ciudad, direccion, grupo_niif,
@@ -1356,7 +1388,9 @@ impl PostgresRepo {
                        COALESCE(titular_cuenta_recaudo, '') AS titular_cuenta_recaudo,
                        COALESCE(link_pago_externo, '') AS link_pago_externo,
                        COALESCE(codigo_convenio, '') AS codigo_convenio,
-                       COALESCE(convenio_entidad, '') AS convenio_entidad",
+                       COALESCE(convenio_entidad, '') AS convenio_entidad,
+                       COALESCE(NULLIF(modo_liquidacion, ''), 'COEFICIENTE') AS modo_liquidacion,
+                       COALESCE(cuota_fija_mensual, 0) AS cuota_fija_mensual",
         )
         .bind(company.uuid)
         .bind(req.razon_social)
@@ -1404,6 +1438,8 @@ impl PostgresRepo {
         .bind(link_pago_opt)
         .bind(codigo_convenio_opt)
         .bind(convenio_entidad_opt)
+        .bind(modo_liquidacion_opt)
+        .bind(req.cuota_fija_mensual)
         .fetch_one(&mut *tx)
         .await?;
 
@@ -1468,6 +1504,8 @@ impl PostgresRepo {
             link_pago_externo: r.try_get("link_pago_externo").unwrap_or_default(),
             codigo_convenio: r.try_get("codigo_convenio").unwrap_or_default(),
             convenio_entidad: r.try_get("convenio_entidad").unwrap_or_default(),
+            modo_liquidacion: r.try_get("modo_liquidacion").unwrap_or_else(|_| "COEFICIENTE".into()),
+            cuota_fija_mensual: r.try_get("cuota_fija_mensual").unwrap_or(Decimal::ZERO),
         })
     }
 
@@ -1597,6 +1635,7 @@ impl PostgresRepo {
         let mut u_num_res: Vec<i16> = Vec::new();
         let mut u_parqs: Vec<String> = Vec::new();
         let mut u_cus: Vec<String> = Vec::new();
+        let mut u_cuotas_fijas: Vec<Decimal> = Vec::new();
 
         let mut v_unit_ids: Vec<Uuid> = Vec::new();
         let mut v_tp_ids: Vec<Uuid> = Vec::new();
@@ -1786,6 +1825,8 @@ impl PostgresRepo {
             u_num_res.push(num_res);
             u_parqs.push(parq.clone());
             u_cus.push(cu.clone());
+            let cuota_fija_u = row.cuota_fija_mensual.max(Decimal::ZERO);
+            u_cuotas_fijas.push(cuota_fija_u);
 
             v_unit_ids.push(uid);
             v_tp_ids.push(prop_uuid);
@@ -1833,6 +1874,7 @@ impl PostgresRepo {
                 fecha_gestion_cobro: String::new(),
                 nota_cobro: String::new(),
                 suspender_zonas_comunes: false,
+                cuota_fija_mensual: cuota_fija_u,
             });
             existing_units.insert(u_key);
             creadas += 1;
@@ -1868,20 +1910,23 @@ impl PostgresRepo {
                 "INSERT INTO unidades_inmobiliarias (
                     id, clave_externa, copropiedad_id, grupo_torre, numero_unidad, tipo,
                     area, matricula_inmobiliaria, coeficiente, esta_arrendado, cartera_congelada,
-                    codigo_unidad, piso, tipo_ocupacion, inmobiliaria, num_residentes, parqueadero, cuarto_util
+                    codigo_unidad, piso, tipo_ocupacion, inmobiliaria, num_residentes, parqueadero, cuarto_util,
+                    cuota_fija_mensual
                 )
-                SELECT u.id, u.clave_externa, $18, u.torre, u.numero, u.tipo,
+                SELECT u.id, u.clave_externa, $19, u.torre, u.numero, u.tipo,
                        u.area, u.matricula, u.coeficiente, u.arrendado, u.congelada,
-                       u.codigo_unidad, u.piso, u.tipo_ocupacion, u.inmobiliaria, u.num_residentes, u.parqueadero, u.cuarto_util
+                       u.codigo_unidad, u.piso, u.tipo_ocupacion, u.inmobiliaria, u.num_residentes, u.parqueadero, u.cuarto_util,
+                       u.cuota_fija_mensual
                   FROM UNNEST(
                        $1::uuid[], $2::text[], $3::text[], $4::text[], $5::text[],
                        $6::numeric[], $7::text[], $8::numeric[], $9::boolean[], $10::boolean[],
                        $11::text[], $12::smallint[], $13::text[], $14::text[], $15::smallint[],
-                       $16::text[], $17::text[]
+                       $16::text[], $17::text[], $18::numeric[]
                   ) AS u(
                        id, clave_externa, torre, numero, tipo,
                        area, matricula, coeficiente, arrendado, congelada,
-                       codigo_unidad, piso, tipo_ocupacion, inmobiliaria, num_residentes, parqueadero, cuarto_util
+                       codigo_unidad, piso, tipo_ocupacion, inmobiliaria, num_residentes, parqueadero, cuarto_util,
+                       cuota_fija_mensual
                   )",
             )
             .bind(&u_ids)
@@ -1901,6 +1946,7 @@ impl PostgresRepo {
             .bind(&u_num_res)
             .bind(&u_parqs)
             .bind(&u_cus)
+            .bind(&u_cuotas_fijas)
             .bind(company.uuid)
             .execute(&mut **tx)
             .await?;
@@ -3535,6 +3581,7 @@ impl PostgresRepo {
             fecha_gestion_cobro: fecha,
             nota_cobro: nota,
             suspender_zonas_comunes: req.suspender_zonas_comunes,
+            cuota_fija_mensual: row.try_get("cuota_fija_mensual").unwrap_or(Decimal::ZERO),
         })
     }
 

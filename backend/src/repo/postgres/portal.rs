@@ -124,6 +124,8 @@ impl PostgresRepo {
                     COALESCE(link_pago_externo, '') AS link_pago_externo,
                     COALESCE(codigo_convenio, '') AS codigo_convenio,
                     COALESCE(convenio_entidad, '') AS convenio_entidad,
+                    COALESCE(NULLIF(modo_liquidacion, ''), 'COEFICIENTE') AS modo_liquidacion,
+                    COALESCE(cuota_fija_mensual, 0) AS cuota_fija_mensual,
                     presupuesto_anual, color
                FROM copropiedades
               WHERE id = $1",
@@ -218,6 +220,7 @@ impl PostgresRepo {
                         fecha_gestion_cobro: String::new(),
                         nota_cobro: String::new(),
                         suspender_zonas_comunes: false,
+                        cuota_fija_mensual: Decimal::ZERO,
                     },
                     r.try_get("prop_nombre")?,
                 ));
@@ -253,6 +256,8 @@ impl PostgresRepo {
             link_pago_externo: comp_meta.try_get("link_pago_externo").unwrap_or_default(),
             codigo_convenio: comp_meta.try_get("codigo_convenio").unwrap_or_default(),
             convenio_entidad: comp_meta.try_get("convenio_entidad").unwrap_or_default(),
+            modo_liquidacion: comp_meta.try_get("modo_liquidacion").unwrap_or_else(|_| "COEFICIENTE".into()),
+            cuota_fija_mensual: comp_meta.try_get("cuota_fija_mensual").unwrap_or(Decimal::ZERO),
             presupuesto_anual: comp_meta.try_get("presupuesto_anual")?,
             depreciacion_mensual: company.depreciacion_mensual,
             periodo_actual: company.periodo_actual.clone(),
@@ -331,6 +336,8 @@ impl PostgresRepo {
                     COALESCE(link_pago_externo, '') AS link_pago_externo,
                     COALESCE(codigo_convenio, '') AS codigo_convenio,
                     COALESCE(convenio_entidad, '') AS convenio_entidad,
+                    COALESCE(NULLIF(modo_liquidacion, ''), 'COEFICIENTE') AS modo_liquidacion,
+                    COALESCE(cuota_fija_mensual, 0) AS cuota_fija_mensual,
                     presupuesto_anual, color,
                     COALESCE(wompi_public_key, '') AS wompi_public_key,
                     COALESCE(wompi_integrity_secret, '') AS wompi_integrity_secret,
@@ -381,6 +388,8 @@ impl PostgresRepo {
             link_pago_externo: comp_meta.try_get("link_pago_externo").unwrap_or_default(),
             codigo_convenio: comp_meta.try_get("codigo_convenio").unwrap_or_default(),
             convenio_entidad: comp_meta.try_get("convenio_entidad").unwrap_or_default(),
+            modo_liquidacion: comp_meta.try_get("modo_liquidacion").unwrap_or_else(|_| "COEFICIENTE".into()),
+            cuota_fija_mensual: comp_meta.try_get("cuota_fija_mensual").unwrap_or(Decimal::ZERO),
             presupuesto_anual: comp_meta.try_get("presupuesto_anual")?,
             depreciacion_mensual: company_row.depreciacion_mensual,
             periodo_actual: company_row.periodo_actual.clone(),
@@ -475,6 +484,7 @@ impl PostgresRepo {
             fecha_gestion_cobro: String::new(),
             nota_cobro: String::new(),
             suspender_zonas_comunes: false,
+                        cuota_fija_mensual: Decimal::ZERO,
         };
         let prop_nombre: String = unit_row.try_get("prop_nombre")?;
         let prop_doc: String = unit_row.try_get("prop_doc")?;
@@ -913,6 +923,7 @@ impl PostgresRepo {
             fecha_gestion_cobro: String::new(),
             nota_cobro: String::new(),
             suspender_zonas_comunes: false,
+                        cuota_fija_mensual: Decimal::ZERO,
         };
         let rc_lines = build_portal_rc_lines(&unit_dto, &tp_ext, &ref_display, monto, Decimal::ZERO);
         let fecha_pago: Option<chrono::NaiveDate> = prow.try_get("fecha_pago")?;
@@ -1311,6 +1322,7 @@ impl PostgresRepo {
             fecha_gestion_cobro: String::new(),
             nota_cobro: String::new(),
             suspender_zonas_comunes: false,
+                        cuota_fija_mensual: Decimal::ZERO,
         };
         let pagador_ext = unit_dto.propietario_id.clone();
         let rc_lines = build_portal_rc_lines(
@@ -1737,6 +1749,8 @@ impl PostgresRepo {
                     COALESCE(link_pago_externo, '') AS link_pago_externo,
                     COALESCE(codigo_convenio, '') AS codigo_convenio,
                     COALESCE(convenio_entidad, '') AS convenio_entidad,
+                    COALESCE(NULLIF(modo_liquidacion, ''), 'COEFICIENTE') AS modo_liquidacion,
+                    COALESCE(cuota_fija_mensual, 0) AS cuota_fija_mensual,
                     presupuesto_anual, color,
                     COALESCE(wompi_public_key, '') AS wompi_public_key,
                     COALESCE(wompi_sandbox, TRUE) AS wompi_sandbox,
@@ -1821,6 +1835,8 @@ impl PostgresRepo {
             link_pago_externo: comp_meta.try_get("link_pago_externo").unwrap_or_default(),
             codigo_convenio: comp_meta.try_get("codigo_convenio").unwrap_or_default(),
             convenio_entidad: comp_meta.try_get("convenio_entidad").unwrap_or_default(),
+            modo_liquidacion: comp_meta.try_get("modo_liquidacion").unwrap_or_else(|_| "COEFICIENTE".into()),
+            cuota_fija_mensual: comp_meta.try_get("cuota_fija_mensual").unwrap_or(Decimal::ZERO),
             presupuesto_anual: comp_meta.try_get("presupuesto_anual")?,
             depreciacion_mensual: company_row.depreciacion_mensual,
             periodo_actual: company_row.periodo_actual.clone(),
@@ -1900,6 +1916,7 @@ impl PostgresRepo {
                 fecha_gestion_cobro: String::new(),
                 nota_cobro: String::new(),
                 suspender_zonas_comunes: false,
+                        cuota_fija_mensual: Decimal::ZERO,
             };
             let fig = compute_unit_portal_figures(&company_dto, &unit, &entries);
             if solo_con_saldo && fig.saldo_actual <= Decimal::ZERO {
@@ -2087,7 +2104,9 @@ impl PostgresRepo {
                     COALESCE(titular_cuenta_recaudo, '') AS titular_cuenta_recaudo,
                     COALESCE(link_pago_externo, '') AS link_pago_externo,
                     COALESCE(codigo_convenio, '') AS codigo_convenio,
-                    COALESCE(convenio_entidad, '') AS convenio_entidad, presupuesto_anual,
+                    COALESCE(convenio_entidad, '') AS convenio_entidad,
+                    COALESCE(NULLIF(modo_liquidacion, ''), 'COEFICIENTE') AS modo_liquidacion,
+                    COALESCE(cuota_fija_mensual, 0) AS cuota_fija_mensual, presupuesto_anual,
                     COALESCE(depreciacion_mensual_cop, 2500000) AS depreciacion_mensual,
                     periodo_actual, saldos_iniciales, escala, color,
                     COALESCE(wompi_public_key, '') AS wompi_public_key,
@@ -2146,6 +2165,8 @@ impl PostgresRepo {
             link_pago_externo: r.try_get("link_pago_externo").unwrap_or_default(),
             codigo_convenio: r.try_get("codigo_convenio").unwrap_or_default(),
             convenio_entidad: r.try_get("convenio_entidad").unwrap_or_default(),
+            modo_liquidacion: r.try_get("modo_liquidacion").unwrap_or_else(|_| "COEFICIENTE".into()),
+            cuota_fija_mensual: r.try_get("cuota_fija_mensual").unwrap_or(Decimal::ZERO),
                 presupuesto_anual: r.try_get("presupuesto_anual")?,
                 depreciacion_mensual: r.try_get("depreciacion_mensual")?,
                 periodo_actual: r.try_get::<String, _>("periodo_actual")?.trim().to_string(),

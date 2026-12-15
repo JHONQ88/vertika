@@ -506,6 +506,7 @@ export function ImportarCsvModal({
             numResidentes: r.numResidentes,
             parqueadero: r.parqueadero,
             cuartoUtil: r.cuartoUtil,
+            cuotaFijaMensual: r.cuotaFijaMensual,
             carteraCongelada: r.carteraCongelada,
             propietarioNombre: r.propietarioNombre,
             propietarioDocumento: r.propietarioDocumento,

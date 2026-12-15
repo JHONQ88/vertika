@@ -23,7 +23,8 @@ import {
   useMatrizRoles,
 } from '../domain/roles';
 import { BRAND_COLOR_PRESETS, compressImageToDataUrl, normalizeBrandHex } from '../lib/imageUpload';
-import { acciones, exportarEstado, useAuth } from '../store';
+import type { ModoLiquidacion } from '../domain/types';
+import { acciones, exportarEstado, unidadesDe, useAuth } from '../store';
 import type { VistaProps } from '../ui-types';
 import { Badge, Btn, Card, CompanyAvatar, Toggle, ViewHeader } from '../components/ui';
 
@@ -185,6 +186,8 @@ export function Ajustes(props: VistaProps) {
     codigoConvenio: empresa.codigoConvenio ?? '',
     convenioEntidad: empresa.convenioEntidad ?? '',
     pasarelaActiva: (empresa.pasarelaActiva ?? 'PLACETOPAY') as 'PLACETOPAY' | 'WOMPI',
+    modoLiquidacion: (empresa.modoLiquidacion ?? 'COEFICIENTE') as ModoLiquidacion,
+    cuotaFijaMensual: moneyAInput(empresa.cuotaFijaMensual ?? 0),
     placetopayLogin: empresa.placetopayLogin ?? '',
     placetopaySecretKey: '',
     placetopayBaseUrl: empresa.placetopayBaseUrl ?? '',
@@ -257,6 +260,8 @@ export function Ajustes(props: VistaProps) {
     codigoConvenio: empresa.codigoConvenio ?? '',
     convenioEntidad: empresa.convenioEntidad ?? '',
       pasarelaActiva: (empresa.pasarelaActiva ?? 'PLACETOPAY') as 'PLACETOPAY' | 'WOMPI',
+      modoLiquidacion: (empresa.modoLiquidacion ?? 'COEFICIENTE') as ModoLiquidacion,
+      cuotaFijaMensual: moneyAInput(empresa.cuotaFijaMensual ?? 0),
       placetopayLogin: empresa.placetopayLogin ?? '',
       placetopaySecretKey: '',
       placetopayBaseUrl: empresa.placetopayBaseUrl ?? '',
@@ -316,6 +321,7 @@ export function Ajustes(props: VistaProps) {
     const diaCorteProntoPago = Math.trunc(Number(formEmpresa.diaCorteProntoPago));
     const descuentoProntoPagoPct = parsePercentInput(formEmpresa.descuentoProntoPagoPct);
     const depreciacionMensual = parseMoneyInput(formEmpresa.depreciacionMensual);
+    const cuotaFijaMensual = parseMoneyInput(formEmpresa.cuotaFijaMensual);
     if (
       !formEmpresa.razonSocial.trim() ||
       !formEmpresa.direccion.trim() ||
@@ -329,12 +335,22 @@ export function Ajustes(props: VistaProps) {
       descuentoProntoPagoPct === null ||
       descuentoProntoPagoPct < 0 ||
       depreciacionMensual === null ||
-      depreciacionMensual < 0
+      depreciacionMensual < 0 ||
+      cuotaFijaMensual === null ||
+      cuotaFijaMensual < 0
     ) {
       toast({
         tone: 'error',
         title: 'Parámetros inválidos',
         msg: 'Verifica razón social, dirección, porcentajes (acepta coma o punto decimal) y día de corte (1 a 31).',
+      });
+      return;
+    }
+    if (formEmpresa.modoLiquidacion === 'CUOTA_FIJA' && cuotaFijaMensual <= 0) {
+      toast({
+        tone: 'error',
+        title: 'Cuota fija requerida',
+        msg: 'En modalidad de cuota fija igual para todas las unidades, la cuota fija mensual debe ser mayor a $0.',
       });
       return;
     }
@@ -356,6 +372,8 @@ export function Ajustes(props: VistaProps) {
         linkPagoExterno: formEmpresa.linkPagoExterno.trim(),
         codigoConvenio: formEmpresa.codigoConvenio.trim(),
         convenioEntidad: formEmpresa.convenioEntidad.trim(),
+        modoLiquidacion: formEmpresa.modoLiquidacion,
+        cuotaFijaMensual,
         ...(esTecnico
           ? {
               pasarelaActiva: formEmpresa.pasarelaActiva,
@@ -577,6 +595,104 @@ export function Ajustes(props: VistaProps) {
                     style={{ width: '100%', marginTop: 4 }}
                   />
                 </label>
+                {(() => {
+                  const totalUnidades = unidadesDe(estado).length;
+                  const cuotaParsed = parseMoneyInput(formEmpresa.cuotaFijaMensual) ?? 0;
+                  const presupuestoMensual = (empresa.presupuestoAnual || 0) / 12;
+                  const recaudoEstimado =
+                    formEmpresa.modoLiquidacion === 'CUOTA_FIJA'
+                      ? cuotaParsed * totalUnidades
+                      : formEmpresa.modoLiquidacion === 'CUOTA_POR_UNIDAD'
+                        ? unidadesDe(estado).reduce(
+                            (acc, u) => acc + ((u.cuotaFijaMensual ?? 0) > 0 ? u.cuotaFijaMensual! : cuotaParsed),
+                            0,
+                          )
+                        : presupuestoMensual;
+                  return (
+                    <div
+                      style={{
+                        gridColumn: '1 / -1',
+                        border: '1px solid var(--borde)',
+                        borderRadius: 10,
+                        padding: 14,
+                        background: 'var(--fondo-suave)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 10,
+                      }}
+                    >
+                      <div>
+                        <strong style={{ fontSize: 13.5 }}>Método de cobro de la cuota de administración</strong>
+                        <p className="card-note" style={{ margin: '4px 0 0' }}>
+                          Define cómo se calcula la cuota ordinaria mensual de cada unidad al causar cartera.
+                        </p>
+                      </div>
+                      <div className="campos" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
+                        <label className="campo">
+                          <small>Modalidad de liquidación</small>
+                          <select
+                            value={formEmpresa.modoLiquidacion}
+                            onChange={(e) =>
+                              setFormEmpresa((prev) => ({
+                                ...prev,
+                                modoLiquidacion: e.target.value as ModoLiquidacion,
+                              }))
+                            }
+                            style={{ width: '100%', marginTop: 4 }}
+                          >
+                            <option value="COEFICIENTE">Por coeficiente (Ley 675 · Art. 29)</option>
+                            <option value="CUOTA_FIJA">Cuota fija igual para todas las unidades</option>
+                            <option value="CUOTA_POR_UNIDAD">Cuota fija personalizada por unidad</option>
+                          </select>
+                        </label>
+                        {formEmpresa.modoLiquidacion !== 'COEFICIENTE' && (
+                          <label className="campo">
+                            <small>
+                              {formEmpresa.modoLiquidacion === 'CUOTA_FIJA'
+                                ? 'Cuota fija mensual por unidad (COP)'
+                                : 'Cuota fija mensual base / respaldo (COP)'}
+                            </small>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={formEmpresa.cuotaFijaMensual}
+                              onChange={(e) =>
+                                setFormEmpresa((prev) => ({ ...prev, cuotaFijaMensual: e.target.value }))
+                              }
+                              placeholder="Ej. 280.000"
+                              style={{ width: '100%', marginTop: 4 }}
+                            />
+                          </label>
+                        )}
+                      </div>
+                      <div style={{ fontSize: 12.5, color: 'var(--texto-secundario)', lineHeight: 1.45 }}>
+                        {formEmpresa.modoLiquidacion === 'COEFICIENTE' ? (
+                          <>
+                            Presupuesto mensual ({fmtMoney(presupuestoMensual)}) distribuido según el coeficiente de
+                            copropiedad de las {totalUnidades} unidades registradas.
+                          </>
+                        ) : formEmpresa.modoLiquidacion === 'CUOTA_FIJA' ? (
+                          <>
+                            {totalUnidades} unidades × {fmtMoney(cuotaParsed)} ={' '}
+                            <strong>{fmtMoney(recaudoEstimado)}/mes</strong> (referencia presupuesto mensual:{' '}
+                            {fmtMoney(presupuestoMensual)}).
+                          </>
+                        ) : (
+                          <>
+                            Cada unidad cobra su cuota fija asignada (si está en $0 usa la base{' '}
+                            {fmtMoney(cuotaParsed)}). Recaudo mensual estimado:{' '}
+                            <strong>{fmtMoney(recaudoEstimado)}/mes</strong> en {totalUnidades} unidades.
+                          </>
+                        )}
+                      </div>
+                      <div style={{ fontSize: 11.5, color: 'var(--texto-terciario)' }}>
+                        Nota Ley 675 (Art. 29): la regla general es el coeficiente de copropiedad; la cuota fija igual o
+                        diferenciada aplica en edificios o conjuntos donde el reglamento de PH o la asamblea lo
+                        establece (p. ej. unidades de igual área, VIS o parqueaderos/depósitos separados).
+                      </div>
+                    </div>
+                  );
+                })()}
                 <div
                   style={{
                     gridColumn: '1 / -1',

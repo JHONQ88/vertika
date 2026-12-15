@@ -61,6 +61,8 @@ impl PostgresRepo {
                     COALESCE(link_pago_externo, '') AS link_pago_externo,
                     COALESCE(codigo_convenio, '') AS codigo_convenio,
                     COALESCE(convenio_entidad, '') AS convenio_entidad,
+                    COALESCE(NULLIF(modo_liquidacion, ''), 'COEFICIENTE') AS modo_liquidacion,
+                    COALESCE(cuota_fija_mensual, 0) AS cuota_fija_mensual,
                     presupuesto_anual,
                     COALESCE(depreciacion_mensual_cop, 2500000) AS depreciacion_mensual,
                     periodo_actual, saldos_iniciales, escala, color,
@@ -139,6 +141,8 @@ impl PostgresRepo {
                 link_pago_externo: r.try_get("link_pago_externo").unwrap_or_default(),
                 codigo_convenio: r.try_get("codigo_convenio").unwrap_or_default(),
                 convenio_entidad: r.try_get("convenio_entidad").unwrap_or_default(),
+                modo_liquidacion: r.try_get("modo_liquidacion").unwrap_or_else(|_| "COEFICIENTE".into()),
+                cuota_fija_mensual: r.try_get("cuota_fija_mensual").unwrap_or(Decimal::ZERO),
                 presupuesto_anual: r.try_get("presupuesto_anual")?,
                 depreciacion_mensual: r.try_get("depreciacion_mensual")?,
                 periodo_actual,
@@ -285,7 +289,8 @@ impl PostgresRepo {
                     COALESCE(NULLIF(u.gestion_cobro, ''), 'SIN_NOVEDAD') AS gestion_cobro,
                     COALESCE(u.fecha_gestion_cobro, '') AS fecha_gestion_cobro,
                     COALESCE(u.nota_cobro, '') AS nota_cobro,
-                    COALESCE(u.suspender_zonas_comunes, FALSE) AS suspender_zonas_comunes
+                    COALESCE(u.suspender_zonas_comunes, FALSE) AS suspender_zonas_comunes,
+                    COALESCE(u.cuota_fija_mensual, 0) AS cuota_fija_mensual
                FROM unidades_inmobiliarias u
                JOIN copropiedades co ON co.id = u.copropiedad_id
               WHERE ($1::uuid IS NULL OR u.copropiedad_id = $1)
@@ -328,6 +333,7 @@ impl PostgresRepo {
                 fecha_gestion_cobro: ur.try_get("fecha_gestion_cobro")?,
                 nota_cobro: ur.try_get("nota_cobro")?,
                 suspender_zonas_comunes: ur.try_get("suspender_zonas_comunes")?,
+                cuota_fija_mensual: ur.try_get("cuota_fija_mensual").unwrap_or(Decimal::ZERO),
             });
         }
 

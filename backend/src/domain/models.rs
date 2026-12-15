@@ -47,6 +47,10 @@ fn default_pasarela_activa() -> String {
     "PLACETOPAY".into()
 }
 
+fn default_modo_liquidacion() -> String {
+    "COEFICIENTE".into()
+}
+
 /// Base histórica de la depreciación mensual (antes constante en el ledger).
 pub fn default_depreciacion_mensual() -> Decimal {
     Decimal::from(2_500_000)
@@ -92,6 +96,10 @@ pub struct FrontendCopropiedad {
     pub codigo_convenio: String,
     #[serde(default, rename = "convenioEntidad")]
     pub convenio_entidad: String,
+    #[serde(default = "default_modo_liquidacion", rename = "modoLiquidacion")]
+    pub modo_liquidacion: String,
+    #[serde(default, rename = "cuotaFijaMensual")]
+    pub cuota_fija_mensual: Decimal,
     #[serde(rename = "presupuestoAnual")]
     pub presupuesto_anual: Decimal,
     #[serde(default = "default_depreciacion_mensual", rename = "depreciacionMensual")]
@@ -197,6 +205,8 @@ pub struct FrontendUnidad {
     pub nota_cobro: String,
     #[serde(rename = "suspenderZonasComunes", default)]
     pub suspender_zonas_comunes: bool,
+    #[serde(rename = "cuotaFijaMensual", default)]
+    pub cuota_fija_mensual: Decimal,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -773,6 +783,8 @@ pub struct UpsertUnitRequest {
     pub propietario_telefono: Option<String>,
     #[serde(rename = "propietarioEmail", alias = "propietario_email", default)]
     pub propietario_email: Option<String>,
+    #[serde(rename = "cuotaFijaMensual", alias = "cuota_fija_mensual", default)]
+    pub cuota_fija_mensual: Decimal,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1115,6 +1127,10 @@ pub struct UpdateCompanySettingsRequest {
     pub codigo_convenio: Option<String>,
     #[serde(rename = "convenioEntidad", alias = "convenio_entidad", default)]
     pub convenio_entidad: Option<String>,
+    #[serde(rename = "modoLiquidacion", alias = "modo_liquidacion", default)]
+    pub modo_liquidacion: Option<String>,
+    #[serde(rename = "cuotaFijaMensual", alias = "cuota_fija_mensual", default)]
+    pub cuota_fija_mensual: Option<Decimal>,
     #[serde(rename = "inboundRemitentesAutorizados", alias = "inbound_remitentes_autorizados", default)]
     pub inbound_remitentes_autorizados: Option<String>,
 }
@@ -1250,6 +1266,10 @@ pub struct CreateCompanyRequest {
     pub codigo_convenio: Option<String>,
     #[serde(default, alias = "convenio_entidad")]
     pub convenio_entidad: Option<String>,
+    #[serde(default, alias = "modo_liquidacion")]
+    pub modo_liquidacion: Option<String>,
+    #[serde(default, alias = "cuota_fija_mensual")]
+    pub cuota_fija_mensual: Option<Decimal>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1630,6 +1650,8 @@ pub struct ImportUnitRow {
     pub arrendatario_telefono: String,
     #[serde(default, alias = "arrendatario_email")]
     pub arrendatario_email: String,
+    #[serde(default, alias = "cuota_fija_mensual")]
+    pub cuota_fija_mensual: Decimal,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

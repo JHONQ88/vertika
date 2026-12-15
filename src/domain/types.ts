@@ -33,6 +33,8 @@ export interface CuentaPuc {
   nota?: string;
 }
 
+export type ModoLiquidacion = 'COEFICIENTE' | 'CUOTA_FIJA' | 'CUOTA_POR_UNIDAD';
+
 export interface Copropiedad {
   id: string;
   nit: string;
@@ -54,6 +56,8 @@ export interface Copropiedad {
   linkPagoExterno?: string;
   codigoConvenio?: string;
   convenioEntidad?: string;
+  modoLiquidacion?: ModoLiquidacion;
+  cuotaFijaMensual?: number;
   presupuestoAnual: number;
   depreciacionMensual?: number;
   periodoActual: string;
@@ -121,6 +125,7 @@ export interface Unidad {
   fechaGestionCobro?: string;
   notaCobro?: string;
   suspenderZonasComunes?: boolean;
+  cuotaFijaMensual?: number;
 }
 
 export interface VehiculoUnidad {
