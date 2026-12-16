@@ -1265,7 +1265,7 @@ export function OperacionPh(
             <Stat
               label="Alertas PILA / ARL del mes"
               value={String(blindajeStats.alertasPilaArl)}
-              hint="Validado contra Proveedores por pagar"
+              hint="Validado contra Pagos a proveedores"
               tone={blindajeStats.alertasPilaArl > 0 ? 'error' : 'ok'}
               icon="alert"
             />

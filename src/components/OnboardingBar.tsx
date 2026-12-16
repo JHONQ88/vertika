@@ -6,14 +6,14 @@ import {
   GUIA_UPDATED_EVENT,
   ocultarGuia,
 } from '../domain/onboarding';
-import type { ViewKey } from '../ui-types';
+import type { FiltrosVista, ViewKey } from '../ui-types';
 import { Btn } from './ui';
 
 interface OnboardingBarProps {
   empresa: Copropiedad;
   estado: EstadoApp;
   view: ViewKey;
-  setView: (v: ViewKey) => void;
+  setView: (v: ViewKey, f?: Partial<FiltrosVista>) => void;
   userRole?: string;
 }
 
@@ -87,7 +87,7 @@ export function OnboardingBar({ empresa, estado, view, setView, userRole }: Onbo
             <button
               key={s.num}
               type="button"
-              onClick={() => setView(s.target)}
+              onClick={() => setView(s.target, s.target === 'ajustes' ? { tab: 'recaudo' } : undefined)}
               style={{
                 border: isCurrent ? '1px solid var(--accent)' : '1px solid var(--line)',
                 background: s.ok ? '#F0FDF4' : isCurrent ? '#EFF6FF' : '#FFFFFF',
@@ -105,7 +105,11 @@ export function OnboardingBar({ empresa, estado, view, setView, userRole }: Onbo
         })}
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-        <Btn size="xs" variant="primary" onClick={() => setView(siguiente.target)}>
+        <Btn
+          size="xs"
+          variant="primary"
+          onClick={() => setView(siguiente.target, siguiente.target === 'ajustes' ? { tab: 'recaudo' } : undefined)}
+        >
           {siguiente.label}
         </Btn>
         <Btn size="xs" variant="ghost" onClick={() => ocultarGuia(empresa.id)}>

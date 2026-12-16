@@ -91,6 +91,7 @@ export default function App() {
       : null;
 
   const isSuperAdmin = auth.user.rol === 'SUPER_ADMIN' || !!auth.user.isSuperAdmin;
+  const hayCopropiedades = tieneCopropiedades();
   const puedeCrearEmpresa =
     isSuperAdmin ||
     ((tienePermiso(auth.user.rol, 'contabilidad') || auth.user.rol === 'ADMINISTRADOR') &&
@@ -126,7 +127,14 @@ export default function App() {
         return;
       }
       setView(v);
-      setFiltrosState({ cuenta: undefined, terceroId: undefined, unidadId: undefined, comprobanteId: undefined, ...f });
+      setFiltrosState({
+        cuenta: undefined,
+        terceroId: undefined,
+        unidadId: undefined,
+        comprobanteId: undefined,
+        tab: undefined,
+        ...f,
+      });
     },
     [auth.user.rol, empresa.id, toast],
   );
@@ -194,14 +202,14 @@ export default function App() {
           ? estado.preAsientos.find((p) => p.id === preSeleccionado)
           : estado.preAsientos.find((p) => p.empresaId === empresa.id && p.periodo === estado.periodo);
         if (view === 'bandeja' && objetivo) acarrear(objetivo);
-        else toast({ tone: 'info', title: 'F6 · Autocompletar', msg: 'Ubícate en Facturas por contabilizar para usarlo.' });
+        else toast({ tone: 'info', title: 'F6 · Autocompletar', msg: 'Ubícate en Facturas de compra (DIAN) para usarlo.' });
       } else if (k === 'F10') {
         if (!tienePermiso(auth.user.rol, 'contabilidad')) return;
         const id =
           preSeleccionado ??
           estado.preAsientos.find((p) => p.empresaId === empresa.id && p.periodo === estado.periodo)?.id;
         if (view === 'bandeja' && id) void aprobar(id);
-        else toast({ tone: 'info', title: 'F10 · Contabilizar', msg: 'Ubícate en Facturas por contabilizar para aprobar.' });
+        else toast({ tone: 'info', title: 'F10 · Contabilizar', msg: 'Ubícate en Facturas de compra (DIAN) para aprobar.' });
       } else if (k === 'F11') {
         const count = MODO_COUNT[view] || 1;
         setModos((prev) => ({ ...prev, [view]: ((prev[view] ?? 0) + 1) % count }));
@@ -298,9 +306,9 @@ export default function App() {
               Bienvenido a Vértika, {auth.user.nombre}
             </h2>
             <p className="card-note" style={{ margin: 0, lineHeight: 1.6 }}>
-              Tu espacio contable está completamente limpio y aislado. Crea tu primera copropiedad para
-              inicializar automáticamente el catálogo PUC ESAL (Ley 675), rubros presupuestales y libros
-              contables.
+              {auth.user.rol === 'ADMINISTRADOR'
+                ? 'Tu espacio de administración está limpio y listo. Crea tu primera copropiedad para cargar tus unidades, configurar los canales de recaudo y activar el Portal de residentes.'
+                : 'Tu espacio contable está completamente limpio y aislado. Crea tu primera copropiedad para inicializar automáticamente el catálogo PUC ESAL (Ley 675), rubros presupuestales y libros contables.'}
             </p>
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 4 }}>
               {puedeCrearEmpresa ? (
@@ -534,6 +542,7 @@ export default function App() {
         syncStatus={syncStatus}
         usuario={auth.user}
         supportLocked={Boolean(activeSupport)}
+        sinCopropiedades={!hayCopropiedades}
         onEmpresas={() => {
           setMobileNavOpen(false);
           setOverlay('empresas');
@@ -554,16 +563,18 @@ export default function App() {
       />
 
       <div className="body">
-        <Sidebar
-          view={view}
-          setView={irA}
-          empresa={empresa}
-          pendientes={pendientes}
-          periodo={estado.periodo}
-          bloqueado={bloqueado}
-          isSuperAdmin={isSuperAdmin}
-          userRole={auth.user.rol}
-        />
+        {(hayCopropiedades || view === 'admin') && (
+          <Sidebar
+            view={view}
+            setView={irA}
+            empresa={empresa}
+            pendientes={pendientes}
+            periodo={estado.periodo}
+            bloqueado={bloqueado}
+            isSuperAdmin={isSuperAdmin}
+            userRole={auth.user.rol}
+          />
+        )}
         <main className="main">
           {syncStatus.switchingCompanyName ? (
             <div className="vista">
@@ -581,13 +592,15 @@ export default function App() {
             </div>
           ) : (
             <>
-              <OnboardingBar
-                empresa={empresa}
-                estado={estado}
-                view={view}
-                setView={irA}
-                userRole={auth.user.rol}
-              />
+              {hayCopropiedades && (
+                <OnboardingBar
+                  empresa={empresa}
+                  estado={estado}
+                  view={view}
+                  setView={irA}
+                  userRole={auth.user.rol}
+                />
+              )}
               <Suspense fallback={<div className="vista"><div className="card">Cargando módulo…</div></div>}>
                 <ErrorBoundary key={`${view}-${empresa.id}`} nombreVista={view}>
                   {renderVista()}
@@ -598,42 +611,46 @@ export default function App() {
         </main>
       </div>
 
-      <MobileDrawer
-        open={mobileNavOpen}
-        onClose={() => setMobileNavOpen(false)}
-        view={view}
-        setView={irA}
-        empresa={empresa}
-        pendientes={pendientes}
-        periodo={estado.periodo}
-        bloqueado={bloqueado}
-        isSuperAdmin={isSuperAdmin}
-        userRole={auth.user.rol}
-        puedeCrearEmpresa={puedeCrearEmpresa && !activeSupport}
-        supportLocked={Boolean(activeSupport)}
-        onEmpresas={() => {
-          setMobileNavOpen(false);
-          setOverlay('empresas');
-        }}
-        onPeriodo={() => {
-          setMobileNavOpen(false);
-          setOverlay('periodos');
-        }}
-        onNuevaEmpresa={() => {
-          // QA v3 #1: al abrir el modal desde el cajón, el cajón se cierra —
-          // nada queda visible «encima» del velo del modal.
-          setMobileNavOpen(false);
-          setOverlay('nueva-empresa');
-        }}
-      />
+      {hayCopropiedades && (
+        <MobileDrawer
+          open={mobileNavOpen}
+          onClose={() => setMobileNavOpen(false)}
+          view={view}
+          setView={irA}
+          empresa={empresa}
+          pendientes={pendientes}
+          periodo={estado.periodo}
+          bloqueado={bloqueado}
+          isSuperAdmin={isSuperAdmin}
+          userRole={auth.user.rol}
+          puedeCrearEmpresa={puedeCrearEmpresa && !activeSupport}
+          supportLocked={Boolean(activeSupport)}
+          onEmpresas={() => {
+            setMobileNavOpen(false);
+            setOverlay('empresas');
+          }}
+          onPeriodo={() => {
+            setMobileNavOpen(false);
+            setOverlay('periodos');
+          }}
+          onNuevaEmpresa={() => {
+            // QA v3 #1: al abrir el modal desde el cajón, el cajón se cierra —
+            // nada queda visible «encima» del velo del modal.
+            setMobileNavOpen(false);
+            setOverlay('nueva-empresa');
+          }}
+        />
+      )}
 
-      <MobileBottomNav
-        view={view}
-        setView={irA}
-        pendientes={pendientes}
-        userRole={auth.user.rol}
-        onOpenMenu={() => setMobileNavOpen(true)}
-      />
+      {hayCopropiedades && (
+        <MobileBottomNav
+          view={view}
+          setView={irA}
+          pendientes={pendientes}
+          userRole={auth.user.rol}
+          onOpenMenu={() => setMobileNavOpen(true)}
+        />
+      )}
 
       {overlay === 'palette' && (
         <CommandPalette

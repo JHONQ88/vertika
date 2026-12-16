@@ -877,73 +877,12 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
                     </Btn>
                   </>
                 )}
-                {subTabUnidades === 'censo' && tiposUnidadPresentes.length > 1 && (
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
-              {(
-                [
-                  { id: 'TODOS', label: `Todos (${todasUnidades.length})` },
-                  { id: 'APARTAMENTO', label: 'Apartamentos' },
-                  { id: 'LOCAL', label: 'Locales' },
-                  { id: 'CASA', label: 'Casas' },
-                  { id: 'PARQUEADERO', label: 'Parqueaderos' },
-                  { id: 'DEPOSITO', label: 'Cuartos útiles' },
-                ] as const
-              )
-                .filter((opt) => opt.id === 'TODOS' || tiposUnidadPresentes.includes(opt.id))
-                .map((opt) => (
-                  <Btn
-                    key={opt.id}
-                    size="xs"
-                    variant={filtroTipoUnidad === opt.id ? 'primary' : 'outline'}
-                    onClick={() => setFiltroTipoUnidad(opt.id)}
-                  >
-                    {opt.label}
-                  </Btn>
-                ))}
-            </div>
-          )}
-
-          {subTabUnidades === 'censo' && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Toggle
-                  checked={soloContactoPendiente}
-                  onChange={setSoloContactoPendiente}
-                />
-                <small>Faltantes de cédula / WhatsApp / correo</small>
-              </div>
-            )}
-            {subTabUnidades === 'mascotas' && (
+                {subTabUnidades === 'mascotas' && (
                   <Btn variant="primary" size="sm" icon="plus" onClick={abrirNuevaMascota}>
                     Nueva mascota
                   </Btn>
                 )}
-                {subTabUnidades === 'censo' && tiposUnidadPresentes.length > 1 && (
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
-              {(
-                [
-                  { id: 'TODOS', label: `Todos (${todasUnidades.length})` },
-                  { id: 'APARTAMENTO', label: 'Apartamentos' },
-                  { id: 'LOCAL', label: 'Locales' },
-                  { id: 'CASA', label: 'Casas' },
-                  { id: 'PARQUEADERO', label: 'Parqueaderos' },
-                  { id: 'DEPOSITO', label: 'Cuartos útiles' },
-                ] as const
-              )
-                .filter((opt) => opt.id === 'TODOS' || tiposUnidadPresentes.includes(opt.id))
-                .map((opt) => (
-                  <Btn
-                    key={opt.id}
-                    size="xs"
-                    variant={filtroTipoUnidad === opt.id ? 'primary' : 'outline'}
-                    onClick={() => setFiltroTipoUnidad(opt.id)}
-                  >
-                    {opt.label}
-                  </Btn>
-                ))}
-            </div>
-          )}
-
-          {subTabUnidades === 'censo' && (
+                {subTabUnidades === 'censo' && (
                   <Btn variant="primary" size="sm" icon="plus" onClick={abrirNuevaUnidad}>
                     Nueva unidad
                   </Btn>
@@ -1131,32 +1070,6 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
             )}
           </div>
 
-          {subTabUnidades === 'censo' && tiposUnidadPresentes.length > 1 && (
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
-              {(
-                [
-                  { id: 'TODOS', label: `Todos (${todasUnidades.length})` },
-                  { id: 'APARTAMENTO', label: 'Apartamentos' },
-                  { id: 'LOCAL', label: 'Locales' },
-                  { id: 'CASA', label: 'Casas' },
-                  { id: 'PARQUEADERO', label: 'Parqueaderos' },
-                  { id: 'DEPOSITO', label: 'Cuartos útiles' },
-                ] as const
-              )
-                .filter((opt) => opt.id === 'TODOS' || tiposUnidadPresentes.includes(opt.id))
-                .map((opt) => (
-                  <Btn
-                    key={opt.id}
-                    size="xs"
-                    variant={filtroTipoUnidad === opt.id ? 'primary' : 'outline'}
-                    onClick={() => setFiltroTipoUnidad(opt.id)}
-                  >
-                    {opt.label}
-                  </Btn>
-                ))}
-            </div>
-          )}
-
           {subTabUnidades === 'censo' && (
             <div className="table-wrap">
               <table className="table">
@@ -1195,7 +1108,7 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
                           <strong>
                             <span className="mono">{cod}</span> · {u.torre} {u.numero}
                           </strong>
-                          <small className="mono">
+                          <small className="mono" style={{ display: 'block', marginTop: 2 }}>
                             {u.tipo}
                             {u.piso ? ` · Piso ${u.piso}` : ''}
                             {u.matricula ? ` · Mat. ${u.matricula}` : ''}
@@ -1512,7 +1425,9 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
                 <tr key={t.id}>
                   <td className="celda-nombre">
                     <strong>{t.nombre}</strong>
-                    <small className="mono">{t.ciudad}</small>
+                    <small className="mono" style={{ display: 'block', textTransform: 'capitalize' }}>
+                      {t.ciudad}
+                    </small>
                   </td>
                   <td>
                     <Badge tone={t.tipo === 'PROVEEDOR' ? 'info' : 'neutral'}>{t.tipo}</Badge>

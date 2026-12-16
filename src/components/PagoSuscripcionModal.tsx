@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  DEMO_MODE_ENABLED,
   createSubscriptionCheckoutApi,
   fetchSubscriptionPlansApi,
   simulateSubscriptionApi,
@@ -162,17 +163,62 @@ export function PagoSuscripcionModal({
             </select>
           </label>
           <p style={{ fontSize: 13, color: '#475569', margin: 0 }}>
-            {plan?.descripcion} · Vigencia de 30 días desde la aprobación. Copropiedades ya creadas
+            {plan?.descripcion} · Vigencia de 30 días desde la activación. Copropiedades ya creadas
             heredan el nuevo tope de unidades.
           </p>
-          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-            <Btn variant="ghost" size="sm" onClick={onClose} disabled={ocupado}>
-              Cancelar
-            </Btn>
-            <Btn variant="primary" size="sm" icon="coins" onClick={() => void irAPagar()} disabled={ocupado || !plan}>
-              {ocupado ? 'Creando transacción…' : `Pagar ${plan ? fmtMoney(plan.precioMensualCop) : ''}`}
-            </Btn>
-          </div>
+          {DEMO_MODE_ENABLED ? (
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <Btn variant="ghost" size="sm" onClick={onClose} disabled={ocupado}>
+                Cancelar
+              </Btn>
+              <Btn variant="primary" size="sm" icon="coins" onClick={() => void irAPagar()} disabled={ocupado || !plan}>
+                {ocupado ? 'Creando transacción…' : `Pagar ${plan ? fmtMoney(plan.precioMensualCop) : ''}`}
+              </Btn>
+            </div>
+          ) : (
+            <div style={{ display: 'grid', gap: 10 }}>
+              <div
+                style={{
+                  border: '1px solid #E2E8F0',
+                  borderRadius: 8,
+                  padding: '10px 12px',
+                  background: '#F8FAFC',
+                  fontSize: 12.5,
+                  color: '#334155',
+                  lineHeight: 1.5,
+                }}
+              >
+                Activamos tu plan por WhatsApp o correo con factura electrónica de Vértika (sin cobros
+                automáticos sin tu autorización). También puedes escribirnos a{' '}
+                <strong className="mono">contacto@vertikaph.com</strong>.
+              </div>
+              <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                <Btn variant="ghost" size="sm" onClick={onClose}>
+                  Cerrar
+                </Btn>
+                <Btn
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText('contacto@vertikaph.com');
+                    toast({ tone: 'ok', title: 'Correo copiado', msg: 'contacto@vertikaph.com' });
+                  }}
+                >
+                  Copiar correo
+                </Btn>
+                <a
+                  className="btn btn-primary btn-sm"
+                  href={`https://wa.me/573117899147?text=${encodeURIComponent(
+                    `Hola equipo Vértika, quiero activar el plan ${plan?.nombre ?? planCodigo} (${fmtMoney(plan?.precioMensualCop ?? 0)}/mes) para mi cuenta ${auth.user.email} (${auth.user.rol}).`,
+                  )}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Activar por WhatsApp
+                </a>
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         <div style={{ display: 'grid', gap: 12 }}>

@@ -86,9 +86,9 @@ export const PERMISOS_CATALOGO: DefinicionPermiso[] = [
   },
   {
     key: 'pagar_proveedores',
-    label: 'Pagar proveedores y gestionar terceros',
+    label: 'Pagar proveedores y gestionar directorio',
     grupo: 'Gastos y Proveedores',
-    descripcion: 'Consultar cuentas por pagar (220505) y generar Comprobantes de Egreso (CE).',
+    descripcion: 'Consultar pagos a proveedores (220505) y generar Comprobantes de Egreso (CE).',
   },
   {
     key: 'contabilizar_facturas',
@@ -110,7 +110,7 @@ export const PERMISOS_CATALOGO: DefinicionPermiso[] = [
   },
   {
     key: 'ver_auditoria',
-    label: 'Consultar bitácora de auditoría',
+    label: 'Consultar auditoría y aprobaciones',
     grupo: 'Gobierno',
     descripcion: 'Revisar trazabilidad completa de acciones y exportar historial de auditoría.',
   },

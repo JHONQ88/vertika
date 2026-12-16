@@ -30,6 +30,7 @@ export interface FiltrosVista {
   terceroId?: string;
   unidadId?: string;
   comprobanteId?: string;
+  tab?: string;
 }
 
 export interface ToastData {
@@ -47,7 +48,7 @@ export interface VistaProps {
   estado: EstadoApp;
   filtros: FiltrosVista;
   setFiltros: (f: Partial<FiltrosVista>) => void;
-  setView: (v: ViewKey) => void;
+  setView: (v: ViewKey, f?: Partial<FiltrosVista>) => void;
   toast: (t: ToastData) => void;
   modo: number;
   setModo: (n: number) => void;
@@ -117,7 +118,7 @@ export const NAV: NavGroup[] = [
     items: [
       { key: 'comprobantes', label: 'Comprobantes', icon: 'file' },
       { key: 'libro', label: 'Libro auxiliar', icon: 'book' },
-      { key: 'balance', label: 'Balance y Estados Financieros', icon: 'scale' },
+      { key: 'balance', label: 'Estados Financieros', icon: 'scale' },
       { key: 'presupuesto', label: 'Presupuesto', icon: 'pie' },
       { key: 'cierre', label: 'Cierre y obligaciones DIAN', icon: 'lock' },
       { key: 'auditoria', label: 'Auditoría y aprobaciones', icon: 'shield' },

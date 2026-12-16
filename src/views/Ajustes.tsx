@@ -29,7 +29,7 @@ import type { VistaProps } from '../ui-types';
 import { Badge, Btn, Card, CompanyAvatar, Toggle, ViewHeader } from '../components/ui';
 
 export function Ajustes(props: VistaProps) {
-  const { empresa, estado, setView, toast } = props;
+  const { empresa, estado, filtros, setView, toast } = props;
   const auth = useAuth();
   const matrizRoles = useMatrizRoles(empresa.id);
   const puedeConfigurarRoles = puedeFuncion(auth.user.rol, 'configurar_conjunto', empresa.id);
@@ -37,7 +37,23 @@ export function Ajustes(props: VistaProps) {
   const esTecnico = auth.user.rol === 'SUPER_ADMIN' || Boolean(auth.user.isSuperAdmin);
   const mostrarTarjetaTecnica = esTecnico || !apiEnabled || DEMO_MODE_ENABLED;
   const [confirmando, setConfirmando] = useState(false);
-  const [tabConfig, setTabConfig] = useState<'conjunto' | 'recaudo' | 'portal' | 'equipo'>('conjunto');
+  const [tabConfig, setTabConfig] = useState<'conjunto' | 'recaudo' | 'portal' | 'equipo'>(() =>
+    filtros.tab === 'recaudo' || filtros.tab === 'portal' || filtros.tab === 'equipo'
+      ? filtros.tab
+      : 'conjunto',
+  );
+  const [prevFiltroTab, setPrevFiltroTab] = useState(filtros.tab);
+  if (filtros.tab !== prevFiltroTab) {
+    setPrevFiltroTab(filtros.tab);
+    if (
+      filtros.tab === 'conjunto' ||
+      filtros.tab === 'recaudo' ||
+      filtros.tab === 'portal' ||
+      filtros.tab === 'equipo'
+    ) {
+      setTabConfig(filtros.tab);
+    }
+  }
   const [editingCompanyId, setEditingCompanyId] = useState<string | null>(null);
   const [guardandoEmpresa, setGuardandoEmpresa] = useState(false);
   const [emailStatus, setEmailStatus] = useState<EmailStatusResponse | null>(null);
@@ -431,22 +447,75 @@ export function Ajustes(props: VistaProps) {
     toast({ tone: 'info', title: 'Demo restablecida', msg: 'Los comprobantes y pre-asientos volvieron al estado inicial.' });
   };
 
-  const campos: Array<{ label: string; valor: React.ReactNode }> = [
+  const camposConjunto: Array<{ label: string; valor: React.ReactNode }> = [
     { label: 'NIT', valor: empresa.nit },
     { label: 'Razón social', valor: empresa.razonSocial },
     { label: 'Dirección', valor: empresa.direccion },
     { label: 'Ciudad', valor: empresa.ciudad },
     { label: 'Grupo NIIF', valor: `Grupo ${empresa.grupoNiif} · ESAL` },
     { label: 'Periodo actual', valor: fmtPeriodo(empresa.periodoActual) },
+    { label: 'Representante legal', valor: empresa.representanteLegal || 'Sin configurar' },
+    {
+      label: 'Contador público',
+      valor: empresa.contadorNombre
+        ? `${empresa.contadorNombre}${empresa.contadorTp ? ` · TP ${empresa.contadorTp}` : ''}`
+        : 'Sin configurar',
+    },
+    {
+      label: 'Revisor fiscal',
+      valor: empresa.revisorFiscalNombre
+        ? `${empresa.revisorFiscalNombre}${empresa.revisorFiscalTp ? ` · TP ${empresa.revisorFiscalTp}` : ''}`
+        : 'No aplica / Sin configurar',
+    },
+    {
+      label: 'Presupuesto anual (suma de rubros)',
+      valor: (
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <span>{fmtMoney(empresa.presupuestoAnual)}</span>
+          <Btn size="xs" variant="outline" onClick={() => setView('presupuesto')}>
+            Editar en Presupuesto
+          </Btn>
+        </span>
+      ),
+    },
+  ];
+
+  const camposRecaudo: Array<{ label: string; valor: React.ReactNode }> = [
+    {
+      label: 'Modalidad de liquidación',
+      valor:
+        empresa.modoLiquidacion === 'CUOTA_FIJA'
+          ? `Cuota fija (${fmtMoney(empresa.cuotaFijaMensual ?? 0)}/mes)`
+          : empresa.modoLiquidacion === 'CUOTA_POR_UNIDAD'
+            ? `Cuota por unidad (base ${fmtMoney(empresa.cuotaFijaMensual ?? 0)}/mes)`
+            : 'Por coeficiente (Ley 675 · Art. 29)',
+    },
     { label: 'Tasa de mora mensual', valor: fmtPctExacto(empresa.tasaMoraMensual) },
+    { label: 'Día de corte pronto pago', valor: empresa.diaCorteProntoPago },
+    { label: 'Descuento pronto pago', valor: fmtPctExacto(empresa.descuentoProntoPagoPct) },
+    { label: 'Fondo de imprevistos', valor: fmtPctExacto(empresa.fondoImprevistosPct) },
     {
       label: 'Depreciación mensual (base)',
       valor: fmtMoney(empresa.depreciacionMensual ?? 2_500_000),
     },
-    { label: 'Día de corte pronto pago', valor: empresa.diaCorteProntoPago },
-    { label: 'Descuento pronto pago', valor: fmtPctExacto(empresa.descuentoProntoPagoPct) },
-    { label: 'Fondo de imprevistos', valor: fmtPctExacto(empresa.fondoImprevistosPct) },
     { label: 'Llave Bre-B', valor: empresa.llaveBreB || 'Sin configurar' },
+    {
+      label: 'Cuenta bancaria recaudadora',
+      valor:
+        empresa.bancoRecaudo || empresa.numeroCuentaRecaudo
+          ? `${empresa.bancoRecaudo || 'Banco'} · ${empresa.tipoCuentaRecaudo || 'AHORROS'} ${empresa.numeroCuentaRecaudo || ''}`.trim()
+          : 'Sin configurar',
+    },
+    {
+      label: 'Convenio bancario',
+      valor: empresa.codigoConvenio
+        ? `${empresa.convenioEntidad || 'Convenio'} · ${empresa.codigoConvenio}`
+        : 'Sin configurar',
+    },
+    {
+      label: 'Link de pago externo',
+      valor: empresa.linkPagoExterno ? 'Configurado' : 'Sin configurar',
+    },
     {
       label: esTecnico
         ? empresa.pasarelaActiva === 'WOMPI'
@@ -465,6 +534,9 @@ export function Ajustes(props: VistaProps) {
           ? 'Activa (gestionada por soporte Vértika)'
           : 'Pendiente activación con soporte Vértika',
     },
+  ];
+
+  const camposPortal: Array<{ label: string; valor: React.ReactNode }> = [
     {
       label: 'Diseño del portal',
       valor:
@@ -472,18 +544,12 @@ export function Ajustes(props: VistaProps) {
           ? `Personalizado · Color ${empresa.portalColorPrimario || '#0F766E'}`
           : `Estándar · Color ${empresa.portalColorPrimario || '#0F766E'}`,
     },
-    {
-      label: 'Presupuesto anual (suma de rubros)',
-      valor: (
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <span>{fmtMoney(empresa.presupuestoAnual)}</span>
-          <Btn size="xs" variant="outline" onClick={() => setView('presupuesto')}>
-            Editar en Presupuesto
-          </Btn>
-        </span>
-      ),
-    },
+    { label: 'WhatsApp de soporte', valor: empresa.portalWhatsappSoporte || 'Sin configurar' },
+    { label: 'Mensaje de bienvenida', valor: empresa.portalMensajeBienvenida || 'Estándar' },
   ];
+
+  const camposVisibles =
+    tabConfig === 'conjunto' ? camposConjunto : tabConfig === 'recaudo' ? camposRecaudo : camposPortal;
 
   return (
     <div className="vista">
@@ -528,7 +594,7 @@ export function Ajustes(props: VistaProps) {
           {!editando ? (
             <>
               <div className="campos">
-                {campos.map((c) => (
+                {camposVisibles.map((c) => (
                   <div key={c.label} className="campo">
                     <small>{c.label}</small>
                     <strong>{c.valor}</strong>
@@ -1214,9 +1280,13 @@ export function Ajustes(props: VistaProps) {
                   <small>Logo del conjunto (URL https:// o archivo PNG/JPG/WebP)</small>
                   <div style={{ display: 'flex', gap: 6, marginTop: 4, alignItems: 'center' }}>
                     <input
-                      value={formEmpresa.portalLogoUrl}
+                      value={formEmpresa.portalLogoUrl.startsWith('data:image/') ? '' : formEmpresa.portalLogoUrl}
                       onChange={(e) => setFormEmpresa((prev) => ({ ...prev, portalLogoUrl: e.target.value }))}
-                      placeholder="https://... o sube una imagen"
+                      placeholder={
+                        formEmpresa.portalLogoUrl.startsWith('data:image/')
+                          ? 'Imagen subida · pega una URL https:// para reemplazar'
+                          : 'https://... o sube una imagen'
+                      }
                       style={{ flex: 1 }}
                     />
                     <label
@@ -1264,9 +1334,13 @@ export function Ajustes(props: VistaProps) {
                   <small>Foto de portada del conjunto (URL https:// o archivo JPG/WebP)</small>
                   <div style={{ display: 'flex', gap: 6, marginTop: 4, alignItems: 'center' }}>
                     <input
-                      value={formEmpresa.portalCoverUrl}
+                      value={formEmpresa.portalCoverUrl.startsWith('data:image/') ? '' : formEmpresa.portalCoverUrl}
                       onChange={(e) => setFormEmpresa((prev) => ({ ...prev, portalCoverUrl: e.target.value }))}
-                      placeholder="https://... o sube una foto"
+                      placeholder={
+                        formEmpresa.portalCoverUrl.startsWith('data:image/')
+                          ? 'Imagen subida · pega una URL https:// para reemplazar'
+                          : 'https://... o sube una foto'
+                      }
                       style={{ flex: 1 }}
                     />
                     <label

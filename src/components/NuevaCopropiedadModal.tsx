@@ -48,7 +48,7 @@ export function NuevaCopropiedadModal({
         toast({
           tone: 'error',
           title: 'Logo demasiado pesado',
-          msg: 'Usa una imagen más ligera o configúralo luego por URL en Ajustes.',
+          msg: 'Usa una imagen más ligera o configúralo luego por URL en Configuración.',
         });
         return;
       }

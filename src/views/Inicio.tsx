@@ -448,7 +448,7 @@ export function Inicio(props: VistaProps) {
         }
       />
 
-      {diasParaVencer !== null && (diasParaVencer <= 15 || auth.user.planNombre === 'PRUEBA') && (
+      {diasParaVencer !== null && diasParaVencer <= 7 && (
         <div
           style={{
             display: 'flex',
@@ -466,13 +466,11 @@ export function Inicio(props: VistaProps) {
           }}
         >
           <span>
-            {auth.user.planNombre === 'PRUEBA' && diasParaVencer > 15
-              ? `Estás en el periodo de prueba (${diasParaVencer} días restantes). `
-              : `Tu periodo vence en ${diasParaVencer} día(s) (${auth.user.planNombre ?? 'PRUEBA'}). `}
-            Paga tu suscripción para seguir sin interrupciones.
+            {`Tu periodo vence en ${diasParaVencer} día(s) (${auth.user.planNombre ?? 'PRUEBA'}). `}
+            Activa tu plan para seguir sin interrupciones.
           </span>
           <Btn size="sm" variant="primary" icon="coins" onClick={() => setPagoSuscripcionAbierto(true)}>
-            Pagar suscripción
+            Activar plan
           </Btn>
         </div>
       )}
@@ -562,7 +560,7 @@ export function Inicio(props: VistaProps) {
                     <Btn size="xs" variant={p.pasoPresupuestoOk ? 'ghost' : 'primary'} onClick={() => setView('presupuesto')}>
                       Presupuesto
                     </Btn>
-                    <Btn size="xs" variant="outline" onClick={() => setView('ajustes')}>
+                    <Btn size="xs" variant="outline" onClick={() => setView('ajustes', { tab: 'recaudo' })}>
                       Modalidad de cobro
                     </Btn>
                   </div>
@@ -579,7 +577,7 @@ export function Inicio(props: VistaProps) {
                       : 'Configura dónde pagan los residentes (Bre-B, banco, convenio o Wompi) e invita al Contador para cargar Saldos iniciales.'}
                   </p>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                    <Btn size="xs" variant={p.pasoRecaudoOk ? 'ghost' : 'primary'} onClick={() => setView('ajustes')}>
+                    <Btn size="xs" variant={p.pasoRecaudoOk ? 'ghost' : 'primary'} onClick={() => setView('ajustes', { tab: 'recaudo' })}>
                       {p.pasoRecaudoOk ? 'Revisar recaudo / Contador' : 'Configurar recaudo'}
                     </Btn>
                     {!esAdmin && (
@@ -656,7 +654,7 @@ export function Inicio(props: VistaProps) {
           <>
             <div onClick={() => setView('bandeja')} style={{ cursor: 'pointer' }}>
               <Stat
-                label="Facturas por contabilizar"
+                label="Facturas de compra (DIAN)"
                 value={pendientesIa}
                 hint={pendientesIa > 0 ? 'Listas para revisar' : 'Todo al día'}
                 tone={pendientesIa > 0 ? 'warn' : 'neutral'}
@@ -674,7 +672,7 @@ export function Inicio(props: VistaProps) {
             </div>
             <div onClick={() => setView('proveedores-pagar')} style={{ cursor: 'pointer' }}>
               <Stat
-                label="Proveedores por pagar"
+                label="Pagos a proveedores"
                 value={fmtMoney(resumenProveedores.total)}
                 hint={
                   resumenProveedores.count > 0
@@ -808,7 +806,7 @@ export function Inicio(props: VistaProps) {
             </div>
             <div onClick={() => setView('proveedores-pagar')} style={{ cursor: 'pointer' }}>
               <Stat
-                label="Proveedores por pagar"
+                label="Pagos a proveedores"
                 value={fmtMoney(resumenProveedores.total)}
                 hint={
                   resumenProveedores.count > 0
@@ -838,8 +836,8 @@ export function Inicio(props: VistaProps) {
               Todas las unidades están al día en este periodo.
             </p>
           ) : (
-            <div className="table-scroll">
-              <table className="data-table">
+            <div className="table-scroll" style={{ overflowX: 'auto' }}>
+              <table className="data-table" style={{ minWidth: 440 }}>
                 <thead>
                   <tr>
                     <th>Unidad</th>
@@ -851,16 +849,16 @@ export function Inicio(props: VistaProps) {
                 <tbody>
                   {resumenCartera.topDeudores.map((f) => (
                     <tr key={f.unidad.id}>
-                      <td className="mono">
+                      <td className="mono" style={{ whiteSpace: 'nowrap' }}>
                         {f.unidad.torre} {f.unidad.numero}
                       </td>
                       <td>{f.propietario?.nombre ?? '—'}</td>
-                      <td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
                         <Badge tone={f.estado === 'EN_MORA' ? 'error' : 'warn'}>
                           {f.estado === 'EN_MORA' ? 'En mora' : 'Mes actual'}
                         </Badge>
                       </td>
-                      <td className="num mono" style={{ fontWeight: 600 }}>
+                      <td className="num mono" style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
                         {fmtMoney(f.saldo)}
                       </td>
                     </tr>
@@ -963,7 +961,7 @@ export function Inicio(props: VistaProps) {
           </Card>
         ) : (
           <Card
-            title="Proveedores por pagar"
+            title="Pagos a proveedores"
             subtitle="Saldos pendientes listos para egreso"
             actions={
               <Btn size="xs" variant="outline" onClick={() => setView('proveedores-pagar')}>
@@ -976,8 +974,8 @@ export function Inicio(props: VistaProps) {
                 No tienes facturas de proveedores pendientes de pago.
               </p>
             ) : (
-              <div className="table-scroll">
-                <table className="data-table">
+              <div className="table-scroll" style={{ overflowX: 'auto' }}>
+                <table className="data-table" style={{ minWidth: 440 }}>
                   <thead>
                     <tr>
                       <th>Proveedor</th>

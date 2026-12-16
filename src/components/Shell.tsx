@@ -20,6 +20,7 @@ export function Topbar({
   onCopiloto,
   onMenu,
   supportLocked = false,
+  sinCopropiedades = false,
 }: {
   empresa: {
     nombreCorto: string;
@@ -41,11 +42,12 @@ export function Topbar({
   onCopiloto?: () => void;
   onMenu?: () => void;
   supportLocked?: boolean;
+  sinCopropiedades?: boolean;
 }) {
   return (
     <header className="topbar">
       <div className="topbar-left">
-        {onMenu && (
+        {onMenu && !sinCopropiedades && (
           <button
             type="button"
             className="mobile-menu-btn"
@@ -66,7 +68,7 @@ export function Topbar({
             <span>Propiedad horizontal</span>
           </div>
         </div>
-        {!supportLocked && (
+        {!supportLocked && !sinCopropiedades && (
           <button
             type="button"
             className="mobile-context-pill"
@@ -80,40 +82,42 @@ export function Topbar({
         )}
       </div>
 
-      <div className="topbar-center">
-        {!supportLocked ? (
-          <button className="selector" onClick={onEmpresas}>
-            <CompanyAvatar empresa={empresa} size={28} radius={8} />
+      {!sinCopropiedades && (
+        <div className="topbar-center">
+          {!supportLocked ? (
+            <button className="selector" onClick={onEmpresas}>
+              <CompanyAvatar empresa={empresa} size={28} radius={8} />
+              <span className="selector-text">
+                <small>{empresa.nit}</small>
+                <strong>{empresa.nombreCorto}</strong>
+              </span>
+              <Icon name="chevronDown" size={14} />
+            </button>
+          ) : (
+            <div className="selector" style={{ cursor: 'default' }}>
+              <CompanyAvatar empresa={empresa} size={28} radius={8} />
+              <span className="selector-text">
+                <small>{empresa.nit} · Soporte auditado</small>
+                <strong>{empresa.nombreCorto}</strong>
+              </span>
+            </div>
+          )}
+
+          <button className="selector" onClick={onPeriodo}>
+            <span className="selector-icon">
+              <Icon name="calendar" size={16} />
+            </span>
             <span className="selector-text">
-              <small>{empresa.nit}</small>
-              <strong>{empresa.nombreCorto}</strong>
+              <small>Periodo contable</small>
+              <strong>
+                {fmtPeriodo(periodo)}
+                {bloqueado && <Icon name="lock" size={12} className="lock-inline" />}
+              </strong>
             </span>
             <Icon name="chevronDown" size={14} />
           </button>
-        ) : (
-          <div className="selector" style={{ cursor: 'default' }}>
-            <CompanyAvatar empresa={empresa} size={28} radius={8} />
-            <span className="selector-text">
-              <small>{empresa.nit} · Soporte auditado</small>
-              <strong>{empresa.nombreCorto}</strong>
-            </span>
-          </div>
-        )}
-
-        <button className="selector" onClick={onPeriodo}>
-          <span className="selector-icon">
-            <Icon name="calendar" size={16} />
-          </span>
-          <span className="selector-text">
-            <small>Periodo contable</small>
-            <strong>
-              {fmtPeriodo(periodo)}
-              {bloqueado && <Icon name="lock" size={12} className="lock-inline" />}
-            </strong>
-          </span>
-          <Icon name="chevronDown" size={14} />
-        </button>
-      </div>
+        </div>
+      )}
 
       <div className="topbar-right">
         {syncStatus && (syncStatus.syncing || syncStatus.lastError) && (
@@ -432,7 +436,7 @@ export function MobileBottomNav({
     ? [
         { key: 'inicio', label: 'Inicio', icon: 'layers' },
         { key: 'cartera', label: 'Cartera', icon: 'wallet' },
-        { key: 'proveedores-pagar', label: 'Por pagar', icon: 'card' },
+        { key: 'proveedores-pagar', label: 'Pagos', icon: 'card' },
         { key: 'balance', label: 'Balance', icon: 'scale' },
       ]
     : esAdmin
@@ -440,13 +444,13 @@ export function MobileBottomNav({
           { key: 'inicio', label: 'Inicio', icon: 'layers' },
           { key: 'cartera', label: 'Cartera', icon: 'wallet' },
           { key: 'portal-cobros', label: 'Cobros', icon: 'card' },
-          { key: 'proveedores-pagar', label: 'Por pagar', icon: 'wallet' },
+          { key: 'proveedores-pagar', label: 'Pagos', icon: 'wallet' },
         ]
       : [
           { key: 'inicio', label: 'Inicio', icon: 'layers' },
           { key: 'cartera', label: 'Cartera', icon: 'wallet' },
-          { key: 'proveedores-pagar', label: 'Por pagar', icon: 'card' },
-          { key: 'bandeja', label: 'Contabilizar', icon: 'bot' },
+          { key: 'proveedores-pagar', label: 'Pagos', icon: 'card' },
+          { key: 'bandeja', label: 'Facturas', icon: 'bot' },
         ];
 
   return (

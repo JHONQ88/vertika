@@ -308,6 +308,7 @@ kbd {
   display: flex;
   gap: 10px;
   align-items: center;
+  text-align: left;
   padding: 6px 10px;
   border: none;
   background: transparent;

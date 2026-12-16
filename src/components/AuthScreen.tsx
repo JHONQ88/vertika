@@ -31,7 +31,8 @@ export function AuthScreen({
   const [regRol, setRegRol] = useState<'CONTADOR' | 'ADMINISTRADOR'>('ADMINISTRADOR');
   const [regPlan, setRegPlan] = useState<string>(() => {
     if (typeof window === 'undefined') return 'PRUEBA';
-    return new URLSearchParams(window.location.search).get('registro') ?? 'PRUEBA';
+    const raw = (new URLSearchParams(window.location.search).get('registro') ?? 'PRUEBA').toUpperCase();
+    return ['PRUEBA', 'BASICO', 'ESTANDAR', 'FIRMA', 'ENTERPRISE'].includes(raw) ? raw : 'PRUEBA';
   });
   const [regUnidades, setRegUnidades] = useState('');
   const [email, setEmail] = useState(DEMO_MODE_ENABLED ? user.email : '');
@@ -565,29 +566,39 @@ export function AuthScreen({
               </>
             ) : (
               <small style={{ color: 'var(--ink-2)', lineHeight: 1.5 }}>
-                Cuenta de administrador en prueba gratuita para tu conjunto (1 copropiedad, 30 días).
-                Al registrarte podrás crear tu conjunto de inmediato.
+                {regPlan !== 'PRUEBA'
+                  ? 'Empiezas con 30 días de prueba gratuita para tu conjunto (1 copropiedad); al terminar podrás activar el plan según tus unidades.'
+                  : 'Cuenta de administrador en prueba gratuita para tu conjunto (1 copropiedad, 30 días). Al registrarte podrás crear tu conjunto de inmediato.'}
               </small>
             )}
             <div className="auth-grid-2">
               <div className="auth-field">
                 <label htmlFor="auth-reg-pw">Contraseña</label>
-                <input
-                  id="auth-reg-pw"
-                  type={verClave ? 'text' : 'password'}
-                  placeholder="Mínimo 8 caracteres"
-                  autoComplete="new-password"
-                  minLength={8}
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                />
+                <div className="auth-input-wrap">
+                  <input
+                    id="auth-reg-pw"
+                    type={verClave ? 'text' : 'password'}
+                    placeholder="Mínimo 8 caracteres"
+                    autoComplete="new-password"
+                    minLength={8}
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="auth-toggle-pw"
+                    onClick={() => setVerClave((v) => !v)}
+                  >
+                    {verClave ? 'Ocultar' : 'Mostrar'}
+                  </button>
+                </div>
               </div>
               <div className="auth-field">
                 <label htmlFor="auth-reg-pw2">Confirmar contraseña</label>
                 <input
                   id="auth-reg-pw2"
-                  type="password"
+                  type={verClave ? 'text' : 'password'}
                   placeholder="••••••••"
                   autoComplete="new-password"
                   minLength={8}
