@@ -421,7 +421,7 @@ export function ProveedoresPagar(props: VistaProps) {
     <div className="vista">
       <ViewHeader
         icon="card"
-        title="Proveedores por pagar"
+        title="Pagos a proveedores"
         subtitle={`${empresa.nombreCorto} · ${fmtPeriodo(estado.periodo)} · Cuenta 220505`}
         actions={
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>

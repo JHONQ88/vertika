@@ -17,6 +17,7 @@ describe('B3 · saludoPorRol', () => {
     assert.equal(saludoPorRol('CONTADOR', 'Contador', 'Altavista'), 'Hola, equipo contable');
     assert.equal(saludoPorRol('REVISOR_FISCAL', 'Revisor Fiscal', 'Altavista'), 'Hola, revisoría fiscal');
     assert.equal(saludoPorRol('CONSEJO', 'Consejo de Administración', 'Altavista'), 'Hola, consejo de administración');
+    assert.equal(saludoPorRol('CONTADOR', 'nutrybelleze@gmail.com', 'Bosques'), 'Hola, equipo contable');
   });
 
   it('el propietario/super admin ve el resumen de la empresa', () => {

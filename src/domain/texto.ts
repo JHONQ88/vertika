@@ -97,7 +97,8 @@ export function saludoPorRol(
   if (rol === 'SUPER_ADMIN' || limpio === 'propietario') {
     return empresaNombre ? `Resumen · ${empresaNombre}` : 'Resumen';
   }
-  if (limpio && !NOMBRES_GENERICOS.has(limpio)) {
+  const pareceCorreo = (nombre ?? '').includes('@');
+  if (limpio && !pareceCorreo && !NOMBRES_GENERICOS.has(limpio)) {
     return `Hola, ${nombreParaSaludo(nombre)}`;
   }
   switch ((rol ?? '').toUpperCase()) {

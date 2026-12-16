@@ -13,7 +13,7 @@ import {
   type PlacetoPayTestResult,
 } from '../api';
 import { MUNICIPIOS_DANE } from '../domain/exogena';
-import { fmtFechaHora, fmtMoney, fmtPeriodo, fmtPctExacto, moneyAInput, numeroAInput, parseMoneyInput, parsePercentInput } from '../domain/format';
+import { fmtMoney, fmtPeriodo, fmtPctExacto, moneyAInput, numeroAInput, parseMoneyInput, parsePercentInput } from '../domain/format';
 import {
   PERMISOS_CATALOGO,
   ROLES_CONFIGURABLES,
@@ -37,6 +37,7 @@ export function Ajustes(props: VistaProps) {
   const esTecnico = auth.user.rol === 'SUPER_ADMIN' || Boolean(auth.user.isSuperAdmin);
   const mostrarTarjetaTecnica = esTecnico || !apiEnabled || DEMO_MODE_ENABLED;
   const [confirmando, setConfirmando] = useState(false);
+  const [tabConfig, setTabConfig] = useState<'conjunto' | 'recaudo' | 'portal' | 'equipo'>('conjunto');
   const [editingCompanyId, setEditingCompanyId] = useState<string | null>(null);
   const [guardandoEmpresa, setGuardandoEmpresa] = useState(false);
   const [emailStatus, setEmailStatus] = useState<EmailStatusResponse | null>(null);
@@ -209,7 +210,6 @@ export function Ajustes(props: VistaProps) {
     codigoDaneMpio: empresa.codigoDaneMpio ?? '11001',
   });
   const editando = editingCompanyId === empresa.id && puedeEditar;
-  const auditoriaEmpresa = estado.auditoria.filter((e) => e.empresaId === empresa.id);
   const apiBase = (API_URL || 'https://vertika-api.onrender.com').replace(/\/+$/, '');
   const webhookUrl = `${apiBase}/api/v1/webhooks/wompi`;
   const webhookPlacetoPayUrl = `${apiBase}/api/v1/webhooks/placetopay`;
@@ -489,12 +489,42 @@ export function Ajustes(props: VistaProps) {
     <div className="vista">
       <ViewHeader
         icon="settings"
-        title="Ajustes y auditoría"
-        subtitle={`${empresa.nombreCorto} · configuración del conjunto y trazabilidad`}
+        title="Configuración"
+        subtitle={`${empresa.nombreCorto} · Parámetros, recaudo, portal y equipo`}
       />
 
-      <div className={mostrarTarjetaTecnica ? 'dos-col' : undefined}>
-        <Card title="Datos del conjunto" subtitle="Parametrización contable y financiera">
+      <div className="tabs" style={{ marginBottom: 14 }}>
+        <button className={tabConfig === 'conjunto' ? 'is-active' : ''} onClick={() => setTabConfig('conjunto')}>
+          1. Conjunto y firmas
+        </button>
+        <button className={tabConfig === 'recaudo' ? 'is-active' : ''} onClick={() => setTabConfig('recaudo')}>
+          2. Cuota y recaudo
+        </button>
+        <button className={tabConfig === 'portal' ? 'is-active' : ''} onClick={() => setTabConfig('portal')}>
+          3. Portal y correo DIAN
+        </button>
+        <button className={tabConfig === 'equipo' ? 'is-active' : ''} onClick={() => setTabConfig('equipo')}>
+          4. Equipo y permisos
+        </button>
+      </div>
+
+      {tabConfig !== 'equipo' && (
+        <Card
+          title={
+            tabConfig === 'conjunto'
+              ? 'Datos del conjunto y firmas legales'
+              : tabConfig === 'recaudo'
+                ? 'Modalidad de cuota y canales de recaudo'
+                : 'Identidad visual del portal'
+          }
+          subtitle={
+            tabConfig === 'conjunto'
+              ? 'Información legal, ubicación DANE y responsables para Estados Financieros'
+              : tabConfig === 'recaudo'
+                ? 'Liquidación mensual, mora, pronto pago, Bre-B, convenio y pasarela en línea'
+                : 'Logo, portada, color institucional y WhatsApp de soporte'
+          }
+        >
           {!editando ? (
             <>
               <div className="campos">
@@ -516,6 +546,8 @@ export function Ajustes(props: VistaProps) {
           ) : (
             <form onSubmit={(e) => void guardarParametros(e)}>
               <div className="campos">
+                {tabConfig === 'conjunto' && (
+                  <>
                 <label className="campo">
                   <small>Razón social</small>
                   <input
@@ -534,6 +566,10 @@ export function Ajustes(props: VistaProps) {
                     style={{ width: '100%', marginTop: 4 }}
                   />
                 </label>
+                  </>
+                )}
+                {tabConfig === 'recaudo' && (
+                  <>
                 <label className="campo">
                   <small>Tasa de mora mensual (%)</small>
                   <input
@@ -1124,7 +1160,11 @@ export function Ajustes(props: VistaProps) {
                     </div>
                   </div>
                 </div>
+                  </>
+                )}
 
+                {tabConfig === 'portal' && (
+                  <>
                 <div
                   className="campo"
                   style={{
@@ -1329,7 +1369,11 @@ export function Ajustes(props: VistaProps) {
                     style={{ width: '100%', marginTop: 4 }}
                   />
                 </label>
+                  </>
+                )}
 
+                {tabConfig === 'conjunto' && (
+                  <>
                 <div
                   className="campo"
                   style={{
@@ -1411,6 +1455,8 @@ export function Ajustes(props: VistaProps) {
                     style={{ width: '100%', marginTop: 4 }}
                   />
                 </label>
+                  </>
+                )}
               </div>
               <div className="cierre-acciones" style={{ marginTop: 14 }}>
                 <Btn size="sm" variant="ghost" type="button" onClick={() => setEditingCompanyId(null)}>
@@ -1423,8 +1469,10 @@ export function Ajustes(props: VistaProps) {
             </form>
           )}
         </Card>
+      )}
 
-        {mostrarTarjetaTecnica && (
+      {tabConfig === 'equipo' && mostrarTarjetaTecnica && (
+        <div className="dos-col">
           <Card title="Datos y sincronización" subtitle="Persistencia local y/o backend">
             <p className="card-note">
               Los datos se guardan en <span className="mono">localStorage</span> y, si <span className="mono">VITE_API_URL</span> está
@@ -1447,10 +1495,7 @@ export function Ajustes(props: VistaProps) {
               </p>
             )}
           </Card>
-        )}
-      </div>
-
-      {esTecnico && apiEnabled && (
+        {esTecnico && apiEnabled && (
         <Card
           title="Correo saliente y diagnóstico"
           subtitle="Verifica el envío real de recuperación de contraseñas y notificaciones del conjunto"
@@ -1504,9 +1549,11 @@ export function Ajustes(props: VistaProps) {
             </div>
           )}
         </Card>
+        )}
+        </div>
       )}
 
-      {puedeEditar && apiEnabled && (
+      {tabConfig === 'equipo' && puedeEditar && apiEnabled && (
         <Card
           title="Equipo contable · Invitar Contador"
             subtitle={`Asigna un contador público exclusivamente a ${empresa.nombreCorto} (modelo Siigo/Alegra, sin consumir cupo del plan)`}
@@ -1579,7 +1626,7 @@ export function Ajustes(props: VistaProps) {
           </Card>
         )}
 
-      {apiEnabled && (
+      {tabConfig === 'portal' && apiEnabled && (
         <Card
           title="Buzón de Facturas Electrónicas (DIAN)"
           subtitle="Reenvía o direcciona aquí los correos con XML/ZIP DIAN para radicarlos automáticamente en la Bandeja"
@@ -1639,73 +1686,21 @@ export function Ajustes(props: VistaProps) {
               </form>
             )}
 
-            <div>
-              <small style={{ color: 'var(--ink-2)', display: 'block', marginBottom: 6 }}>
-                Últimas facturas recibidas por correo ({inboundData?.items.length ?? 0})
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+              <small style={{ color: 'var(--ink-2)' }}>
+                {inboundData?.items.length
+                  ? `${inboundData.items.length} correo(s) procesado(s) en el historial de facturas.`
+                  : 'Las facturas enviadas a este buzón aparecen en Facturas de compra (DIAN).'}
               </small>
-              {!inboundData || inboundData.items.length === 0 ? (
-                <p className="card-note" style={{ margin: 0 }}>
-                  Aún no han llegado facturas electrónicas por correo a este conjunto.
-                </p>
-              ) : (
-                <div className="table-scroll">
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>Fecha</th>
-                        <th>Emisor / NIT</th>
-                        <th>Factura</th>
-                        <th>Remitente</th>
-                        <th style={{ textAlign: 'right' }}>Total</th>
-                        <th>Estado</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {inboundData.items.map((it) => (
-                        <tr key={it.id}>
-                          <td className="mono">{fmtFechaHora(it.createdAt)}</td>
-                          <td>
-                            <strong>{it.emisorNombre || '—'}</strong>
-                            <div className="mono" style={{ fontSize: 11.5, color: 'var(--ink-2)' }}>
-                              {it.emisorNit}
-                            </div>
-                          </td>
-                          <td className="mono">{it.numeroFactura || '—'}</td>
-                          <td style={{ fontSize: 12 }}>{it.remitente}</td>
-                          <td className="mono" style={{ textAlign: 'right' }}>
-                            {fmtMoney(it.total)}
-                          </td>
-                          <td>
-                            <Badge
-                              tone={
-                                it.estado === 'RADICADA'
-                                  ? 'ok'
-                                  : it.estado === 'DUPLICADA'
-                                    ? 'info'
-                                    : it.estado === 'IGNORADA'
-                                      ? 'warn'
-                                      : 'error'
-                              }
-                            >
-                              {it.estado}
-                            </Badge>
-                            {it.detalle && (
-                              <div style={{ fontSize: 11.5, color: 'var(--ink-2)', marginTop: 3 }}>
-                                {it.detalle}
-                              </div>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+              <Btn type="button" size="sm" variant="outline" icon="bot" onClick={() => setView('bandeja')}>
+                Ver historial en Facturas de compra (DIAN)
+              </Btn>
             </div>
           </div>
         </Card>
       )}
 
+      {tabConfig === 'equipo' && (
       <Card
         title="Segregación de funciones y parametrización por roles"
         subtitle="Define qué puede ver y ejecutar cada perfil en esta copropiedad (Ley 675)"
@@ -1776,44 +1771,7 @@ export function Ajustes(props: VistaProps) {
           Cada ajuste se aplica de inmediato en la navegación y se sincroniza en PostgreSQL por copropiedad.
         </p>
       </Card>
-
-      <Card title="Auditoría" subtitle={`${auditoriaEmpresa.length} eventos registrados`}>
-        <div className="audit">
-          {auditoriaEmpresa.slice(0, 30).map((e) => (
-            <div key={e.id} className="audit-item">
-              <span className={`audit-dot ${e.accion.includes('Cierre') || e.accion.includes('cierre') ? 'dot-ok' : 'dot-info'}`} />
-              <div>
-                <strong>{e.accion}</strong>
-                <small>{e.detalle}</small>
-              </div>
-              <div className="audit-meta">
-                <span>{e.actor}</span>
-                <span>{fmtFechaHora(e.ts)}</span>
-              </div>
-            </div>
-          ))}
-          {auditoriaEmpresa.length === 0 && <p className="card-note">Sin eventos.</p>}
-        </div>
-      </Card>
-
-      <Card title="Acerca de Vértika" subtitle="Visión, verticalidad y tecnología">
-        <p className="card-note">
-          Vértika conecta todos los niveles financieros y operativos de una copropiedad: el recaudo en línea por
-          pasarela (PSE, Nequi, tarjetas y Bre-B) con notificación por WhatsApp y correo, la contabilidad ESAL bajo la
-          Ley 675 de 2001, la ejecución presupuestal de asamblea y el pago a proveedores. Los agentes de IA interpretan
-          documentos y proponen asientos; el motor determinista valida la partida doble antes de guardar.
-        </p>
-        <div className="badges">
-          <Badge tone="ok">Motor contable determinista</Badge>
-          <Badge tone="info">PUC ESAL · Orientación Técnica 15</Badge>
-          <Badge tone="accent">Agentes IA con supervisión</Badge>
-        </div>
-        <div className="cierre-acciones">
-          <Btn size="sm" variant="ghost" icon="logout" onClick={() => window.location.reload()}>
-            Recargar consola
-          </Btn>
-        </div>
-      </Card>
+      )}
     </div>
   );
 }

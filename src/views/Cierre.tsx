@@ -46,6 +46,7 @@ export function Cierre(props: VistaProps) {
   const [reabriendo, setReabriendo] = useState(false);
   const [formatoExogena, setFormatoExogena] = useState<FormatoExogena>('1001');
   const [terceroCertId, setTerceroCertId] = useState('');
+  const [tabCierre, setTabCierre] = useState<'mensual' | 'dian'>('mensual');
 
   const preview = useMemo(
     () => previewCierre(estado.comprobantes, empresa, unidadesDe(estado), DATOS.terceros, estado.periodo),
@@ -273,7 +274,7 @@ export function Cierre(props: VistaProps) {
     <div className="vista">
       <ViewHeader
         icon="lock"
-        title="Cierre mensual"
+        title="Cierre y obligaciones DIAN"
         subtitle={`${empresa.nombreCorto} · ${fmtPeriodo(estado.periodo)} · cierre programado para el ${ultimoDia(estado.periodo)}`}
         actions={
           <>
@@ -309,29 +310,40 @@ export function Cierre(props: VistaProps) {
         }
       />
 
-      {bloqueado && (
-        <div className="entry-banner">
-          <Icon name="lock" size={15} />
-          <span>
-            El periodo {fmtPeriodo(estado.periodo)} ya fue cerrado. Queda en solo lectura y su comprobante de cierre
-            queda en la auditoría.
-          </span>
-        </div>
-      )}
-
-      <div className="stat-grid">
-        <Stat
-          label="Cartera total"
-          value={fmtMoney(preview.carteraTotal)}
-          hint={`Vencida: ${fmtMoney(preview.carteraVencida)}`}
-          icon="wallet"
-        />
-        <Stat label="Depreciación mensual" value={fmtMoney(preview.depreciacion)} icon="refresh" />
-        <Stat label="Provisión de cartera (5%)" value={fmtMoney(preview.provision)} icon="alert" />
-        <Stat label="Traslado a fondo de imprevistos" value={fmtMoney(preview.trasladoFondo)} icon="lock" />
+      <div className="tabs" style={{ marginBottom: 14 }}>
+        <button className={tabCierre === 'mensual' ? 'is-active' : ''} onClick={() => setTabCierre('mensual')}>
+          1. Cierre mensual
+        </button>
+        <button className={tabCierre === 'dian' ? 'is-active' : ''} onClick={() => setTabCierre('dian')}>
+          2. Exógena DIAN y Certificados ({anio})
+        </button>
       </div>
 
-      <div className="dos-col">
+      {tabCierre === 'mensual' ? (
+        <>
+          {bloqueado && (
+            <div className="entry-banner">
+              <Icon name="lock" size={15} />
+              <span>
+                El periodo {fmtPeriodo(estado.periodo)} ya fue cerrado. Queda en solo lectura y su comprobante de cierre
+                queda en la auditoría.
+              </span>
+            </div>
+          )}
+
+          <div className="stat-grid">
+            <Stat
+              label="Cartera total"
+              value={fmtMoney(preview.carteraTotal)}
+              hint={`Vencida: ${fmtMoney(preview.carteraVencida)}`}
+              icon="wallet"
+            />
+            <Stat label="Depreciación mensual" value={fmtMoney(preview.depreciacion)} icon="refresh" />
+            <Stat label="Provisión de cartera (5%)" value={fmtMoney(preview.provision)} icon="alert" />
+            <Stat label="Traslado a fondo de imprevistos" value={fmtMoney(preview.trasladoFondo)} icon="lock" />
+          </div>
+
+          <div className="dos-col">
         <Card title="Asistente de cierre" subtitle="Operaciones automáticas del periodo">
           <div className="checklist">
             <div className="check-item">
@@ -411,8 +423,9 @@ export function Cierre(props: VistaProps) {
           )}
         </Card>
       </div>
-
-      <Card title="Salidas para la asamblea y cumplimiento DIAN" subtitle="Informes ESAL comparativos, Exógena DIAN y Certificados Art. 381 E.T.">
+        </>
+      ) : (
+        <Card title="Salidas para la asamblea y cumplimiento DIAN" subtitle="Informes ESAL comparativos, Exógena DIAN y Certificados Art. 381 E.T.">
         <div className="salidas">
           <div>
             <Icon name="scale" size={17} />
@@ -510,6 +523,7 @@ export function Cierre(props: VistaProps) {
           </div>
         </div>
       </Card>
+      )}
 
       <Modal
         open={confirmandoCierre}

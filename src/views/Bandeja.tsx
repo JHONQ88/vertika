@@ -225,7 +225,7 @@ export function Bandeja({
   const header = (
     <ViewHeader
       icon="bot"
-      title="Facturas por contabilizar"
+      title="Facturas de compra (DIAN)"
       subtitle={`${empresa.nombreCorto} · ${fmtPeriodo(estado.periodo)} · ${pendientes.length} pendiente(s) en este periodo`}
       actions={
         puedeCargar ? (

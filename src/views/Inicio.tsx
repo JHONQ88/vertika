@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { fetchCompanyEntriesApi, type ResumenOperativoApi } from '../api';
+import { apiEnabled, type ResumenOperativoApi } from '../api';
 import {
   cartera,
   ejecucionPresupuestal,
@@ -7,9 +7,8 @@ import {
   type FilaCartera,
 } from '../domain/engine';
 import { cuotaMensual } from '../domain/seed';
-import { descargarArchivo, generarInformeConsejoMensualHTML } from '../domain/reports';
 import { fmtMoney, fmtNum, fmtPeriodo, hoyISO } from '../domain/format';
-import { puedeFuncion, useMatrizRoles, type PermisoFuncion } from '../domain/roles';
+import { puedeFuncion, useMatrizRoles } from '../domain/roles';
 import { PagoSuscripcionModal } from '../components/PagoSuscripcionModal';
 import { CentroCargaExcelModal } from '../components/CentroCargaExcelModal';
 import {
@@ -33,9 +32,8 @@ import {
   useAuth,
   vehiculosDe,
 } from '../store';
-import { etiquetaRol, type ViewKey, type VistaProps } from '../ui-types';
+import { etiquetaRol, type VistaProps } from '../ui-types';
 import { Badge, Btn, Card, CompanyAvatar, Stat, ViewHeader } from '../components/ui';
-import type { IconName } from '../components/Icon';
 
 export function Inicio(props: VistaProps) {
   const { empresa, estado, setView, toast } = props;
@@ -56,8 +54,22 @@ export function Inicio(props: VistaProps) {
   // E1 (QA): si el resumen del servidor falla, los KPIs NO deben verse como
   // $ 0 silenciosos: se avisa explícitamente que no cargaron.
   const [errorResumen, setErrorResumen] = useState<string | null>(null);
+  const [pagosPendientesCount, setPagosPendientesCount] = useState(0);
   const [guiaTick, setGuiaTick] = useState(0);
   const guiaOculta = estaGuiaOculta(empresa.id) && guiaTick >= 0;
+  const puedeVerificarPagos = apiEnabled && puedeFuncion(rol, 'cobrar_cuotas', empresa.id);
+
+  useEffect(() => {
+    if (!puedeVerificarPagos) return;
+    let cancelled = false;
+    void acciones.listarPagosReportados().then((res) => {
+      if (cancelled || !res.ok) return;
+      setPagosPendientesCount((res.pagos ?? []).filter((p) => p.estado === 'PENDIENTE').length);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [puedeVerificarPagos, empresa.id]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -244,6 +256,7 @@ export function Inicio(props: VistaProps) {
       const r = resumenApi;
       return {
         total: r?.carteraTotal ?? 0,
+        vencida: 0,
         enMoraCount: r?.unidadesEnMora ?? 0,
         alDia: r?.unidadesAlDia ?? 0,
         topDeudores: (r?.topMorosos ?? []).map(
@@ -252,19 +265,42 @@ export function Inicio(props: VistaProps) {
               unidad: { id: m.unidadId, torre: m.torre, numero: m.numero },
               propietario: { nombre: m.propietario },
               saldo: m.saldo,
+              estado: 'EN_MORA',
             }) as unknown as FilaCartera,
         ),
       };
     }
     const total = filasCartera.reduce((s, f) => s + Math.max(0, f.saldo), 0);
     const enMora = filasCartera.filter((f) => f.estado === 'EN_MORA');
+    const vencida = enMora.reduce((s, f) => s + Math.max(0, f.saldo), 0);
     const alDia = filasCartera.filter((f) => f.estado === 'AL_DIA').length;
     const topDeudores = [...filasCartera]
       .filter((f) => f.saldo > 0)
-      .sort((a, b) => b.saldo - a.saldo)
+      .sort((a, b) => {
+        const aMora = a.estado === 'EN_MORA' ? 1 : 0;
+        const bMora = b.estado === 'EN_MORA' ? 1 : 0;
+        if (bMora !== aMora) return bMora - aMora;
+        if (b.diasVencido !== a.diasVencido) return b.diasVencido - a.diasVencido;
+        return b.saldo - a.saldo;
+      })
       .slice(0, 5);
-    return { total, enMoraCount: enMora.length, alDia, topDeudores };
+    return { total, vencida, enMoraCount: enMora.length, alDia, topDeudores };
   }, [filasCartera, sinLibros, resumenApi]);
+
+  const recaudoMes = useMemo(() => {
+    let facturado = 0;
+    let recaudado = 0;
+    for (const c of estado.comprobantes) {
+      if (c.estado === 'ANULADO' || c.empresaId !== empresa.id || c.periodo !== estado.periodo) continue;
+      for (const l of c.lineas) {
+        if (!l.cuenta.startsWith('1305')) continue;
+        if (c.tipo === 'CC') facturado += l.debito;
+        if (c.tipo === 'RC') recaudado += l.credito;
+      }
+    }
+    const pct = facturado > 0 ? Math.min(100, Math.round((recaudado / facturado) * 100)) : 0;
+    return { facturado, recaudado, pct };
+  }, [estado.comprobantes, empresa.id, estado.periodo]);
 
   const resumenProveedores = useMemo(() => {
     if (sinLibros) {
@@ -312,7 +348,7 @@ export function Inicio(props: VistaProps) {
   const disponiblesBancosLocal = useMemo(() => {
     let total = (empresa.saldosIniciales['111005'] ?? 0) + (empresa.saldosIniciales['110505'] ?? 0);
     for (const c of estado.comprobantes) {
-      if (c.estado === 'ANULADO' || c.empresaId !== empresa.id) continue;
+      if (c.estado === 'ANULADO' || c.empresaId !== empresa.id || c.periodo > estado.periodo) continue;
       for (const l of c.lineas) {
         if (l.cuenta === '111005' || l.cuenta === '110505') {
           total += l.debito - l.credito;
@@ -320,7 +356,7 @@ export function Inicio(props: VistaProps) {
       }
     }
     return total;
-  }, [estado.comprobantes, empresa]);
+  }, [estado.comprobantes, empresa, estado.periodo]);
   const disponiblesBancos = sinLibros
     ? (resumenApi?.bancosDisponible ?? 0)
     : disponiblesBancosLocal;
@@ -356,51 +392,9 @@ export function Inicio(props: VistaProps) {
     return { presupuesto, ejecutado, pct, filas };
   }, [sinLibros, resumenApi, estado.comprobantes, empresa, estado.periodo]);
 
-  const descargarInformeConsejo = async () => {
-    // Sin ledger en el bootstrap (Consejo): los comprobantes se traen por API
-    // bajo demanda solo para componer el informe.
-    let comprobantesInforme = estado.comprobantes;
-    let filasInforme = filasCartera;
-    if (sinLibros) {
-      try {
-        const fetched = await fetchCompanyEntriesApi(empresa.id, estado.periodo);
-        comprobantesInforme = fetched;
-        filasInforme = cartera(fetched, empresa, unidadesEmpresa, DATOS.terceros, estado.periodo);
-      } catch (e: unknown) {
-        toast({
-          tone: 'error',
-          title: 'No se pudo generar el informe',
-          msg: e instanceof Error ? e.message : 'No se pudieron cargar los comprobantes del periodo.',
-        });
-        return;
-      }
-    }
-    const html = generarInformeConsejoMensualHTML({
-      empresa,
-      periodo: estado.periodo,
-      disponiblesBancos,
-      saldoFondoImprevistos,
-      proveedoresPorPagar: resumenProveedores.total,
-      filasCartera: filasInforme,
-      filasPresupuesto: resumenPresupuesto.filas,
-      comprobantes: comprobantesInforme,
-      mantenimientos: mantenimientosDe(estado),
-      reservas: reservasDe(estado),
-      pqrs: pqrsDe(estado),
-      contratos: contratosDe(estado),
-    });
-    const slug = (empresa.sigla || empresa.id).toLowerCase().replace(/[^a-z0-9_-]/g, '');
-    descargarArchivo(`informe-consejo-${slug}-${estado.periodo}.html`, html, 'text/html;charset=utf-8');
-    toast({
-      tone: 'ok',
-      title: 'Informe Ejecutivo Consejo generado',
-      msg: `Archivo listo para imprimir / guardar como PDF (${fmtPeriodo(estado.periodo)}).`,
-    });
-  };
-
   const pendientesIa = useMemo(
-    () => estado.preAsientos.filter((p) => p.empresaId === empresa.id).length,
-    [estado.preAsientos, empresa.id],
+    () => estado.preAsientos.filter((p) => p.empresaId === empresa.id && p.periodo === estado.periodo).length,
+    [estado.preAsientos, empresa.id, estado.periodo],
   );
 
   const auditoriaEmpresa = useMemo(
@@ -408,47 +402,6 @@ export function Inicio(props: VistaProps) {
     [estado.auditoria, empresa.id],
   );
 
-  type AccionRapida = {
-    title: string;
-    icon: IconName;
-    view: ViewKey;
-    permiso?: PermisoFuncion;
-  };
-
-  const accionesBase: AccionRapida[] = esConsejo
-    ? [
-        { title: 'Ver Cartera morosa', icon: 'wallet', view: 'cartera', permiso: 'ver_cartera' },
-        { title: 'Ejecución presupuestal', icon: 'pie', view: 'presupuesto' },
-        { title: 'Contratos y Pólizas', icon: 'file', view: 'contratos', permiso: 'ver_contratos_arl' },
-        { title: 'Auditoría', icon: 'shield', view: 'auditoria', permiso: 'ver_auditoria' },
-      ]
-    : esRevisor
-      ? [
-          { title: 'Abrir Libro auxiliar', icon: 'book', view: 'libro', permiso: 'ver_libros' },
-          { title: 'Ver Balance de prueba', icon: 'scale', view: 'balance' },
-          { title: 'Comprobantes contables', icon: 'file', view: 'comprobantes', permiso: 'ver_libros' },
-          { title: 'Revisar Auditoría', icon: 'shield', view: 'auditoria', permiso: 'ver_auditoria' },
-        ]
-      : esAdmin
-        ? [
-            { title: 'Cobrar administración del mes', icon: 'wallet', view: 'cartera', permiso: 'cobrar_cuotas' },
-            { title: 'Enviar cobros (WhatsApp)', icon: 'card', view: 'portal-cobros', permiso: 'enviar_cobros' },
-            { title: 'Contratos y ARL', icon: 'file', view: 'contratos', permiso: 'ver_contratos_arl' },
-            { title: 'Pagar proveedor', icon: 'card', view: 'proveedores-pagar', permiso: 'pagar_proveedores' },
-          ]
-        : [
-            {
-              title: pendientesIa > 0 ? `Revisar facturas pendientes (${pendientesIa})` : 'Facturas por contabilizar',
-              icon: 'bot',
-              view: 'bandeja',
-              permiso: 'contabilizar_facturas',
-            },
-            { title: 'Abrir Libro auxiliar', icon: 'book', view: 'libro', permiso: 'ver_libros' },
-            { title: 'Ejecutar cierre mensual', icon: 'lock', view: 'cierre', permiso: 'cerrar_periodo' },
-            { title: 'Auditoría', icon: 'shield', view: 'auditoria', permiso: 'ver_auditoria' },
-          ];
-
-  const accionesRapidas = accionesBase.filter((a) => !a.permiso || puedeFuncion(rol, a.permiso, empresa.id));
   const subtituloPerfil = esAdmin
     ? 'Operación diaria de administración y recaudo'
     : esContador
@@ -483,9 +436,9 @@ export function Inicio(props: VistaProps) {
         subtitle={`${empresa.nombreCorto} · ${fmtPeriodo(estado.periodo)} · ${etiquetaRol(rol)} · ${subtituloPerfil}`}
         actions={
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            {(!sinLibros || rol === 'CONSEJO') && (
-              <Btn size="sm" variant="outline" icon="file" onClick={() => void descargarInformeConsejo()}>
-                Informe Consejo (PDF)
+            {!esLectura && (
+              <Btn size="sm" variant="outline" icon="file" onClick={() => setCentroCargaAbierto(true)}>
+                Centro de carga Excel
               </Btn>
             )}
             <Badge tone={bloqueado ? 'warn' : 'ok'}>
@@ -630,7 +583,7 @@ export function Inicio(props: VistaProps) {
                       {p.pasoRecaudoOk ? 'Revisar recaudo / Contador' : 'Configurar recaudo'}
                     </Btn>
                     {!esAdmin && (
-                      <Btn size="xs" variant="outline" onClick={() => setView('maestros')}>
+                      <Btn size="xs" variant="outline" onClick={() => setView('comprobantes')}>
                         Saldos iniciales
                       </Btn>
                     )}
@@ -672,6 +625,32 @@ export function Inicio(props: VistaProps) {
           );
         })()}
 
+      {pagosPendientesCount > 0 && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            flexWrap: 'wrap',
+            padding: '10px 14px',
+            marginBottom: 14,
+            borderRadius: 10,
+            border: '1px solid #FDE68A',
+            background: '#FFFBEB',
+            color: '#92400E',
+            fontSize: 13,
+          }}
+        >
+          <span>
+            Tienes <strong>{pagosPendientesCount} pago(s) reportado(s)</strong> («Ya pagué») esperando verificación contra extracto.
+          </span>
+          <Btn size="xs" variant="primary" icon="wallet" onClick={() => setView('cartera')}>
+            Verificar pagos en Cartera
+          </Btn>
+        </div>
+      )}
+
       <div className="stat-grid">
         {esContador ? (
           <>
@@ -680,7 +659,7 @@ export function Inicio(props: VistaProps) {
                 label="Facturas por contabilizar"
                 value={pendientesIa}
                 hint={pendientesIa > 0 ? 'Listas para revisar' : 'Todo al día'}
-                tone="neutral"
+                tone={pendientesIa > 0 ? 'warn' : 'neutral'}
                 icon="bot"
               />
             </div>
@@ -688,7 +667,7 @@ export function Inicio(props: VistaProps) {
               <Stat
                 label="Cartera por cobrar"
                 value={fmtMoney(resumenCartera.total)}
-                hint={`${resumenCartera.enMoraCount} en mora · ${resumenCartera.alDia} al día`}
+                hint={`${resumenCartera.enMoraCount} en mora (${fmtMoney(resumenCartera.vencida)})`}
                 tone={resumenCartera.enMoraCount > 0 ? 'warn' : 'ok'}
                 icon="wallet"
               />
@@ -708,9 +687,9 @@ export function Inicio(props: VistaProps) {
             </div>
             <div onClick={() => setView('balance')} style={{ cursor: 'pointer' }}>
               <Stat
-                label="Disponible bancos y caja"
+                label="Disponible operativo"
                 value={fmtMoney(disponiblesBancos)}
-                hint="Bancos y caja disponibles"
+                hint={`Sin Fondo Imprevistos (${fmtMoney(saldoFondoImprevistos)})`}
                 tone="neutral"
                 icon="coins"
               />
@@ -798,11 +777,33 @@ export function Inicio(props: VistaProps) {
           <>
             <div onClick={() => setView('cartera')} style={{ cursor: 'pointer' }}>
               <Stat
-                label="Cartera por cobrar"
-                value={fmtMoney(resumenCartera.total)}
-                hint={`${resumenCartera.enMoraCount} en mora · ${resumenCartera.alDia} al día`}
-                tone={resumenCartera.enMoraCount > 0 ? 'warn' : 'ok'}
+                label="Recaudo del mes"
+                value={recaudoMes.facturado > 0 ? `${recaudoMes.pct}%` : fmtMoney(recaudoMes.recaudado)}
+                hint={
+                  recaudoMes.facturado > 0
+                    ? `${fmtMoney(recaudoMes.recaudado)} de ${fmtMoney(recaudoMes.facturado)} facturados`
+                    : 'Recaudo registrado en el periodo'
+                }
+                tone={recaudoMes.pct >= 80 ? 'ok' : 'neutral'}
                 icon="wallet"
+              />
+            </div>
+            <div onClick={() => setView('cartera')} style={{ cursor: 'pointer' }}>
+              <Stat
+                label="Cartera en mora"
+                value={fmtMoney(resumenCartera.vencida)}
+                hint={`${resumenCartera.enMoraCount} en mora · Total cartera ${fmtMoney(resumenCartera.total)}`}
+                tone={resumenCartera.enMoraCount > 0 ? 'warn' : 'ok'}
+                icon="alert"
+              />
+            </div>
+            <div onClick={() => setView('balance')} style={{ cursor: 'pointer' }}>
+              <Stat
+                label="Disponible operativo"
+                value={fmtMoney(disponiblesBancos)}
+                hint={`Sin Fondo Imprevistos (${fmtMoney(saldoFondoImprevistos)})`}
+                tone="neutral"
+                icon="coins"
               />
             </div>
             <div onClick={() => setView('proveedores-pagar')} style={{ cursor: 'pointer' }}>
@@ -818,73 +819,14 @@ export function Inicio(props: VistaProps) {
                 icon="card"
               />
             </div>
-            <div onClick={() => setView('balance')} style={{ cursor: 'pointer' }}>
-              <Stat
-                label="Disponible bancos y caja"
-                value={fmtMoney(disponiblesBancos)}
-                hint="Bancos y caja disponibles"
-                tone="neutral"
-                icon="coins"
-              />
-            </div>
-            <div onClick={() => setView('presupuesto')} style={{ cursor: 'pointer' }}>
-              <Stat
-                label="Ejecución presupuestal"
-                value={`${resumenPresupuesto.pct}%`}
-                hint={`${fmtMoney(resumenPresupuesto.ejecutado)} de ${fmtMoney(resumenPresupuesto.presupuesto)}`}
-                tone="neutral"
-                icon="pie"
-              />
-            </div>
           </>
         )}
       </div>
 
-      {accionesRapidas.length > 0 && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 10,
-            flexWrap: 'wrap',
-            padding: '10px 14px',
-            background: '#FFFFFF',
-            border: '1px solid var(--line)',
-            borderRadius: 'var(--radius)',
-          }}
-        >
-          <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)' }}>Accesos rápidos</span>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            {accionesRapidas.map((a, idx) => (
-              <Btn
-                key={a.title}
-                size="sm"
-                variant={idx === 0 ? 'primary' : 'outline'}
-                icon={a.icon}
-                onClick={() => setView(a.view)}
-              >
-                {a.title}
-              </Btn>
-            ))}
-            {!esLectura && (
-              <Btn
-                size="sm"
-                variant="outline"
-                icon="file"
-                onClick={() => setCentroCargaAbierto(true)}
-              >
-                Centro de carga Excel
-              </Btn>
-            )}
-          </div>
-        </div>
-      )}
-
       <div className="dos-col">
         <Card
           title="Unidades con mayor saldo pendiente"
-          subtitle="Top 5 de cartera en el periodo actual"
+          subtitle="Prioridad por mora real (> 30 días) y luego mes actual"
           actions={
             <Btn size="xs" variant="outline" onClick={() => setView('cartera')}>
               Ver toda la cartera
@@ -902,6 +844,7 @@ export function Inicio(props: VistaProps) {
                   <tr>
                     <th>Unidad</th>
                     <th>Propietario</th>
+                    <th>Estado</th>
                     <th className="num">Saldo</th>
                   </tr>
                 </thead>
@@ -912,6 +855,11 @@ export function Inicio(props: VistaProps) {
                         {f.unidad.torre} {f.unidad.numero}
                       </td>
                       <td>{f.propietario?.nombre ?? '—'}</td>
+                      <td>
+                        <Badge tone={f.estado === 'EN_MORA' ? 'error' : 'warn'}>
+                          {f.estado === 'EN_MORA' ? 'En mora' : 'Mes actual'}
+                        </Badge>
+                      </td>
                       <td className="num mono" style={{ fontWeight: 600 }}>
                         {fmtMoney(f.saldo)}
                       </td>
@@ -1162,7 +1110,7 @@ export function Inicio(props: VistaProps) {
             title="Consolidado de copropiedad por torres"
             subtitle={`${consolidadoCenso.totales.aptos} unidades · ${consolidadoCenso.vehiculosTotal} vehículo(s) · ${consolidadoCenso.mascotasTotal} mascota(s)`}
             actions={
-              <Btn size="xs" variant="outline" onClick={() => setView('maestros')}>
+              <Btn size="xs" variant="outline" onClick={() => setView('unidades')}>
                 Ir al censo P.H.
               </Btn>
             }
@@ -1219,210 +1167,130 @@ export function Inicio(props: VistaProps) {
 
           <Card
             title="Alertas operativas P.H."
-            subtitle="Seguridad RFID, Ley 1801 de mascotas y acuerdos de cartera"
+            subtitle="Solo alertas activas (> 0) de pólizas, mantenimiento, PQRS y portería"
             actions={
               <Btn size="xs" variant="outline" onClick={() => setView('cartera')}>
                 Ver cartera
               </Btn>
             }
           >
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: 10,
-                  padding: '8px 10px',
-                  border: '1px solid var(--line)',
-                  borderRadius: 8,
-                }}
-              >
-                <div>
-                  <div style={{ fontWeight: 600, fontSize: 13 }}>Unidades desocupadas con Tag RFID activo</div>
-                  <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                    {consolidadoCenso.desocupadasConRfid.length > 0
-                      ? `Revisar ingreso en portería: ${consolidadoCenso.desocupadasConRfid.slice(0, 6).join(', ')}`
-                      : 'Sin tags RFID activos en unidades desocupadas'}
-                  </div>
-                </div>
-                <Badge tone={consolidadoCenso.desocupadasConRfid.length > 0 ? 'warn' : 'ok'}>
-                  {consolidadoCenso.desocupadasConRfid.length}
-                </Badge>
-              </div>
+            {(() => {
+              const alertasActivas = [
+                {
+                  key: 'rfid',
+                  count: consolidadoCenso.desocupadasConRfid.length,
+                  tone: 'warn' as const,
+                  title: 'Unidades desocupadas con Tag RFID activo',
+                  detail: `Revisar ingreso en portería: ${consolidadoCenso.desocupadasConRfid.slice(0, 6).join(', ')}`,
+                  onClick: () => setView('unidades'),
+                },
+                {
+                  key: 'mascotas',
+                  count: consolidadoCenso.mascotasPendientes.length,
+                  tone: 'warn' as const,
+                  title: 'Mascotas con carnet pendiente o vencido',
+                  detail: `Control de vacunación Ley 1801 sobre ${consolidadoCenso.mascotasTotal} registro(s)`,
+                  onClick: () => setView('unidades'),
+                },
+                {
+                  key: 'congeladas',
+                  count: consolidadoCenso.congeladas.length,
+                  tone: 'info' as const,
+                  title: 'Acuerdos de pago / Cartera congelada',
+                  detail: 'Unidades con mora congelada por acuerdo de pago vigente',
+                  onClick: () => setView('cartera'),
+                },
+                {
+                  key: 'vehiculos',
+                  count: consolidadoCenso.vehiculosRestringidos.length,
+                  tone: 'warn' as const,
+                  title: 'Vehículos suspendidos, bloqueados o pendientes',
+                  detail: `Control vehicular sobre ${consolidadoCenso.vehiculosTotal} vehículo(s)`,
+                  onClick: () => setView('unidades'),
+                },
+                {
+                  key: 'mantenimiento',
+                  count: consolidadoCenso.mantenimientosAlerta.length,
+                  tone: 'warn' as const,
+                  title: 'Mantenimientos próximos (≤ 15d) o en novedad',
+                  detail: `Revisar: ${consolidadoCenso.mantenimientosAlerta.slice(0, 4).map((m) => m.codigoEquipo).join(', ')}`,
+                  onClick: () => setView('mantenimiento'),
+                },
+                {
+                  key: 'reservas',
+                  count: consolidadoCenso.reservasPendientes.length,
+                  tone: 'warn' as const,
+                  title: 'Reservas de zonas comunes pendientes de depósito',
+                  detail: `Agenda total de ${consolidadoCenso.reservasTotal} reserva(s)`,
+                  onClick: () => setView('reservas'),
+                },
+                {
+                  key: 'pqrs',
+                  count: consolidadoCenso.pqrsAbiertas.length,
+                  tone: 'warn' as const,
+                  title: 'PQRS y convivencia abiertas / en seguimiento',
+                  detail: `Sobre ${consolidadoCenso.pqrsTotal} radicado(s) registrados`,
+                  onClick: () => setView('pqrs'),
+                },
+                {
+                  key: 'contratos',
+                  count: consolidadoCenso.contratosAlerta.length + consolidadoCenso.personalArlAlerta.length,
+                  tone: 'warn' as const,
+                  title: 'Pólizas Art. 15, Contratos y PILA / ARL',
+                  detail: `${consolidadoCenso.contratosAlerta.length} póliza/contrato por renovar · ${consolidadoCenso.personalArlAlerta.length} operario(s) con ARL por verificar`,
+                  onClick: () => setView('contratos'),
+                },
+              ].filter((a) => a.count > 0);
 
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: 10,
-                  padding: '8px 10px',
-                  border: '1px solid var(--line)',
-                  borderRadius: 8,
-                }}
-              >
-                <div>
-                  <div style={{ fontWeight: 600, fontSize: 13 }}>Mascotas con carnet pendiente o vencido</div>
-                  <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                    Control de vacunación Ley 1801 sobre {consolidadoCenso.mascotasTotal} registro(s)
+              if (alertasActivas.length === 0) {
+                return (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      padding: '10px 12px',
+                      borderRadius: 8,
+                      border: '1px solid #A7F3D0',
+                      background: '#ECFDF5',
+                      color: '#065F46',
+                      fontSize: 13,
+                    }}
+                  >
+                    <span>Sin alertas operativas activas — pólizas, ARL, mantenimiento, PQRS y portería al día.</span>
+                    <Badge tone="ok">Al día</Badge>
                   </div>
-                </div>
-                <Badge tone={consolidadoCenso.mascotasPendientes.length > 0 ? 'warn' : 'ok'}>
-                  {consolidadoCenso.mascotasPendientes.length}
-                </Badge>
-              </div>
+                );
+              }
 
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: 10,
-                  padding: '8px 10px',
-                  border: '1px solid var(--line)',
-                  borderRadius: 8,
-                }}
-              >
-                <div>
-                  <div style={{ fontWeight: 600, fontSize: 13 }}>Acuerdos de pago / Cartera congelada</div>
-                  <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                    Unidades con mora congelada por acuerdo de pago vigente
-                  </div>
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {alertasActivas.map((a) => (
+                    <div
+                      key={a.key}
+                      onClick={a.onClick}
+                      style={{
+                        cursor: 'pointer',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 10,
+                        padding: '8px 10px',
+                        border: '1px solid var(--line)',
+                        borderRadius: 8,
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontWeight: 600, fontSize: 13 }}>{a.title}</div>
+                        <div style={{ fontSize: 12, color: 'var(--muted)' }}>{a.detail}</div>
+                      </div>
+                      <Badge tone={a.tone}>{a.count}</Badge>
+                    </div>
+                  ))}
                 </div>
-                <Badge tone={consolidadoCenso.congeladas.length > 0 ? 'info' : 'neutral'}>
-                  {consolidadoCenso.congeladas.length}
-                </Badge>
-              </div>
-
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: 10,
-                  padding: '8px 10px',
-                  border: '1px solid var(--line)',
-                  borderRadius: 8,
-                }}
-              >
-                <div>
-                  <div style={{ fontWeight: 600, fontSize: 13 }}>Vehículos suspendidos, bloqueados o pendientes</div>
-                  <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                    Control de acceso vehicular sobre {consolidadoCenso.vehiculosTotal} vehículo(s)
-                  </div>
-                </div>
-                <Badge tone={consolidadoCenso.vehiculosRestringidos.length > 0 ? 'warn' : 'ok'}>
-                  {consolidadoCenso.vehiculosRestringidos.length}
-                </Badge>
-              </div>
-
-              <div
-                onClick={() => setView('mantenimiento')}
-                style={{
-                  cursor: 'pointer',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: 10,
-                  padding: '8px 10px',
-                  border: '1px solid var(--line)',
-                  borderRadius: 8,
-                }}
-              >
-                <div>
-                  <div style={{ fontWeight: 600, fontSize: 13 }}>Mantenimientos próximos (≤ 15d) o en novedad</div>
-                  <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                    {consolidadoCenso.mantenimientosAlerta.length > 0
-                      ? `Revisar: ${consolidadoCenso.mantenimientosAlerta.slice(0, 4).map((m) => m.codigoEquipo).join(', ')}`
-                      : `Infraestructura al día (${consolidadoCenso.mantenimientosTotal} equipo(s))`}
-                  </div>
-                </div>
-                <Badge tone={consolidadoCenso.mantenimientosAlerta.length > 0 ? 'warn' : 'ok'}>
-                  {consolidadoCenso.mantenimientosAlerta.length}
-                </Badge>
-              </div>
-
-              <div
-                onClick={() => setView('reservas')}
-                style={{
-                  cursor: 'pointer',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: 10,
-                  padding: '8px 10px',
-                  border: '1px solid var(--line)',
-                  borderRadius: 8,
-                }}
-              >
-                <div>
-                  <div style={{ fontWeight: 600, fontSize: 13 }}>Reservas de zonas comunes pendientes de depósito</div>
-                  <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                    Agenda total de {consolidadoCenso.reservasTotal} reserva(s)
-                  </div>
-                </div>
-                <Badge tone={consolidadoCenso.reservasPendientes.length > 0 ? 'warn' : 'ok'}>
-                  {consolidadoCenso.reservasPendientes.length}
-                </Badge>
-              </div>
-
-              <div
-                onClick={() => setView('pqrs')}
-                style={{
-                  cursor: 'pointer',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: 10,
-                  padding: '8px 10px',
-                  border: '1px solid var(--line)',
-                  borderRadius: 8,
-                }}
-              >
-                <div>
-                  <div style={{ fontWeight: 600, fontSize: 13 }}>PQRS y convivencia abiertas / en seguimiento</div>
-                  <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                    Sobre {consolidadoCenso.pqrsTotal} radicado(s) registrados
-                  </div>
-                </div>
-                <Badge tone={consolidadoCenso.pqrsAbiertas.length > 0 ? 'warn' : 'ok'}>
-                  {consolidadoCenso.pqrsAbiertas.length}
-                </Badge>
-              </div>
-
-              <div
-                onClick={() => setView('contratos')}
-                style={{
-                  cursor: 'pointer',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: 10,
-                  padding: '8px 10px',
-                  border: '1px solid var(--line)',
-                  borderRadius: 8,
-                }}
-              >
-                <div>
-                  <div style={{ fontWeight: 600, fontSize: 13 }}>Pólizas Art. 15, Contratos y PILA / ARL</div>
-                  <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                    {consolidadoCenso.contratosAlerta.length > 0 || consolidadoCenso.personalArlAlerta.length > 0
-                      ? `${consolidadoCenso.contratosAlerta.length} póliza/contrato por renovar · ${consolidadoCenso.personalArlAlerta.length} operario(s) con ARL por verificar`
-                      : `${consolidadoCenso.contratosTotal} contrato(s)/pólizas y ${consolidadoCenso.personalTotal} operario(s) al día`}
-                  </div>
-                </div>
-                <Badge
-                  tone={
-                    consolidadoCenso.contratosAlerta.length + consolidadoCenso.personalArlAlerta.length > 0
-                      ? 'warn'
-                      : 'ok'
-                  }
-                >
-                  {consolidadoCenso.contratosAlerta.length + consolidadoCenso.personalArlAlerta.length}
-                </Badge>
-              </div>
-            </div>
+              );
+            })()}
           </Card>
         </div>
       )}

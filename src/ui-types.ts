@@ -56,7 +56,7 @@ export interface VistaProps {
 export const MODO_COUNT: Record<ViewKey, number> = {
   inicio: 1,
   bandeja: 1,
-  libro: 3,
+  libro: 2,
   balance: 3,
   presupuesto: 1,
   cartera: 2,
@@ -88,18 +88,18 @@ export const NAV: NavGroup[] = [
     items: [{ key: 'inicio', label: 'Inicio', icon: 'layers' }],
   },
   {
-    grupo: 'Recaudo y Residentes',
+    grupo: 'Ingresos y Copropietarios',
     items: [
-      { key: 'cartera', label: 'Cartera y administración', icon: 'wallet' },
-      { key: 'portal-cobros', label: 'Portal y cuentas de cobro', icon: 'card' },
-      { key: 'unidades', label: 'Apartamentos y unidades', icon: 'building' },
+      { key: 'cartera', label: 'Cartera y recaudos', icon: 'wallet' },
+      { key: 'portal-cobros', label: 'Portal y envíos de cobro', icon: 'card' },
+      { key: 'unidades', label: 'Censo de unidades', icon: 'building' },
     ],
   },
   {
-    grupo: 'Operación del Conjunto',
+    grupo: 'Operación P.H.',
     items: [
-      { key: 'mantenimiento', label: 'Mantenimiento preventivo', icon: 'settings' },
-      { key: 'reservas', label: 'Reservas zonas comunes', icon: 'calendar' },
+      { key: 'mantenimiento', label: 'Mantenimiento', icon: 'settings' },
+      { key: 'reservas', label: 'Zonas comunes', icon: 'calendar' },
       { key: 'pqrs', label: 'PQRS y convivencia', icon: 'alert' },
       { key: 'contratos', label: 'Contratos, pólizas y ARL', icon: 'file' },
     ],
@@ -107,9 +107,9 @@ export const NAV: NavGroup[] = [
   {
     grupo: 'Gastos y Proveedores',
     items: [
-      { key: 'proveedores-pagar', label: 'Proveedores por pagar', icon: 'card' },
-      { key: 'bandeja', label: 'Facturas por contabilizar', icon: 'bot' },
-      { key: 'proveedores', label: 'Terceros y proveedores', icon: 'database' },
+      { key: 'bandeja', label: 'Facturas de compra (DIAN)', icon: 'bot' },
+      { key: 'proveedores-pagar', label: 'Pagos a proveedores', icon: 'card' },
+      { key: 'proveedores', label: 'Directorio de proveedores', icon: 'database' },
     ],
   },
   {
@@ -117,16 +117,16 @@ export const NAV: NavGroup[] = [
     items: [
       { key: 'comprobantes', label: 'Comprobantes', icon: 'file' },
       { key: 'libro', label: 'Libro auxiliar', icon: 'book' },
-      { key: 'balance', label: 'Balance de prueba', icon: 'scale' },
-      { key: 'presupuesto', label: 'Ejecución presupuestal', icon: 'pie' },
-      { key: 'cierre', label: 'Cierre mensual', icon: 'lock' },
-      { key: 'auditoria', label: 'Bitácora de auditoría', icon: 'shield' },
+      { key: 'balance', label: 'Balance y Estados Financieros', icon: 'scale' },
+      { key: 'presupuesto', label: 'Presupuesto', icon: 'pie' },
+      { key: 'cierre', label: 'Cierre y obligaciones DIAN', icon: 'lock' },
+      { key: 'auditoria', label: 'Auditoría y aprobaciones', icon: 'shield' },
     ],
   },
   {
     grupo: 'Configuración',
     items: [
-      { key: 'ajustes', label: 'Configuración del conjunto', icon: 'settings' },
+      { key: 'ajustes', label: 'Configuración', icon: 'settings' },
       { key: 'puc', label: 'Plan de cuentas (PUC)', icon: 'book' },
     ],
   },

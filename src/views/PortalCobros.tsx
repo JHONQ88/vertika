@@ -228,6 +228,7 @@ export function PortalCobros(props: VistaProps) {
   useMatrizRoles(empresa.id);
   const puedeGestionar =
     tienePermiso(auth.user.rol, 'maestros') && puedeFuncion(auth.user.rol, 'enviar_cobros', empresa.id);
+  const puedeVerificarPagos = apiEnabled && puedeFuncion(auth.user.rol, 'cobrar_cuotas', empresa.id);
 
   const [exportandoLinks, setExportandoLinks] = useState(false);
   const [soloConSaldo, setSoloConSaldo] = useState(true);
@@ -237,6 +238,19 @@ export function PortalCobros(props: VistaProps) {
   const [resultado, setResultado] = useState<SendPortalEmailsResult | null>(null);
   const [historial, setHistorial] = useState<PortalEmailDispatchItem[]>([]);
   const [cargandoHistorial, setCargandoHistorial] = useState(false);
+  const [pendientesVerificar, setPendientesVerificar] = useState(0);
+
+  useEffect(() => {
+    if (!puedeVerificarPagos) return;
+    let active = true;
+    void acciones.listarPagosReportados().then((res) => {
+      if (!active || !res.ok) return;
+      setPendientesVerificar((res.pagos ?? []).filter((p) => p.estado === 'PENDIENTE').length);
+    });
+    return () => {
+      active = false;
+    };
+  }, [puedeVerificarPagos, empresa.id]);
 
   const portalUrl = `${window.location.origin}/portal/${encodeURIComponent(empresa.id)}`;
 
@@ -410,7 +424,7 @@ export function PortalCobros(props: VistaProps) {
     <div className="vista">
       <ViewHeader
         icon="card"
-        title="Portal y cuentas de cobro"
+        title="Portal y envíos de cobro"
         subtitle={`${empresa.nombreCorto} · ${fmtPeriodo(estado.periodo)} · Pasarela de pagos, enlaces firmados por WhatsApp y cuentas de cobro`}
         actions={
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -423,6 +437,32 @@ export function PortalCobros(props: VistaProps) {
           </div>
         }
       />
+
+      {pendientesVerificar > 0 && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            flexWrap: 'wrap',
+            padding: '10px 14px',
+            marginBottom: 14,
+            borderRadius: 10,
+            border: '1px solid #FDE68A',
+            background: '#FFFBEB',
+            color: '#92400E',
+            fontSize: 13,
+          }}
+        >
+          <span>
+            Tienes <strong>{pendientesVerificar} pago(s) reportado(s)</strong> («Ya pagué») esperando verificación en cartera.
+          </span>
+          <Btn size="xs" variant="primary" icon="wallet" onClick={() => setView('cartera')}>
+            Ir a verificar en Cartera
+          </Btn>
+        </div>
+      )}
 
       <div className="stat-grid">
         <Stat label="Apartamentos / unidades" value={conteos.totalUnidades} icon="building" />

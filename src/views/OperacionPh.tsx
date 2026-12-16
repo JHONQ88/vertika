@@ -891,13 +891,13 @@ export function OperacionPh(
     { title: string; subtitle: string; icon: 'settings' | 'calendar' | 'alert' | 'file' }
   > = {
     mantenimiento: {
-      title: 'Mantenimiento preventivo de infraestructura',
+      title: 'Mantenimiento',
       subtitle: `${empresa.nombreCorto} · Control técnico de ascensores, motobombas, tanques, planta eléctrica y RCI`,
       icon: 'settings',
     },
     reservas: {
-      title: 'Agenda y reservas de zonas comunes',
-      subtitle: `${empresa.nombreCorto} · Bloqueo anti-cruces, depósitos de garantía y contabilización directa (417020)`,
+      title: 'Zonas comunes',
+      subtitle: `${empresa.nombreCorto} · Reservas sin cruces, depósitos de garantía y recaudo (417020)`,
       icon: 'calendar',
     },
     pqrs: {

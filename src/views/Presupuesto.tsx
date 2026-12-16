@@ -321,7 +321,7 @@ export function Presupuesto(props: VistaProps) {
     <div className="vista">
       <ViewHeader
         icon="pie"
-        title="Ejecución presupuestal"
+        title="Presupuesto"
         subtitle={`${empresa.nombreCorto} · ${fmtPeriodo(periodoActivo)} · ${
           alcance === 'mensual'
             ? 'Mes puntual vs. 1/12 del presupuesto'

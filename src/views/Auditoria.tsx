@@ -217,7 +217,7 @@ export function Auditoria({ empresa, estado, toast }: VistaProps) {
     <div className="vista">
       <ViewHeader
         icon="shield"
-        title="Bitácora de auditoría y trazabilidad"
+        title="Auditoría y aprobaciones"
         subtitle={`${empresa.nombreCorto} · ${fmtPeriodo(estado.periodo)} · Registro inmutable de acciones por usuario`}
         actions={
           <Btn

@@ -1,13 +1,29 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
-import { apiEnabled, fetchBalanceReportApi, type BalanceReportApi } from '../api';
+import { apiEnabled, fetchBalanceReportApi, fetchCompanyEntriesApi, type BalanceReportApi } from '../api';
 import { fmtMoney, fmtPeriodo } from '../domain/format';
-import { balancePrueba, type BalanceResultado } from '../domain/engine';
-import { useAuth } from '../store';
+import {
+  balancePrueba,
+  cartera,
+  ejecucionPresupuestal,
+  saldoCuenta,
+  saldoFondoImprevistos as calcularSaldoFondo,
+  type BalanceResultado,
+} from '../domain/engine';
+import {
+  bootstrapSinLibros,
+  contratosDe,
+  DATOS,
+  mantenimientosDe,
+  pqrsDe,
+  reservasDe,
+  useAuth,
+} from '../store';
 import {
   descargarArchivo,
   estadoResultados,
   estadoSituacionFinanciera,
   generarEstadosFinancierosHTML,
+  generarInformeConsejoMensualHTML,
 } from '../domain/reports';
 import { TIPOS_CUENTA } from '../domain/puc';
 import type { VistaProps } from '../ui-types';
@@ -137,22 +153,71 @@ export function Balance(props: VistaProps) {
     toast({ tone: 'ok', title: 'Estados financieros ESAL descargados', msg: fmtPeriodo(estado.periodo) });
   };
 
-  const modoLabel =
-    modo === 0 ? 'Vista: saldos' : modo === 1 ? 'Vista: movimientos' : 'Vista: estados financieros';
+  const descargarInformeConsejo = async () => {
+    const sinLibros = bootstrapSinLibros(auth.user);
+    let comprobantesInforme = estado.comprobantes;
+    if (sinLibros) {
+      try {
+        comprobantesInforme = await fetchCompanyEntriesApi(empresa.id, estado.periodo);
+      } catch (e: unknown) {
+        toast({
+          tone: 'error',
+          title: 'No se pudo generar el informe',
+          msg: e instanceof Error ? e.message : 'No se pudieron cargar los comprobantes del periodo.',
+        });
+        return;
+      }
+    }
+    const unidadesEmpresa = DATOS.units.filter((u) => u.empresaId === empresa.id);
+    const rubrosEmpresa = DATOS.rubros.filter((r) => r.empresaId === empresa.id);
+    const filasCarteraInf = cartera(comprobantesInforme, empresa, unidadesEmpresa, DATOS.terceros, estado.periodo);
+    const filasPresupuestoInf = ejecucionPresupuestal(comprobantesInforme, empresa, rubrosEmpresa, estado.periodo);
+    const disponiblesBancosInf =
+      saldoCuenta(comprobantesInforme, empresa, '111005', estado.periodo) +
+      saldoCuenta(comprobantesInforme, empresa, '110505', estado.periodo);
+    const saldoFondoInf = calcularSaldoFondo(comprobantesInforme, empresa, estado.periodo);
+    const cxpInf = Math.max(0, saldoCuenta(comprobantesInforme, empresa, '220505', estado.periodo));
+    const html = generarInformeConsejoMensualHTML({
+      empresa,
+      periodo: estado.periodo,
+      disponiblesBancos: disponiblesBancosInf,
+      saldoFondoImprevistos: saldoFondoInf,
+      proveedoresPorPagar: cxpInf,
+      filasCartera: filasCarteraInf,
+      filasPresupuesto: filasPresupuestoInf,
+      comprobantes: comprobantesInforme,
+      mantenimientos: mantenimientosDe(estado),
+      reservas: reservasDe(estado),
+      pqrs: pqrsDe(estado),
+      contratos: contratosDe(estado),
+    });
+    const slug = (empresa.sigla || empresa.id).toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    descargarArchivo(`informe-consejo-${slug}-${estado.periodo}.html`, html, 'text/html;charset=utf-8');
+    toast({
+      tone: 'ok',
+      title: 'Informe Ejecutivo Consejo generado',
+      msg: `Archivo listo para imprimir / guardar como PDF (${fmtPeriodo(estado.periodo)}).`,
+    });
+  };
 
   return (
     <div className="vista">
       <ViewHeader
         icon="scale"
-        title={modo === 2 ? 'Estados financieros ESAL' : 'Balance de prueba'}
+        title="Balance y Estados Financieros"
         subtitle={`${empresa.nombreCorto} · ${fmtPeriodo(estado.periodo)}`}
         actions={
           <>
             <Badge tone={balance.cuadra && esf.cuadra ? 'ok' : 'error'}>
               {balance.cuadra && esf.cuadra ? 'Cuadra' : 'Descuadrado'}
             </Badge>
-            <Btn size="sm" variant="subtle" onClick={() => setModo((modo + 1) % 3)}>
-              {modoLabel} (F11)
+            <Btn
+              size="sm"
+              variant="outline"
+              icon="file"
+              onClick={() => void descargarInformeConsejo()}
+            >
+              Informe Consejo (PDF)
             </Btn>
             <Btn
               size="sm"
@@ -169,6 +234,18 @@ export function Balance(props: VistaProps) {
           </>
         }
       />
+
+      <div className="tabs" style={{ marginBottom: 14 }}>
+        <button className={modo === 0 ? 'is-active' : ''} onClick={() => setModo(0)}>
+          Balance de prueba
+        </button>
+        <button className={modo === 1 ? 'is-active' : ''} onClick={() => setModo(1)}>
+          Movimientos del periodo
+        </button>
+        <button className={modo === 2 ? 'is-active' : ''} onClick={() => setModo(2)}>
+          Estados Financieros ESAL
+        </button>
+      </div>
 
       {usarApi && cargandoApi ? (
         <Empty icon="scale" title="Cargando balance…" text="Calculando el balance de prueba en el servidor." />

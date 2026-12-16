@@ -14,6 +14,7 @@ export function Comprobantes(props: VistaProps) {
   const { empresa, estado, filtros, setFiltros, toast } = props;
   const auth = useAuth();
   const [tipo, setTipo] = useState<TipoComprobante | 'TODOS'>('TODOS');
+  const [soloPeriodoActivo, setSoloPeriodoActivo] = useState(false);
   const [q, setQ] = useState('');
   const [saldosOpen, setSaldosOpen] = useState(false);
   const [detalleSeleccionado, setDetalleSeleccionado] = useState<Comprobante | null>(null);
@@ -26,6 +27,7 @@ export function Comprobantes(props: VistaProps) {
     const needle = q.trim().toLowerCase();
     return estado.comprobantes
       .filter((c) => c.empresaId === empresa.id)
+      .filter((c) => !soloPeriodoActivo || c.periodo === estado.periodo)
       .filter((c) => tipo === 'TODOS' || c.tipo === tipo)
       .filter((c) => {
         if (!needle) return true;
@@ -34,7 +36,7 @@ export function Comprobantes(props: VistaProps) {
           .includes(needle);
       })
       .sort((a, b) => (a.fecha === b.fecha ? b.consecutivo - a.consecutivo : b.fecha.localeCompare(a.fecha)));
-  }, [estado.comprobantes, empresa.id, tipo, q]);
+  }, [estado.comprobantes, empresa.id, soloPeriodoActivo, estado.periodo, tipo, q]);
 
   const detalle =
     detalleSeleccionado ??
@@ -122,6 +124,15 @@ export function Comprobantes(props: VistaProps) {
             </button>
           ))}
         </div>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+          <Btn
+            size="xs"
+            variant={soloPeriodoActivo ? 'primary' : 'outline'}
+            onClick={() => setSoloPeriodoActivo((v) => !v)}
+          >
+            {soloPeriodoActivo ? `Solo ${fmtPeriodo(estado.periodo)}` : 'Todos los periodos'}
+          </Btn>
+        </div>
         <div className="search">
           <input value={q} placeholder="Buscar por descripción, referencia o número…" onChange={(e) => setQ(e.target.value)} />
         </div>
@@ -168,7 +179,9 @@ export function Comprobantes(props: VistaProps) {
       )}
 
       <p className="pie-periodo">
-        Mostrando comprobantes de todos los periodos · periodo activo {fmtPeriodo(estado.periodo)}
+        {soloPeriodoActivo
+          ? `Mostrando solo el periodo activo ${fmtPeriodo(estado.periodo)}`
+          : `Mostrando comprobantes de todos los periodos · periodo activo ${fmtPeriodo(estado.periodo)}`}
       </p>
 
       <DetalleComprobante
