@@ -63,7 +63,7 @@ export function PortalResidente({
   const [tabPortal, setTabPortal] = useState<'pendientes' | 'pagadas' | 'extracto'>('pendientes');
   const [mesesSeleccionados, setMesesSeleccionados] = useState<string[]>([]);
   const [pasoPago, setPasoPago] = useState<1 | 2 | 3>(1);
-  const [metodoPago, setMetodoPago] = useState<'WOMPI_PSE' | 'WOMPI_NEQUI' | 'WOMPI_CARD' | 'BREB'>('WOMPI_PSE');
+  const [metodoPago, setMetodoPago] = useState<'WOMPI_PSE' | 'WOMPI_NEQUI' | 'WOMPI_CARD' | 'BREB' | 'CONVENIO'>('WOMPI_PSE');
   const [montoMode, setMontoMode] = useState<'total' | 'parcial'>('total');
   const [montoParcial, setMontoParcial] = useState('');
   const [aplicarDescuento, setAplicarDescuento] = useState(true);
@@ -847,6 +847,279 @@ export function PortalResidente({
       'text/html;charset=utf-8',
     );
   };
+
+  const tieneCuentaOBreb = Boolean(stmt?.bancoRecaudo || stmt?.numeroCuentaRecaudo || stmt?.llaveBreB);
+  const tieneConvenio = Boolean(stmt?.codigoConvenio);
+
+  const tarjetaCuentaOBreb = stmt ? (
+    <div
+      style={{
+        border: '1px solid #A7F3D0',
+        background: '#ECFDF5',
+        borderRadius: 10,
+        padding: '12px 14px',
+        fontSize: 13,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 8,
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <Icon name="wallet" size={16} />
+        <strong>Transferencia bancaria o Llave Bre-B</strong>
+      </div>
+      {(stmt.bancoRecaudo || stmt.numeroCuentaRecaudo) && (
+        <>
+          <div>
+            Banco: <strong>{stmt.bancoRecaudo || '—'}</strong> ·{' '}
+            {stmt.tipoCuentaRecaudo === 'CORRIENTE' ? 'Corriente' : 'Ahorros'}
+          </div>
+          {stmt.numeroCuentaRecaudo && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <code className="mono" style={{ fontSize: 15, fontWeight: 700 }}>
+                {stmt.numeroCuentaRecaudo}
+              </code>
+              <Btn
+                size="xs"
+                variant="outline"
+                type="button"
+                onClick={() => void navigator.clipboard?.writeText(stmt.numeroCuentaRecaudo ?? '')}
+              >
+                Copiar cuenta
+              </Btn>
+            </div>
+          )}
+          {stmt.titularCuentaRecaudo && (
+            <div style={{ color: '#475569' }}>Titular: {stmt.titularCuentaRecaudo}</div>
+          )}
+        </>
+      )}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <span>
+          Referencia:{' '}
+          <code className="mono" style={{ fontSize: 14, fontWeight: 700 }}>
+            {referenciaRecaudo}
+          </code>
+        </span>
+        <Btn
+          size="xs"
+          variant="outline"
+          type="button"
+          onClick={() => void navigator.clipboard?.writeText(referenciaRecaudo)}
+        >
+          Copiar ref.
+        </Btn>
+      </div>
+      {stmt.llaveBreB && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <span>
+            Llave Bre-B: <code className="mono" style={{ fontWeight: 700 }}>{stmt.llaveBreB}</code>
+          </span>
+          <Btn
+            size="xs"
+            variant="outline"
+            type="button"
+            onClick={() => void navigator.clipboard?.writeText(stmt.llaveBreB)}
+          >
+            Copiar llave
+          </Btn>
+        </div>
+      )}
+    </div>
+  ) : null;
+
+  const tarjetaConvenio = stmt ? (
+    <div
+      style={{
+        border: '1px solid #BAE6FD',
+        background: '#F0F9FF',
+        borderRadius: 10,
+        padding: '12px 14px',
+        fontSize: 13,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 8,
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <Icon name="receipt" size={16} />
+        <strong>Convenio bancario (PAC o app «Pagar facturas»)</strong>
+      </div>
+      <div>
+        Entidad: <strong>{stmt.convenioEntidad || stmt.bancoRecaudo || 'Banco del conjunto'}</strong>
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <span>
+          Convenio:{' '}
+          <code className="mono" style={{ fontSize: 15, fontWeight: 700 }}>
+            {stmt.codigoConvenio}
+          </code>
+        </span>
+        <Btn
+          size="xs"
+          variant="outline"
+          type="button"
+          onClick={() => void navigator.clipboard?.writeText(stmt.codigoConvenio ?? '')}
+        >
+          Copiar convenio
+        </Btn>
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <span>
+          Referencia:{' '}
+          <code className="mono" style={{ fontSize: 14, fontWeight: 700 }}>
+            {referenciaRecaudo}
+          </code>
+        </span>
+        <Btn
+          size="xs"
+          variant="outline"
+          type="button"
+          onClick={() => void navigator.clipboard?.writeText(referenciaRecaudo)}
+        >
+          Copiar ref.
+        </Btn>
+      </div>
+    </div>
+  ) : null;
+
+  const formularioReportePago = stmt ? (
+    <form
+      onSubmit={(e) => void enviarReportePago(e)}
+      style={{
+        border: '1.5px solid #93C5FD',
+        background: '#EFF6FF',
+        borderRadius: 12,
+        padding: 14,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 10,
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span
+            style={{
+              width: 24,
+              height: 24,
+              borderRadius: 999,
+              background: '#1D4ED8',
+              color: '#FFFFFF',
+              fontSize: 12,
+              fontWeight: 700,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+            }}
+          >
+            3
+          </span>
+          <strong style={{ fontSize: 14, color: '#1E3A8A' }}>
+            ¿Ya pagaste? Reporta tu pago
+          </strong>
+        </div>
+        <Badge tone="info">Paso clave</Badge>
+      </div>
+      <p style={{ margin: 0, fontSize: 12, color: '#1E40AF', lineHeight: 1.4 }}>
+        Registra el valor, el N.º de aprobación y adjunta la foto o PDF del comprobante (banco, Wompi o tirilla PAC) para aplicar tu pago en cartera.
+      </p>
+      <label className="field">
+        <span>Valor pagado (COP)</span>
+        <input
+          type="number"
+          min={1}
+          required
+          value={reporteMonto}
+          onChange={(e) => setReporteMonto(e.target.value)}
+          placeholder={String(Math.round(valorFinalAPagar || stmt.saldoActual))}
+        />
+      </label>
+      <label className="field">
+        <span>Canal usado</span>
+        <select value={reporteCanal} onChange={(e) => setReporteCanal(e.target.value)}>
+          <option value="TRANSFERENCIA">Transferencia desde mi banco</option>
+          <option value="NEQUI_BREB">Llave Bre-B / Nequi</option>
+          <option value="CORRESPONSAL_PAC">Convenio bancario / Corresponsal PAC</option>
+          <option value="LINK_EXTERNO">Wompi / Link de pago en línea</option>
+          <option value="PSE">PSE</option>
+        </select>
+      </label>
+      <label className="field">
+        <span>N.º de aprobación o referencia bancaria</span>
+        <input
+          value={reporteRef}
+          onChange={(e) => setReporteRef(e.target.value)}
+          placeholder={`Ej. ${referenciaRecaudo} o N.º de aprobación`}
+        />
+      </label>
+      <label className="field">
+        <span>Fecha del pago</span>
+        <input
+          type="date"
+          value={reporteFecha}
+          onChange={(e) => setReporteFecha(e.target.value)}
+        />
+      </label>
+      <label className="field">
+        <span>Comprobante del banco o tirilla PAC (foto o PDF · opcional)</span>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*,application/pdf"
+          onChange={(e) => void onAdjuntoReporte(e.target.files?.[0] ?? null)}
+        />
+        {reporteAdjuntoNombre ? (
+          <small style={{ color: '#1E40AF', fontWeight: 600 }}>Adjunto: {reporteAdjuntoNombre}</small>
+        ) : (
+          <small style={{ color: '#3B82F6', fontSize: 11.5 }}>
+            Si tu app bancaria solo deja compartir por WhatsApp, puedes escribir arriba el N.º de aprobación o enviarlo directo por WhatsApp abajo.
+          </small>
+        )}
+      </label>
+      <Btn
+        type="submit"
+        variant="primary"
+        disabled={reporteEnviando || procesandoAdjunto}
+        style={{ width: '100%', justifyContent: 'center', padding: '10px 14px', fontSize: 13.5 }}
+      >
+        <Icon name="check" size={15} />
+        {procesandoAdjunto
+          ? 'Procesando comprobante…'
+          : reporteEnviando
+            ? 'Enviando reporte…'
+            : 'Enviar comprobante para verificación'}
+      </Btn>
+      {(stmt.portalWhatsappSoporte || brandWhatsappHref) && (
+        <a
+          href={(() => {
+            const raw = (stmt.portalWhatsappSoporte || brandWhatsappDigits).replace(/\D/g, '');
+            const num = raw.startsWith('57') ? raw : `57${raw}`;
+            const texto = `Hola, soy ${stmt.propietarioNombre} (${stmt.torre} ${stmt.numero}). Pagué ${fmtMoney(Number(reporteMonto.replace(/[^\d]/g, '')) || valorFinalAPagar)} ref ${reporteRef.trim() || referenciaRecaudo} a la cuenta del conjunto. Adjunto el comprobante.`;
+            return `https://wa.me/${num}?text=${encodeURIComponent(texto)}`;
+          })()}
+          target="_blank"
+          rel="noopener noreferrer"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 6,
+            padding: '8px 12px',
+            borderRadius: 8,
+            border: '1px solid #86EFAC',
+            background: '#F0FDF4',
+            color: '#166534',
+            fontSize: 12.5,
+            fontWeight: 600,
+            textDecoration: 'none',
+          }}
+        >
+          Enviar comprobante por WhatsApp a la administración
+        </a>
+      )}
+    </form>
+  ) : null;
 
   const isSplitLogin = !token && Boolean(companySlug) && matchedUnits.length === 0 && !cargando;
 
@@ -2141,8 +2414,21 @@ export function PortalResidente({
                                 { id: 'WOMPI_PSE', label: 'PSE (Cualquier banco)' },
                                 { id: 'WOMPI_NEQUI', label: 'Nequi' },
                                 { id: 'WOMPI_CARD', label: 'Tarjeta Visa / Mastercard' },
-                                ...(stmt.llaveBreB
-                                  ? [{ id: 'BREB' as const, label: 'Bre-B (Transferencia inmediata)' }]
+                                ...(tieneCuentaOBreb
+                                  ? [
+                                      {
+                                        id: 'BREB' as const,
+                                        label:
+                                          stmt.llaveBreB && (stmt.bancoRecaudo || stmt.numeroCuentaRecaudo)
+                                            ? 'Transferencia bancaria / Llave Bre-B'
+                                            : stmt.llaveBreB
+                                              ? 'Bre-B (Transferencia inmediata)'
+                                              : 'Transferencia bancaria',
+                                      },
+                                    ]
+                                  : []),
+                                ...(tieneConvenio
+                                  ? [{ id: 'CONVENIO' as const, label: 'Convenio bancario (PAC / Pagar facturas)' }]
                                   : []),
                               ] as Array<{ id: typeof metodoPago; label: string }>
                             ).map((op) => (
@@ -2160,7 +2446,22 @@ export function PortalResidente({
 
                           <Btn
                             variant="primary"
-                            onClick={() => setPasoPago(3)}
+                            onClick={() => {
+                              if (metodoPago === 'BREB') {
+                                setReporteCanal(
+                                  stmt.llaveBreB && !stmt.numeroCuentaRecaudo ? 'NEQUI_BREB' : 'TRANSFERENCIA',
+                                );
+                                if (!reporteMonto.trim()) {
+                                  setReporteMonto(String(Math.round(valorFinalAPagar || stmt.saldoActual)));
+                                }
+                              } else if (metodoPago === 'CONVENIO') {
+                                setReporteCanal('CORRESPONSAL_PAC');
+                                if (!reporteMonto.trim()) {
+                                  setReporteMonto(String(Math.round(valorFinalAPagar || stmt.saldoActual)));
+                                }
+                              }
+                              setPasoPago(3);
+                            }}
                             disabled={valorFinalAPagar <= 0}
                             style={{ width: '100%', justifyContent: 'center' }}
                           >
@@ -2192,137 +2493,9 @@ export function PortalResidente({
                             </strong>
                           </div>
 
-                          {(stmt.bancoRecaudo || stmt.numeroCuentaRecaudo || stmt.llaveBreB) && (
-                            <div
-                              style={{
-                                border: '1px solid #A7F3D0',
-                                background: '#ECFDF5',
-                                borderRadius: 10,
-                                padding: '12px 14px',
-                                fontSize: 13,
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: 8,
-                              }}
-                            >
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                <Icon name="wallet" size={16} />
-                                <strong>Transferencia bancaria o Llave Bre-B</strong>
-                              </div>
-                              {(stmt.bancoRecaudo || stmt.numeroCuentaRecaudo) && (
-                                <>
-                                  <div>
-                                    Banco: <strong>{stmt.bancoRecaudo || '—'}</strong> ·{' '}
-                                    {stmt.tipoCuentaRecaudo === 'CORRIENTE' ? 'Corriente' : 'Ahorros'}
-                                  </div>
-                                  {stmt.numeroCuentaRecaudo && (
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                                      <code className="mono" style={{ fontSize: 15, fontWeight: 700 }}>
-                                        {stmt.numeroCuentaRecaudo}
-                                      </code>
-                                      <Btn
-                                        size="xs"
-                                        variant="outline"
-                                        type="button"
-                                        onClick={() => void navigator.clipboard?.writeText(stmt.numeroCuentaRecaudo ?? '')}
-                                      >
-                                        Copiar cuenta
-                                      </Btn>
-                                    </div>
-                                  )}
-                                  {stmt.titularCuentaRecaudo && (
-                                    <div style={{ color: '#475569' }}>Titular: {stmt.titularCuentaRecaudo}</div>
-                                  )}
-                                </>
-                              )}
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                                <span>
-                                  Referencia:{' '}
-                                  <code className="mono" style={{ fontSize: 14, fontWeight: 700 }}>
-                                    {referenciaRecaudo}
-                                  </code>
-                                </span>
-                                <Btn
-                                  size="xs"
-                                  variant="outline"
-                                  type="button"
-                                  onClick={() => void navigator.clipboard?.writeText(referenciaRecaudo)}
-                                >
-                                  Copiar ref.
-                                </Btn>
-                              </div>
-                              {stmt.llaveBreB && (
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                                  <span>
-                                    Llave Bre-B: <code className="mono" style={{ fontWeight: 700 }}>{stmt.llaveBreB}</code>
-                                  </span>
-                                  <Btn
-                                    size="xs"
-                                    variant="outline"
-                                    type="button"
-                                    onClick={() => void navigator.clipboard?.writeText(stmt.llaveBreB)}
-                                  >
-                                    Copiar llave
-                                  </Btn>
-                                </div>
-                              )}
-                            </div>
-                          )}
+                          {tieneCuentaOBreb && tarjetaCuentaOBreb}
 
-                          {stmt.codigoConvenio && (
-                            <div
-                              style={{
-                                border: '1px solid #BAE6FD',
-                                background: '#F0F9FF',
-                                borderRadius: 10,
-                                padding: '12px 14px',
-                                fontSize: 13,
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: 8,
-                              }}
-                            >
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                <Icon name="receipt" size={16} />
-                                <strong>Convenio bancario (PAC o app «Pagar facturas»)</strong>
-                              </div>
-                              <div>
-                                Entidad: <strong>{stmt.convenioEntidad || stmt.bancoRecaudo || 'Banco del conjunto'}</strong>
-                              </div>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                                <span>
-                                  Convenio:{' '}
-                                  <code className="mono" style={{ fontSize: 15, fontWeight: 700 }}>
-                                    {stmt.codigoConvenio}
-                                  </code>
-                                </span>
-                                <Btn
-                                  size="xs"
-                                  variant="outline"
-                                  type="button"
-                                  onClick={() => void navigator.clipboard?.writeText(stmt.codigoConvenio ?? '')}
-                                >
-                                  Copiar convenio
-                                </Btn>
-                              </div>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                                <span>
-                                  Referencia:{' '}
-                                  <code className="mono" style={{ fontSize: 14, fontWeight: 700 }}>
-                                    {referenciaRecaudo}
-                                  </code>
-                                </span>
-                                <Btn
-                                  size="xs"
-                                  variant="outline"
-                                  type="button"
-                                  onClick={() => void navigator.clipboard?.writeText(referenciaRecaudo)}
-                                >
-                                  Copiar ref.
-                                </Btn>
-                              </div>
-                            </div>
-                          )}
+                          {tieneConvenio && tarjetaConvenio}
 
                           {stmt.linkPagoExterno && /^https?:\/\//i.test(stmt.linkPagoExterno) && (() => {
                             const urlLower = stmt.linkPagoExterno.toLowerCase();
@@ -2365,158 +2538,14 @@ export function PortalResidente({
                             );
                           })()}
 
-                          {!stmt.bancoRecaudo &&
-                            !stmt.numeroCuentaRecaudo &&
-                            !stmt.llaveBreB &&
-                            !stmt.codigoConvenio &&
-                            !stmt.linkPagoExterno && (
-                              <p style={{ fontSize: 12.5, color: '#52525B', margin: 0 }}>
-                                Este conjunto aún no registra canales de recaudo ni link de pago. Comunícate
-                                con la administración para confirmar cómo pagar.
-                              </p>
-                            )}
-
-                          {(stmt.bancoRecaudo ||
-                            stmt.numeroCuentaRecaudo ||
-                            stmt.llaveBreB ||
-                            stmt.codigoConvenio ||
-                            stmt.linkPagoExterno) && (
-                            <form
-                              onSubmit={(e) => void enviarReportePago(e)}
-                              style={{
-                                border: '1.5px solid #93C5FD',
-                                background: '#EFF6FF',
-                                borderRadius: 12,
-                                padding: 14,
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: 10,
-                              }}
-                            >
-                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                  <span
-                                    style={{
-                                      width: 24,
-                                      height: 24,
-                                      borderRadius: 999,
-                                      background: '#1D4ED8',
-                                      color: '#FFFFFF',
-                                      fontSize: 12,
-                                      fontWeight: 700,
-                                      display: 'inline-flex',
-                                      alignItems: 'center',
-                                      justifyContent: 'center',
-                                      flexShrink: 0,
-                                    }}
-                                  >
-                                    3
-                                  </span>
-                                  <strong style={{ fontSize: 14, color: '#1E3A8A' }}>
-                                    ¿Ya pagaste? Reporta tu pago
-                                  </strong>
-                                </div>
-                                <Badge tone="info">Paso clave</Badge>
-                              </div>
-                              <p style={{ margin: 0, fontSize: 12, color: '#1E40AF', lineHeight: 1.4 }}>
-                                Registra el valor, el N.º de aprobación y adjunta la foto o PDF del comprobante (banco, Wompi o tirilla PAC) para aplicar tu pago en cartera.
-                              </p>
-                              <label className="field">
-                                <span>Valor pagado (COP)</span>
-                                <input
-                                  type="number"
-                                  min={1}
-                                  required
-                                  value={reporteMonto}
-                                  onChange={(e) => setReporteMonto(e.target.value)}
-                                  placeholder={String(Math.round(valorFinalAPagar || stmt.saldoActual))}
-                                />
-                              </label>
-                              <label className="field">
-                                <span>Canal usado</span>
-                                <select value={reporteCanal} onChange={(e) => setReporteCanal(e.target.value)}>
-                                  <option value="TRANSFERENCIA">Transferencia desde mi banco</option>
-                                  <option value="NEQUI_BREB">Llave Bre-B / Nequi</option>
-                                  <option value="CORRESPONSAL_PAC">Convenio bancario / Corresponsal PAC</option>
-                                  <option value="LINK_EXTERNO">Wompi / Link de pago en línea</option>
-                                  <option value="PSE">PSE</option>
-                                </select>
-                              </label>
-                              <label className="field">
-                                <span>N.º de aprobación o referencia bancaria</span>
-                                <input
-                                  value={reporteRef}
-                                  onChange={(e) => setReporteRef(e.target.value)}
-                                  placeholder={`Ej. ${referenciaRecaudo} o N.º de aprobación`}
-                                />
-                              </label>
-                              <label className="field">
-                                <span>Fecha del pago</span>
-                                <input
-                                  type="date"
-                                  value={reporteFecha}
-                                  onChange={(e) => setReporteFecha(e.target.value)}
-                                />
-                              </label>
-                              <label className="field">
-                                <span>Comprobante del banco o tirilla PAC (foto o PDF · opcional)</span>
-                                <input
-                                  ref={fileInputRef}
-                                  type="file"
-                                  accept="image/*,application/pdf"
-                                  onChange={(e) => void onAdjuntoReporte(e.target.files?.[0] ?? null)}
-                                />
-                                {reporteAdjuntoNombre ? (
-                                  <small style={{ color: '#1E40AF', fontWeight: 600 }}>Adjunto: {reporteAdjuntoNombre}</small>
-                                ) : (
-                                  <small style={{ color: '#3B82F6', fontSize: 11.5 }}>
-                                    Si tu app bancaria solo deja compartir por WhatsApp, puedes escribir arriba el N.º de aprobación o enviarlo directo por WhatsApp abajo.
-                                  </small>
-                                )}
-                              </label>
-                              <Btn
-                                type="submit"
-                                variant="primary"
-                                disabled={reporteEnviando || procesandoAdjunto}
-                                style={{ width: '100%', justifyContent: 'center', padding: '10px 14px', fontSize: 13.5 }}
-                              >
-                                <Icon name="check" size={15} />
-                                {procesandoAdjunto
-                                  ? 'Procesando comprobante…'
-                                  : reporteEnviando
-                                    ? 'Enviando reporte…'
-                                    : 'Enviar comprobante para verificación'}
-                              </Btn>
-                              {(stmt.portalWhatsappSoporte || brandWhatsappHref) && (
-                                <a
-                                  href={(() => {
-                                    const raw = (stmt.portalWhatsappSoporte || brandWhatsappDigits).replace(/\D/g, '');
-                                    const num = raw.startsWith('57') ? raw : `57${raw}`;
-                                    const texto = `Hola, soy ${stmt.propietarioNombre} (${stmt.torre} ${stmt.numero}). Pagué ${fmtMoney(Number(reporteMonto.replace(/[^\d]/g, '')) || valorFinalAPagar)} ref ${reporteRef.trim() || referenciaRecaudo} a la cuenta del conjunto. Adjunto el comprobante.`;
-                                    return `https://wa.me/${num}?text=${encodeURIComponent(texto)}`;
-                                  })()}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  style={{
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    gap: 6,
-                                    padding: '8px 12px',
-                                    borderRadius: 8,
-                                    border: '1px solid #86EFAC',
-                                    background: '#F0FDF4',
-                                    color: '#166534',
-                                    fontSize: 12.5,
-                                    fontWeight: 600,
-                                    textDecoration: 'none',
-                                  }}
-                                >
-                                  Enviar comprobante por WhatsApp a la administración
-                                </a>
-                              )}
-                            </form>
+                          {!tieneCuentaOBreb && !tieneConvenio && !stmt.linkPagoExterno && (
+                            <p style={{ fontSize: 12.5, color: '#52525B', margin: 0 }}>
+                              Este conjunto aún no registra canales de recaudo ni link de pago. Comunícate
+                              con la administración para confirmar cómo pagar.
+                            </p>
                           )}
+
+                          {(tieneCuentaOBreb || tieneConvenio || stmt.linkPagoExterno) && formularioReportePago}
                         </div>
                       )}
                     </div>
@@ -2558,7 +2587,9 @@ export function PortalResidente({
                                 ? 'Nequi'
                                 : metodoPago === 'WOMPI_CARD'
                                   ? 'Tarjeta Visa / Mastercard'
-                                  : 'Bre-B'}
+                                  : metodoPago === 'CONVENIO'
+                                    ? 'Convenio bancario (PAC)'
+                                    : 'Transferencia bancaria / Bre-B'}
                           </strong>
                         </div>
                         <div style={{ paddingTop: 6, borderTop: '1px solid #E4E4E7' }}>
@@ -2570,46 +2601,14 @@ export function PortalResidente({
                       </div>
 
                       {metodoPago === 'BREB' ? (
-                        <div
-                          style={{
-                            padding: 12,
-                            borderRadius: 8,
-                            border: '1px solid #0F766E',
-                            background: '#F0FDFA',
-                            fontSize: 12.5,
-                            display: 'flex',
-                            flexDirection: 'column',
-                            gap: 8,
-                          }}
-                        >
-                          <div>
-                            Transfiere desde tu app bancaria usando la <strong>Llave Bre-B</strong>:
-                          </div>
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                            <code className="mono" style={{ fontSize: 14, fontWeight: 700 }}>
-                              {stmt.llaveBreB}
-                            </code>
-                            <Btn
-                              size="xs"
-                              variant="outline"
-                              onClick={() => {
-                                void navigator.clipboard?.writeText(stmt.llaveBreB);
-                                setAviso(`Llave Bre-B ${stmt.llaveBreB} copiada.`);
-                              }}
-                            >
-                              Copiar llave
-                            </Btn>
-                          </div>
-                          {brandWhatsappHref && (
-                            <a
-                              href={brandWhatsappHref}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              style={{ color: '#0F766E', fontWeight: 600, textDecoration: 'underline' }}
-                            >
-                              Enviar comprobante por WhatsApp
-                            </a>
-                          )}
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                          {tarjetaCuentaOBreb}
+                          {formularioReportePago}
+                        </div>
+                      ) : metodoPago === 'CONVENIO' ? (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                          {tarjetaConvenio}
+                          {formularioReportePago}
                         </div>
                       ) : (
                         <Btn
