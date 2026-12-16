@@ -671,29 +671,36 @@ impl PostgresRepo {
         req: &ClosePeriodRequest,
     ) -> Result<Vec<FrontendLinea>, ApiError> {
         let cartera_rows = sqlx::query(
-            "SELECT m.unidad_id, COALESCE(SUM(m.debito - m.credito), 0) AS neto
+            "SELECT m.unidad_id::text AS uid,
+                    COALESCE(u.cartera_congelada, FALSE) AS congelada,
+                    c.periodo,
+                    COALESCE(SUM(m.debito - m.credito), 0) AS neto
                FROM movimientos_ledger m
                JOIN comprobantes_contables c ON c.id = m.comprobante_id
+               JOIN unidades_inmobiliarias u ON u.id = m.unidad_id
               WHERE c.copropiedad_id = $1
                 AND c.estado <> 'ANULADO'
                 AND c.periodo <= $2
                 AND m.unidad_id IS NOT NULL
                 AND m.cuenta_codigo IN ('130505','130510','130515','130520')
-              GROUP BY m.unidad_id",
+              GROUP BY m.unidad_id, u.cartera_congelada, c.periodo
+              ORDER BY m.unidad_id, c.periodo",
         )
         .bind(company.uuid)
         .bind(period)
         .fetch_all(&mut **tx)
         .await?;
 
-        // T06: sumar los saldos crudos y redondear UNA sola vez. Redondear por
-        // unidad generaba una diferencia sistemática de $150 en cartera.
-        let mut cartera_total = Decimal::ZERO;
+        let mut unit_period_nets = Vec::with_capacity(cartera_rows.len());
         for r in cartera_rows {
+            let uid: String = r.try_get("uid")?;
+            let congelada: bool = r.try_get("congelada")?;
+            let p: String = r.try_get("periodo")?;
             let neto: Decimal = r.try_get("neto")?;
-            cartera_total += neto;
+            unit_period_nets.push((uid, congelada, p.trim().to_string(), neto));
         }
-        let cartera_total = ledger::round_cop(cartera_total);
+        let cartera_morosa =
+            crate::repo::compute_cartera_morosa_from_period_nets(&unit_period_nets, period);
 
         let traslado_raw: Decimal = sqlx::query_scalar(
             "SELECT COALESCE(SUM(m.credito), 0)
@@ -769,7 +776,7 @@ impl PostgresRepo {
         Ok(ledger::build_closing_lines(
             period,
             company.escala,
-            cartera_total,
+            cartera_morosa,
             traslado_fondo,
             ppe_saldo,
             company.depreciacion_mensual,

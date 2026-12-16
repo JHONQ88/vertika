@@ -1850,6 +1850,90 @@ pub fn compute_cartera_total(
     ledger::round_cop(total)
 }
 
+/// Calcula la cartera vencida (`EN_MORA`) al cierre del periodo dado, igual que
+/// `cartera()` en el frontend: unidades no congeladas cuyo saldo más antiguo sin
+/// cubrir proviene de un periodo estrictamente anterior a `period`.
+pub fn compute_cartera_morosa_from_period_nets(
+    unit_period_nets: &[(String, bool, String, Decimal)],
+    period: &str,
+) -> Decimal {
+    let eps = Decimal::new(1, 2); // 0.01
+    let mut by_unit: HashMap<&str, (bool, HashMap<&str, Decimal>)> = HashMap::new();
+    for (uid, congelada, p, neto) in unit_period_nets {
+        if p.as_str() > period {
+            continue;
+        }
+        let entry = by_unit
+            .entry(uid.as_str())
+            .or_insert_with(|| (*congelada, HashMap::new()));
+        if *congelada {
+            entry.0 = true;
+        }
+        *entry.1.entry(p.as_str()).or_insert(Decimal::ZERO) += *neto;
+    }
+
+    let mut morosa = Decimal::ZERO;
+    for (_uid, (congelada, period_map)) in by_unit {
+        if congelada {
+            continue;
+        }
+        let mut periods: Vec<&str> = period_map.keys().copied().collect();
+        periods.sort_unstable();
+
+        let mut saldo = Decimal::ZERO;
+        let mut periodo_mas_antiguo: Option<&str> = None;
+        for p in periods {
+            saldo += period_map.get(p).copied().unwrap_or(Decimal::ZERO);
+            if saldo <= eps {
+                periodo_mas_antiguo = None;
+            } else if periodo_mas_antiguo.is_none() {
+                periodo_mas_antiguo = Some(p);
+            }
+        }
+        if saldo > eps && periodo_mas_antiguo.is_some_and(|p| p < period) {
+            morosa += saldo;
+        }
+    }
+    ledger::round_cop(morosa)
+}
+
+pub fn compute_cartera_morosa(
+    entries: &[FrontendComprobante],
+    units: &[FrontendUnidad],
+    company_id: &str,
+    period: &str,
+) -> Decimal {
+    let frozen_by_uid: HashMap<&str, bool> = units
+        .iter()
+        .filter(|u| u.empresa_id == company_id)
+        .map(|u| (u.id.as_str(), u.cartera_congelada))
+        .collect();
+    let mut rows: Vec<(String, bool, String, Decimal)> = Vec::new();
+    for c in entries {
+        if c.estado == "ANULADO" || c.empresa_id != company_id || c.periodo.as_str() > period {
+            continue;
+        }
+        for l in &c.lineas {
+            let Some(uid) = l.unidad_id.as_deref() else {
+                continue;
+            };
+            if !CARTERA_ACCOUNTS.contains(&l.cuenta.as_str()) {
+                continue;
+            }
+            let Some(&congelada) = frozen_by_uid.get(uid) else {
+                continue;
+            };
+            rows.push((
+                uid.to_string(),
+                congelada,
+                c.periodo.clone(),
+                l.debito - l.credito,
+            ));
+        }
+    }
+    compute_cartera_morosa_from_period_nets(&rows, period)
+}
+
 /// H1: saldo de PP&E (152405/152805) para decidir la depreciación del cierre.
 /// Incluye saldos iniciales parametrizados —la vía de onboarding normal— y
 /// todos los movimientos activos (la apertura SÍ cuenta como saldo de PP&E;

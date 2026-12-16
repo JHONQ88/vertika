@@ -40,7 +40,7 @@ use crate::placetopay::{self, PlacetoPayConfig, PlacetoPaySessionInput};
 use crate::repo::{
     append_query_param, build_billing_lines, build_portal_rc_lines, build_pre_entry_document,
     build_reversal_lines, build_wompi_checkout_url, CarteraFilaOut, closing_audit_detail,
-    compute_cartera_rows, compute_cartera_total, compute_ces_dispersion, compute_cuentas_por_pagar,
+    compute_cartera_morosa, compute_cartera_rows, compute_ces_dispersion, compute_cuentas_por_pagar,
     dispersion_csv, dispersion_desde_ces,
     compute_ejecucion, compute_ppe_saldo, compute_resumen_operativo, compute_resumen_periodo,
     EjecucionReportOut, ProveedoresReportOut, ResumenOperativoOut,
@@ -3076,12 +3076,12 @@ impl MemoryRepo {
         period: &str,
         req: &ClosePeriodRequest,
     ) -> Vec<FrontendLinea> {
-        let unit_ids: Vec<String> = g
+        let company_units: Vec<_> = g
             .datos
             .units
             .iter()
             .filter(|u| u.empresa_id == company.id)
-            .map(|u| u.id.clone())
+            .cloned()
             .collect();
         let rubros: Vec<_> = g
             .datos
@@ -3090,15 +3090,15 @@ impl MemoryRepo {
             .filter(|r| r.empresa_id == company.id)
             .cloned()
             .collect();
-        let cartera_total =
-            compute_cartera_total(&g.estado.comprobantes, &unit_ids, &company.id, period);
+        let cartera_morosa =
+            compute_cartera_morosa(&g.estado.comprobantes, &company_units, &company.id, period);
         let traslado_fondo =
             compute_traslado_fondo(&g.estado.comprobantes, &company.id, period);
         let ppe_saldo = compute_ppe_saldo(&g.estado.comprobantes, company);
         ledger::build_closing_lines(
             period,
             company.escala,
-            cartera_total,
+            cartera_morosa,
             traslado_fondo,
             ppe_saldo,
             company.depreciacion_mensual,

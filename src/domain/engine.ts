@@ -667,6 +667,7 @@ export interface CierrePreview {
   provision: number;
   trasladoFondo: number;
   carteraTotal: number;
+  carteraVencida: number;
 }
 
 export function previewCierre(
@@ -678,6 +679,9 @@ export function previewCierre(
 ): CierrePreview {
   const rows = cartera(comprobantes, empresa, unidades, terceros, periodo);
   const carteraTotal = rows.reduce((s, r) => s + r.saldo, 0);
+  const carteraVencida = rows
+    .filter((r) => r.estado === 'EN_MORA')
+    .reduce((s, r) => s + r.saldo, 0);
   // H1: misma base que el backend (compute_ppe_saldo): saldos iniciales
   // parametrizados + todos los movimientos activos. La apertura SÍ cuenta
   // como saldo de PP&E (excluirla solo aplica al traslado del fondo, T09).
@@ -694,9 +698,10 @@ export function previewCierre(
   return {
     depreciacion:
       ppeSaldo > 0 ? round100((empresa.depreciacionMensual ?? 2_500_000) * empresa.escala) : 0,
-    provision: round100(carteraTotal * 0.05),
+    provision: round100(carteraVencida * 0.05),
     trasladoFondo: trasladoFondoObjetivo(comprobantes, empresa, periodo),
     carteraTotal,
+    carteraVencida,
   };
 }
 

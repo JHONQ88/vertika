@@ -13,6 +13,7 @@ import {
   CUENTAS_FONDO_EFECTIVO,
   CUENTAS_FONDO_PASIVO,
   CUENTA_RESERVA_FONDO,
+  esComprobanteApertura,
   type FilaEjecucion,
   type FilaCartera,
 } from './engine';
@@ -240,49 +241,74 @@ export function certificadosRetencion(
 
   for (const c of comprobantes) {
     if (c.estado === 'ANULADO' || c.empresaId !== empresa.id || !c.periodo.startsWith(anio)) continue;
-    const fallbackTp = c.lineas.find((l) => l.terceroId)?.terceroId;
-    let gastoComp = 0;
-    let rfComp = 0;
-    let riComp = 0;
-    let rivaComp = 0;
-    let cuentaPrincipal = '5195';
-    let conceptoPrincipal = 'Servicios / Compras';
+    // Los saldos iniciales (APERTURA-*) arrastran retenciones por pagar del periodo anterior
+    // que ya fueron certificadas; nunca deben atribuirse a un proveedor del asiento.
+    if (esComprobanteApertura(c)) continue;
+
+    const tercerosUnicos = new Set(
+      c.lineas.map((l) => l.terceroId).filter((id): id is string => Boolean(id)),
+    );
+    const fallbackTp = tercerosUnicos.size === 1 ? [...tercerosUnicos][0] : undefined;
+
+    const gastosPorTp = new Map<string, { base: number; cuenta: string; concepto: string }>();
+    const retPorTp = new Map<string, { rf: number; ri: number; riva: number }>();
 
     for (const l of c.lineas) {
+      const tpId = l.terceroId ?? fallbackTp;
+      if (!tpId) continue;
+
       const cta = CUENTA_MAP[l.cuenta];
       if ((cta?.tipo === 'GASTO' || l.cuenta.startsWith('5')) && l.debito > 0) {
-        gastoComp += l.debito;
-        cuentaPrincipal = l.cuenta;
-        conceptoPrincipal = cta?.nombre ?? l.descripcion ?? conceptoPrincipal;
+        const curG = gastosPorTp.get(tpId) ?? {
+          base: 0,
+          cuenta: l.cuenta,
+          concepto: cta?.nombre ?? l.descripcion ?? 'Servicios / Compras',
+        };
+        curG.base += l.debito;
+        curG.cuenta = l.cuenta;
+        curG.concepto = cta?.nombre ?? l.descripcion ?? curG.concepto;
+        gastosPorTp.set(tpId, curG);
       }
-      if (l.cuenta.startsWith('2365') && l.credito > 0) rfComp += l.credito;
-      if (l.cuenta.startsWith('2368') && l.credito > 0) riComp += l.credito;
-      if (l.cuenta.startsWith('2367') && l.credito > 0) rivaComp += l.credito;
+
+      if (l.credito > 0 && (l.cuenta.startsWith('2365') || l.cuenta.startsWith('2368') || l.cuenta.startsWith('2367'))) {
+        const curR = retPorTp.get(tpId) ?? { rf: 0, ri: 0, riva: 0 };
+        if (l.cuenta.startsWith('2365')) curR.rf += l.credito;
+        else if (l.cuenta.startsWith('2368')) curR.ri += l.credito;
+        else if (l.cuenta.startsWith('2367')) curR.riva += l.credito;
+        retPorTp.set(tpId, curR);
+      }
     }
 
-    if (rfComp === 0 && riComp === 0 && rivaComp === 0) continue;
-    const row = ensureRow(fallbackTp ?? 'sin-tercero');
-    row.basePagada += gastoComp;
-    row.retefuente += rfComp;
-    row.reteica += riComp;
-    row.reteiva += rivaComp;
-    row.totalRetenido += rfComp + riComp + rivaComp;
+    for (const [tpId, ret] of retPorTp.entries()) {
+      if (ret.rf === 0 && ret.ri === 0 && ret.riva === 0) continue;
+      const gInfo = gastosPorTp.get(tpId);
+      const gastoComp = gInfo?.base ?? 0;
+      const cuentaPrincipal = gInfo?.cuenta ?? '5195';
+      const conceptoPrincipal = gInfo?.concepto ?? 'Servicios / Compras';
 
-    const existingDet = row.detalles.find((d) => d.cuenta === cuentaPrincipal);
-    if (existingDet) {
-      existingDet.base += gastoComp;
-      existingDet.retefuente += rfComp;
-      existingDet.reteica += riComp;
-      existingDet.reteiva += rivaComp;
-    } else {
-      row.detalles.push({
-        concepto: conceptoPrincipal,
-        cuenta: cuentaPrincipal,
-        base: gastoComp,
-        retefuente: rfComp,
-        reteica: riComp,
-        reteiva: rivaComp,
-      });
+      const row = ensureRow(tpId);
+      row.basePagada += gastoComp;
+      row.retefuente += ret.rf;
+      row.reteica += ret.ri;
+      row.reteiva += ret.riva;
+      row.totalRetenido += ret.rf + ret.ri + ret.riva;
+
+      const existingDet = row.detalles.find((d) => d.cuenta === cuentaPrincipal);
+      if (existingDet) {
+        existingDet.base += gastoComp;
+        existingDet.retefuente += ret.rf;
+        existingDet.reteica += ret.ri;
+        existingDet.reteiva += ret.riva;
+      } else {
+        row.detalles.push({
+          concepto: conceptoPrincipal,
+          cuenta: cuentaPrincipal,
+          base: gastoComp,
+          retefuente: ret.rf,
+          reteica: ret.ri,
+          reteiva: ret.riva,
+        });
+      }
     }
   }
 

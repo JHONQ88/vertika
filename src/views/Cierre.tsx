@@ -320,7 +320,12 @@ export function Cierre(props: VistaProps) {
       )}
 
       <div className="stat-grid">
-        <Stat label="Cartera total" value={fmtMoney(preview.carteraTotal)} icon="wallet" />
+        <Stat
+          label="Cartera total"
+          value={fmtMoney(preview.carteraTotal)}
+          hint={`Vencida: ${fmtMoney(preview.carteraVencida)}`}
+          icon="wallet"
+        />
         <Stat label="Depreciación mensual" value={fmtMoney(preview.depreciacion)} icon="refresh" />
         <Stat label="Provisión de cartera (5%)" value={fmtMoney(preview.provision)} icon="alert" />
         <Stat label="Traslado a fondo de imprevistos" value={fmtMoney(preview.trasladoFondo)} icon="lock" />
@@ -343,7 +348,7 @@ export function Cierre(props: VistaProps) {
               <div>
                 <strong>Provisión de cartera morosa</strong>
                 <small>
-                  Débito 519905 · Crédito 139905 · 5% de {fmtMoney(preview.carteraTotal)} = {fmtMoney(preview.provision)}
+                  Débito 519905 · Crédito 139905 · 5% de {fmtMoney(preview.carteraVencida)} (cartera vencida) = {fmtMoney(preview.provision)}
                 </small>
               </div>
             </div>
@@ -518,7 +523,12 @@ export function Cierre(props: VistaProps) {
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div className="stat-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))' }}>
-            <Stat label="Cartera total" value={fmtMoney(preview.carteraTotal)} icon="wallet" />
+            <Stat
+          label="Cartera total"
+          value={fmtMoney(preview.carteraTotal)}
+          hint={`Vencida: ${fmtMoney(preview.carteraVencida)}`}
+          icon="wallet"
+        />
             <Stat label="Depreciación" value={fmtMoney(preview.depreciacion)} icon="refresh" />
             <Stat label="Provisión 5%" value={fmtMoney(preview.provision)} icon="alert" />
             <Stat label="Fondo" value={fmtMoney(preview.trasladoFondo)} icon="lock" />

@@ -15,6 +15,7 @@ import {
 } from '../src/domain/reports';
 import { cartera, ejecucionPresupuestal } from '../src/domain/engine';
 import { buildSeed } from '../src/domain/seed';
+import type { Comprobante } from '../src/domain/types';
 
 describe('Módulo 08 · Reportes ESAL, certificados, cartas prejurídicas e Informe Consejo', () => {
   const seed = buildSeed();
@@ -104,5 +105,83 @@ describe('Módulo 08 · Reportes ESAL, certificados, cartas prejurídicas e Info
     });
     assert.ok(infConsejo.includes(empresa.razonSocial));
     assert.ok(infConsejo.includes('Fondo'));
+  });
+
+  it('certificadosRetencion excluye saldos iniciales (APERTURA-*) y no hereda tercero en asientos multi-tercero', () => {
+    const provA = seed.terceros.find((t) => t.tipo === 'PROVEEDOR')!;
+    const provB = seed.terceros.filter((t) => t.tipo === 'PROVEEDOR')[1]!;
+    const comps: Comprobante[] = [
+      {
+        id: 'apertura-ret',
+        empresaId: empresa.id,
+        periodo: '2026-12',
+        tipo: 'CC',
+        consecutivo: 1,
+        referencia: 'APERTURA-2026-12',
+        fecha: '2026-12-01',
+        descripcion: 'Saldos iniciales',
+        origen: 'IMPORTACION_CSV',
+        estado: 'ASENTADO',
+        lineas: [
+          { id: 'a1', cuenta: '111005', descripcion: 'Banco', debito: 5_000_000, credito: 0 },
+          { id: 'a2', cuenta: '220505', descripcion: 'CxP Prov A', debito: 0, credito: 4_000_000, terceroId: provA.id },
+          { id: 'a3', cuenta: '236540', descripcion: 'ReteFuente corte', debito: 0, credito: 1_000_000 },
+        ],
+        totalDebito: 5_000_000,
+        totalCredito: 5_000_000,
+        hash: 'a-1',
+        creadoPor: 'test',
+        createdAt: '2026-12-01T00:00:00.000Z',
+      },
+      {
+        id: 'multi-ret',
+        empresaId: empresa.id,
+        periodo: '2026-12',
+        tipo: 'CC',
+        consecutivo: 2,
+        fecha: '2026-12-10',
+        descripcion: 'Asiento multi-tercero con línea sin terceroId',
+        origen: 'MANUAL',
+        estado: 'ASENTADO',
+        lineas: [
+          { id: 'm1', cuenta: '513505', descripcion: 'Vigilancia', debito: 1_000_000, credito: 0, terceroId: provA.id },
+          { id: 'm2', cuenta: '220505', descripcion: 'CxP Prov A', debito: 0, credito: 980_000, terceroId: provA.id },
+          { id: 'm3', cuenta: '220505', descripcion: 'CxP Prov B', debito: 0, credito: 0, terceroId: provB.id },
+          { id: 'm4', cuenta: '236540', descripcion: 'Retefuente sin tercero', debito: 0, credito: 20_000 },
+        ],
+        totalDebito: 1_000_000,
+        totalCredito: 1_000_000,
+        hash: 'm-1',
+        creadoPor: 'test',
+        createdAt: '2026-12-10T00:00:00.000Z',
+      },
+      {
+        id: 'real-ret',
+        empresaId: empresa.id,
+        periodo: '2026-12',
+        tipo: 'CC',
+        consecutivo: 3,
+        fecha: '2026-12-12',
+        descripcion: 'Factura real con retención',
+        origen: 'MANUAL',
+        estado: 'ASENTADO',
+        lineas: [
+          { id: 'r1', cuenta: '514505', descripcion: 'Ascensores', debito: 2_000_000, credito: 0, terceroId: provB.id },
+          { id: 'r2', cuenta: '236540', descripcion: 'Retefuente 4%', debito: 0, credito: 80_000 },
+          { id: 'r3', cuenta: '220505', descripcion: 'CxP Prov B', debito: 0, credito: 1_920_000, terceroId: provB.id },
+        ],
+        totalDebito: 2_000_000,
+        totalCredito: 2_000_000,
+        hash: 'r-1',
+        creadoPor: 'test',
+        createdAt: '2026-12-12T00:00:00.000Z',
+      },
+    ];
+
+    const certs = certificadosRetencion(comps, empresa, seed.terceros, '2026');
+    assert.equal(certs.length, 1);
+    assert.equal(certs[0].terceroId, provB.id);
+    assert.equal(certs[0].retefuente, 80_000);
+    assert.equal(certs[0].basePagada, 2_000_000);
   });
 });

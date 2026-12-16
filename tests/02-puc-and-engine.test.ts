@@ -275,4 +275,55 @@ describe('Módulo 02 · Catálogo PUC ESAL, motor contable y cartera', () => {
     assert.equal(cuotaMensual(empPorUnidad, unidad), 350_000);
     assert.equal(cuotaMensual(empPorUnidad, unidadSinIndividual), 280_000);
   });
+
+  it('previewCierre calcula provisión del 5% solo sobre cartera vencida (EN_MORA)', () => {
+    const uMora = unidades[0];
+    const uCorriente = unidades[1];
+    const comps: Comprobante[] = [
+      {
+        id: 'prov-mora',
+        empresaId: empresa.id,
+        periodo: '2026-10',
+        tipo: 'CC',
+        consecutivo: 1,
+        fecha: '2026-10-01',
+        descripcion: 'Cuota vencida oct',
+        origen: 'MANUAL',
+        estado: 'ASENTADO',
+        lineas: [
+          { id: 'pm1', cuenta: '130505', descripcion: 'Cuota oct', debito: 1_000_000, credito: 0, unidadId: uMora.id },
+          { id: 'pm2', cuenta: '417005', descripcion: 'Ingreso oct', debito: 0, credito: 1_000_000 },
+        ],
+        totalDebito: 1_000_000,
+        totalCredito: 1_000_000,
+        hash: 'pm-1',
+        creadoPor: 'test',
+        createdAt: '2026-10-01T00:00:00.000Z',
+      },
+      {
+        id: 'prov-corr',
+        empresaId: empresa.id,
+        periodo: '2026-12',
+        tipo: 'CC',
+        consecutivo: 2,
+        fecha: '2026-12-01',
+        descripcion: 'Cuota corriente dic',
+        origen: 'MANUAL',
+        estado: 'ASENTADO',
+        lineas: [
+          { id: 'pc1', cuenta: '130505', descripcion: 'Cuota dic', debito: 2_000_000, credito: 0, unidadId: uCorriente.id },
+          { id: 'pc2', cuenta: '417005', descripcion: 'Ingreso dic', debito: 0, credito: 2_000_000 },
+        ],
+        totalDebito: 2_000_000,
+        totalCredito: 2_000_000,
+        hash: 'pc-1',
+        creadoPor: 'test',
+        createdAt: '2026-12-01T00:00:00.000Z',
+      },
+    ];
+    const prev = previewCierre(comps, empresa, [uMora, uCorriente], seed.terceros, '2026-12');
+    assert.equal(prev.carteraTotal, 3_000_000);
+    assert.equal(prev.carteraVencida, 1_000_000);
+    assert.equal(prev.provision, 50_000);
+  });
 });

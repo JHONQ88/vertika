@@ -7735,6 +7735,21 @@ mod tests {
         assert!(rad.iter().all(|p| p["periodo"].as_str() == Some("2026-11")));
     }
 
+    #[test]
+    fn compute_cartera_morosa_excludes_current_period_and_frozen_units() {
+        use rust_decimal::Decimal;
+        let rows = vec![
+            // u1: saldo de 2026-10 -> EN_MORA en 2026-12
+            ("u1".into(), false, "2026-10".into(), Decimal::from(1_000_000)),
+            // u2: solo cuota corriente de 2026-12 -> POR_VENCER
+            ("u2".into(), false, "2026-12".into(), Decimal::from(2_000_000)),
+            // u3: saldo de 2026-09 pero cartera_congelada = true -> CONGELADA
+            ("u3".into(), true, "2026-09".into(), Decimal::from(500_000)),
+        ];
+        let morosa = crate::repo::compute_cartera_morosa_from_period_nets(&rows, "2026-12");
+        assert_eq!(morosa, Decimal::from(1_000_000));
+    }
+
     #[tokio::test]
     async fn admin_can_invite_contador_scoped_without_company_quota() {
         let router = build_router(Arc::new(AppState::demo_for_tests_with_auth(true)));
