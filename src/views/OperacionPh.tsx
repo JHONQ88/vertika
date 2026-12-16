@@ -2031,18 +2031,32 @@ export function OperacionPh(
             <span>Valor alquiler (COP)</span>
             <input
               type="number"
+              inputMode="numeric"
               min={0}
-              value={resForm.valorAlquiler}
-              onChange={(e) => setResForm({ ...resForm, valorAlquiler: Math.max(0, Number(e.target.value) || 0) })}
+              placeholder="0"
+              value={resForm.valorAlquiler === 0 ? '' : resForm.valorAlquiler}
+              onChange={(e) =>
+                setResForm({
+                  ...resForm,
+                  valorAlquiler: e.target.value === '' ? 0 : Math.max(0, Number(e.target.value) || 0),
+                })
+              }
             />
           </label>
           <label className="field">
             <span>Depósito garantía (COP)</span>
             <input
               type="number"
+              inputMode="numeric"
               min={0}
-              value={resForm.depositoGarantia}
-              onChange={(e) => setResForm({ ...resForm, depositoGarantia: Math.max(0, Number(e.target.value) || 0) })}
+              placeholder="0"
+              value={resForm.depositoGarantia === 0 ? '' : resForm.depositoGarantia}
+              onChange={(e) =>
+                setResForm({
+                  ...resForm,
+                  depositoGarantia: e.target.value === '' ? 0 : Math.max(0, Number(e.target.value) || 0),
+                })
+              }
             />
           </label>
           <label className="field">
@@ -2286,18 +2300,32 @@ export function OperacionPh(
             <span>Valor anual (COP)</span>
             <input
               type="number"
+              inputMode="numeric"
               min={0}
-              value={ctrForm.valorAnual}
-              onChange={(e) => setCtrForm({ ...ctrForm, valorAnual: Math.max(0, Number(e.target.value) || 0) })}
+              placeholder="0"
+              value={ctrForm.valorAnual === 0 ? '' : ctrForm.valorAnual}
+              onChange={(e) =>
+                setCtrForm({
+                  ...ctrForm,
+                  valorAnual: e.target.value === '' ? 0 : Math.max(0, Number(e.target.value) || 0),
+                })
+              }
             />
           </label>
           <label className="field">
             <span>Valor mensual (COP)</span>
             <input
               type="number"
+              inputMode="numeric"
               min={0}
-              value={ctrForm.valorMensual}
-              onChange={(e) => setCtrForm({ ...ctrForm, valorMensual: Math.max(0, Number(e.target.value) || 0) })}
+              placeholder="0"
+              value={ctrForm.valorMensual === 0 ? '' : ctrForm.valorMensual}
+              onChange={(e) =>
+                setCtrForm({
+                  ...ctrForm,
+                  valorMensual: e.target.value === '' ? 0 : Math.max(0, Number(e.target.value) || 0),
+                })
+              }
             />
           </label>
           <label className="field">
