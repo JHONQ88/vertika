@@ -6,6 +6,7 @@ import {
   descargarPlantillaCsv,
   extraerTablaDeHoja,
   extraerTablaDeTextoCsv,
+  matchTerceroDocumento,
   matchUnidadCodigo,
   parseBlindajePhSheets,
   parseBlindajePhTexto,
@@ -924,28 +925,40 @@ export function ImportarCsvModal({
         // líneas quedarían huérfanas (sin unidad/tercero) y la cartera por
         // unidad no vería la deuda. Se aborta avisando qué no resolvió.
         const noResueltas: string[] = [];
+        let faltanUnidades = false;
+        let faltanTerceros = false;
         for (const r of parsed.rows) {
           if (r.unidadCodigo && !matchUnidadCodigo(unis, r.unidadCodigo)) {
+            faltanUnidades = true;
             noResueltas.push(`Unidad ${r.unidadCodigo} no existe en el censo cargado`);
           }
-          if (
-            r.terceroDocumento &&
-            !ters.find((t) => t.documento.replace(/[^0-9A-Za-z]/g, '') === r.terceroDocumento)
-          ) {
+          if (r.terceroDocumento && !matchTerceroDocumento(ters, r.terceroDocumento)) {
+            faltanTerceros = true;
             noResueltas.push(`Tercero doc. ${r.terceroDocumento} no existe cargado`);
           }
         }
         if (noResueltas.length > 0) {
           const unicas = [...new Set(noResueltas)].slice(0, 12);
+          const tituloErr =
+            unis.length === 0
+              ? 'Primero carga el censo'
+              : !faltanUnidades && faltanTerceros
+                ? 'Faltan terceros por registrar'
+                : 'Referencias sin coincidencia';
+          const msgErr =
+            unis.length === 0
+              ? 'Importa primero el censo de unidades y terceros antes de asentar saldos iniciales.'
+              : !faltanUnidades && faltanTerceros
+                ? 'Crea o importa los terceros/proveedores listados antes de asentar saldos iniciales.'
+                : 'Verifica que los códigos de unidad y NIT/cédula del archivo coincidan con tus Unidades y Terceros cargados.';
           setErrorImportacion({
-            titulo: 'Referencias sin resolver en el censo/terceros cargados',
-            mensaje:
-              'Importa primero el censo y los terceros (o recarga la página) y vuelve a intentarlo. Sin esto, la cartera por unidad quedaría sin asignar.',
+            titulo: tituloErr,
+            mensaje: msgErr,
             detalles: unicas,
           });
           toast({
             tone: 'error',
-            title: 'Primero carga el censo',
+            title: tituloErr,
             msg: `${unicas.length} referencia(s) sin resolver; no se asentó nada.`,
           });
           return;
@@ -970,7 +983,7 @@ export function ImportarCsvModal({
           setProgresoPct(Math.round(((gi + 1) / periodos.length) * 100));
           const lines = filasGrupo.map((r, idx) => {
             const ter = r.terceroDocumento
-              ? ters.find((t) => t.documento.replace(/[^0-9A-Za-z]/g, '') === r.terceroDocumento)
+              ? matchTerceroDocumento(ters, r.terceroDocumento)
               : undefined;
             const uni = r.unidadCodigo ? matchUnidadCodigo(unis, r.unidadCodigo) : undefined;
             return {

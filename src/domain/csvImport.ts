@@ -359,8 +359,21 @@ export function deriveCodigoUnidad(torre: string, numero: string, explicit?: str
   return tab ? `${tab}-${num}` : num;
 }
 
+function normalizarCodigoUnidadCanon(raw: string): string {
+  return raw
+    .trim()
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\bTORRE\s*(\d+)\b/g, 'T$1')
+    .replace(/\bBLOQUE\s*([A-Z0-9]+)\b/g, 'B$1')
+    .replace(/\b(?:APARTAMENTO|APTO|APT)\b/g, '')
+    .replace(/[\s-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
 /**
- * Cruza códigos de unidad como `T1-102`, `Torre 1-102` o número único sin colisiones entre torres.
+ * Cruza códigos de unidad como `T1-102`, `Torre 1-102`, `T2-Apto 203` o número único sin colisiones entre torres.
  */
 export function matchUnidadCodigo(unidades: Unidad[], rawCodigo: string): Unidad | undefined {
   const needle = rawCodigo.trim().toUpperCase();
@@ -378,9 +391,65 @@ export function matchUnidadCodigo(unidades: Unidad[], rawCodigo: string): Unidad
   );
   if (byTorreNum) return byTorreNum;
 
+  const canonNeedle = normalizarCodigoUnidadCanon(rawCodigo);
+  if (canonNeedle) {
+    const byCanon = unidades.filter((u) => {
+      const c1 = u.codigoUnidad ? normalizarCodigoUnidadCanon(u.codigoUnidad) : '';
+      const c2 = normalizarCodigoUnidadCanon(`${u.torre}-${u.numero}`);
+      return c1 === canonNeedle || c2 === canonNeedle;
+    });
+    if (byCanon.length === 1) return byCanon[0];
+  }
+
   const byNumber = unidades.filter((u) => u.numero.trim().toUpperCase() === needle);
   if (byNumber.length === 1) return byNumber[0];
   return undefined;
+}
+
+function mismoNitConDvPegado(a: string, b: string): boolean {
+  if (/^[89]\d{8}$/.test(a) && /^[89]\d{9}$/.test(b)) return b.startsWith(a);
+  if (/^[89]\d{8}$/.test(b) && /^[89]\d{9}$/.test(a)) return a.startsWith(b);
+  return false;
+}
+
+/**
+ * Cruza NIT o cédula tolerando guion/DV separado (`860002118-4`), DV pegado (`9009923314`)
+ * o NIT base de 9 dígitos (`900992331`), sin confundir cédulas personales.
+ */
+export function matchTerceroDocumento(
+  terceros: Tercero[],
+  rawDocumento: string,
+): Tercero | undefined {
+  const fullIn = rawDocumento.replace(/[^0-9A-Za-z]/g, '').toUpperCase();
+  const baseIn = rawDocumento.split('-')[0].replace(/[^0-9A-Za-z]/g, '').toUpperCase();
+  if (!fullIn) return undefined;
+
+  for (const t of terceros) {
+    const tFull = t.documento.replace(/[^0-9A-Za-z]/g, '').toUpperCase();
+    const tBase = t.documento.split('-')[0].replace(/[^0-9A-Za-z]/g, '').toUpperCase();
+    const tWithDv = t.dv
+      ? `${tBase}${t.dv.replace(/[^0-9A-Za-z]/g, '').toUpperCase()}`
+      : tFull;
+    if (
+      tFull === fullIn ||
+      tBase === fullIn ||
+      tWithDv === fullIn ||
+      (baseIn && (tBase === baseIn || tFull === baseIn))
+    ) {
+      return t;
+    }
+  }
+
+  const nitMatches = terceros.filter((t) => {
+    const tFull = t.documento.replace(/[^0-9A-Za-z]/g, '').toUpperCase();
+    const tBase = t.documento.split('-')[0].replace(/[^0-9A-Za-z]/g, '').toUpperCase();
+    return (
+      mismoNitConDvPegado(tBase, fullIn) ||
+      mismoNitConDvPegado(tFull, fullIn) ||
+      (baseIn ? mismoNitConDvPegado(tBase, baseIn) : false)
+    );
+  });
+  return nitMatches.length === 1 ? nitMatches[0] : undefined;
 }
 
 function normalizeIsoDate(raw: string): string {

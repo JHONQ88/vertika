@@ -12,6 +12,7 @@ import {
   deriveCodigoUnidad,
   extraerTablaDeHoja,
   extraerTablaDeTextoCsv,
+  matchTerceroDocumento,
   matchUnidadCodigo,
   normalizeCodigoTorre,
   normalizeHeader,
@@ -27,7 +28,7 @@ import {
   parseVehiculosTexto,
   sugerirMapeoColumnas,
 } from '../src/domain/csvImport';
-import type { Unidad } from '../src/domain/types';
+import type { Tercero, Unidad } from '../src/domain/types';
 
 describe('Módulo 04 · Importación CSV/Excel: Censo, Recaudos, Terceros, Saldos y PUC', () => {
   it('normaliza encabezados, torres, códigos de unidad y números colombianos', () => {
@@ -464,5 +465,30 @@ describe('Módulo 04 · Importación CSV/Excel: Censo, Recaudos, Terceros, Saldo
     assert.ok(mirador.importables.some((t) => t.kind === 'terceros' && t.cantidad === 1));
     assert.ok(mirador.importables.some((t) => t.kind === 'operacion' && t.cantidad === 1));
     assert.equal(mirador.hojasContables.length, 3);
+  });
+
+  it('cruza NITs con DV pegado o guion y códigos de unidad con palabra Apto/Local', () => {
+    const terceros: Tercero[] = [
+      { id: 't1', nombre: 'Panadería El Trigal SAS', tipo: 'PROPIETARIO', documento: '9009923314', email: '', telefono: '', ciudad: 'Rionegro', retefuentePct: 0, reteicaPct: 0, reteivaPct: 0, noObligado: false },
+      { id: 't2', nombre: 'Mitsubishi Electric', tipo: 'PROVEEDOR', documento: '860002118-4', email: '', telefono: '', ciudad: 'Rionegro', retefuentePct: 4, reteicaPct: 0.5, reteivaPct: 0, noObligado: false },
+      { id: 't3', nombre: 'Proveedor DV Separado', tipo: 'PROVEEDOR', documento: '800194220', dv: '3', email: '', telefono: '', ciudad: 'Rionegro', retefuentePct: 2, reteicaPct: 0.5, reteivaPct: 0, noObligado: false },
+      { id: 't4', nombre: 'Persona Natural', tipo: 'PROPIETARIO', documento: '1036931049', email: '', telefono: '', ciudad: 'Rionegro', retefuentePct: 0, reteicaPct: 0, reteivaPct: 0, noObligado: false },
+    ];
+    assert.equal(matchTerceroDocumento(terceros, '900992331')?.id, 't1');
+    assert.equal(matchTerceroDocumento(terceros, '860002118')?.id, 't2');
+    assert.equal(matchTerceroDocumento(terceros, '8001942203')?.id, 't3');
+    assert.equal(matchTerceroDocumento(terceros, '103693104'), undefined);
+
+    const unidades: Unidad[] = [
+      { id: 'u1', empresaId: 'e1', torre: 'Torre 2', numero: '203', codigoUnidad: 'T2-APTO 203', tipo: 'APARTAMENTO', area: 65, coeficiente: 0.47, propietarioId: 't4' },
+      { id: 'u2', empresaId: 'e1', torre: 'Locales', numero: '03', codigoUnidad: 'LOCAL 03', tipo: 'LOCAL', area: 80, coeficiente: 0.8, propietarioId: 't1' },
+      { id: 'u3', empresaId: 'e1', torre: 'Torre 1', numero: '101', codigoUnidad: 'T1-APTO 101', tipo: 'APARTAMENTO', area: 65, coeficiente: 0.5, propietarioId: 't4' },
+      { id: 'u4', empresaId: 'e1', torre: 'Torre 2', numero: '101', codigoUnidad: 'T2-APTO 101', tipo: 'APARTAMENTO', area: 65, coeficiente: 0.5, propietarioId: 't4' },
+    ];
+    assert.equal(matchUnidadCodigo(unidades, 'T2-203')?.id, 'u1');
+    assert.equal(matchUnidadCodigo(unidades, 'Torre 2-203')?.id, 'u1');
+    assert.equal(matchUnidadCodigo(unidades, 'LOCAL-03')?.id, 'u2');
+    assert.equal(matchUnidadCodigo(unidades, 'Local 03')?.id, 'u2');
+    assert.equal(matchUnidadCodigo(unidades, '101'), undefined);
   });
 });
