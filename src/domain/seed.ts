@@ -445,6 +445,14 @@ function lineasCompra(
 }
 
 export function cuotaMensual(empresa: Copropiedad, unidad: Unidad): number {
+  const modo = empresa.modoLiquidacion ?? 'COEFICIENTE';
+  if (modo === 'CUOTA_FIJA') {
+    return Math.max(0, Math.round(empresa.cuotaFijaMensual ?? 0));
+  }
+  if (modo === 'CUOTA_POR_UNIDAD') {
+    const individual = unidad.cuotaFijaMensual ?? 0;
+    return Math.max(0, Math.round(individual > 0 ? individual : (empresa.cuotaFijaMensual ?? 0)));
+  }
   return round100(((empresa.presupuestoAnual / 12) * unidad.coeficiente) / 100);
 }
 

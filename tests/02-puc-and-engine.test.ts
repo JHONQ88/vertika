@@ -21,7 +21,7 @@ import {
   trasladoFondoObjetivo,
   validarAsiento,
 } from '../src/domain/engine';
-import { buildSeed } from '../src/domain/seed';
+import { buildSeed, cuotaMensual } from '../src/domain/seed';
 import type { Comprobante, Unidad } from '../src/domain/types';
 
 describe('Módulo 02 · Catálogo PUC ESAL, motor contable y cartera', () => {
@@ -259,5 +259,20 @@ describe('Módulo 02 · Catálogo PUC ESAL, motor contable y cartera', () => {
       saldoCuenta(conApertura, empresa, '111010', 'todos'),
     );
     assert.equal(saldoReservaFondo(seed.comprobantes, empresa), saldoCuenta(seed.comprobantes, empresa, '330505', 'todos'));
+  });
+
+  it('cuotaMensual respeta COEFICIENTE, CUOTA_FIJA y CUOTA_POR_UNIDAD', () => {
+    const unidad = { ...unidades[0], coeficiente: 5, cuotaFijaMensual: 350000 };
+    const unidadSinIndividual = { ...unidades[0], coeficiente: 5, cuotaFijaMensual: 0 };
+
+    const empCoef = { ...empresa, presupuestoAnual: 120_000_000, modoLiquidacion: 'COEFICIENTE' as const };
+    assert.equal(cuotaMensual(empCoef, unidad), 500_000);
+
+    const empFija = { ...empresa, modoLiquidacion: 'CUOTA_FIJA' as const, cuotaFijaMensual: 280_000 };
+    assert.equal(cuotaMensual(empFija, unidad), 280_000);
+
+    const empPorUnidad = { ...empresa, modoLiquidacion: 'CUOTA_POR_UNIDAD' as const, cuotaFijaMensual: 280_000 };
+    assert.equal(cuotaMensual(empPorUnidad, unidad), 350_000);
+    assert.equal(cuotaMensual(empPorUnidad, unidadSinIndividual), 280_000);
   });
 });

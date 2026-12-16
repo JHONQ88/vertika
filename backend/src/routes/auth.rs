@@ -302,7 +302,7 @@ pub async fn auth_forgot_password(
 
     let base_url = normalize_portal_base_url(req.reset_base_url.as_deref().unwrap_or(""));
 
-    let email_cfg = mailer::EmailConfig::from_env("Vértika <soporte@vertika.co>");
+    let email_cfg = mailer::EmailConfig::from_env("Vértika <soporte@vertikaph.com>");
     if !email_cfg.is_configured() {
         tracing::warn!(
             "Recuperación de contraseña solicitada para {email}, pero no hay proveedor de correo configurado"
@@ -315,61 +315,67 @@ pub async fn auth_forgot_password(
         })));
     }
 
-    if let Ok(Some((uid, user_email, user_nombre, ver))) =
-        state.store.find_user_for_password_reset(&email).await
-    {
-        if let Ok(tok) = auth::issue_password_reset_token(&uid, &user_email, ver) {
-            let reset_url = format!("{base_url}/?reset_token={}", repo::url_encode_component(&tok));
-            match reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(12))
-                .build()
-            {
-                Ok(client) => {
-                    let html = format!(
-                        "<div style=\"font-family:Inter,Arial,sans-serif;background:#F8F8F7;padding:24px;color:#0F172A;\">\
-                          <div style=\"max-width:520px;margin:0 auto;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:10px;padding:28px;\">\
-                            <div style=\"font-size:12px;color:#108A5E;font-weight:700;letter-spacing:0.04em;\">VÉRTIKA · RECUPERACIÓN DE ACCESO</div>\
-                            <h2 style=\"margin:8px 0 12px;font-size:20px;\">Restablece tu contraseña</h2>\
-                            <p style=\"margin:0 0 14px;font-size:14px;color:#334155;\">Hola {}, recibimos una solicitud para restablecer la contraseña de tu cuenta <strong>{}</strong>.</p>\
-                            <a href=\"{}\" style=\"display:inline-block;background:#108A5E;color:#FFFFFF;text-decoration:none;font-weight:600;padding:12px 18px;border-radius:8px;font-size:14px;\">Crear nueva contraseña</a>\
-                            <p style=\"margin:16px 0 0;font-size:12px;color:#64748B;\">Este enlace vence en 30 minutos. Si no solicitaste este cambio, ignora este correo.</p>\
-                          </div>\
-                        </div>",
-                        esc_html(&user_nombre),
-                        esc_html(&user_email),
-                        esc_html(&reset_url),
-                    );
-                    match mailer::send_email(
-                        &client,
-                        &email_cfg,
-                        &user_email,
-                        "Restablece tu contraseña en Vértika",
-                        &html,
-                    )
-                    .await
-                    {
-                        Ok(msg_id) => {
-                            tracing::info!(
-                                "Correo de recuperación enviado vía {} a {} (id={:?})",
-                                email_cfg.mode_label(),
-                                user_email,
-                                msg_id
-                            );
-                        }
-                        Err(err) => {
-                            tracing::error!(
-                                "Error enviando correo de recuperación vía {} a {}: {}",
-                                email_cfg.mode_label(),
-                                user_email,
-                                err
-                            );
+    match state.store.find_user_for_password_reset(&email).await {
+        Ok(Some((uid, user_email, user_nombre, ver))) => {
+            if let Ok(tok) = auth::issue_password_reset_token(&uid, &user_email, ver) {
+                let reset_url = format!("{base_url}/?reset_token={}", repo::url_encode_component(&tok));
+                match reqwest::Client::builder()
+                    .timeout(std::time::Duration::from_secs(12))
+                    .build()
+                {
+                    Ok(client) => {
+                        let html = format!(
+                            "<div style=\"font-family:Inter,Arial,sans-serif;background:#F8F8F7;padding:24px;color:#0F172A;\">\
+                              <div style=\"max-width:520px;margin:0 auto;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:10px;padding:28px;\">\
+                                <div style=\"font-size:12px;color:#108A5E;font-weight:700;letter-spacing:0.04em;\">VÉRTIKA · RECUPERACIÓN DE ACCESO</div>\
+                                <h2 style=\"margin:8px 0 12px;font-size:20px;\">Restablece tu contraseña</h2>\
+                                <p style=\"margin:0 0 14px;font-size:14px;color:#334155;\">Hola {}, recibimos una solicitud para restablecer la contraseña de tu cuenta <strong>{}</strong>.</p>\
+                                <a href=\"{}\" style=\"display:inline-block;background:#108A5E;color:#FFFFFF;text-decoration:none;font-weight:600;padding:12px 18px;border-radius:8px;font-size:14px;\">Crear nueva contraseña</a>\
+                                <p style=\"margin:16px 0 0;font-size:12px;color:#64748B;\">Este enlace vence en 30 minutos. Si no solicitaste este cambio, ignora este correo.</p>\
+                              </div>\
+                            </div>",
+                            esc_html(&user_nombre),
+                            esc_html(&user_email),
+                            esc_html(&reset_url),
+                        );
+                        match mailer::send_email(
+                            &client,
+                            &email_cfg,
+                            &user_email,
+                            "Restablece tu contraseña en Vértika",
+                            &html,
+                        )
+                        .await
+                        {
+                            Ok(msg_id) => {
+                                tracing::info!(
+                                    "Correo de recuperación enviado vía {} a {} (id={:?})",
+                                    email_cfg.mode_label(),
+                                    user_email,
+                                    msg_id
+                                );
+                            }
+                            Err(err) => {
+                                tracing::error!(
+                                    "Error enviando correo de recuperación vía {} a {}: {}",
+                                    email_cfg.mode_label(),
+                                    user_email,
+                                    err
+                                );
+                            }
                         }
                     }
-                }
-                Err(err) => {
-                    tracing::error!("No se pudo inicializar cliente HTTP para correo: {err}");
+                    Err(err) => {
+                        tracing::error!("No se pudo inicializar cliente HTTP para correo: {err}");
+                    }
                 }
             }
+        }
+        Ok(None) => {
+            tracing::warn!("Recuperación de contraseña omitida: correo no registrado ({email})");
+        }
+        Err(err) => {
+            tracing::error!("Error consultando usuario para recuperación ({email}): {err:?}");
         }
     }
 
@@ -479,7 +485,7 @@ pub async fn auth_create_user(
     let base_url = normalize_portal_base_url("");
     let tok = auth::issue_invitation_token(&user.id, &user.email, user.token_version)?;
     let invite_url = format!("{base_url}/?reset_token={}", repo::url_encode_component(&tok));
-    let email_cfg = mailer::EmailConfig::from_env("Vértika <soporte@vertika.co>");
+    let email_cfg = mailer::EmailConfig::from_env("Vértika <soporte@vertikaph.com>");
     let mut email_sent = false;
     if email_cfg.is_configured() {
         if let Ok(client) = reqwest::Client::builder()
@@ -545,7 +551,7 @@ pub async fn auth_invite_contador(
         .invite_contador(req, &ctx.user.id, &ctx.actor_label())
         .await?;
 
-    let email_cfg = mailer::EmailConfig::from_env("Vértika <soporte@vertika.co>");
+    let email_cfg = mailer::EmailConfig::from_env("Vértika <soporte@vertikaph.com>");
     let mut email_sent = false;
     let mut invite_url_out: Option<String> = None;
 

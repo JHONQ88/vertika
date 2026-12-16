@@ -244,7 +244,7 @@ pub async fn email_status(
 ) -> Result<Json<Value>, ApiError> {
     let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_any_role(&[Role::Contador, Role::Administrador])?;
-    let cfg = mailer::EmailConfig::from_env("Vértika <soporte@vertika.co>");
+    let cfg = mailer::EmailConfig::from_env("Vértika <soporte@vertikaph.com>");
     Ok(Json(json!({
         "configured": cfg.is_configured(),
         "provider": cfg.mode_label(),
@@ -264,7 +264,7 @@ pub async fn email_test_send(
     if !to.contains('@') || to.len() < 5 {
         return Err(ApiError::unprocessable("Ingresa un correo de destino válido."));
     }
-    let cfg = mailer::EmailConfig::from_env("Vértika <soporte@vertika.co>");
+    let cfg = mailer::EmailConfig::from_env("Vértika <soporte@vertikaph.com>");
     if !cfg.is_configured() {
         return Ok(Json(json!({
             "ok": false,
