@@ -2432,16 +2432,13 @@ impl PostgresRepo {
             });
         }
 
-        let mut parsed_invoice = None;
-        let mut archivo_nombre = String::new();
+        let mut parsed_invoices: Vec<(String, crate::ubl::ParsedUblInvoice)> = Vec::new();
         for xf in &xml_files {
             if let Ok(p) = crate::ubl::parse_ubl_invoice(&xf.xml) {
-                parsed_invoice = Some(p);
-                archivo_nombre = xf.filename.clone();
-                break;
+                parsed_invoices.push((xf.filename.clone(), p));
             }
         }
-        let Some(parsed) = parsed_invoice else {
+        if parsed_invoices.is_empty() {
             return Ok(InboundEmailWebhookResponse {
                 ok: true,
                 status: "ERROR".into(),
@@ -2451,12 +2448,12 @@ impl PostgresRepo {
                 pre_asiento_id: None,
                 detail: "No se pudo interpretar un XML UBL 2.1 válido dentro de los adjuntos.".into(),
             });
-        };
+        }
 
         let mut tx = self.db.pool.begin().await?;
         Self::set_rls_bypass_tx(&mut tx, true).await?;
 
-        let adq_nit = crate::ubl::normalize_nit_base(&parsed.adquirente_nit);
+        let adq_nit = crate::ubl::normalize_nit_base(&parsed_invoices[0].1.adquirente_nit);
         let companies_rows = sqlx::query(
             "SELECT id, COALESCE(slug, id::text) AS slug, nit, periodo_actual,
                     COALESCE(inbound_remitentes_autorizados, '') AS allowed_senders
@@ -2499,71 +2496,47 @@ impl PostgresRepo {
 
         if !is_sender_authorized(&allowed_csv, &from_addr) {
             let detail = format!("Remitente no autorizado ({from_addr}).");
-            sqlx::query(
-                "INSERT INTO facturas_correo_recibidas (
-                    copropiedad_id, message_id, remitente, destinatario, asunto, archivo_nombre,
-                    numero_factura, cufe, emisor_nombre, emisor_nit, total, estado, detalle
-                 ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'IGNORADA',$12)
-                 ON CONFLICT (copropiedad_id, message_id) DO NOTHING",
-            )
-            .bind(company.uuid)
-            .bind(&msg_id)
-            .bind(&from_addr)
-            .bind(&to_addr)
-            .bind(&req.subject)
-            .bind(&archivo_nombre)
-            .bind(&parsed.numero)
-            .bind(&parsed.cufe)
-            .bind(&parsed.emisor)
-            .bind(&parsed.emisor_nit)
-            .bind(parsed.total)
-            .bind(&detail)
-            .execute(&mut *tx)
-            .await?;
+            for (idx, (archivo_nombre, parsed)) in parsed_invoices.iter().enumerate() {
+                let item_msg_id = if idx == 0 {
+                    msg_id.clone()
+                } else {
+                    format!("{msg_id}#{}", idx + 1)
+                };
+                sqlx::query(
+                    "INSERT INTO facturas_correo_recibidas (
+                        copropiedad_id, message_id, remitente, destinatario, asunto, archivo_nombre,
+                        numero_factura, cufe, emisor_nombre, emisor_nit, total, estado, detalle
+                     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'IGNORADA',$12)
+                     ON CONFLICT (copropiedad_id, message_id) DO NOTHING",
+                )
+                .bind(company.uuid)
+                .bind(&item_msg_id)
+                .bind(&from_addr)
+                .bind(&to_addr)
+                .bind(&req.subject)
+                .bind(archivo_nombre)
+                .bind(&parsed.numero)
+                .bind(&parsed.cufe)
+                .bind(&parsed.emisor)
+                .bind(&parsed.emisor_nit)
+                .bind(parsed.total)
+                .bind(&detail)
+                .execute(&mut *tx)
+                .await?;
+            }
             tx.commit().await?;
+            let first = &parsed_invoices[0].1;
             return Ok(InboundEmailWebhookResponse {
                 ok: true,
                 status: "IGNORADA".into(),
                 company_id: Some(company_slug),
-                numero_factura: Some(parsed.numero),
-                cufe: parsed.cufe,
+                numero_factura: Some(first.numero.clone()),
+                cufe: first.cufe.clone(),
                 pre_asiento_id: None,
                 detail,
             });
         }
 
-        let dup_row = sqlx::query(
-            "SELECT numero_factura, cufe, pre_asiento_id::text AS pre_asiento_id
-               FROM facturas_correo_recibidas
-              WHERE copropiedad_id = $1
-                AND (
-                    message_id = $2
-                    OR (estado = 'RADICADA' AND $3::text IS NOT NULL AND $3 <> '' AND cufe = $3)
-                )
-              LIMIT 1",
-        )
-        .bind(company.uuid)
-        .bind(&msg_id)
-        .bind(&parsed.cufe)
-        .fetch_optional(&mut *tx)
-        .await?;
-        if let Some(dup) = dup_row {
-            let num: String = dup.try_get("numero_factura")?;
-            let cufe: Option<String> = dup.try_get("cufe")?;
-            let pre_id: Option<String> = dup.try_get("pre_asiento_id")?;
-            tx.commit().await?;
-            return Ok(InboundEmailWebhookResponse {
-                ok: true,
-                status: "DUPLICADA".into(),
-                company_id: Some(company_slug),
-                numero_factura: Some(num),
-                cufe,
-                pre_asiento_id: pre_id,
-                detail: "Factura ya radicada previamente (deduplicada por CUFE / Message-ID).".into(),
-            });
-        }
-
-        let emisor_base_nit = crate::ubl::normalize_nit_base(&parsed.emisor_nit);
         let tp_rows = sqlx::query(
             "SELECT id, COALESCE(clave_externa, id::text) AS ext_id, documento,
                     retefuente_pct, reteica_pct, reteiva_pct
@@ -2574,117 +2547,195 @@ impl PostgresRepo {
         .fetch_all(&mut *tx)
         .await?;
 
-        let existing_tp = tp_rows.iter().find(|r| {
-            let doc: String = r.try_get("documento").unwrap_or_default();
-            !emisor_base_nit.is_empty() && crate::ubl::normalize_nit_base(&doc) == emisor_base_nit
-        });
+        let mut tp_cache: Vec<(Uuid, String, String, Decimal, Decimal, Decimal)> = tp_rows
+            .iter()
+            .filter_map(|r| {
+                Some((
+                    r.try_get("id").ok()?,
+                    r.try_get("ext_id").ok()?,
+                    r.try_get("documento").unwrap_or_default(),
+                    r.try_get("retefuente_pct").unwrap_or(Decimal::ZERO),
+                    r.try_get("reteica_pct").unwrap_or(Decimal::ZERO),
+                    r.try_get("reteiva_pct").unwrap_or(Decimal::ZERO),
+                ))
+            })
+            .collect();
 
-        let (tp_uuid, tp_id_str, tp_rates) = if let Some(tp) = existing_tp {
-            let id: Uuid = tp.try_get("id")?;
-            // QA v3 #2: las líneas viajan con la clave externa (como en todo el
-            // sistema); con el UUID quedaban huérfanas en Proveedores por pagar.
-            let ext_id: String = tp.try_get("ext_id")?;
-            let rf: Decimal = tp.try_get("retefuente_pct")?;
-            let ri: Decimal = tp.try_get("reteica_pct")?;
-            let riva: Decimal = tp.try_get("reteiva_pct")?;
-            (id, ext_id, Some((rf, ri, riva)))
-        } else {
-            let new_tp_id = Uuid::new_v4();
-            let ext_tp = format!("t-inb-{}", new_tp_id);
-            sqlx::query(
-                "INSERT INTO terceros (
-                    id, clave_externa, copropiedad_id, tipo, nombre, documento, email,
-                    retefuente_pct, reteica_pct, reteiva_pct, regimen_especial, no_obligado,
-                    tipo_documento, direccion, codigo_dane_mpio
-                 ) VALUES ($1,$2,$3,'PROVEEDOR',$4,$5,$6,0,0,0,FALSE,FALSE,'31','Dirección por actualizar','11001')",
+        let mut radicadas: usize = 0;
+        let mut duplicadas: usize = 0;
+        let mut first_radicada: Option<(String, Option<String>, String)> = None;
+        let mut first_dup: Option<(String, Option<String>, Option<String>)> = None;
+
+        for (idx, (archivo_nombre, parsed)) in parsed_invoices.iter().enumerate() {
+            let item_msg_id = if idx == 0 {
+                msg_id.clone()
+            } else {
+                format!("{msg_id}#{}", idx + 1)
+            };
+
+            let dup_row = sqlx::query(
+                "SELECT numero_factura, cufe, pre_asiento_id::text AS pre_asiento_id
+                   FROM facturas_correo_recibidas
+                  WHERE copropiedad_id = $1
+                    AND (
+                        message_id = $2
+                        OR (estado = 'RADICADA' AND $3::text IS NOT NULL AND $3 <> '' AND cufe = $3)
+                    )
+                  LIMIT 1",
             )
-            .bind(new_tp_id)
-            .bind(&ext_tp)
             .bind(company.uuid)
-            .bind(&parsed.emisor)
-            .bind(&parsed.emisor_nit)
-            .bind(&from_addr)
+            .bind(&item_msg_id)
+            .bind(&parsed.cufe)
+            .fetch_optional(&mut *tx)
+            .await?;
+
+            if let Some(dup) = dup_row {
+                duplicadas += 1;
+                if first_dup.is_none() {
+                    let num: String = dup.try_get("numero_factura")?;
+                    let cufe: Option<String> = dup.try_get("cufe")?;
+                    let pre_id: Option<String> = dup.try_get("pre_asiento_id")?;
+                    first_dup = Some((num, cufe, pre_id));
+                }
+                continue;
+            }
+
+            let emisor_base_nit = crate::ubl::normalize_nit_base(&parsed.emisor_nit);
+            let existing_tp = tp_cache.iter().find(|(_, _, doc, _, _, _)| {
+                !emisor_base_nit.is_empty() && crate::ubl::normalize_nit_base(doc) == emisor_base_nit
+            }).cloned();
+
+            let (tp_uuid, tp_id_str, tp_rates) = if let Some((id, ext_id, _, rf, ri, riva)) = existing_tp {
+                (id, ext_id, Some((rf, ri, riva)))
+            } else {
+                let new_tp_id = Uuid::new_v4();
+                let ext_tp = format!("t-inb-{}", new_tp_id);
+                sqlx::query(
+                    "INSERT INTO terceros (
+                        id, clave_externa, copropiedad_id, tipo, nombre, documento, email,
+                        retefuente_pct, reteica_pct, reteiva_pct, regimen_especial, no_obligado,
+                        tipo_documento, direccion, codigo_dane_mpio
+                     ) VALUES ($1,$2,$3,'PROVEEDOR',$4,$5,$6,0,0,0,FALSE,FALSE,'31','Dirección por actualizar','11001')",
+                )
+                .bind(new_tp_id)
+                .bind(&ext_tp)
+                .bind(company.uuid)
+                .bind(&parsed.emisor)
+                .bind(&parsed.emisor_nit)
+                .bind(&from_addr)
+                .execute(&mut *tx)
+                .await?;
+                tp_cache.push((
+                    new_tp_id,
+                    ext_tp.clone(),
+                    parsed.emisor_nit.clone(),
+                    Decimal::ZERO,
+                    Decimal::ZERO,
+                    Decimal::ZERO,
+                ));
+                (new_tp_id, ext_tp, None)
+            };
+
+            let lines = build_ubl_pre_entry_lines(parsed, Some(&tp_id_str), tp_rates);
+            let lineas_json = serde_json::to_value(&lines).unwrap_or_else(|_| json!([]));
+            let pre_uuid = Uuid::new_v4();
+            let pre_ext = format!("pre-inb-{pre_uuid}");
+            let fecha = parse_date(&parsed.fecha).unwrap_or_else(|_| Utc::now().date_naive());
+            let pre_periodo = company_periodo.clone();
+            let doc_json =
+                crate::repo::ubl_documento_json(parsed, &lines, &from_addr, &req.subject);
+            let notas_json = json!([]);
+
+            sqlx::query(
+                "INSERT INTO pre_asientos (
+                    id, clave_externa, copropiedad_id, periodo, tipo_documento, fecha,
+                    agente, confianza, tercero_id, unidad_id, rubro_id, descripcion,
+                    documento_json, lineas_json, estado, notas
+                 ) VALUES ($1,$2,$3,$4,'CC',$5,$6,98,$7,NULL,NULL,$8,$9,$10,'PENDIENTE',$11)",
+            )
+            .bind(pre_uuid)
+            .bind(&pre_ext)
+            .bind(company.uuid)
+            .bind(&pre_periodo)
+            .bind(fecha)
+            .bind(format!("Correo DIAN ({archivo_nombre})"))
+            .bind(tp_uuid)
+            .bind(&parsed.descripcion)
+            .bind(&doc_json)
+            .bind(&lineas_json)
+            .bind(&notas_json)
             .execute(&mut *tx)
             .await?;
-            (new_tp_id, ext_tp, None)
-        };
 
-        let lines = build_ubl_pre_entry_lines(&parsed, Some(&tp_id_str), tp_rates);
-        let lineas_json = serde_json::to_value(&lines).unwrap_or_else(|_| json!([]));
-        let pre_uuid = Uuid::new_v4();
-        let pre_ext = format!("pre-inb-{pre_uuid}");
-        let fecha = parse_date(&parsed.fecha).unwrap_or_else(|_| Utc::now().date_naive());
-        let pre_periodo = if parsed.fecha.len() >= 7 {
-            parsed.fecha[..7].to_string()
-        } else {
-            company_periodo
-        };
-        let doc_json =
-            crate::repo::ubl_documento_json(&parsed, &lines, &from_addr, &req.subject);
-        let notas_json = json!([]);
+            sqlx::query(
+                "INSERT INTO facturas_correo_recibidas (
+                    copropiedad_id, message_id, remitente, destinatario, asunto, archivo_nombre,
+                    numero_factura, cufe, emisor_nombre, emisor_nit, total, pre_asiento_id, estado, detalle
+                 ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'RADICADA',$13)",
+            )
+            .bind(company.uuid)
+            .bind(&item_msg_id)
+            .bind(&from_addr)
+            .bind(&to_addr)
+            .bind(&req.subject)
+            .bind(archivo_nombre)
+            .bind(&parsed.numero)
+            .bind(&parsed.cufe)
+            .bind(&parsed.emisor)
+            .bind(&parsed.emisor_nit)
+            .bind(parsed.total)
+            .bind(pre_uuid)
+            .bind("Pre-asiento radicado automáticamente en Bandeja.")
+            .execute(&mut *tx)
+            .await?;
 
-        sqlx::query(
-            "INSERT INTO pre_asientos (
-                id, clave_externa, copropiedad_id, periodo, tipo_documento, fecha,
-                agente, confianza, tercero_id, unidad_id, rubro_id, descripcion,
-                documento_json, lineas_json, estado, notas
-             ) VALUES ($1,$2,$3,$4,'CC',$5,$6,98,$7,NULL,NULL,$8,$9,$10,'PENDIENTE',$11)",
-        )
-        .bind(pre_uuid)
-        .bind(&pre_ext)
-        .bind(company.uuid)
-        .bind(&pre_periodo)
-        .bind(fecha)
-        .bind(format!("Correo DIAN ({archivo_nombre})"))
-        .bind(tp_uuid)
-        .bind(&parsed.descripcion)
-        .bind(&doc_json)
-        .bind(&lineas_json)
-        .bind(&notas_json)
-        .execute(&mut *tx)
-        .await?;
+            let _ = Self::insert_audit_tx(
+                &mut tx,
+                &company,
+                "Correo DIAN",
+                "Radicó factura electrónica por correo",
+                &format!("{} · {} ({})", parsed.numero, parsed.emisor, from_addr),
+            )
+            .await?;
 
-        sqlx::query(
-            "INSERT INTO facturas_correo_recibidas (
-                copropiedad_id, message_id, remitente, destinatario, asunto, archivo_nombre,
-                numero_factura, cufe, emisor_nombre, emisor_nit, total, pre_asiento_id, estado, detalle
-             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'RADICADA',$13)",
-        )
-        .bind(company.uuid)
-        .bind(&msg_id)
-        .bind(&from_addr)
-        .bind(&to_addr)
-        .bind(&req.subject)
-        .bind(&archivo_nombre)
-        .bind(&parsed.numero)
-        .bind(&parsed.cufe)
-        .bind(&parsed.emisor)
-        .bind(&parsed.emisor_nit)
-        .bind(parsed.total)
-        .bind(pre_uuid)
-        .bind("Pre-asiento radicado automáticamente en Bandeja.")
-        .execute(&mut *tx)
-        .await?;
-
-        let _ = Self::insert_audit_tx(
-            &mut tx,
-            &company,
-            "Correo DIAN",
-            "Radicó factura electrónica por correo",
-            &format!("{} · {} ({})", parsed.numero, parsed.emisor, from_addr),
-        )
-        .await?;
+            radicadas += 1;
+            if first_radicada.is_none() {
+                first_radicada = Some((
+                    parsed.numero.clone(),
+                    parsed.cufe.clone(),
+                    pre_uuid.to_string(),
+                ));
+            }
+        }
 
         tx.commit().await?;
 
+        if let Some((numero, cufe, pre_id)) = first_radicada {
+            let detail = if radicadas == 1 {
+                "Factura radicada como pre-asiento en Bandeja.".to_string()
+            } else {
+                format!("{radicadas} factura(s) radicada(s) automáticamente en Bandeja.")
+            };
+            return Ok(InboundEmailWebhookResponse {
+                ok: true,
+                status: "RADICADA".into(),
+                company_id: Some(company_slug),
+                numero_factura: Some(numero),
+                cufe,
+                pre_asiento_id: Some(pre_id),
+                detail,
+            });
+        }
+
+        let (num, cufe, pre_id) = first_dup.unwrap_or_default();
         Ok(InboundEmailWebhookResponse {
             ok: true,
-            status: "RADICADA".into(),
+            status: "DUPLICADA".into(),
             company_id: Some(company_slug),
-            numero_factura: Some(parsed.numero),
-            cufe: parsed.cufe,
-            pre_asiento_id: Some(pre_uuid.to_string()),
-            detail: "Factura radicada como pre-asiento en Bandeja.".into(),
+            numero_factura: if num.is_empty() { None } else { Some(num) },
+            cufe,
+            pre_asiento_id: pre_id,
+            detail: format!("Factura ya radicada previamente ({duplicadas} duplicada(s) por CUFE / Message-ID)."),
         })
     }
 }

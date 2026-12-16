@@ -7643,6 +7643,99 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn inbound_invoice_webhook_processes_multiple_attachments_in_single_email() {
+        use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+
+        let router = build_router(Arc::new(AppState::demo_for_tests()));
+        let make_xml = |num: &str, cufe: &str, fecha: &str| {
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<AttachedDocument xmlns="urn:oasis:names:specification:ubl:schema:xsd:AttachedDocument-2">
+  <cac:Attachment><cac:ExternalReference><cbc:Description><![CDATA[
+    <Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2">
+      <cbc:ID>{num}</cbc:ID>
+      <cbc:UUID>{cufe}</cbc:UUID>
+      <cbc:IssueDate>{fecha}</cbc:IssueDate>
+      <cac:AccountingSupplierParty><cac:Party><cac:PartyTaxScheme>
+        <cbc:RegistrationName>Vigilancia Multi SAS</cbc:RegistrationName>
+        <cbc:CompanyID schemeID="1">900777888</cbc:CompanyID>
+      </cac:PartyTaxScheme></cac:Party></cac:AccountingSupplierParty>
+      <cac:LegalMonetaryTotal><cbc:LineExtensionAmount>400000.00</cbc:LineExtensionAmount><cbc:PayableAmount>400000.00</cbc:PayableAmount></cac:LegalMonetaryTotal>
+      <cac:InvoiceLine><cbc:ID>1</cbc:ID><cbc:LineExtensionAmount>400000.00</cbc:LineExtensionAmount><cac:Item><cbc:Description>Servicio mensual</cbc:Description></cac:Item></cac:InvoiceLine>
+    </Invoice>
+  ]]></cbc:Description></cac:ExternalReference></cac:Attachment>
+</AttachedDocument>"#
+            )
+        };
+
+        let b1 = BASE64.encode(make_xml("FE-M1", "cufe-multi-1", "2026-10-15").as_bytes());
+        let b2 = BASE64.encode(make_xml("FE-M2", "cufe-multi-2", "2026-10-16").as_bytes());
+
+        let res = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/webhooks/inbound-invoice")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "to": "altavista@facturas.vertikaph.com",
+                            "from": "admin@altavista.co",
+                            "subject": "2 facturas adjuntas",
+                            "messageId": "msg-multi-1",
+                            "attachments": [
+                                { "filename": "f1.xml", "contentType": "application/xml", "contentBase64": b1 },
+                                { "filename": "f2.xml", "contentType": "application/xml", "contentBase64": b2 }
+                            ]
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let j = json_body(res).await;
+        assert_eq!(j["status"], "RADICADA");
+
+        let list_res = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/companies/altavista/inbound-invoices")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(list_res.status(), StatusCode::OK);
+        let list_json = json_body(list_res).await;
+        let items = list_json["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+
+        let tok_cont = login_as(&router, "contador@vertika.co").await;
+        let boot = router
+            .oneshot(
+                Request::get("/api/v1/bootstrap?companyId=altavista")
+                    .header("authorization", format!("Bearer {tok_cont}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(boot.status(), StatusCode::OK);
+        let boot_json = json_body(boot).await;
+        let pres = boot_json["estado"]["preAsientos"].as_array().unwrap();
+        let rad = pres
+            .iter()
+            .filter(|p| {
+                let num = p["documento"]["numero"].as_str().unwrap_or("");
+                num == "FE-M1" || num == "FE-M2"
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(rad.len(), 2);
+        assert!(rad.iter().all(|p| p["periodo"].as_str() == Some("2026-11")));
+    }
+
+    #[tokio::test]
     async fn admin_can_invite_contador_scoped_without_company_quota() {
         let router = build_router(Arc::new(AppState::demo_for_tests_with_auth(true)));
         let tok_admin = login_as(&router, "admin@vertika.co").await;

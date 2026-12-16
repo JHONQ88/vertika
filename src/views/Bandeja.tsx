@@ -2,11 +2,11 @@ import { useEffect, useState } from 'react';
 import { apiEnabled, getCompanyInboundInvoicesApi, type CompanyInboundInvoicesResponse } from '../api';
 import type { Linea, PreAsiento } from '../domain/types';
 import { CUENTAS, CUENTA_MAP } from '../domain/puc';
-import { fmtFecha, fmtMoney, fmtPeriodo } from '../domain/format';
+import { fmtFecha, fmtFechaHora, fmtMoney, fmtPeriodo } from '../domain/format';
 import { esPeriodoBloqueado, tercerosDe, acciones, tienePermiso, useAuth } from '../store';
 import { totalesLineas, validarAsiento } from '../domain/engine';
 import type { VistaProps } from '../ui-types';
-import { Badge, Btn, Empty, ProgressBar } from '../components/ui';
+import { Badge, Btn, Card, Empty, ProgressBar, ViewHeader } from '../components/ui';
 import { Icon } from '../components/Icon';
 import { DocumentoView } from '../components/Documento';
 import { CargarFacturaModal } from '../components/CargarFacturaModal';
@@ -26,8 +26,40 @@ let manualLineSeq = 0;
  * (remitentes autorizados, historial) vive en Ajustes, pero el correo debe
  * verse donde el contador trabaja — aquí llegan radicadas las facturas.
  */
-function BuzonBanner({ empresaId, toast }: { empresaId: string; toast: VistaProps['toast'] }) {
+function BuzonBanner({
+  empresaId,
+  tienePendientes,
+  toast,
+}: {
+  empresaId: string;
+  tienePendientes: boolean;
+  toast: VistaProps['toast'];
+}) {
   const [data, setData] = useState<CompanyInboundInvoicesResponse | null>(null);
+  const [cargando, setCargando] = useState(false);
+  const [mostrarHistorial, setMostrarHistorial] = useState(!tienePendientes);
+
+  const cargar = async (avisar = false) => {
+    if (!apiEnabled) return;
+    setCargando(true);
+    try {
+      const res = await getCompanyInboundInvoicesApi(empresaId);
+      setData(res);
+      if (avisar) {
+        toast({
+          tone: 'ok',
+          title: 'Buzón actualizado',
+          msg: `${res.items.length} correo(s) registrado(s).`,
+        });
+      }
+    } catch {
+      if (avisar) {
+        toast({ tone: 'error', title: 'No se pudo actualizar el buzón' });
+      }
+    } finally {
+      setCargando(false);
+    }
+  };
 
   useEffect(() => {
     if (!apiEnabled) return;
@@ -52,40 +84,113 @@ function BuzonBanner({ empresaId, toast }: { empresaId: string; toast: VistaProp
   };
 
   return (
-    <div
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 10,
-        flexWrap: 'wrap',
-        padding: '10px 14px',
-        marginBottom: 12,
-        borderRadius: 10,
-        border: '1px solid var(--line)',
-        background: 'var(--surface-2)',
-        fontSize: 13,
-      }}
-    >
-      <span className="entry-icon">
-        <Icon name="receipt" size={16} />
-      </span>
-      <div style={{ flex: '1 1 320px', minWidth: 240 }}>
-        <strong>Buzón de facturas de este conjunto: </strong>
-        <span className="mono" style={{ wordBreak: 'break-all' }}>
-          {data.inboundAddress}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 12 }}>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 10,
+          flexWrap: 'wrap',
+          padding: '10px 14px',
+          borderRadius: 10,
+          border: '1px solid var(--line)',
+          background: 'var(--surface-2)',
+          fontSize: 13,
+        }}
+      >
+        <span className="entry-icon">
+          <Icon name="receipt" size={16} />
         </span>
-        <div style={{ color: 'var(--muted)', marginTop: 2 }}>
-          Pide a tus proveedores copiar este correo con el XML adjunto al enviarte una factura
-          electrónica: llega radicada aquí, en la Bandeja, para tu revisión. La configuración de
-          remitentes autorizados está en Ajustes → Buzón de Facturas Electrónicas.
+        <div style={{ flex: '1 1 320px', minWidth: 240 }}>
+          <strong>Buzón de facturas de este conjunto: </strong>
+          <span className="mono" style={{ wordBreak: 'break-all' }}>
+            {data.inboundAddress}
+          </span>
+          <div style={{ color: 'var(--muted)', marginTop: 2 }}>
+            Pide a tus proveedores copiar este correo con el XML/ZIP DIAN al enviarte una factura
+            electrónica: llega radicada aquí, en la Bandeja, para tu revisión. Los remitentes
+            autorizados se configuran en Ajustes → Buzón de Facturas Electrónicas.
+          </div>
         </div>
+        <Badge tone={data.inboundConfigured ? 'ok' : 'warn'}>
+          {data.inboundConfigured ? 'Dominio activo' : 'Pendiente dominio'}
+        </Badge>
+        <Btn size="xs" variant="outline" onClick={copiar}>
+          Copiar correo
+        </Btn>
+        <Btn size="xs" variant="ghost" disabled={cargando} onClick={() => void cargar(true)}>
+          {cargando ? 'Actualizando…' : 'Actualizar'}
+        </Btn>
+        {data.items.length > 0 && (
+          <Btn
+            size="xs"
+            variant="ghost"
+            onClick={() => setMostrarHistorial((v) => !v)}
+          >
+            {mostrarHistorial ? `Ocultar historial (${data.items.length})` : `Ver historial (${data.items.length})`}
+          </Btn>
+        )}
       </div>
-      <Badge tone={data.inboundConfigured ? 'ok' : 'warn'}>
-        {data.inboundConfigured ? 'Dominio activo' : 'Pendiente dominio'}
-      </Badge>
-      <Btn size="xs" variant="outline" onClick={copiar}>
-        Copiar correo
-      </Btn>
+
+      {mostrarHistorial && data.items.length > 0 && (
+        <Card
+          title={`Últimas facturas recibidas por correo (${data.items.length})`}
+          subtitle="Registro de correos procesados por el buzón DIAN de esta copropiedad"
+        >
+          <div className="table-scroll">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Fecha</th>
+                  <th>Emisor / NIT</th>
+                  <th>Factura</th>
+                  <th>Remitente</th>
+                  <th style={{ textAlign: 'right' }}>Total</th>
+                  <th>Estado y detalle</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.items.map((it) => (
+                  <tr key={it.id}>
+                    <td className="mono">{fmtFechaHora(it.createdAt)}</td>
+                    <td>
+                      <strong>{it.emisorNombre || '—'}</strong>
+                      <div className="mono" style={{ fontSize: 11.5, color: 'var(--ink-2)' }}>
+                        {it.emisorNit}
+                      </div>
+                    </td>
+                    <td className="mono">{it.numeroFactura || '—'}</td>
+                    <td style={{ fontSize: 12 }}>{it.remitente}</td>
+                    <td className="mono" style={{ textAlign: 'right' }}>
+                      {fmtMoney(it.total)}
+                    </td>
+                    <td>
+                      <Badge
+                        tone={
+                          it.estado === 'RADICADA'
+                            ? 'ok'
+                            : it.estado === 'DUPLICADA'
+                              ? 'info'
+                              : it.estado === 'IGNORADA'
+                                ? 'warn'
+                                : 'error'
+                        }
+                      >
+                        {it.estado}
+                      </Badge>
+                      {it.detalle && (
+                        <div style={{ fontSize: 11.5, color: 'var(--ink-2)', marginTop: 3 }}>
+                          {it.detalle}
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
     </div>
   );
 }
@@ -105,21 +210,77 @@ export function Bandeja({
   const pendientes = estado.preAsientos.filter(
     (p) => p.empresaId === empresa.id && p.periodo === estado.periodo,
   );
+  const otrosPeriodosMap = new Map<string, number>();
+  for (const p of estado.preAsientos) {
+    if (p.empresaId === empresa.id && p.periodo !== estado.periodo) {
+      otrosPeriodosMap.set(p.periodo, (otrosPeriodosMap.get(p.periodo) ?? 0) + 1);
+    }
+  }
+  const otrosPeriodos = Array.from(otrosPeriodosMap.entries()).sort(([a], [b]) => b.localeCompare(a));
   const pre = pendientes.find((p) => p.id === seleccionado) ?? pendientes[0];
   const bloqueado = esPeriodoBloqueado(estado, estado.periodo);
   const puedeCargar = tienePermiso(user.rol, 'maestros') && !bloqueado;
   const terceros = tercerosDe(estado);
 
+  const header = (
+    <ViewHeader
+      icon="bot"
+      title="Facturas por contabilizar"
+      subtitle={`${empresa.nombreCorto} · ${fmtPeriodo(estado.periodo)} · ${pendientes.length} pendiente(s) en este periodo`}
+      actions={
+        puedeCargar ? (
+          <Btn variant="primary" size="sm" icon="plus" onClick={() => setModalFactura(true)}>
+            Cargar factura / ZIP / XML
+          </Btn>
+        ) : undefined
+      }
+    />
+  );
+
+  const alertaOtrosPeriodos =
+    otrosPeriodos.length > 0 ? (
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 10,
+          flexWrap: 'wrap',
+          padding: '10px 14px',
+          marginBottom: 12,
+          borderRadius: 10,
+          border: '1px solid #FDE68A',
+          background: '#FFFBEB',
+          color: '#92400E',
+          fontSize: 13,
+        }}
+      >
+        <span>
+          Tienes facturas radicadas pendientes en otro(s) periodo(s):{' '}
+          {otrosPeriodos.map(([per, cnt]) => `${fmtPeriodo(per)} (${cnt})`).join(', ')}.
+        </span>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          {otrosPeriodos.map(([per, cnt]) => (
+            <Btn key={per} size="xs" variant="primary" onClick={() => acciones.cambiarPeriodo(per)}>
+              Ir a {fmtPeriodo(per)} ({cnt})
+            </Btn>
+          ))}
+        </div>
+      </div>
+    ) : null;
+
   if (!pre) {
     return (
-      <>
-        <BuzonBanner empresaId={empresa.id} toast={toast} />
+      <div className="vista">
+        {header}
+        {alertaOtrosPeriodos}
+        <BuzonBanner empresaId={empresa.id} tienePendientes={false} toast={toast} />
         <Empty
           icon="check"
           title="Bandeja limpia"
           text={
             pendientes.length === 0
-              ? `No hay pre-asientos pendientes para ${fmtPeriodo(estado.periodo)}. Puedes cargar una factura XML DIAN o esperar a que los agentes de IA radiquen nuevos soportes.`
+              ? `No hay pre-asientos pendientes para ${fmtPeriodo(estado.periodo)}. Puedes cargar una factura XML/ZIP DIAN o esperar a que lleguen al buzón.`
               : 'No hay pre-asientos para este periodo.'
           }
           action={
@@ -141,7 +302,7 @@ export function Bandeja({
             toast={toast}
           />
         )}
-      </>
+      </div>
     );
   }
 
@@ -179,8 +340,10 @@ export function Bandeja({
   };
 
   return (
-    <>
-      <BuzonBanner empresaId={empresa.id} toast={toast} />
+    <div className="vista">
+      {header}
+      {alertaOtrosPeriodos}
+      <BuzonBanner empresaId={empresa.id} tienePendientes toast={toast} />
       <div className="tray">
         <aside className="tray-list">
         <div className="tray-list-head">
@@ -415,6 +578,6 @@ export function Bandeja({
         />
       )}
       </div>
-    </>
+    </div>
   );
 }
