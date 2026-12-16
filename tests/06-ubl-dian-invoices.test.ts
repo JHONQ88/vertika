@@ -1,10 +1,12 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { deflateRawSync } from 'node:zlib';
 import {
   EJEMPLO_XML_DIAN_UBL,
   buscarTerceroPorNit,
   construirAsientoFactura,
   construirDocumentoFactura,
+  extraerXmlDeZipDian,
   normalizarNitBase,
   parsearFacturaXmlUbl,
   sugerirCuentaGasto,
@@ -80,5 +82,64 @@ describe('Módulo 06 · Ingesta de facturas XML UBL 2.1 DIAN y pre-asientos', ()
     });
     assert.equal(doc.total, fac.total);
     assert.equal(doc.numero, fac.numero);
+  });
+
+  it('extrae XML AttachedDocument desde un .zip DIAN (DEFLATE y STORE) y rechaza ZIP sin XML', async () => {
+    const buildZip = (entries: Array<{ name: string; data: Uint8Array; compress: boolean }>) => {
+      const localChunks: Buffer[] = [];
+      const cdChunks: Buffer[] = [];
+      let offset = 0;
+      for (const e of entries) {
+        const nameBuf = Buffer.from(e.name, 'utf-8');
+        const method = e.compress ? 8 : 0;
+        const payload = e.compress ? deflateRawSync(e.data) : Buffer.from(e.data);
+
+        const lh = Buffer.alloc(30);
+        lh.writeUInt32LE(0x04034b50, 0);
+        lh.writeUInt16LE(20, 4);
+        lh.writeUInt16LE(method, 8);
+        lh.writeUInt32LE(payload.length, 18);
+        lh.writeUInt32LE(e.data.length, 22);
+        lh.writeUInt16LE(nameBuf.length, 26);
+
+        const cd = Buffer.alloc(46);
+        cd.writeUInt32LE(0x02014b50, 0);
+        cd.writeUInt16LE(20, 4);
+        cd.writeUInt16LE(20, 6);
+        cd.writeUInt16LE(method, 10);
+        cd.writeUInt32LE(payload.length, 20);
+        cd.writeUInt32LE(e.data.length, 24);
+        cd.writeUInt16LE(nameBuf.length, 28);
+        cd.writeUInt32LE(offset, 42);
+
+        localChunks.push(lh, nameBuf, payload);
+        cdChunks.push(cd, nameBuf);
+        offset += lh.length + nameBuf.length + payload.length;
+      }
+      const cdAll = Buffer.concat(cdChunks);
+      const eocd = Buffer.alloc(22);
+      eocd.writeUInt32LE(0x06054b50, 0);
+      eocd.writeUInt16LE(entries.length, 8);
+      eocd.writeUInt16LE(entries.length, 10);
+      eocd.writeUInt32LE(cdAll.length, 12);
+      eocd.writeUInt32LE(offset, 16);
+      return new Uint8Array(Buffer.concat([...localChunks, cdAll, eocd]));
+    };
+
+    const xmlBytes = Buffer.from(EJEMPLO_XML_DIAN_UBL, 'utf-8');
+    const zipDeflate = buildZip([
+      { name: 'fv0900112233.pdf', data: Buffer.from('%PDF-1.4'), compress: true },
+      { name: 'ad0900112233.xml', data: xmlBytes, compress: true },
+    ]);
+    const extracted = await extraerXmlDeZipDian(zipDeflate);
+    assert.equal(extracted.filename, 'ad0900112233.xml');
+    assert.equal(parsearFacturaXmlUbl(extracted.xml).numero, 'FE-EA-2026-4418');
+
+    const zipStore = buildZip([{ name: 'AttachedDocument.xml', data: xmlBytes, compress: false }]);
+    const extractedStore = await extraerXmlDeZipDian(zipStore);
+    assert.equal(parsearFacturaXmlUbl(extractedStore.xml).numero, 'FE-EA-2026-4418');
+
+    const zipSinXml = buildZip([{ name: 'solo_pdf.pdf', data: Buffer.from('%PDF-1.4'), compress: false }]);
+    await assert.rejects(() => extraerXmlDeZipDian(zipSinXml), /no contiene ningún archivo \.xml/i);
   });
 });

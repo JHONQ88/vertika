@@ -466,3 +466,142 @@ export const EJEMPLO_XML_DIAN_UBL = `<?xml version="1.0" encoding="UTF-8"?>
     </cac:ExternalReference>
   </cac:Attachment>
 </AttachedDocument>`;
+
+const MAX_ZIP_BYTES = 15 * 1024 * 1024;
+const MAX_XML_UNCOMPRESSED_BYTES = 20 * 1024 * 1024;
+
+async function inflateRawBytes(compressed: Uint8Array): Promise<Uint8Array> {
+  if (typeof DecompressionStream === 'undefined') {
+    throw new Error('Tu navegador no soporta descompresión ZIP nativa; sube el archivo .xml suelto.');
+  }
+  const stream = new ReadableStream<BufferSource>({
+    start(controller) {
+      controller.enqueue(new Uint8Array(compressed));
+      controller.close();
+    },
+  }).pipeThrough(new DecompressionStream('deflate-raw'));
+  const ab = await new Response(stream).arrayBuffer();
+  return new Uint8Array(ab);
+}
+
+/**
+ * Extrae el XML de factura electrónica DIAN (`AttachedDocument` / `Invoice`) desde un `.zip`
+ * usando lectura del Central Directory y `DecompressionStream('deflate-raw')` nativo.
+ */
+export async function extraerXmlDeZipDian(
+  bytes: Uint8Array,
+): Promise<{ filename: string; xml: string }> {
+  if (bytes.length > MAX_ZIP_BYTES) {
+    throw new Error('El archivo .zip supera el límite de 15 MB.');
+  }
+  if (bytes.length < 22) {
+    throw new Error('Archivo .zip inválido o incompleto.');
+  }
+
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const minScan = Math.max(0, bytes.length - 65557);
+  let eocdOffset = -1;
+  for (let i = bytes.length - 22; i >= minScan; i--) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset < 0) {
+    throw new Error('El archivo no es un .zip válido (no se encontró el directorio central).');
+  }
+
+  const totalEntries = view.getUint16(eocdOffset + 10, true);
+  const cdSize = view.getUint32(eocdOffset + 12, true);
+  const cdOffset = view.getUint32(eocdOffset + 16, true);
+  if (cdOffset + cdSize > bytes.length) {
+    throw new Error('Archivo .zip corrupto o truncado.');
+  }
+
+  const decoder = new TextDecoder('utf-8');
+  interface ZipEntry {
+    filename: string;
+    method: number;
+    compressedSize: number;
+    uncompressedSize: number;
+    localHeaderOffset: number;
+  }
+  const xmlEntries: ZipEntry[] = [];
+  let cursor = cdOffset;
+  for (let idx = 0; idx < totalEntries && cursor + 46 <= cdOffset + cdSize; idx++) {
+    if (view.getUint32(cursor, true) !== 0x02014b50) break;
+    const method = view.getUint16(cursor + 10, true);
+    const compressedSize = view.getUint32(cursor + 20, true);
+    const uncompressedSize = view.getUint32(cursor + 24, true);
+    const nameLen = view.getUint16(cursor + 28, true);
+    const extraLen = view.getUint16(cursor + 30, true);
+    const commentLen = view.getUint16(cursor + 32, true);
+    const localHeaderOffset = view.getUint32(cursor + 42, true);
+    const nameEnd = cursor + 46 + nameLen;
+    if (nameEnd > bytes.length) break;
+    const filename = decoder.decode(bytes.subarray(cursor + 46, nameEnd));
+    cursor = nameEnd + extraLen + commentLen;
+
+    if (
+      !filename.endsWith('/') &&
+      !filename.startsWith('__MACOSX/') &&
+      filename.toLowerCase().endsWith('.xml')
+    ) {
+      xmlEntries.push({
+        filename,
+        method,
+        compressedSize,
+        uncompressedSize,
+        localHeaderOffset,
+      });
+    }
+  }
+
+  if (xmlEntries.length === 0) {
+    throw new Error('El archivo .zip no contiene ningún archivo .xml de factura electrónica DIAN.');
+  }
+
+  const scoreName = (n: string): number => {
+    const low = n.toLowerCase();
+    if (low.includes('attached')) return 0;
+    if (/^ad|\/ad/.test(low)) return 1;
+    if (low.includes('invoice') || /^fv|\/fv/.test(low)) return 2;
+    return 3;
+  };
+  xmlEntries.sort((a, b) => scoreName(a.filename) - scoreName(b.filename));
+
+  let primerXmlValido: { filename: string; xml: string } | null = null;
+  for (const entry of xmlEntries) {
+    if (entry.uncompressedSize > MAX_XML_UNCOMPRESSED_BYTES) {
+      throw new Error(`El archivo ${entry.filename} supera el límite permitido (20 MB).`);
+    }
+    const lh = entry.localHeaderOffset;
+    if (lh + 30 > bytes.length || view.getUint32(lh, true) !== 0x04034b50) continue;
+    const localNameLen = view.getUint16(lh + 26, true);
+    const localExtraLen = view.getUint16(lh + 28, true);
+    const dataStart = lh + 30 + localNameLen + localExtraLen;
+    const dataEnd = dataStart + entry.compressedSize;
+    if (dataEnd > bytes.length) continue;
+
+    const payload = bytes.subarray(dataStart, dataEnd);
+    let rawBytes: Uint8Array;
+    if (entry.method === 0) {
+      rawBytes = payload;
+    } else if (entry.method === 8) {
+      rawBytes = await inflateRawBytes(payload);
+    } else {
+      continue;
+    }
+    if (rawBytes.length > MAX_XML_UNCOMPRESSED_BYTES) {
+      throw new Error(`El archivo ${entry.filename} supera el límite permitido (20 MB).`);
+    }
+    const xml = decoder.decode(rawBytes);
+    if (!primerXmlValido) primerXmlValido = { filename: entry.filename, xml };
+    if (/<\s*(?:[a-zA-Z0-9_-]+:)?(?:AttachedDocument|Invoice)\b/i.test(xml)) {
+      return { filename: entry.filename, xml };
+    }
+  }
+
+  if (primerXmlValido) return primerXmlValido;
+  throw new Error('No se pudo descomprimir el .xml dentro del archivo .zip DIAN.');
+}

@@ -7,9 +7,11 @@ import {
   construirAsientoFactura,
   construirDocumentoFactura,
   EJEMPLO_XML_DIAN_UBL,
+  extraerXmlDeZipDian,
   parsearFacturaXmlUbl,
   sugerirCuentaGasto,
 } from '../domain/ubl';
+import { DEMO_MODE_ENABLED } from '../api';
 import { acciones } from '../store';
 import type { ToastData } from '../ui-types';
 import { Badge, Btn, Modal } from './ui';
@@ -139,13 +141,30 @@ export function CargarFacturaModal({
     }
   };
 
-  const leerArchivo = (file: File | undefined) => {
+  const leerArchivo = async (file: File | undefined) => {
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      procesarXml(String(reader.result ?? ''), file.name);
-    };
-    reader.readAsText(file, 'utf-8');
+    try {
+      const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      const isZip =
+        file.name.toLowerCase().endsWith('.zip') ||
+        (bytes.length >= 4 &&
+          bytes[0] === 0x50 &&
+          bytes[1] === 0x4b &&
+          bytes[2] === 0x03 &&
+          bytes[3] === 0x04);
+      if (isZip) {
+        const { filename, xml } = await extraerXmlDeZipDian(bytes);
+        procesarXml(xml, `${file.name} → ${filename}`);
+        return;
+      }
+      const text = new TextDecoder('utf-8').decode(bytes);
+      procesarXml(text, file.name);
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : 'No se pudo leer el archivo .zip o .xml.';
+      setXmlStatus({ ok: false, archivo: file.name, mensaje: msg });
+      toast({ tone: 'error', title: 'Error al leer factura DIAN', msg });
+    }
   };
 
   // C2: crea el proveedor con los datos exactos del XML y lo selecciona.
@@ -297,7 +316,7 @@ export function CargarFacturaModal({
         onDrop={(e) => {
           e.preventDefault();
           setDragging(false);
-          leerArchivo(e.dataTransfer.files?.[0]);
+          void leerArchivo(e.dataTransfer.files?.[0]);
         }}
         style={{
           border: `1.5px dashed ${dragging ? 'var(--accent)' : 'var(--line-2)'}`,
@@ -318,10 +337,10 @@ export function CargarFacturaModal({
           </span>
           <div>
             <strong style={{ display: 'block', fontSize: 12.5 }}>
-              Arrastra aquí un XML de Factura Electrónica DIAN (UBL 2.1 / AttachedDocument)
+              Arrastra aquí tu factura electrónica DIAN (.zip o .xml)
             </strong>
             <small style={{ color: 'var(--muted)', fontSize: 11.5 }}>
-              También puedes probar con una factura XML de ejemplo o llenar el formulario abajo.
+              Acepta el archivo .zip tal como llega al correo de la DIAN (extrae el XML automáticamente), un .xml suelto, o llena el formulario abajo.
             </small>
           </div>
         </div>
@@ -329,25 +348,32 @@ export function CargarFacturaModal({
           <input
             ref={fileInputRef}
             type="file"
+            accept=".xml,.zip,application/xml,text/xml,application/zip"
             style={{ display: 'none' }}
-            onChange={(e) => leerArchivo(e.target.files?.[0])}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              void leerArchivo(file);
+            }}
           />
-          <Btn
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => fileInputRef.current?.click()}
-          >
-            Subir archivo .xml
-          </Btn>
           <Btn
             type="button"
             variant="primary"
             size="sm"
-            onClick={() => procesarXml(EJEMPLO_XML_DIAN_UBL, 'FE-EA-2026-4418.xml')}
+            onClick={() => fileInputRef.current?.click()}
           >
-            Probar con XML DIAN de ejemplo
+            Subir factura (.zip o .xml)
           </Btn>
+          {DEMO_MODE_ENABLED && (
+            <Btn
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => procesarXml(EJEMPLO_XML_DIAN_UBL, 'FE-EA-2026-4418.xml')}
+            >
+              Probar con XML DIAN de ejemplo
+            </Btn>
+          )}
         </div>
       </div>
 
