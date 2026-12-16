@@ -3,6 +3,7 @@ import {
   fetchPortalCompanyApi,
   fetchPortalStatementApi,
   portalCheckPlacetoPayStatusApi,
+  portalCheckWompiStatusApi,
   portalCreateCheckoutApi,
   portalLookupApi,
   portalReportPaymentApi,
@@ -282,6 +283,20 @@ export function PortalResidente({
     const timerHolder: { id: number | undefined } = { id: undefined };
     const params = new URLSearchParams(window.location.search);
     const p2pRef = params.get('p2p_ref')?.trim();
+    const wompiTxId = (params.get('id') || '').trim();
+    const pagoVerificando = params.get('pago') === 'verificando';
+
+    const limpiarUrlRetorno = () => {
+      params.delete('pago');
+      params.delete('id');
+      params.delete('env');
+      const qs = params.toString();
+      window.history.replaceState(
+        null,
+        '',
+        `${window.location.pathname}${qs ? `?${qs}` : ''}`,
+      );
+    };
 
     const loadAll = async () => {
       try {
@@ -310,16 +325,117 @@ export function PortalResidente({
             window.history.replaceState(null, '', cleanUrl);
           }
         }
+
+        if (wompiTxId && !p2pRef) {
+          let wompiResolved = false;
+          try {
+            const st = await portalCheckWompiStatusApi(token, wompiTxId);
+            if (!active) return;
+            if (st.status === 'APPROVED' || st.estado === 'APROBADA') {
+              wompiResolved = true;
+              setAviso(
+                `Pago confirmado por Wompi (Ref. ${st.referencia}). El Recibo de Caja fue registrado automáticamente en la copropiedad.`,
+              );
+            } else if (
+              st.status === 'DECLINED' ||
+              st.status === 'VOIDED' ||
+              st.status === 'ERROR' ||
+              st.estado === 'RECHAZADA'
+            ) {
+              wompiResolved = true;
+              setError(
+                `La transacción ${st.referencia || wompiTxId} no fue aprobada${st.message ? `: ${st.message}` : '.'}`,
+              );
+            }
+          } catch {
+            // Si la consulta activa falla momentáneamente, continuamos con el estado y el polling.
+          } finally {
+            limpiarUrlRetorno();
+          }
+
+          const data = await fetchPortalStatementApi(token);
+          if (!active) return;
+          setStmt(data);
+          setError((prev) => prev);
+
+          if (wompiResolved) return;
+
+          const yaAprobadaEnEstado = data.intenciones.some(
+            (i) => i.pasarelaTxId === wompiTxId && i.estado === 'APROBADA',
+          );
+          if (yaAprobadaEnEstado) {
+            setAviso(
+              'Pago confirmado por Wompi. El Recibo de Caja quedó registrado automáticamente en la copropiedad.',
+            );
+            return;
+          }
+
+          setVerificandoPago(true);
+          const intentosHolder = { n: 0 };
+          timerHolder.id = window.setInterval(() => {
+            void (async () => {
+              intentosHolder.n += 1;
+              try {
+                const st = await portalCheckWompiStatusApi(token, wompiTxId);
+                const fresco = await fetchPortalStatementApi(token);
+                if (!active) return;
+                setStmt(fresco);
+                if (st.status === 'APPROVED' || st.estado === 'APROBADA') {
+                  if (timerHolder.id) window.clearInterval(timerHolder.id);
+                  setVerificandoPago(false);
+                  setAviso(
+                    `Pago confirmado por Wompi (Ref. ${st.referencia}). El Recibo de Caja fue registrado automáticamente en la copropiedad.`,
+                  );
+                  return;
+                }
+                if (
+                  st.status === 'DECLINED' ||
+                  st.status === 'VOIDED' ||
+                  st.status === 'ERROR' ||
+                  st.estado === 'RECHAZADA'
+                ) {
+                  if (timerHolder.id) window.clearInterval(timerHolder.id);
+                  setVerificandoPago(false);
+                  setError(
+                    `La transacción ${st.referencia || wompiTxId} no fue aprobada${st.message ? `: ${st.message}` : '.'}`,
+                  );
+                  return;
+                }
+              } catch {
+                // Reintenta en el siguiente ciclo.
+              }
+              if (intentosHolder.n >= 10) {
+                if (timerHolder.id) window.clearInterval(timerHolder.id);
+                if (!active) return;
+                setVerificandoPago(false);
+                setAviso(
+                  'Tu pago aún está en verificación con tu banco (puede tardar unos minutos). Si el dinero ya salió de tu cuenta, actualiza esta página en unos minutos: verás la factura pagada y podrás descargar tu paz y salvo.',
+                );
+              }
+            })();
+          }, 3000);
+          return;
+        }
+
         const data = await fetchPortalStatementApi(token);
         if (!active) return;
         setStmt(data);
         setError(null);
 
-        // P2: retorno de la pasarela (Wompi agrega ?id=…; nosotros ?pago=verificando).
-        // El webhook es la fuente de verdad: se consulta el estado hasta que el
-        // recaudo se refleja, mostrando «verificando» en vez de «pendiente» mudo.
-        const volviendoDePago = params.get('pago') === 'verificando' || params.has('id');
-        if (volviendoDePago) {
+        if (pagoVerificando) {
+          limpiarUrlRetorno();
+          const recienteAprobada = data.intenciones.find((i) => {
+            if (i.estado !== 'APROBADA' || !i.paidAt) return false;
+            const ts = Date.parse(i.paidAt);
+            return Number.isFinite(ts) && Date.now() - ts <= 3 * 60 * 1000;
+          });
+          if (recienteAprobada) {
+            setAviso(
+              `Pago confirmado con tu banco (Ref. ${recienteAprobada.referencia}). El Recibo de Caja quedó registrado en la contabilidad del conjunto.`,
+            );
+            return;
+          }
+
           setVerificandoPago(true);
           const saldoInicial = data.saldoActual;
           const intentosHolder = { n: 0 };
@@ -330,7 +446,12 @@ export function PortalResidente({
                 const fresco = await fetchPortalStatementApi(token);
                 if (!active) return;
                 setStmt(fresco);
-                if (fresco.saldoActual < saldoInicial) {
+                const aprobadaAhora = fresco.intenciones.find((i) => {
+                  if (i.estado !== 'APROBADA' || !i.paidAt) return false;
+                  const ts = Date.parse(i.paidAt);
+                  return Number.isFinite(ts) && Date.now() - ts <= 3 * 60 * 1000;
+                });
+                if (fresco.saldoActual < saldoInicial || aprobadaAhora) {
                   if (timerHolder.id) window.clearInterval(timerHolder.id);
                   setVerificandoPago(false);
                   setAviso(
@@ -348,15 +469,6 @@ export function PortalResidente({
               }
             })();
           }, 3000);
-          params.delete('pago');
-          params.delete('id');
-          params.delete('env');
-          const qs = params.toString();
-          window.history.replaceState(
-            null,
-            '',
-            `${window.location.pathname}${qs ? `?${qs}` : ''}`,
-          );
         }
       } catch (e: unknown) {
         if (!active) return;

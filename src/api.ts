@@ -1881,6 +1881,23 @@ export async function portalCheckPlacetoPayStatusApi(
   );
 }
 
+export async function portalCheckWompiStatusApi(
+  token: string,
+  txId: string,
+): Promise<{
+  ok: boolean;
+  status: string;
+  estado: string;
+  idempotent?: boolean;
+  referencia: string;
+  txId?: string;
+  message?: string;
+}> {
+  return request(
+    `/api/v1/portal/unit/${encodeURIComponent(token)}/wompi/status?txId=${encodeURIComponent(txId)}`,
+  );
+}
+
 export interface BulkImportUnitRow {
   torre: string;
   numero: string;

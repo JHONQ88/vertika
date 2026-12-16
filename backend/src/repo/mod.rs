@@ -978,6 +978,25 @@ impl Store {
         }
     }
 
+    pub async fn sync_wompi_intent_status(
+        &self,
+        token: &str,
+        tx_id: &str,
+    ) -> Result<Value, ApiError> {
+        let payload: PortalTokenPayload = auth::verify_portal_token(token)?;
+        let clean_tx = validate_wompi_tx_id(tx_id)?;
+        match self {
+            Store::Memory(r) => {
+                r.sync_wompi_intent_status(&payload.company_id, &payload.unit_id, &clean_tx)
+                    .await
+            }
+            Store::Postgres(r) => {
+                r.sync_wompi_intent_status(&payload.company_id, &payload.unit_id, &clean_tx)
+                    .await
+            }
+        }
+    }
+
     pub async fn handle_placetopay_webhook(
         &self,
         request_id: i64,
@@ -3450,6 +3469,121 @@ pub fn verify_wompi_event_checksum(
         ));
     }
     Ok(())
+}
+
+#[derive(Debug, Clone)]
+pub struct WompiTransactionInfo {
+    pub id: String,
+    pub status: String,
+    pub reference: String,
+    pub amount_in_cents: i64,
+    pub currency: String,
+    pub status_message: Option<String>,
+}
+
+/// Valida que el identificador de transacción de Wompi sea seguro antes de
+/// interpolarlo en una URL saliente (previene SSRF / path traversal).
+pub fn validate_wompi_tx_id(raw: &str) -> Result<String, ApiError> {
+    let clean = raw.trim();
+    if clean.is_empty()
+        || clean.len() > 120
+        || !clean
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(ApiError::BadRequest(
+            "Identificador de transacción Wompi inválido.".into(),
+        ));
+    }
+    Ok(clean.to_string())
+}
+
+/// Consulta el estado real de una transacción directamente en el API de Wompi
+/// (Sandbox o Producción según la configuración de la copropiedad).
+pub async fn query_wompi_transaction(
+    tx_id: &str,
+    sandbox: bool,
+) -> Result<WompiTransactionInfo, ApiError> {
+    let clean = validate_wompi_tx_id(tx_id)?;
+    let host = if sandbox {
+        "https://sandbox.wompi.co"
+    } else {
+        "https://production.wompi.co"
+    };
+    let url = format!("{host}/v1/transactions/{clean}");
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|e| ApiError::Internal(format!("No se pudo inicializar cliente Wompi: {e}")))?;
+    let resp = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| ApiError::BadRequest(format!("No se pudo consultar Wompi: {e}")))?;
+
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Err(ApiError::NotFound(
+            "Transacción Wompi no encontrada.".into(),
+        ));
+    }
+    if !resp.status().is_success() {
+        return Err(ApiError::BadRequest(format!(
+            "Wompi respondió HTTP {} al consultar la transacción.",
+            resp.status().as_u16()
+        )));
+    }
+
+    let body: Value = resp
+        .json()
+        .await
+        .map_err(|e| ApiError::BadRequest(format!("Respuesta inválida de Wompi: {e}")))?;
+    let data = body
+        .get("data")
+        .ok_or_else(|| ApiError::BadRequest("Respuesta de Wompi sin objeto data.".into()))?;
+
+    let id = data
+        .get("id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&clean)
+        .to_string();
+    let status = data
+        .get("status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_ascii_uppercase();
+    let reference = data
+        .get("reference")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let amount_in_cents = data
+        .get("amount_in_cents")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    let currency = data
+        .get("currency")
+        .and_then(|v| v.as_str())
+        .unwrap_or("COP")
+        .trim()
+        .to_ascii_uppercase();
+    let status_message = data
+        .get("status_message")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    Ok(WompiTransactionInfo {
+        id,
+        status,
+        reference,
+        amount_in_cents,
+        currency,
+        status_message,
+    })
 }
 
 pub struct ComputedUnitPortalFigures {

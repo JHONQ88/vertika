@@ -837,6 +837,46 @@ pub async fn portal_placetopay_status(
     Ok(Json(res))
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WompiStatusQuery {
+    #[serde(alias = "tx_id", alias = "id")]
+    tx_id: String,
+}
+
+pub async fn portal_wompi_status(
+    State(state): State<Arc<AppState>>,
+    Path(token): Path<String>,
+    Query(q): Query<WompiStatusQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let tx_id = q.tx_id.trim();
+    if tx_id.is_empty() {
+        return Err(ApiError::BadRequest("Falta parámetro txId.".into()));
+    }
+    match state.store.sync_wompi_intent_status(&token, tx_id).await {
+        Ok(res) => {
+            let status = res.get("status").and_then(|v| v.as_str()).unwrap_or("");
+            let referencia = res.get("referencia").and_then(|v| v.as_str()).unwrap_or("");
+            let idempotent = res
+                .get("idempotent")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            tracing::info!(
+                tx_id = %tx_id,
+                status = %status,
+                referencia = %referencia,
+                idempotent = idempotent,
+                "Consulta activa Wompi completada"
+            );
+            Ok(Json(res))
+        }
+        Err(err) => {
+            tracing::warn!(tx_id = %tx_id, error = ?err, "Error consultando estado Wompi");
+            Err(err)
+        }
+    }
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TestPlacetoPayRequest {
@@ -995,7 +1035,7 @@ pub async fn placetopay_webhook(
         .map(|t| (t * 100.0).round() as i64)
         .unwrap_or(0);
 
-    let res = state
+    match state
         .store
         .handle_placetopay_webhook(
             request_id,
@@ -1007,8 +1047,28 @@ pub async fn placetopay_webhook(
             tx_id.as_deref(),
             amount_in_cents,
         )
-        .await?;
-    Ok(Json(res))
+        .await
+    {
+        Ok(res) => {
+            tracing::info!(
+                request_id = request_id,
+                referencia = %reference,
+                status = %status,
+                "Webhook PlacetoPay procesado"
+            );
+            Ok(Json(res))
+        }
+        Err(err) => {
+            tracing::warn!(
+                request_id = request_id,
+                referencia = %reference,
+                status = %status,
+                error = ?err,
+                "Webhook PlacetoPay rechazado"
+            );
+            Err(err)
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -1070,6 +1130,7 @@ pub async fn wompi_webhook(
         .unwrap_or("")
         .to_string();
     if event != "transaction.updated" {
+        tracing::info!(event = %event, "Webhook Wompi recibido e ignorado");
         return Ok(Json(json!({ "ok": true, "ignored": event })));
     }
     let data = body.get("data").cloned().unwrap_or(Value::Null);
@@ -1101,6 +1162,13 @@ pub async fn wompi_webhook(
     };
 
     if status != "APPROVED" {
+        tracing::info!(
+            event = %event,
+            status = %status,
+            referencia = %reference,
+            tx_id = %tx_id,
+            "Webhook Wompi recibido con estado no aprobado"
+        );
         return Ok(Json(json!({ "ok": true, "status": status, "referencia": reference })));
     }
 
@@ -1130,7 +1198,7 @@ pub async fn wompi_webhook(
         .and_then(|v| v.as_i64())
         .unwrap_or(0);
 
-    let res = state
+    match state
         .store
         .apply_approved_payment(
             &reference,
@@ -1139,6 +1207,31 @@ pub async fn wompi_webhook(
             Some((props, timestamp, checksum, data)),
             false,
         )
-        .await?;
-    Ok(Json(res))
+        .await
+    {
+        Ok(res) => {
+            let idempotent = res
+                .get("idempotent")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            tracing::info!(
+                referencia = %reference,
+                tx_id = %tx_id,
+                amount_in_cents = amount_in_cents,
+                idempotent = idempotent,
+                "Webhook Wompi procesado exitosamente"
+            );
+            Ok(Json(res))
+        }
+        Err(err) => {
+            tracing::warn!(
+                referencia = %reference,
+                tx_id = %tx_id,
+                amount_in_cents = amount_in_cents,
+                error = ?err,
+                "Webhook Wompi rechazado"
+            );
+            Err(err)
+        }
+    }
 }

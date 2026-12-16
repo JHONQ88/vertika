@@ -474,6 +474,10 @@ fn build_router(state: Arc<AppState>) -> Router {
             get(routes::portal::portal_placetopay_status),
         )
         .route(
+            "/api/v1/portal/unit/:token/wompi/status",
+            get(routes::portal::portal_wompi_status),
+        )
+        .route(
             "/api/v1/portal/unit/:token/simulate-payment",
             post(routes::portal::portal_simulate_payment),
         )
@@ -8597,5 +8601,139 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(r_dup_ref.status(), StatusCode::CONFLICT);
+    }
+
+    #[test]
+    fn validate_wompi_tx_id_rejects_unsafe_inputs() {
+        assert_eq!(
+            repo::validate_wompi_tx_id("12290319-1797447818-64512").unwrap(),
+            "12290319-1797447818-64512"
+        );
+        assert_eq!(
+            repo::validate_wompi_tx_id("  SIM-abc123_xyz  ").unwrap(),
+            "SIM-abc123_xyz"
+        );
+        assert!(repo::validate_wompi_tx_id("").is_err());
+        assert!(repo::validate_wompi_tx_id("../transactions").is_err());
+        assert!(repo::validate_wompi_tx_id("tx?foo=bar").is_err());
+        assert!(repo::validate_wompi_tx_id("tx with spaces").is_err());
+    }
+
+    #[tokio::test]
+    async fn portal_wompi_status_is_idempotent_and_tenant_scoped() {
+        let router = app();
+        let tok_admin = login_as(&router, "admin@vertika.co").await;
+        let links_res = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/companies/altavista/portal-links")
+                    .header("authorization", format!("Bearer {tok_admin}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(links_res.status(), StatusCode::OK);
+        let links_body = json_body(links_res).await;
+        let mut tokens: Vec<String> = Vec::new();
+        for item in links_body["links"].as_array().unwrap() {
+            let tok = item["token"].as_str().unwrap().to_string();
+            let st = router
+                .clone()
+                .oneshot(Request::get(format!("/api/v1/portal/unit/{tok}")).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let st_json = json_body(st).await;
+            if st_json["saldoActual"].as_f64().unwrap_or(0.0) > 10000.0 {
+                tokens.push(tok);
+                if tokens.len() >= 2 {
+                    break;
+                }
+            }
+        }
+        assert!(tokens.len() >= 2);
+        let tok1 = &tokens[0];
+        let tok2 = &tokens[1];
+
+        // 1. Rechaza txId con path traversal o caracteres inválidos
+        let bad_res = router
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/v1/portal/unit/{tok1}/wompi/status?txId=..%2Fx"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_res.status(), StatusCode::BAD_REQUEST);
+
+        // 2. Crear checkout y simular pago aprobado
+        let chk = router
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/v1/portal/unit/{tok1}/checkout"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "monto": 5000 }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(chk.status(), StatusCode::OK);
+        let chk_json = json_body(chk).await;
+        let referencia = chk_json["referencia"].as_str().unwrap().to_string();
+        let cents = chk_json["montoEnCentavos"].as_i64().unwrap();
+
+        let sim = router
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/v1/portal/unit/{tok1}/simulate-payment"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "referencia": referencia, "montoEnCentavos": cents }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(sim.status(), StatusCode::OK);
+
+        // Obtener el pasarelaTxId guardado en el estado de cuenta de la unidad
+        let st_after = router
+            .clone()
+            .oneshot(Request::get(format!("/api/v1/portal/unit/{tok1}")).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let st_after_json = json_body(st_after).await;
+        let tx_id = st_after_json["intenciones"][0]["pasarelaTxId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // 3. Consultar /wompi/status con la unidad dueña devuelve APPROVED idempotente
+        let ok_res = router
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/v1/portal/unit/{tok1}/wompi/status?txId={tx_id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ok_res.status(), StatusCode::OK);
+        let ok_json = json_body(ok_res).await;
+        assert_eq!(ok_json["status"], "APPROVED");
+        assert_eq!(ok_json["estado"], "APROBADA");
+        assert_eq!(ok_json["idempotent"], true);
+
+        // 4. Consultar ese mismo txId con el token de otra unidad devuelve 404 (aislamiento)
+        let other_res = router
+            .oneshot(
+                Request::get(format!("/api/v1/portal/unit/{tok2}/wompi/status?txId={tx_id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(other_res.status(), StatusCode::NOT_FOUND);
     }
 }

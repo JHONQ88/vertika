@@ -1799,6 +1799,210 @@ impl PostgresRepo {
         }))
     }
 
+    pub async fn sync_wompi_intent_status(
+        &self,
+        company_id: &str,
+        unit_id: &str,
+        tx_id: &str,
+    ) -> Result<Value, ApiError> {
+        let tx_clean = crate::repo::validate_wompi_tx_id(tx_id)?;
+        let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
+        let company_row = Self::resolve_company_tx(&mut tx, company_id).await?;
+
+        // Fast-path idempotente: si el webhook ya asentó esta transacción,
+        // respondemos de inmediato sin llamada HTTP saliente.
+        let fast_row = sqlx::query(
+            "SELECT i.referencia, i.estado, i.comprobante_rc_id
+               FROM intenciones_pago i
+               JOIN unidades_inmobiliarias u ON u.id = i.unidad_id
+              WHERE i.copropiedad_id = $1
+                AND (u.clave_externa = $2 OR u.id::text = $2)
+                AND i.pasarela_tx_id = $3
+              LIMIT 1",
+        )
+        .bind(company_row.uuid)
+        .bind(unit_id.trim())
+        .bind(&tx_clean)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        if let Some(fr) = fast_row {
+            let estado_fast: String = fr.try_get("estado")?;
+            if estado_fast == "APROBADA" {
+                let ref_fast: String = fr.try_get("referencia")?;
+                let rc_fast: Option<Uuid> = fr.try_get("comprobante_rc_id")?;
+                tx.commit().await?;
+                return Ok(json!({
+                    "ok": true,
+                    "status": "APPROVED",
+                    "estado": "APROBADA",
+                    "idempotent": true,
+                    "referencia": ref_fast,
+                    "txId": tx_clean,
+                    "comprobanteId": rc_fast.map(|u| u.to_string()),
+                }));
+            }
+        }
+
+        let cfg_row = sqlx::query(
+            "SELECT COALESCE(wompi_public_key, '') AS wompi_public_key,
+                    COALESCE(wompi_sandbox, TRUE) AS wompi_sandbox
+               FROM copropiedades
+              WHERE id = $1",
+        )
+        .bind(company_row.uuid)
+        .fetch_one(&mut *tx)
+        .await?;
+        let wompi_pub: String = cfg_row.try_get("wompi_public_key")?;
+        let wompi_sandbox: bool = cfg_row.try_get("wompi_sandbox")?;
+        tx.commit().await?;
+
+        if wompi_pub.trim().is_empty() {
+            return Err(ApiError::BadRequest(
+                "La copropiedad no tiene pasarela Wompi configurada.".into(),
+            ));
+        }
+
+        let q = crate::repo::query_wompi_transaction(&tx_clean, wompi_sandbox).await?;
+        let ref_clean = q.reference.trim();
+        if ref_clean.is_empty() {
+            return Err(ApiError::BadRequest(
+                "La transacción Wompi no incluye referencia de Vértika.".into(),
+            ));
+        }
+
+        let mut tx2 = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx2, true).await?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
+            .bind(format!("wompi-pay:{ref_clean}"))
+            .execute(&mut *tx2)
+            .await?;
+
+        let lock_row = sqlx::query(
+            "SELECT i.id, i.copropiedad_id, i.unidad_id, i.tercero_id,
+                    i.referencia, i.monto_descuento, i.monto_total, i.estado, i.pasarela, i.comprobante_rc_id,
+                    COALESCE(u.clave_externa, u.id::text) AS unit_ext,
+                    u.grupo_torre, u.numero_unidad, u.tipo AS u_tipo, COALESCE(u.area, 0) AS area,
+                    u.coeficiente, COALESCE(u.matricula_inmobiliaria, '') AS matricula,
+                    u.cartera_congelada,
+                    COALESCE(t.clave_externa, t.id::text, '') AS tp_ext
+               FROM intenciones_pago i
+               JOIN unidades_inmobiliarias u ON u.id = i.unidad_id
+               LEFT JOIN terceros t ON t.id = i.tercero_id
+              WHERE i.copropiedad_id = $1
+                AND (u.clave_externa = $2 OR u.id::text = $2)
+                AND i.referencia = $3
+                AND UPPER(i.pasarela) = 'WOMPI'
+              FOR UPDATE OF i",
+        )
+        .bind(company_row.uuid)
+        .bind(unit_id.trim())
+        .bind(ref_clean)
+        .fetch_optional(&mut *tx2)
+        .await?
+        .ok_or_else(|| {
+            ApiError::NotFound("Intención de pago Wompi no encontrada para esta unidad.".into())
+        })?;
+
+        let intent_id: Uuid = lock_row.try_get("id")?;
+        let estado: String = lock_row.try_get("estado")?;
+        let existing_rc: Option<Uuid> = lock_row.try_get("comprobante_rc_id")?;
+        let monto_total: Decimal = lock_row.try_get("monto_total")?;
+
+        if estado == "APROBADA" || existing_rc.is_some() {
+            tx2.commit().await?;
+            return Ok(json!({
+                "ok": true,
+                "status": "APPROVED",
+                "estado": "APROBADA",
+                "idempotent": true,
+                "referencia": ref_clean,
+                "txId": q.id,
+                "comprobanteId": existing_rc.map(|u| u.to_string()),
+            }));
+        }
+
+        if q.status == "APPROVED" {
+            if !q.currency.eq_ignore_ascii_case("COP") || q.amount_in_cents <= 0 {
+                return Err(ApiError::BadRequest(
+                    "La transacción Wompi no corresponde a un monto COP válido.".into(),
+                ));
+            }
+            let expected_cents: i64 = (monto_total * Decimal::from(100))
+                .round_dp(0)
+                .to_string()
+                .parse()
+                .unwrap_or(0);
+            if expected_cents > 0 && q.amount_in_cents != expected_cents {
+                return Err(ApiError::BadRequest(
+                    "El monto confirmado por Wompi no coincide con la intención de pago.".into(),
+                ));
+            }
+            let mut res = Self::finalize_approved_intent_tx(
+                &mut tx2,
+                &lock_row,
+                &q.id,
+                q.amount_in_cents,
+                None,
+            )
+            .await?;
+            tx2.commit().await?;
+            if let Some(obj) = res.as_object_mut() {
+                obj.insert("status".into(), json!("APPROVED"));
+                obj.insert("estado".into(), json!("APROBADA"));
+                obj.insert("txId".into(), json!(q.id));
+            }
+            return Ok(res);
+        }
+
+        if matches!(q.status.as_str(), "DECLINED" | "VOIDED" | "ERROR") {
+            sqlx::query(
+                "UPDATE intenciones_pago
+                    SET estado = 'RECHAZADA',
+                        pasarela_tx_id = $2,
+                        pasarela_status = $3
+                  WHERE id = $1 AND estado <> 'APROBADA'",
+            )
+            .bind(intent_id)
+            .bind(&q.id)
+            .bind(&q.status)
+            .execute(&mut *tx2)
+            .await?;
+            tx2.commit().await?;
+            return Ok(json!({
+                "ok": true,
+                "status": q.status,
+                "estado": "RECHAZADA",
+                "referencia": ref_clean,
+                "txId": q.id,
+                "message": q.status_message,
+            }));
+        }
+
+        sqlx::query(
+            "UPDATE intenciones_pago
+                SET pasarela_tx_id = COALESCE(NULLIF(pasarela_tx_id, ''), $2),
+                    pasarela_status = $3
+              WHERE id = $1",
+        )
+        .bind(intent_id)
+        .bind(&q.id)
+        .bind(&q.status)
+        .execute(&mut *tx2)
+        .await?;
+        tx2.commit().await?;
+
+        Ok(json!({
+            "ok": true,
+            "status": q.status,
+            "estado": estado,
+            "referencia": ref_clean,
+            "txId": q.id,
+            "message": q.status_message,
+        }))
+    }
+
 
     pub async fn list_portal_email_targets(
         &self,

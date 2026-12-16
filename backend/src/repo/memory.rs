@@ -5962,6 +5962,49 @@ impl MemoryRepo {
         }))
     }
 
+    pub async fn sync_wompi_intent_status(
+        &self,
+        company_id: &str,
+        unit_id: &str,
+        tx_id: &str,
+    ) -> Result<Value, ApiError> {
+        let tx_clean = crate::repo::validate_wompi_tx_id(tx_id)?;
+        let g = self.inner.read().await;
+        let company = Self::find_company(&g.datos, company_id)?.clone();
+        let intent = g
+            .payment_intents
+            .iter()
+            .find(|i| {
+                i.company_id == company.id
+                    && i.unit_id == unit_id
+                    && i.pasarela_tx_id.as_deref() == Some(tx_clean.as_str())
+            })
+            .cloned()
+            .ok_or_else(|| {
+                ApiError::NotFound("Intención de pago Wompi no encontrada para esta unidad.".into())
+            })?;
+
+        if intent.estado == "APROBADA" {
+            return Ok(json!({
+                "ok": true,
+                "status": "APPROVED",
+                "estado": "APROBADA",
+                "idempotent": true,
+                "referencia": intent.referencia,
+                "txId": tx_clean,
+                "comprobanteId": intent.comprobante_rc_id,
+            }));
+        }
+
+        Ok(json!({
+            "ok": true,
+            "status": if intent.pasarela_status.is_empty() { intent.estado.clone() } else { intent.pasarela_status },
+            "estado": intent.estado,
+            "referencia": intent.referencia,
+            "txId": tx_clean,
+        }))
+    }
+
     fn upsert_unit_batch_mem(
         g: &mut MemoryData,
         company_id: &str,
