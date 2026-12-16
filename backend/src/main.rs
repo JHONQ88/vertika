@@ -8318,6 +8318,45 @@ mod tests {
             .unwrap();
         assert_eq!(r_dup_hash.status(), StatusCode::CONFLICT);
 
+        // 2b. Rechaza 2do reporte pendiente por el mismo monto + fecha + canal (sin foto ni referencia)
+        let monto_r1 = (saldo1 / 2.0).round().max(1000.0);
+        let r_dup_monto = router
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/v1/portal/unit/{tok1}/report-payment"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "monto": monto_r1,
+                            "canalPago": "TRANSFERENCIA"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_dup_monto.status(), StatusCode::CONFLICT);
+
+        // 2c. Rechaza 2do reporte pendiente cuya suma supere saldoActual
+        let r_over_saldo = router
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/v1/portal/unit/{tok1}/report-payment"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "monto": saldo1,
+                            "canalPago": "NEQUI_BREB"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_over_saldo.status(), StatusCode::CONFLICT);
+
         // 3. Aprobar primer reporte y verificar que la referencia aprobada NO se puede reusar
         let apr = router
             .clone()

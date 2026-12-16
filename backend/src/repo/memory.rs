@@ -3386,6 +3386,39 @@ impl MemoryRepo {
                 ));
             }
         }
+        let canal = {
+            let c = req.canal_pago.trim().to_uppercase();
+            if c.is_empty() { "TRANSFERENCIA".to_string() } else { c.chars().take(40).collect() }
+        };
+        let fecha_str = if req.fecha_pago.trim().is_empty() {
+            Utc::now().format("%Y-%m-%d").to_string()
+        } else {
+            req.fecha_pago.trim().to_string()
+        };
+        if g.pagos_reportados.iter().any(|p| {
+            p.company_id == company.id
+                && p.unit_id == unit.id
+                && p.estado == "PENDIENTE"
+                && p.monto == monto
+                && p.fecha_pago == fecha_str
+                && p.canal_pago == canal
+        }) {
+            return Err(ApiError::Conflict(
+                "Ya existe un reporte pendiente por este mismo valor y fecha para la unidad. Espera a que la administración lo verifique.".into(),
+            ));
+        }
+        let pendiente_actual: Decimal = g
+            .pagos_reportados
+            .iter()
+            .filter(|p| p.company_id == company.id && p.unit_id == unit.id && p.estado == "PENDIENTE")
+            .map(|p| p.monto)
+            .sum();
+        if pendiente_actual + monto > fig.saldo_actual {
+            let restante = (fig.saldo_actual - pendiente_actual).max(Decimal::ZERO);
+            return Err(ApiError::Conflict(format!(
+                "Ya tienes reportes pendientes por ${pendiente_actual}. El nuevo monto (${monto}) supera el saldo restante por reportar (${restante})."
+            )));
+        }
         let pagador_id = unit
             .arrendatario_id
             .clone()
@@ -3397,10 +3430,6 @@ impl MemoryRepo {
             .find(|t| t.id == pagador_id)
             .map(|t| t.nombre.clone())
             .unwrap_or_default();
-        let canal = {
-            let c = req.canal_pago.trim().to_uppercase();
-            if c.is_empty() { "TRANSFERENCIA".to_string() } else { c.chars().take(40).collect() }
-        };
         let out = crate::domain::PagoReportadoOut {
             id: format!("pr-{}", Uuid::new_v4().simple()),
             company_id: company.id.clone(),
@@ -3414,11 +3443,7 @@ impl MemoryRepo {
             pagador: pagador_nombre,
             monto,
             referencia,
-            fecha_pago: if req.fecha_pago.trim().is_empty() {
-                Utc::now().format("%Y-%m-%d").to_string()
-            } else {
-                req.fecha_pago.trim().to_string()
-            },
+            fecha_pago: fecha_str,
             canal_pago: canal,
             nota: req.nota.trim().to_string(),
             estado: "PENDIENTE".into(),

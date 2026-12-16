@@ -759,10 +759,11 @@ impl PostgresRepo {
             let dup_hash: bool = sqlx::query_scalar(
                 "SELECT EXISTS(SELECT 1 FROM pagos_reportados
                  WHERE copropiedad_id = $1 AND estado IN ('PENDIENTE', 'APROBADO')
-                   AND comprobante_hash = $2)",
+                   AND (comprobante_hash = $2 OR (comprobante_hash = '' AND comprobante_adjunto = $3)))",
             )
             .bind(row.uuid)
             .bind(&comprobante_hash)
+            .bind(&adjunto)
             .fetch_one(&self.db.pool)
             .await?;
             if dup_hash {
@@ -806,6 +807,37 @@ impl PostgresRepo {
                     ));
                 }
             }
+        }
+        let dup_mismo_monto: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM pagos_reportados
+             WHERE copropiedad_id = $1 AND unidad_id = $2 AND estado = 'PENDIENTE'
+               AND monto = $3 AND fecha_pago IS NOT DISTINCT FROM $4 AND canal_pago = $5)",
+        )
+        .bind(row.uuid)
+        .bind(unit_uuid)
+        .bind(monto)
+        .bind(fecha_pago)
+        .bind(&canal)
+        .fetch_one(&self.db.pool)
+        .await?;
+        if dup_mismo_monto {
+            return Err(ApiError::Conflict(
+                "Ya existe un reporte pendiente por este mismo valor y fecha para la unidad. Espera a que la administración lo verifique.".into(),
+            ));
+        }
+        let pendiente_actual: Decimal = sqlx::query_scalar(
+            "SELECT COALESCE(SUM(monto), 0) FROM pagos_reportados
+             WHERE copropiedad_id = $1 AND unidad_id = $2 AND estado = 'PENDIENTE'",
+        )
+        .bind(row.uuid)
+        .bind(unit_uuid)
+        .fetch_one(&self.db.pool)
+        .await?;
+        if pendiente_actual + monto > fig.saldo_actual {
+            let restante = (fig.saldo_actual - pendiente_actual).max(Decimal::ZERO);
+            return Err(ApiError::Conflict(format!(
+                "Ya tienes reportes pendientes por ${pendiente_actual}. El nuevo monto (${monto}) supera el saldo restante por reportar (${restante})."
+            )));
         }
         let pagador = datos
             .terceros

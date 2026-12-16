@@ -74,7 +74,9 @@ export function PortalResidente({
   const [reporteFecha, setReporteFecha] = useState(() => new Date().toISOString().slice(0, 10));
   const [reporteAdjunto, setReporteAdjunto] = useState('');
   const [reporteAdjuntoNombre, setReporteAdjuntoNombre] = useState('');
+  const [procesandoAdjunto, setProcesandoAdjunto] = useState(false);
   const [reporteEnviando, setReporteEnviando] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [legalModal, setLegalModal] = useState<'terminos' | 'privacidad' | null>(null);
   const [facturaMesActiva, setFacturaMesActiva] = useState<string | null>(null);
 
@@ -122,52 +124,72 @@ export function PortalResidente({
   const referenciaRecaudo = stmt ? referenciaRecaudoPortal(stmt) : '';
 
   const onAdjuntoReporte = async (file: File | null) => {
-    if (!file) return;
+    if (!file) {
+      setReporteAdjunto('');
+      setReporteAdjuntoNombre('');
+      return;
+    }
     const esPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
     const esImagen =
       file.type.startsWith('image/') ||
       /\.(png|jpe?g|webp|gif|bmp|heic|heif|avif|jfif)$/i.test(file.name);
     if (!esImagen && !esPdf) {
       setError(`El archivo "${file.name}" no es compatible. Sube una imagen (JPG, PNG, WebP) o un PDF.`);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      setReporteAdjunto('');
+      setReporteAdjuntoNombre('');
       return;
     }
-    if (esPdf) {
-      if (file.size > 2_000_000) {
-        setError('El PDF supera los 2 MB. Comprímelo o sube un pantallazo.');
-        return;
-      }
-      const reader = new FileReader();
-      reader.onload = () => {
-        setReporteAdjunto(String(reader.result ?? ''));
+    setProcesandoAdjunto(true);
+    try {
+      if (esPdf) {
+        if (file.size > 2_000_000) {
+          setError('El PDF supera los 2 MB. Comprímelo o sube un pantallazo.');
+          if (fileInputRef.current) fileInputRef.current.value = '';
+          setReporteAdjunto('');
+          setReporteAdjuntoNombre('');
+          return;
+        }
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result ?? ''));
+          reader.onerror = () => reject(new Error('No se pudo leer el PDF.'));
+          reader.readAsDataURL(file);
+        });
+        setReporteAdjunto(dataUrl);
         setReporteAdjuntoNombre(file.name);
         setError(null);
-      };
-      reader.readAsDataURL(file);
-      return;
-    }
-    if (file.size > 900_000) {
-      try {
+        return;
+      }
+      if (file.size > 900_000) {
         const compressed = await compressImageToDataUrl(file, 1400, 'image/jpeg', 0.82, 1_800_000);
         setReporteAdjunto(compressed);
         setReporteAdjuntoNombre(`${file.name} (optimizado)`);
         setError(null);
-      } catch (err: unknown) {
-        setError(err instanceof Error ? err.message : 'No se pudo procesar la imagen.');
+        return;
       }
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      setReporteAdjunto(String(reader.result ?? ''));
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result ?? ''));
+        reader.onerror = () => reject(new Error('No se pudo leer la imagen.'));
+        reader.readAsDataURL(file);
+      });
+      setReporteAdjunto(dataUrl);
       setReporteAdjuntoNombre(file.name);
       setError(null);
-    };
-    reader.readAsDataURL(file);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'No se pudo procesar el comprobante.');
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      setReporteAdjunto('');
+      setReporteAdjuntoNombre('');
+    } finally {
+      setProcesandoAdjunto(false);
+    }
   };
 
   const enviarReportePago = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!stmt || !token) return;
+    if (!stmt || !token || procesandoAdjunto) return;
     const monto = Math.round(Number(reporteMonto.replace(/[^\d]/g, '')) || 0);
     if (monto <= 0) {
       setError('Ingresa el valor que pagaste.');
@@ -187,9 +209,11 @@ export function PortalResidente({
       setAviso(
         'Reporte recibido. La administración lo verificará contra el extracto y tu factura quedará pagada.',
       );
+      setReporteMonto('');
       setReporteRef('');
       setReporteAdjunto('');
       setReporteAdjuntoNombre('');
+      if (fileInputRef.current) fileInputRef.current.value = '';
       setPasoPago(1);
       await cargarEstado(token);
     } catch (err: unknown) {
@@ -2325,6 +2349,7 @@ export function PortalResidente({
                               <label className="field">
                                 <span>Comprobante del banco o tirilla PAC (foto o PDF · opcional)</span>
                                 <input
+                                  ref={fileInputRef}
                                   type="file"
                                   accept="image/*,application/pdf"
                                   onChange={(e) => void onAdjuntoReporte(e.target.files?.[0] ?? null)}
@@ -2340,11 +2365,15 @@ export function PortalResidente({
                               <Btn
                                 type="submit"
                                 variant="primary"
-                                disabled={reporteEnviando}
+                                disabled={reporteEnviando || procesandoAdjunto}
                                 style={{ width: '100%', justifyContent: 'center', padding: '10px 14px', fontSize: 13.5 }}
                               >
                                 <Icon name="check" size={15} />
-                                {reporteEnviando ? 'Enviando reporte…' : 'Enviar comprobante para verificación'}
+                                {procesandoAdjunto
+                                  ? 'Procesando comprobante…'
+                                  : reporteEnviando
+                                    ? 'Enviando reporte…'
+                                    : 'Enviar comprobante para verificación'}
                               </Btn>
                               {(stmt.portalWhatsappSoporte || brandWhatsappHref) && (
                                 <a
