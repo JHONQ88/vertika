@@ -1,5 +1,5 @@
 import type { Copropiedad, EstadoApp } from './types';
-import { rubrosDe, unidadesDe } from '../store';
+import { rubrosDe, tercerosDe, unidadesDe } from '../store';
 
 export const GUIA_UPDATED_EVENT = 'vertika:guia-updated';
 
@@ -54,6 +54,28 @@ function leerCobroIniciado(empresaId: string): boolean {
   }
 }
 
+export function marcarComplementoRevisado(empresaId: string): void {
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const key = `vertika.complemento_revisado.${empresaId}`;
+      if (localStorage.getItem(key) === '1') return;
+      localStorage.setItem(key, '1');
+    } catch {
+      /* noop */
+    }
+  }
+  emitGuiaUpdated();
+}
+
+function leerComplementoRevisado(empresaId: string): boolean {
+  if (typeof localStorage === 'undefined') return false;
+  try {
+    return localStorage.getItem(`vertika.complemento_revisado.${empresaId}`) === '1';
+  } catch {
+    return false;
+  }
+}
+
 export interface EstadoPuestaEnMarcha {
   canalesActivos: string[];
   unidadesCount: number;
@@ -61,6 +83,7 @@ export interface EstadoPuestaEnMarcha {
   pasoPresupuestoOk: boolean;
   pasoRecaudoOk: boolean;
   pasoCobroOk: boolean;
+  pasoComplementoOk: boolean;
   completados: number;
   debeMostrarse: boolean;
 }
@@ -94,6 +117,9 @@ export function calcularEstadoPuestaEnMarcha(
     estado.comprobantes.some((c) => c.empresaId === empresa.id && c.tipo === 'CC');
 
   const completados = [pasoUnidadesOk, pasoPresupuestoOk, pasoRecaudoOk, pasoCobroOk].filter(Boolean).length;
+  const pasoComplementoOk =
+    leerComplementoRevisado(empresa.id) ||
+    tercerosDe(estado).some((t) => t.tipo === 'PROVEEDOR');
   const debeMostrarse = !pasoCobroOk || unidadesCount === 0;
 
   return {
@@ -103,6 +129,7 @@ export function calcularEstadoPuestaEnMarcha(
     pasoPresupuestoOk,
     pasoRecaudoOk,
     pasoCobroOk,
+    pasoComplementoOk,
     completados,
     debeMostrarse,
   };

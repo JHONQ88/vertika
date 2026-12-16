@@ -442,7 +442,9 @@ function detectDelimiter(headerLine: string): string {
   const tabs = (headerLine.match(/\t/g) ?? []).length;
   const semis = (headerLine.match(/;/g) ?? []).length;
   const commas = (headerLine.match(/,/g) ?? []).length;
-  if (tabs >= semis && tabs >= commas && tabs > 0) return '\t';
+  // Al copiar desde Excel las columnas van por \t y las cifras en pesos traen comas ($28,400,000);
+  // por eso \t debe prevalecer sobre ',' siempre que existan tabulaciones.
+  if (tabs > 0 && tabs >= semis) return '\t';
   if (semis >= commas && semis > 0) return ';';
   return ',';
 }
@@ -2530,33 +2532,80 @@ export const CAMPOS_MAPEO_CSV: Record<MappableCsvKind, CampoMapeoCsv[]> = {
       key: 'documento',
       label: 'Documento / NIT / Cédula',
       required: true,
-      aliases: ['documento', 'nit', 'cedula', 'identificacion', 'rut'],
+      aliases: [
+        'documento',
+        'nit_cc',
+        'nit_cedula',
+        'nit',
+        'cedula',
+        'cc',
+        'identificacion',
+        'numero_documento',
+        'rut',
+      ],
     },
     {
       key: 'nombre',
       label: 'Nombre o razón social',
       required: true,
-      aliases: ['nombre', 'razon_social', 'tercero', 'titular', 'proveedor', 'propietario'],
+      aliases: [
+        'nombre',
+        'razon_social',
+        'proveedor_contratista',
+        'proveedor',
+        'contratista',
+        'aseguradora',
+        'tercero',
+        'titular',
+        'propietario',
+        'beneficiario',
+        'acreedor',
+      ],
     },
     {
       key: 'tipo',
-      label: 'Tipo (PROPIETARIO / ARRENDATARIO / PROVEEDOR)',
+      label: 'Tipo (PROVEEDOR / PROPIETARIO / ARRENDATARIO / EMPLEADO)',
       aliases: ['tipo', 'rol', 'categoria', 'clase'],
     },
     {
       key: 'email',
       label: 'Correo electrónico',
-      aliases: ['email', 'correo', 'contacto'],
+      aliases: ['email', 'correo', 'correo_electronico', 'correo_facturacion'],
     },
     {
       key: 'telefono',
       label: 'Teléfono / Celular',
-      aliases: ['telefono', 'celular', 'whatsapp'],
+      aliases: ['telefono', 'celular', 'celular_contacto', 'whatsapp', 'tel'],
     },
     {
-      key: 'unidad_codigo',
-      label: 'Unidad asociada (opcional)',
-      aliases: ['unidad_codigo', 'unidad', 'apartamento', 'apto', 'inmueble'],
+      key: 'ciudad',
+      label: 'Ciudad / Municipio',
+      aliases: ['ciudad', 'municipio'],
+    },
+    {
+      key: 'banco',
+      label: 'Banco (opcional)',
+      aliases: ['banco', 'entidad_bancaria'],
+    },
+    {
+      key: 'tipo_cuenta',
+      label: 'Tipo de cuenta (Ahorros / Corriente)',
+      aliases: ['tipo_cuenta', 'tipo_de_cuenta'],
+    },
+    {
+      key: 'cuenta_bancaria',
+      label: 'Número de cuenta bancaria',
+      aliases: ['cuenta_bancaria', 'numero_cuenta', 'cuenta'],
+    },
+    {
+      key: 'retefuente',
+      label: 'ReteFuente (%)',
+      aliases: ['retefuente_pct', 'retefuente', 'rf'],
+    },
+    {
+      key: 'reteica',
+      label: 'ReteICA (%)',
+      aliases: ['reteica_pct', 'reteica', 'ica'],
     },
   ],
   rubros: [
@@ -2730,11 +2779,12 @@ export function extraerTablaDeTextoCsv(raw: string): TablaExtraida | null {
   const semiCount = (sample.match(/;/g) ?? []).length;
   const tabCount = (sample.match(/\t/g) ?? []).length;
   const commaCount = (sample.match(/,/g) ?? []).length;
-  const delim = tabCount >= semiCount && tabCount >= commaCount && tabCount > 0
-    ? '\t'
-    : semiCount >= commaCount && semiCount > 0
-      ? ';'
-      : ',';
+  const delim =
+    tabCount > 0 && tabCount >= semiCount
+      ? '\t'
+      : semiCount >= commaCount && semiCount > 0
+        ? ';'
+        : ',';
 
   const matrix = lines.map((l) => splitDelimitedLine(l, delim));
   return extraerTablaDeHoja(matrix);
@@ -3016,5 +3066,206 @@ export function aplicarMapeoComoCsv(
   });
 
   return lines.join('\r\n');
+}
+
+export interface TarjetaImportacionLibro {
+  kind: CsvImportKind;
+  titulo: string;
+  resumen: string;
+  cantidad: number;
+  hojas: string[];
+  abrirMapeador?: boolean;
+  sheetIdxSugerido?: number;
+}
+
+export interface ClasificacionLibroExcel {
+  importables: TarjetaImportacionLibro[];
+  hojasContables: Array<{ sheet: string; motivo: string }>;
+  hojasOmitidas: Array<{ sheet: string; motivo: string }>;
+  totalHojas: number;
+}
+
+export function clasificarLibroExcel(
+  sheets: Array<{ sheet: string; data: unknown[][] }>,
+  options?: { nitPropio?: string; ciudadDefecto?: string },
+): ClasificacionLibroExcel {
+  const importables: TarjetaImportacionLibro[] = [];
+  const hojasContables: Array<{ sheet: string; motivo: string }> = [];
+  const hojasOmitidas: Array<{ sheet: string; motivo: string }> = [];
+  const hojasConsumidas = new Set<string>();
+
+  const censo = parseCensoIntegralSheets(sheets);
+  const terceros = parseTercerosSheets(sheets, options);
+  const rubros = parseRubrosPresupuestoSheets(sheets);
+  const operacion = parseOperacionPhSheets(sheets);
+  const blindaje = parseBlindajePhSheets(sheets);
+  const recaudos = parseRecaudosBancariosSheets(sheets);
+
+  const sheetsActivasPor = (omitidas: string[]) => {
+    const omitSet = new Set(omitidas.map((o) => o.split(' (')[0]));
+    return sheets.map((s) => s.sheet).filter((n) => !omitSet.has(n));
+  };
+
+  if (censo.unidades.length > 0) {
+    const hojasCenso = sheetsActivasPor(censo.sheetsOmitidas);
+    hojasCenso.forEach((h) => hojasConsumidas.add(h));
+    const extras: string[] = [];
+    if (censo.vehiculos.length > 0) extras.push(`${censo.vehiculos.length} vehículos`);
+    if (censo.mascotas.length > 0) extras.push(`${censo.mascotas.length} mascotas`);
+    importables.push({
+      kind: 'unidades',
+      titulo: 'Unidades y propietarios (Censo)',
+      resumen: `${censo.unidades.length} unidad(es)${extras.length > 0 ? ` · ${extras.join(' · ')}` : ''}`,
+      cantidad: censo.unidades.length,
+      hojas: hojasCenso,
+    });
+  } else {
+    const dirIdx = sheets.findIndex((s) => {
+      const n = normalizeHeader(s.sheet);
+      if (!/(directorio|censo|unidad|residente|propiet)/.test(n)) return false;
+      const t = extraerTablaDeHoja(s.data);
+      return Boolean(t && t.rows.length > 0);
+    });
+    if (dirIdx >= 0) {
+      const s = sheets[dirIdx];
+      const t = extraerTablaDeHoja(s.data)!;
+      hojasConsumidas.add(s.sheet);
+      importables.push({
+        kind: 'unidades',
+        titulo: 'Directorio de unidades y residentes',
+        resumen: `${t.rows.length} fila(s) en "${s.sheet}" (requiere confirmar columnas o calcular coeficiente por área)`,
+        cantidad: t.rows.length,
+        hojas: [s.sheet],
+        abrirMapeador: true,
+        sheetIdxSugerido: dirIdx,
+      });
+    } else if (censo.vehiculos.length > 0) {
+      const hojasVeh = sheetsActivasPor(censo.sheetsOmitidas);
+      hojasVeh.forEach((h) => hojasConsumidas.add(h));
+      importables.push({
+        kind: 'vehiculos',
+        titulo: 'Vehículos y tags RFID',
+        resumen: `${censo.vehiculos.length} vehículo(s) listos para importar`,
+        cantidad: censo.vehiculos.length,
+        hojas: hojasVeh,
+      });
+    }
+  }
+
+  if (terceros.rows.length > 0) {
+    const hojasTer = sheetsActivasPor(terceros.sheetsOmitidas);
+    importables.push({
+      kind: 'terceros',
+      titulo: 'Directorio de terceros y proveedores',
+      resumen: `${terceros.rows.length} tercero(s) únicos listos para revisar e importar`,
+      cantidad: terceros.rows.length,
+      hojas: hojasTer,
+    });
+  }
+
+  if (rubros.rows.length > 0) {
+    const hojasRub = sheetsActivasPor(rubros.sheetsOmitidas);
+    hojasRub.forEach((h) => hojasConsumidas.add(h));
+    importables.push({
+      kind: 'rubros',
+      titulo: 'Presupuesto anual por rubros',
+      resumen: `${rubros.rows.length} rubro(s) presupuestales detectados`,
+      cantidad: rubros.rows.length,
+      hojas: hojasRub,
+    });
+  }
+
+  const totalOp =
+    operacion.mantenimientos.length + operacion.reservas.length + operacion.pqrs.length;
+  if (totalOp > 0) {
+    const hojasOp = sheetsActivasPor(operacion.sheetsOmitidas);
+    hojasOp.forEach((h) => hojasConsumidas.add(h));
+    const partes: string[] = [];
+    if (operacion.pqrs.length > 0) partes.push(`${operacion.pqrs.length} PQRS/novedades`);
+    if (operacion.mantenimientos.length > 0) partes.push(`${operacion.mantenimientos.length} mantenimientos`);
+    if (operacion.reservas.length > 0) partes.push(`${operacion.reservas.length} reservas`);
+    importables.push({
+      kind: 'operacion',
+      titulo: 'Operación P.H. (PQRS, mantenimientos, reservas)',
+      resumen: partes.join(' · '),
+      cantidad: totalOp,
+      hojas: hojasOp,
+    });
+  }
+
+  const totalBl = blindaje.contratos.length + blindaje.personal.length;
+  if (totalBl > 0) {
+    const hojasBl = sheetsActivasPor(blindaje.sheetsOmitidas);
+    hojasBl.forEach((h) => hojasConsumidas.add(h));
+    const partes: string[] = [];
+    if (blindaje.contratos.length > 0) partes.push(`${blindaje.contratos.length} contratos/pólizas`);
+    if (blindaje.personal.length > 0) partes.push(`${blindaje.personal.length} operarios/ARL`);
+    importables.push({
+      kind: 'blindaje',
+      titulo: 'Contratos, pólizas y personal / ARL',
+      resumen: partes.join(' · '),
+      cantidad: totalBl,
+      hojas: hojasBl,
+    });
+  }
+
+  if (recaudos.rows.length > 0) {
+    const hojasRec = sheetsActivasPor(recaudos.sheetsOmitidas);
+    hojasRec.forEach((h) => hojasConsumidas.add(h));
+    importables.push({
+      kind: 'recaudos',
+      titulo: 'Recaudos bancarios del periodo',
+      resumen: `${recaudos.rows.length} recaudo(s) para conciliar`,
+      cantidad: recaudos.rows.length,
+      hojas: hojasRec,
+    });
+  }
+
+  for (const s of sheets) {
+    const norm = normalizeHeader(s.sheet);
+    if (/(egreso|cajamenor)/.test(norm)) {
+      hojasContables.push({
+        sheet: s.sheet,
+        motivo:
+          'Solo se extrae el directorio de proveedores (Terceros). Los gastos ya pagados no se contabilizan en automático para no descuadrar los libros.',
+      });
+      continue;
+    }
+    if (/(conciliacion|banco|extracto)/.test(norm)) {
+      hojasContables.push({
+        sheet: s.sheet,
+        motivo:
+          'Los saldos bancarios de corte deben cargarse en Comprobantes → Saldos iniciales (partida doble).',
+      });
+      continue;
+    }
+    if (/(cartera|facturacion|saldos|balance|auxiliar|libro)/.test(norm)) {
+      hojasContables.push({
+        sheet: s.sheet,
+        motivo:
+          'La cartera histórica o saldos anteriores deben cargarse en Comprobantes → Saldos iniciales con fecha de corte para mantener cuadrado el Balance.',
+      });
+      continue;
+    }
+    if (hojasConsumidas.has(s.sheet)) continue;
+    if (/(tablero|resumen|dashboard|portada|indice)/.test(norm)) {
+      hojasOmitidas.push({
+        sheet: s.sheet,
+        motivo: 'Tablero informativo: Vértika lo calcula automáticamente.',
+      });
+    } else {
+      hojasOmitidas.push({
+        sheet: s.sheet,
+        motivo: 'Formato no reconocido automáticamente; puedes mapearla manualmente abajo.',
+      });
+    }
+  }
+
+  return {
+    importables,
+    hojasContables,
+    hojasOmitidas,
+    totalHojas: sheets.length,
+  };
 }
 

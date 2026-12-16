@@ -8,8 +8,10 @@ import {
   PLANTILLA_UNIDADES_CSV,
   analizarCoeficientesMapeados,
   aplicarMapeoComoCsv,
+  clasificarLibroExcel,
   deriveCodigoUnidad,
   extraerTablaDeHoja,
+  extraerTablaDeTextoCsv,
   matchUnidadCodigo,
   normalizeCodigoTorre,
   normalizeHeader,
@@ -357,5 +359,110 @@ describe('Módulo 04 · Importación CSV/Excel: Censo, Recaudos, Terceros, Saldo
     assert.equal(res.rows[0].retefuentePct, 0);
     assert.equal(res.rows[1].documento, '890904996');
     assert.ok((res.avisos?.length ?? 0) >= 1);
+  });
+
+  it('prioriza TAB sobre comas al pegar desde Excel con cifras en pesos', () => {
+    const pastedTsv = [
+      'Proveedor / Contratista\tNIT / CC\tValor Bruto\tBase Gravable\tIVA Facturado\tRetefuente\tReteICA\tNeto Pagado',
+      'Seguridad Privada Atlas Ltda\t800.194.220-3\t$28,400,000\t$2,840,000\t$539,600\t$56,800\t$14,200\t$28,868,600',
+      'Servicios Integrales Aseo SAS\t900.771.332-8\t$9,800,000\t$980,000\t$186,200\t$19,600\t$4,900\t$9,961,700',
+    ].join('\n');
+
+    const tabla = extraerTablaDeTextoCsv(pastedTsv);
+    assert.ok(tabla);
+    assert.equal(tabla.headers.length, 8);
+    assert.equal(tabla.rows.length, 2);
+
+    const ter = parseTercerosCsv(pastedTsv);
+    assert.equal(ter.errors.length, 0);
+    assert.equal(ter.rows.length, 2);
+    assert.equal(ter.rows[0].nombre, 'Seguridad Privada Atlas Ltda');
+    assert.equal(ter.rows[0].documento, '800194220');
+    assert.equal(ter.rows[0].dv, '3');
+  });
+
+  it('mapea terceros fielmente sin confundir Contacto / Estado Ocupación con email', () => {
+    const headers = ['Unidad Principal', 'Propietario / Razón Social', 'NIT / CC', 'Contacto / Estado Ocupación'];
+    const mapping = sugerirMapeoColumnas(headers, 'terceros');
+    assert.equal(mapping[1], 'nombre');
+    assert.equal(mapping[2], 'documento');
+    assert.notEqual(mapping[3], 'email');
+    assert.equal(mapping[3], undefined);
+  });
+
+  it('clasifica libros Excel complejos protegiendo hojas contables históricas', () => {
+    const bosque = clasificarLibroExcel(
+      [
+        { sheet: 'Tablero_Gerencial', data: [['INFORME GERENCIAL'], ['Razón Social', 'Bosques PH']] },
+        {
+          sheet: 'Censo_Unidades_Matriculas',
+          data: [
+            ['Torre', 'Apto', 'Coeficiente', 'Propietario', 'Cedula'],
+            ['Torre 1', '101', '0.4850%', 'Roberto Carlos Mejía', '71789451'],
+          ],
+        },
+        {
+          sheet: 'Facturacion_Cartera',
+          data: [['Unidad', 'Saldo Final'], ['T1-Apto 101', '$0']],
+        },
+        {
+          sheet: 'Egresos_Impuestos',
+          data: [
+            ['Proveedor / Contratista', 'NIT / CC', 'Valor Bruto'],
+            ['Seguridad Privada Atlas Ltda', '800.194.220-3', '$28,400,000'],
+          ],
+        },
+        { sheet: 'Conciliacion_Bancos', data: [['Concepto', 'Valor'], ['Saldo', '$84,023,750']] },
+        {
+          sheet: 'Amenidades_Novedades',
+          data: [
+            ['Radicado', 'Fecha', 'Unidad / Torre', 'Categoría', 'Detalle Operativo', 'Estado'],
+            ['CONV-118', '2026-11-03', 'T2-Apto 804', 'Multa', 'Inasistencia asamblea', 'Cerrado'],
+          ],
+        },
+      ],
+      { nitPropio: '901.104.558-9' },
+    );
+
+    assert.ok(bosque.importables.some((t) => t.kind === 'unidades' && !t.abrirMapeador));
+    assert.ok(bosque.importables.some((t) => t.kind === 'terceros' && t.cantidad === 2));
+    assert.ok(bosque.importables.some((t) => t.kind === 'operacion' && t.cantidad === 1));
+    assert.equal(bosque.hojasContables.length, 3);
+    assert.ok(bosque.hojasOmitidas.some((h) => h.sheet === 'Tablero_Gerencial'));
+
+    const mirador = clasificarLibroExcel([
+      { sheet: 'Tablero_Control', data: [['FICHA TÉCNICA']] },
+      {
+        sheet: 'Directorio_Residentes',
+        data: [
+          ['Unidad', 'Propietario Titular', 'Cédula / NIT', 'Celular Contacto'],
+          ['Apto 101', 'Jorge Enrique Salazar', '71.645.112', '311 345 9012'],
+        ],
+      },
+      { sheet: 'Cartera_Unidades', data: [['Unidad', 'Coeficiente'], ['Apto 101', '3.85%']] },
+      {
+        sheet: 'Egresos_CajaMenor',
+        data: [
+          ['Fecha', 'Comprobante', 'Proveedor / Contratista', 'NIT / CC', 'Valor Bruto'],
+          ['2026-11-05', 'CE-081', 'Servicios Generales del Oriente SAS', '900.412.889-1', '$2,100,000'],
+        ],
+      },
+      { sheet: 'Conciliacion_Bancaria', data: [['Concepto', 'Valor']] },
+      {
+        sheet: 'Bitacora_Operativa',
+        data: [
+          ['Radicado', 'Fecha', 'Unidad', 'Tipo', 'Descripción', 'Estado'],
+          ['PQRS-041', '2026-11-04', 'Apto 601', 'Mantenimiento', 'Filtración cubierta', 'En proceso'],
+        ],
+      },
+    ]);
+
+    const uniCard = mirador.importables.find((t) => t.kind === 'unidades');
+    assert.ok(uniCard);
+    assert.equal(uniCard.abrirMapeador, true);
+    assert.equal(uniCard.sheetIdxSugerido, 1);
+    assert.ok(mirador.importables.some((t) => t.kind === 'terceros' && t.cantidad === 1));
+    assert.ok(mirador.importables.some((t) => t.kind === 'operacion' && t.cantidad === 1));
+    assert.equal(mirador.hojasContables.length, 3);
   });
 });

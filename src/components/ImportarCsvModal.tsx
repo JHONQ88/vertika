@@ -117,6 +117,31 @@ const CONFIG: Record<
   },
 };
 
+function sugerirHojaParaKind(
+  kind: CsvImportKind,
+  sheets: Array<{ sheet: string; data: unknown[][] }>,
+): number {
+  if (kind === 'terceros') {
+    const idxPrim = sheets.findIndex((s) =>
+      /proveed|egreso|tercer|contrat|gasto/.test(s.sheet.toLowerCase()),
+    );
+    if (idxPrim >= 0) return idxPrim;
+    const idxFallback = sheets.findIndex((s) =>
+      /directorio|residente|censo/.test(s.sheet.toLowerCase()),
+    );
+    return idxFallback >= 0 ? idxFallback : 0;
+  }
+  const idx = sheets.findIndex((s) => {
+    const n = s.sheet.toLowerCase();
+    if (kind === 'unidades') return /unidad|censo|coef|apto|inmueble|directorio/.test(n);
+    if (kind === 'vehiculos') return /vehic|placa|parq|rfid|porter/.test(n);
+    if (kind === 'recaudos') return /recaudo|cartera|pago|banco/.test(n);
+    if (kind === 'rubros') return /rubro|presup|egreso|gasto/.test(n);
+    return false;
+  });
+  return idx >= 0 ? idx : 0;
+}
+
 export function ImportarCsvModal({
   open,
   kind,
@@ -124,6 +149,10 @@ export function ImportarCsvModal({
   estado,
   onClose,
   toast,
+  initialSheets,
+  initialOpenMapper,
+  initialSheetIdx,
+  onImported,
 }: {
   open: boolean;
   kind: CsvImportKind;
@@ -131,16 +160,24 @@ export function ImportarCsvModal({
   estado: EstadoApp;
   onClose: () => void;
   toast: (t: ToastData) => void;
+  initialSheets?: Array<{ sheet: string; data: unknown[][] }> | null;
+  initialOpenMapper?: boolean;
+  initialSheetIdx?: number;
+  onImported?: () => void;
 }) {
   const [rawText, setRawText] = useState('');
   const [xlsxSheets, setXlsxSheets] = useState<Array<{ sheet: string; data: unknown[][] }> | null>(
-    null,
+    () => (initialSheets && initialSheets.length > 0 ? initialSheets : null),
   );
   const [rawSheetsBackup, setRawSheetsBackup] = useState<Array<{ sheet: string; data: unknown[][] }> | null>(
-    null,
+    () => (initialSheets && initialSheets.length > 0 ? initialSheets : null),
   );
-  const [mapperOpen, setMapperOpen] = useState(false);
-  const [mapperSheetIdx, setMapperSheetIdx] = useState(0);
+  const [mapperOpen, setMapperOpen] = useState(() => Boolean(initialOpenMapper));
+  const [mapperSheetIdx, setMapperSheetIdx] = useState(() => {
+    if (typeof initialSheetIdx === 'number' && initialSheetIdx >= 0) return initialSheetIdx;
+    if (initialSheets && initialSheets.length > 0) return sugerirHojaParaKind(kind, initialSheets);
+    return 0;
+  });
   const [colMapping, setColMapping] = useState<Record<number, string>>({});
   const [calcularCoefDesdeArea, setCalcularCoefDesdeArea] = useState(true);
   const [reescalarA100, setReescalarA100] = useState(false);
@@ -396,16 +433,7 @@ export function ImportarCsvModal({
         ) {
           setXlsxSheets(sheets);
           setRawSheetsBackup(sheets);
-          const idxSugerida = sheets.findIndex((s) => {
-            const n = s.sheet.toLowerCase();
-            if (kind === 'unidades') return /unidad|censo|coef|apto|inmueble/.test(n);
-            if (kind === 'vehiculos') return /vehic|placa|parq|rfid|porter/.test(n);
-            if (kind === 'terceros') return /tercer|proveed|egreso|contrat|censo/.test(n);
-            if (kind === 'recaudos') return /recaudo|cartera|pago|banco/.test(n);
-            if (kind === 'rubros') return /rubro|presup|egreso|gasto/.test(n);
-            return false;
-          });
-          setMapperSheetIdx(idxSugerida >= 0 ? idxSugerida : 0);
+          setMapperSheetIdx(sugerirHojaParaKind(kind, sheets));
           setMapperOpen(false);
           setCalcularCoefDesdeArea(true);
           setReescalarA100(false);
@@ -480,6 +508,7 @@ export function ImportarCsvModal({
     lineas: Array<{ label: string; valor: string }>,
     errores: string[] = [],
   ) => {
+    onImported?.();
     if (errores.length === 0) {
       resetModal();
       onClose();
@@ -1267,7 +1296,7 @@ export function ImportarCsvModal({
           <span>
             {xlsxSheets
               ? 'Archivo Excel multi-hoja detectado (limpia este cuadro si deseas pegar texto en su lugar)'
-              : 'O pega aquí las filas directamente desde Excel (con encabezados)'}
+              : 'O pega aquí las filas directamente desde Excel (incluye la fila de títulos/encabezados, ej. Proveedor, NIT)'}
           </span>
           <textarea
             rows={4}

@@ -11,6 +11,7 @@ import { descargarArchivo, generarInformeConsejoMensualHTML } from '../domain/re
 import { fmtMoney, fmtNum, fmtPeriodo, hoyISO } from '../domain/format';
 import { puedeFuncion, useMatrizRoles, type PermisoFuncion } from '../domain/roles';
 import { PagoSuscripcionModal } from '../components/PagoSuscripcionModal';
+import { CentroCargaExcelModal } from '../components/CentroCargaExcelModal';
 import {
   calcularEstadoPuestaEnMarcha,
   estaGuiaOculta,
@@ -460,6 +461,7 @@ export function Inicio(props: VistaProps) {
 
   // P2: aviso de vencimiento de la prueba/suscripción y pago en un clic.
   const [pagoSuscripcionAbierto, setPagoSuscripcionAbierto] = useState(false);
+  const [centroCargaAbierto, setCentroCargaAbierto] = useState(false);
   const diasParaVencer = useMemo(() => {
     const exp = auth.user.expiresAt;
     if (!exp || isSuperAdmin) return null;
@@ -524,6 +526,14 @@ export function Inicio(props: VistaProps) {
       <PagoSuscripcionModal
         open={pagoSuscripcionAbierto}
         onClose={() => setPagoSuscripcionAbierto(false)}
+        toast={toast}
+      />
+      <CentroCargaExcelModal
+        open={centroCargaAbierto}
+        onClose={() => setCentroCargaAbierto(false)}
+        empresa={empresa}
+        estado={estado}
+        setView={setView}
         toast={toast}
       />
 
@@ -643,6 +653,19 @@ export function Inicio(props: VistaProps) {
                       Portal cobros
                     </Btn>
                   </div>
+                </div>
+
+                <div style={{ border: '1px dashed var(--line)', borderRadius: 8, padding: '10px 12px', background: p.pasoComplementoOk ? '#F0FDF4' : '#FAFAFA' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <strong style={{ fontSize: 13 }}>5. Completar desde tu Excel</strong>
+                    <Badge tone={p.pasoComplementoOk ? 'ok' : 'neutral'}>{p.pasoComplementoOk ? 'Listo' : 'Opcional'}</Badge>
+                  </div>
+                  <p style={{ margin: '0 0 8px', fontSize: 12, color: 'var(--ink-2)' }}>
+                    Sube tus archivos Excel en un solo lugar (proveedores, vehículos, PQRS o presupuesto). Vértika clasifica cada hoja y te deja revisar antes de guardar sin afectar tu contabilidad.
+                  </p>
+                  <Btn size="xs" variant="outline" onClick={() => setCentroCargaAbierto(true)}>
+                    Abrir Centro de carga Excel
+                  </Btn>
                 </div>
               </div>
             </Card>
@@ -844,6 +867,16 @@ export function Inicio(props: VistaProps) {
                 {a.title}
               </Btn>
             ))}
+            {!esLectura && (
+              <Btn
+                size="sm"
+                variant="outline"
+                icon="file"
+                onClick={() => setCentroCargaAbierto(true)}
+              >
+                Centro de carga Excel
+              </Btn>
+            )}
           </div>
         </div>
       )}
