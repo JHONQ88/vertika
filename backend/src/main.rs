@@ -7541,6 +7541,108 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn inbound_ignored_cufe_can_be_resent_after_authorizing_sender() {
+        use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+
+        let router = build_router(Arc::new(AppState::demo_for_tests_with_auth(true)));
+        let tok_admin = login_as(&router, "admin@vertika.co").await;
+
+        // 1. Restringir remitentes autorizados a otro correo
+        let cfg_res = router
+            .clone()
+            .oneshot(
+                Request::patch("/api/v1/companies/altavista/settings")
+                    .header("authorization", format!("Bearer {tok_admin}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "inboundRemitentesAutorizados": "autorizado@ejemplo.com" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cfg_res.status(), StatusCode::OK);
+
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<AttachedDocument xmlns="urn:oasis:names:specification:ubl:schema:xsd:AttachedDocument-2">
+  <cac:Attachment><cac:ExternalReference><cbc:Description><![CDATA[
+    <Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2">
+      <cbc:ID>FE-9901</cbc:ID>
+      <cbc:UUID>cufe-reintento-9901</cbc:UUID>
+      <cbc:IssueDate>2026-11-22</cbc:IssueDate>
+      <cac:AccountingSupplierParty><cac:Party><cac:PartyTaxScheme>
+        <cbc:RegistrationName>Aseo Reintento SAS</cbc:RegistrationName>
+        <cbc:CompanyID schemeID="1">900555444</cbc:CompanyID>
+      </cac:PartyTaxScheme></cac:Party></cac:AccountingSupplierParty>
+      <cac:LegalMonetaryTotal><cbc:LineExtensionAmount>300000.00</cbc:LineExtensionAmount><cbc:PayableAmount>300000.00</cbc:PayableAmount></cac:LegalMonetaryTotal>
+      <cac:InvoiceLine><cbc:ID>1</cbc:ID><cbc:LineExtensionAmount>300000.00</cbc:LineExtensionAmount><cac:Item><cbc:Description>Aseo zonas comunes</cbc:Description></cac:Item></cac:InvoiceLine>
+    </Invoice>
+  ]]></cbc:Description></cac:ExternalReference></cac:Attachment>
+</AttachedDocument>"#;
+        let b64 = BASE64.encode(xml.as_bytes());
+        let inbound_secret = std::env::var("INBOUND_EMAIL_SECRET").unwrap_or_default();
+
+        let make_req = |msg_id: &str| {
+            let mut builder = Request::post("/api/v1/webhooks/inbound-invoice")
+                .header("content-type", "application/json");
+            if !inbound_secret.is_empty() {
+                builder = builder.header("x-vertika-inbound-secret", inbound_secret.clone());
+            }
+            builder
+                .body(Body::from(
+                    json!({
+                        "to": "altavista@facturas.vertikaph.com",
+                        "from": "usuario@gmail.com",
+                        "subject": "Factura FE-9901",
+                        "messageId": msg_id,
+                        "attachments": [{
+                            "filename": "FE-9901.xml",
+                            "contentType": "application/xml",
+                            "contentBase64": b64
+                        }]
+                    })
+                    .to_string(),
+                ))
+                .unwrap()
+        };
+
+        // Primer intento con remitente no autorizado -> IGNORADA
+        let r1 = router.clone().oneshot(make_req("msg-reintento-1")).await.unwrap();
+        assert_eq!(r1.status(), StatusCode::OK);
+        let j1 = json_body(r1).await;
+        assert_eq!(j1["status"], "IGNORADA");
+        assert!(j1["preAsientoId"].is_null());
+
+        // 2. Autorizar al remitente y reenviar la misma factura (mismo CUFE, nuevo messageId)
+        let cfg_res2 = router
+            .clone()
+            .oneshot(
+                Request::patch("/api/v1/companies/altavista/settings")
+                    .header("authorization", format!("Bearer {tok_admin}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "inboundRemitentesAutorizados": "autorizado@ejemplo.com, usuario@gmail.com" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cfg_res2.status(), StatusCode::OK);
+
+        let r2 = router.clone().oneshot(make_req("msg-reintento-2")).await.unwrap();
+        assert_eq!(r2.status(), StatusCode::OK);
+        let j2 = json_body(r2).await;
+        assert_eq!(j2["status"], "RADICADA");
+        assert!(j2["preAsientoId"].as_str().is_some());
+
+        // 3. Tercer intento con mismo CUFE ya debe responder DUPLICADA
+        let r3 = router.oneshot(make_req("msg-reintento-3")).await.unwrap();
+        assert_eq!(r3.status(), StatusCode::OK);
+        let j3 = json_body(r3).await;
+        assert_eq!(j3["status"], "DUPLICADA");
+    }
+
+    #[tokio::test]
     async fn admin_can_invite_contador_scoped_without_company_quota() {
         let router = build_router(Arc::new(AppState::demo_for_tests_with_auth(true)));
         let tok_admin = login_as(&router, "admin@vertika.co").await;

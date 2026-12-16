@@ -8171,7 +8171,11 @@ impl MemoryRepo {
             .and_then(|list| {
                 list.iter().find(|it| {
                     it.message_id == msg_id
-                        || (parsed.cufe.as_ref().is_some_and(|c| !c.is_empty() && it.cufe.as_deref() == Some(c.as_str())))
+                        || (it.estado == "RADICADA"
+                            && parsed
+                                .cufe
+                                .as_ref()
+                                .is_some_and(|c| !c.is_empty() && it.cufe.as_deref() == Some(c.as_str())))
                 })
             })
             .cloned();

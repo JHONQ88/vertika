@@ -2538,7 +2538,7 @@ impl PostgresRepo {
               WHERE copropiedad_id = $1
                 AND (
                     message_id = $2
-                    OR ($3::text IS NOT NULL AND $3 <> '' AND cufe = $3)
+                    OR (estado = 'RADICADA' AND $3::text IS NOT NULL AND $3 <> '' AND cufe = $3)
                 )
               LIMIT 1",
         )

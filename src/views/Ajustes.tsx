@@ -1689,6 +1689,11 @@ export function Ajustes(props: VistaProps) {
                             >
                               {it.estado}
                             </Badge>
+                            {it.detalle && (
+                              <div style={{ fontSize: 11.5, color: 'var(--ink-2)', marginTop: 3 }}>
+                                {it.detalle}
+                              </div>
+                            )}
                           </td>
                         </tr>
                       ))}
