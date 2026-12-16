@@ -20,6 +20,7 @@ import {
   parseRecaudosBancariosTexto,
   parseSaldosInicialesCsv,
   parseTercerosCsv,
+  parseTercerosSheets,
   parseUnidadesCsv,
   parseVehiculosTexto,
   sugerirMapeoColumnas,
@@ -320,5 +321,41 @@ describe('Módulo 04 · Importación CSV/Excel: Censo, Recaudos, Terceros, Saldo
     assert.equal(vehs[0].celdaParqueadero, 'P-005');
     assert.equal(vehs[0].placaAuto, 'KLM908');
     assert.equal(vehs[0].tagRfid, 'TAG-55');
+  });
+
+  it('parsea terceros multi-hoja desde egresos/proveedores, deduplica NIT y omite montos $ en retenciones', () => {
+    const res = parseTercerosSheets(
+      [
+        {
+          sheet: 'Tablero_Gerencial',
+          data: [['INFORME GERENCIAL'], ['Razón Social', 'Bosques PH']],
+        },
+        {
+          sheet: 'Egresos_Impuestos',
+          data: [
+            ['CAUSACIÓN DE EGRESOS Y RETENCIONES'],
+            ['Fecha', 'Comprobante', 'Proveedor / Contratista', 'NIT / CC', 'Valor Bruto', 'Retefuente', 'ReteICA'],
+            ['2026-11-04', 'CE-410', 'Seguridad Privada Atlas Ltda', '800.194.220-3', '$28,400,000', '$56,800', '$14,200'],
+            ['2026-11-16', 'CE-414', 'Empresas Públicas de Medellín (EPM)', '890.904.996-1', '$5,420,000', '$0', '$0'],
+            ['2026-11-16', 'CE-415', 'Empresas Públicas de Medellín (EPM)', '890.904.996-1', '$1,890,000', '$0', '$0'],
+            ['2026-11-30', 'TR-098', 'Traslado Cuenta Fondo Imprevistos', '901.104.558-9', '$685,000', '$0', '$0'],
+            ['TOTAL EGRESOS', '', '', '', '$36,395,000', '$56,800', '$14,200'],
+          ],
+        },
+      ],
+      { nitPropio: '901.104.558-9', ciudadDefecto: 'Rionegro' },
+    );
+
+    assert.equal(res.errors.length, 0);
+    assert.equal(res.sheetsOmitidas.length, 1);
+    assert.equal(res.rows.length, 2);
+    assert.equal(res.rows[0].nombre, 'Seguridad Privada Atlas Ltda');
+    assert.equal(res.rows[0].documento, '800194220');
+    assert.equal(res.rows[0].dv, '3');
+    assert.equal(res.rows[0].tipo, 'PROVEEDOR');
+    assert.equal(res.rows[0].ciudad, 'Rionegro');
+    assert.equal(res.rows[0].retefuentePct, 0);
+    assert.equal(res.rows[1].documento, '890904996');
+    assert.ok((res.avisos?.length ?? 0) >= 1);
   });
 });

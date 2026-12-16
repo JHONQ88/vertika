@@ -32,6 +32,13 @@ export interface RubrosParseResult {
   errors: string[];
 }
 
+export interface TercerosParseResult {
+  rows: TerceroCsvRow[];
+  sheetsOmitidas: string[];
+  avisos?: string[];
+  errors: string[];
+}
+
 export interface ContratoPolizaCsvRow {
   codigo: string;
   tipo: string;
@@ -692,42 +699,168 @@ function normalizeTipoOcupacion(raw: string, hasArrendatario: boolean): TipoOcup
   return 'PROPIETARIO_RESIDENTE';
 }
 
-export function parseTercerosCsv(raw: string): { rows: TerceroCsvRow[]; errors: string[] } {
-  const objs = parseCsvObjects(raw);
+const TERCEROS_NAME_HEADERS = new Set([
+  'proveedorcontratista', 'proveedor', 'contratista', 'aseguradoraproveedor', 'aseguradora',
+  'tercero', 'razonsocial', 'nombrerazonsocial', 'nombrecompleto', 'nombre',
+  'propietariorazonsocial', 'propietario', 'arrendatario', 'empleado', 'beneficiario', 'acreedor', 'name',
+]);
+
+const TERCEROS_DOC_HEADERS = new Set([
+  'nitcc', 'nitcedula', 'nit', 'documento', 'numerodocumento', 'nodocumento', 'ndocumento',
+  'cedula', 'cc', 'identificacion', 'identificacionnit', 'doc', 'rut',
+]);
+
+function inferirTipoTerceroPorContexto(sheetName: string, headerNombre: string): Tercero['tipo'] {
+  const s = `${sheetName} ${headerNombre}`.toLowerCase();
+  if (/proveed|contrat|aseguradora|egres|gast|pag/.test(s)) return 'PROVEEDOR';
+  if (/propiet|censo|unidad/.test(s)) return 'PROPIETARIO';
+  if (/arrendat/.test(s)) return 'ARRENDATARIO';
+  if (/emplead|personal|nomina/.test(s)) return 'EMPLEADO';
+  return 'PROVEEDOR';
+}
+
+function parsePctRetencionSeguro(raw: string, maxPct: number): number {
+  if (!raw || raw.includes('$')) return 0;
+  const val = parseColombianNumber(raw);
+  if (!Number.isFinite(val) || val < 0 || val > maxPct) return 0;
+  return val;
+}
+
+export function parseTercerosSheets(
+  sheets: Array<{ sheet: string; data: unknown[][] }>,
+  options?: { nitPropio?: string; ciudadDefecto?: string },
+): TercerosParseResult {
   const rows: TerceroCsvRow[] = [];
   const errors: string[] = [];
+  const sheetsOmitidas: string[] = [];
+  const vistos = new Set<string>();
+  const nitPropioBase = (options?.nitPropio ?? '').replace(/[^0-9a-z]/gi, '').toLowerCase();
+  const nitPropioSinDv = (options?.nitPropio ?? '').split('-')[0].replace(/[^0-9a-z]/gi, '').toLowerCase();
+  const ciudadDefecto = (options?.ciudadDefecto ?? '').trim() || 'Bogotá D.C.';
+  let duplicadosOmitidos = 0;
+  let propiosOmitidos = 0;
 
-  objs.forEach((r, idx) => {
-    const line = idx + 2;
-    const nombre = pick(r, ['nombre', 'razonsocial', 'tercero', 'name']);
-    const documento = pick(r, ['documento', 'nit', 'cedula', 'cc', 'identificacion']).replace(/[^0-9A-Za-z-]/g, '');
-    if (!nombre || !documento) {
-      errors.push(`Fila ${line}: faltan nombre o documento.`);
-      return;
+  for (const s of sheets) {
+    const matrix = s.data.map((row) => row.map(cellToString));
+    const maxScan = Math.min(matrix.length, 20);
+    let hIdx = -1;
+    let nombreColIdx = -1;
+    let docColIdx = -1;
+
+    for (let i = 0; i < maxScan; i++) {
+      const normCols = matrix[i].map(normalizeHeader);
+      const nIdx = normCols.findIndex((c) => TERCEROS_NAME_HEADERS.has(c));
+      const dIdx = normCols.findIndex((c) => TERCEROS_DOC_HEADERS.has(c));
+      if (nIdx >= 0 && dIdx >= 0) {
+        hIdx = i;
+        nombreColIdx = nIdx;
+        docColIdx = dIdx;
+        break;
+      }
     }
-    const noOblRaw = pick(r, ['noobligado', 'ds', 'documentosoporte']).toUpperCase();
-    rows.push({
-      nombre,
-      tipo: normalizeTerceroTipo(pick(r, ['tipo', 'rol', 'clase'])),
-      documento: documento.split('-')[0],
-      dv: pick(r, ['dv', 'digitoverificacion']) || documento.split('-')[1] || undefined,
-      email: pick(r, ['email', 'correo', 'correoelectronico']),
-      telefono: pick(r, ['telefono', 'celular', 'tel']),
-      ciudad: pick(r, ['ciudad', 'municipio']) || 'Bogotá D.C.',
-      retefuentePct: parseColombianNumber(pick(r, ['retefuentepct', 'retefuente', 'rf'])),
-      reteicaPct: parseColombianNumber(pick(r, ['reteicapct', 'reteica', 'ica'])),
-      reteivaPct: parseColombianNumber(pick(r, ['reteivapct', 'reteiva'])),
-      noObligado: ['SI', 'SÍ', 'TRUE', '1', 'YES'].includes(noOblRaw),
-      banco: pick(r, ['banco', 'entidadbancaria']) || undefined,
-      tipoCuenta: pick(r, ['tipocuenta', 'tipodecuenta']) || undefined,
-      cuentaBancaria: pick(r, ['cuentabancaria', 'numerocuenta', 'cuenta']) || undefined,
-    });
-  });
 
-  if (objs.length === 0) {
-    errors.push('No se encontraron filas de datos. Asegúrate de incluir los encabezados en la primera fila.');
+    if (hIdx < 0) {
+      sheetsOmitidas.push(`${s.sheet} (omitida: no corresponde a Terceros)`);
+      continue;
+    }
+
+    const headers = matrix[hIdx].map(normalizeHeader);
+    const headerNombre = matrix[hIdx][nombreColIdx] ?? '';
+    const tipoDefecto = inferirTipoTerceroPorContexto(s.sheet, headerNombre);
+
+    for (let rIdx = hIdx + 1; rIdx < matrix.length; rIdx++) {
+      const rawRow = matrix[rIdx];
+      if (!rawRow.some((c) => c.trim().length > 0)) continue;
+
+      const r: Record<string, string> = {};
+      headers.forEach((h, idx) => {
+        if (h && r[h] === undefined) r[h] = rawRow[idx] ?? '';
+      });
+
+      const nombre = cleanSentinel(rawRow[nombreColIdx] ?? '');
+      const docRaw = cleanSentinel(rawRow[docColIdx] ?? '').replace(/[^0-9A-Za-z-]/g, '');
+      const nombreUpper = nombre.toUpperCase();
+      if (
+        !nombre ||
+        /^TOTAL\b|^SUBTOTAL\b|^SUMA\b|^TRASLADO\b/i.test(nombreUpper)
+      ) {
+        continue;
+      }
+      if (!docRaw) {
+        errors.push(`${s.sheet} · fila ${rIdx + 1} (${nombre}): falta NIT o documento.`);
+        continue;
+      }
+
+      const [docBaseRaw, dvSplit] = docRaw.split('-');
+      const documento = docBaseRaw.replace(/[^0-9A-Za-z]/g, '');
+      if (!documento) {
+        errors.push(`${s.sheet} · fila ${rIdx + 1} (${nombre}): documento inválido.`);
+        continue;
+      }
+
+      const docNorm = documento.toLowerCase();
+      const docConDvNorm = `${docBaseRaw}${dvSplit ?? ''}`.replace(/[^0-9a-z]/gi, '').toLowerCase();
+      if (
+        (nitPropioSinDv && docNorm === nitPropioSinDv) ||
+        (nitPropioBase && (docNorm === nitPropioBase || docConDvNorm === nitPropioBase))
+      ) {
+        propiosOmitidos += 1;
+        continue;
+      }
+
+      if (vistos.has(docNorm)) {
+        duplicadosOmitidos += 1;
+        continue;
+      }
+      vistos.add(docNorm);
+
+      const tipoRaw = pick(r, ['tipo', 'rol', 'clase']);
+      const tipo = tipoRaw ? normalizeTerceroTipo(tipoRaw) : tipoDefecto;
+      const noOblRaw = pick(r, ['noobligado', 'ds', 'documentosoporte']).toUpperCase();
+
+      rows.push({
+        nombre,
+        tipo,
+        documento,
+        dv: pick(r, ['dv', 'digitoverificacion']) || dvSplit || undefined,
+        email: pick(r, ['email', 'correo', 'correoelectronico']),
+        telefono: pick(r, ['telefono', 'celular', 'tel']),
+        ciudad: pick(r, ['ciudad', 'municipio']) || ciudadDefecto,
+        retefuentePct: parsePctRetencionSeguro(pick(r, ['retefuentepct', 'retefuente', 'rf']), 25),
+        reteicaPct: parsePctRetencionSeguro(pick(r, ['reteicapct', 'reteica', 'ica']), 5),
+        reteivaPct: parsePctRetencionSeguro(pick(r, ['reteivapct', 'reteiva']), 25),
+        noObligado: ['SI', 'SÍ', 'TRUE', '1', 'YES'].includes(noOblRaw),
+        banco: pick(r, ['banco', 'entidadbancaria']) || undefined,
+        tipoCuenta: pick(r, ['tipocuenta', 'tipodecuenta']) || undefined,
+        cuentaBancaria: pick(r, ['cuentabancaria', 'numerocuenta', 'cuenta']) || undefined,
+      });
+    }
   }
-  return { rows, errors };
+
+  const avisos: string[] = [];
+  if (duplicadosOmitidos > 0) {
+    avisos.push(`Se unificaron ${duplicadosOmitidos} registro(s) con NIT/cédula repetida en el archivo.`);
+  }
+  if (propiosOmitidos > 0) {
+    avisos.push(`Se omitieron ${propiosOmitidos} fila(s) con el NIT propio de la copropiedad o traslados internos.`);
+  }
+  if (rows.length === 0 && errors.length === 0) {
+    errors.push('No se encontró una tabla de Terceros/Proveedores (Nombre o Proveedor + NIT/Documento).');
+  }
+
+  return {
+    rows,
+    sheetsOmitidas,
+    ...(avisos.length > 0 ? { avisos } : {}),
+    errors,
+  };
+}
+
+export function parseTercerosCsv(
+  raw: string,
+  options?: { nitPropio?: string; ciudadDefecto?: string },
+): TercerosParseResult {
+  return parseTercerosSheets([{ sheet: 'Terceros CSV', data: rawToMatrix(raw) }], options);
 }
 
 export function parseUnidadesObjects(

@@ -20,6 +20,7 @@ import {
   parseRubrosPresupuestoTexto,
   parseSaldosInicialesCsv,
   parseTercerosCsv,
+  parseTercerosSheets,
   parseVehiculosObjects,
   parseVehiculosTexto,
   PLANTILLA_BLINDAJE_CSV,
@@ -315,11 +316,29 @@ export function ImportarCsvModal({
     ) {
       return null;
     }
+    if (kind === 'terceros') {
+      if (xlsxSheets && xlsxSheets.length > 0) {
+        return {
+          kind: 'terceros' as const,
+          ...parseTercerosSheets(xlsxSheets, {
+            nitPropio: empresa.nit,
+            ciudadDefecto: empresa.ciudad,
+          }),
+        };
+      }
+      if (!rawText.trim()) return null;
+      return {
+        kind: 'terceros' as const,
+        ...parseTercerosCsv(rawText, {
+          nitPropio: empresa.nit,
+          ciudadDefecto: empresa.ciudad,
+        }),
+      };
+    }
     if (!rawText.trim()) return null;
-    if (kind === 'terceros') return { kind: 'terceros' as const, ...parseTercerosCsv(rawText) };
     if (kind === 'puc') return { kind: 'puc' as const, ...parsePucCsv(rawText) };
     return { kind: 'saldos' as const, ...parseSaldosInicialesCsv(rawText) };
-  }, [kind, rawText]);
+  }, [kind, rawText, xlsxSheets, empresa.nit, empresa.ciudad]);
 
   const saldosTotales = useMemo(() => {
     if (!parsed || parsed.kind !== 'saldos') return null;
@@ -369,6 +388,7 @@ export function ImportarCsvModal({
         if (
           kind === 'unidades' ||
           kind === 'vehiculos' ||
+          kind === 'terceros' ||
           kind === 'operacion' ||
           kind === 'recaudos' ||
           kind === 'rubros' ||
@@ -380,6 +400,7 @@ export function ImportarCsvModal({
             const n = s.sheet.toLowerCase();
             if (kind === 'unidades') return /unidad|censo|coef|apto|inmueble/.test(n);
             if (kind === 'vehiculos') return /vehic|placa|parq|rfid|porter/.test(n);
+            if (kind === 'terceros') return /tercer|proveed|egreso|contrat|censo/.test(n);
             if (kind === 'recaudos') return /recaudo|cartera|pago|banco/.test(n);
             if (kind === 'rubros') return /rubro|presup|egreso|gasto/.test(n);
             return false;
@@ -749,8 +770,9 @@ export function ImportarCsvModal({
     setProgreso('Iniciando importación…');
     try {
       if (parsed.kind === 'terceros') {
+        const normDoc = (d: string) => d.replace(/[^0-9a-z]/gi, '').toLowerCase();
         const existentes = new Set(
-          tercerosDe(estado).map((t) => t.documento.trim().toLowerCase()),
+          tercerosDe(estado).map((t) => normDoc(t.documento)),
         );
         let creados = 0;
         let omitidos = 0;
@@ -760,7 +782,7 @@ export function ImportarCsvModal({
           const row = parsed.rows[i];
           setProgreso(`Procesando tercero ${i + 1} de ${parsed.rows.length}…`);
           setProgresoPct(Math.round(((i + 1) / parsed.rows.length) * 100));
-          const key = row.documento.trim().toLowerCase();
+          const key = normDoc(row.documento);
           if (existentes.has(key)) {
             omitidos += 1;
             continue;
@@ -2056,6 +2078,32 @@ export function ImportarCsvModal({
                 <Badge tone="warn">{parsed.errors.length} aviso(s)</Badge>
               )}
             </div>
+
+            {parsed.kind === 'terceros' && parsed.sheetsOmitidas.length > 0 && (
+              <div style={{ fontSize: 12, color: 'var(--ink-2)' }}>
+                {parsed.sheetsOmitidas.join(' · ')}
+              </div>
+            )}
+
+            {parsed.kind === 'terceros' && parsed.avisos && parsed.avisos.length > 0 && (
+              <div
+                style={{
+                  border: '1px solid #bfdbfe',
+                  background: '#eff6ff',
+                  color: '#1e40af',
+                  borderRadius: 6,
+                  padding: '8px 10px',
+                  fontSize: 12,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 4,
+                }}
+              >
+                {parsed.avisos.map((av, i) => (
+                  <div key={i}>{av}</div>
+                ))}
+              </div>
+            )}
 
             {parsed.errors.length > 0 && (
               <div
