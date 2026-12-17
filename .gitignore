@@ -49,4 +49,7 @@ backups/
 # Videos generados (promo local, ~10 MB; no van al repo)
 videos/
 
+# Assets locales de redes sociales (no van al repo)
+assets-redes/
+
 
