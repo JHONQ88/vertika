@@ -249,7 +249,9 @@ export function ComprobantesWhatsapp({ empresaId, unidades, puedeAsentar, toast,
         </strong>
         <span style={{ fontSize: 12, color: '#065F46' }}>
           Recibidos en el WhatsApp de Vértika. Verifica el monto y la fecha contra el extracto del
-          conjunto; al asentar se crea el Recibo de Caja y se aplica a la cartera de la unidad.
+          conjunto; al asentar se crea el Recibo de Caja y se aplica a la cartera de la unidad. Si
+          el residente también lo reportó por el portal («Ya pagué»), asienta solo uno de los dos
+          registros: el sistema bloquea el duplicado por monto y fecha.
         </span>
         {cargando && items.length === 0 && <span style={{ fontSize: 12.5 }}>Cargando…</span>}
         {recibidos.map((item) => {

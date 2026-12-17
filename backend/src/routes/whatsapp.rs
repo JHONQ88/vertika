@@ -366,13 +366,39 @@ pub async fn asentar_comprobante(
             let n = comp.sha256.len().min(12);
             format!("WA-{}", comp.sha256[..n].to_uppercase())
         });
+    // Anti-duplicado portal ↔ WhatsApp: si el mismo pago ya entró por el
+    // portal («Ya pagué», pendiente o aprobado), no se asienta de nuevo.
+    let monto_redondeado = crate::domain::ledger::round_cop(req.monto);
+    let fecha_efectiva = req
+        .fecha_pago
+        .as_deref()
+        .map(|f| f.trim())
+        .filter(|f| !f.is_empty())
+        .map(|f| f.to_string())
+        .unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%d").to_string());
+    let existentes = state.store.listar_pagos_reportados(&company_id, "").await?;
+    if let Some(p) = existentes.iter().find(|p| {
+        p.unit_id == req.unidad_id.trim()
+            && p.monto == monto_redondeado
+            && p.fecha_pago == fecha_efectiva
+            && (p.estado == "APROBADO" || p.estado == "PENDIENTE")
+    }) {
+        return Err(ApiError::Conflict(format!(
+            "Ya existe un pago {} por este mismo monto y fecha para la unidad (reporte del portal «Ya pagué»{}). Asienta solo uno de los dos registros.",
+            p.estado.to_lowercase(),
+            match &p.comprobante_rc_id {
+                Some(rc) => format!(" · RC {rc}"),
+                None => String::new(),
+            }
+        )));
+    }
     let pago = state
         .store
         .reportar_pago(
             &company_id,
             req.unidad_id.trim(),
             ReportPaymentRequest {
-                monto: req.monto,
+                monto: monto_redondeado,
                 referencia,
                 fecha_pago: req.fecha_pago.unwrap_or_default(),
                 canal_pago: req

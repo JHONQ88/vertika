@@ -26,6 +26,10 @@ type TurnstileApi = {
   reset: (widgetId?: string) => void;
 };
 
+/** WhatsApp único de plataforma Vértika: los comprobantes llegan a la bandeja
+ * central de recaudo, no al número personal del administrador del conjunto. */
+const PLATAFORMA_WHATSAPP_DIGITS = '573116935001';
+
 /** Referencia de recaudo tipo convenio: NIT (sin DV) + unidad. Ej. 9014823194T1101 */
 function referenciaRecaudoPortal(stmt: PortalUnitStatement): string {
   const cuerpo = (stmt.nit.split('-')[0] ?? '').replace(/\D/g, '');
@@ -1090,13 +1094,11 @@ export function PortalResidente({
             ? 'Enviando reporte…'
             : 'Enviar comprobante para verificación'}
       </Btn>
-      {(stmt.portalWhatsappSoporte || brandWhatsappHref) && (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
         <a
           href={(() => {
-            const raw = (stmt.portalWhatsappSoporte || brandWhatsappDigits).replace(/\D/g, '');
-            const num = raw.startsWith('57') ? raw : `57${raw}`;
             const texto = `Hola, soy ${stmt.propietarioNombre} (${stmt.torre} ${stmt.numero}). Pagué ${fmtMoney(Number(reporteMonto.replace(/[^\d]/g, '')) || valorFinalAPagar)} ref ${reporteRef.trim() || referenciaRecaudo} a la cuenta del conjunto. Adjunto el comprobante.`;
-            return `https://wa.me/${num}?text=${encodeURIComponent(texto)}`;
+            return `https://wa.me/${PLATAFORMA_WHATSAPP_DIGITS}?text=${encodeURIComponent(texto)}`;
           })()}
           target="_blank"
           rel="noopener noreferrer"
@@ -1115,9 +1117,13 @@ export function PortalResidente({
             textDecoration: 'none',
           }}
         >
-          Enviar comprobante por WhatsApp a la administración
+          Enviar el comprobante por WhatsApp a Vértika (si no lo adjuntaste arriba)
         </a>
-      )}
+        <small style={{ color: '#475569', fontSize: 11.5, lineHeight: 1.35 }}>
+          Un solo registro por pago: si ya adjuntaste el comprobante en este formulario, no lo
+          envíes también por WhatsApp.
+        </small>
+      </div>
     </form>
   ) : null;
 
