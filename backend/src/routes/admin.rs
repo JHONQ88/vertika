@@ -56,6 +56,7 @@ pub async fn admin_update_user(
     ctx.require_super_admin()?;
     let revoking = req.revoke_sessions.unwrap_or(false);
     let updated = state.store.admin_update_user(&id, req).await?;
+    state.invalidate_user_session(&id);
     state
         .store
         .admin_log_platform_audit(
@@ -104,6 +105,7 @@ pub async fn admin_delete_user(
         .store
         .admin_delete_user(&id, delete_companies, delete_created_users, only_data)
         .await?;
+    state.invalidate_user_session(&id);
 
     let accion = if res.user_deleted {
         "ELIMINO_USUARIO"

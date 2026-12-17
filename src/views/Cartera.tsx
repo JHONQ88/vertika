@@ -1029,6 +1029,30 @@ export function Cartera(props: VistaProps) {
             duplicar cartera.
           </p>
         )}
+        {(empresa.modoLiquidacion ?? 'COEFICIENTE') === 'COEFICIENTE' &&
+          filas.length > 0 &&
+          (() => {
+            const sumaCoeficientes = filas.reduce((s, f) => s + (Number(f.unidad.coeficiente) || 0), 0);
+            if (Math.abs(sumaCoeficientes - 100) <= 0.01) return null;
+            return (
+              <p
+                style={{
+                  margin: '0 0 14px',
+                  fontSize: 12.5,
+                  color: '#92400e',
+                  background: '#fffbeb',
+                  border: '1px solid #fcd34d',
+                  borderRadius: 6,
+                  padding: '8px 10px',
+                }}
+              >
+                <strong>Coeficientes incompletos:</strong> la suma de coeficientes del censo es{' '}
+                <strong>{sumaCoeficientes.toFixed(4)}%</strong> (objetivo Ley 675: 100%). Al causar por coeficiente el
+                total facturado diferirá del presupuesto mensual; ajusta los coeficientes en{' '}
+                <em>Censo de unidades</em> si corresponde.
+              </p>
+            );
+          })()}
         <div className="checklist" style={{ marginBottom: 14 }}>
           <div className="check-item">
             <Toggle checked={incluirMora} onChange={setIncluirMora} />

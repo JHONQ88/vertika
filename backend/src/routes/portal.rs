@@ -34,7 +34,7 @@ pub async fn list_company_portal_dispatches(
 ) -> Result<Json<Value>, ApiError> {
     let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
-    require_funcion(&state.store, &ctx, &company_id, "enviar_cobros").await?;
+    require_funcion(&state, &ctx, &company_id, "enviar_cobros").await?;
     let items = state
         .store
         .list_portal_dispatches(&company_id, q.periodo.as_deref())
@@ -69,7 +69,7 @@ pub async fn send_company_portal_emails(
 ) -> Result<Json<Value>, ApiError> {
     let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
-    require_funcion(&state.store, &ctx, &company_id, "enviar_cobros").await?;
+    require_funcion(&state, &ctx, &company_id, "enviar_cobros").await?;
 
     let (company, target_periodo, targets) = state
         .store

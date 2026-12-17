@@ -21,6 +21,17 @@ import { Badge, Btn, Card, Stat, Toggle, ViewHeader } from '../components/ui';
 const normalizar = (s: string) =>
   s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
+const PORTAL_COBROS_TTL_MS = 45_000;
+const portalCobrosCache = new Map<
+  string,
+  {
+    ts: number;
+    dispatches?: PortalEmailDispatchItem[];
+    tokens?: Record<string, string>;
+    pendientes?: number;
+  }
+>();
+
 function etiquetaReglaDispatch(regla?: string): string {
   switch (regla) {
     case 'CUOTA_MES':
@@ -230,27 +241,42 @@ export function PortalCobros(props: VistaProps) {
     tienePermiso(auth.user.rol, 'maestros') && puedeFuncion(auth.user.rol, 'enviar_cobros', empresa.id);
   const puedeVerificarPagos = apiEnabled && puedeFuncion(auth.user.rol, 'cobrar_cuotas', empresa.id);
 
+  const cacheKey = `${empresa.id}|${estado.periodo}`;
   const [exportandoLinks, setExportandoLinks] = useState(false);
   const [soloConSaldo, setSoloConSaldo] = useState(true);
   const [busquedaWa, setBusquedaWa] = useState('');
-  const [tokensPorUnidad, setTokensPorUnidad] = useState<Record<string, string>>({});
+  const [tokensPorUnidad, setTokensPorUnidad] = useState<Record<string, string>>(
+    () => portalCobrosCache.get(cacheKey)?.tokens ?? {},
+  );
   const [enviando, setEnviando] = useState(false);
   const [resultado, setResultado] = useState<SendPortalEmailsResult | null>(null);
-  const [historial, setHistorial] = useState<PortalEmailDispatchItem[]>([]);
+  const [historial, setHistorial] = useState<PortalEmailDispatchItem[]>(
+    () => portalCobrosCache.get(cacheKey)?.dispatches ?? [],
+  );
   const [cargandoHistorial, setCargandoHistorial] = useState(false);
-  const [pendientesVerificar, setPendientesVerificar] = useState(0);
+  const [pendientesVerificar, setPendientesVerificar] = useState(
+    () => portalCobrosCache.get(cacheKey)?.pendientes ?? 0,
+  );
 
   useEffect(() => {
     if (!puedeVerificarPagos) return;
-    let active = true;
+    const key = `${empresa.id}|${estado.periodo}`;
+    const cached = portalCobrosCache.get(key);
+    if (cached?.pendientes !== undefined && Date.now() - cached.ts < PORTAL_COBROS_TTL_MS) {
+      return;
+    }
+    const guard = { active: true };
     void acciones.listarPagosReportados().then((res) => {
-      if (!active || !res.ok) return;
-      setPendientesVerificar((res.pagos ?? []).filter((p) => p.estado === 'PENDIENTE').length);
+      if (!guard.active || !res.ok) return;
+      const count = (res.pagos ?? []).filter((p) => p.estado === 'PENDIENTE').length;
+      setPendientesVerificar(count);
+      const prev = portalCobrosCache.get(key) ?? { ts: 0 };
+      portalCobrosCache.set(key, { ...prev, ts: Date.now(), pendientes: count });
     });
     return () => {
-      active = false;
+      guard.active = false;
     };
-  }, [puedeVerificarPagos, empresa.id]);
+  }, [puedeVerificarPagos, empresa.id, estado.periodo]);
 
   const portalUrl = `${window.location.origin}/portal/${encodeURIComponent(empresa.id)}`;
 
@@ -281,29 +307,40 @@ export function PortalCobros(props: VistaProps) {
 
   useEffect(() => {
     if (!apiEnabled) return;
-    let active = true;
+    const key = `${empresa.id}|${estado.periodo}`;
+    const cached = portalCobrosCache.get(key);
+    const fresh = cached && Date.now() - cached.ts < PORTAL_COBROS_TTL_MS;
+    if (fresh && cached?.dispatches && cached?.tokens) {
+      return;
+    }
+    const guard = { active: true };
     fetchPortalDispatchesApi(empresa.id, estado.periodo)
       .then((items) => {
-        if (active) setHistorial(items);
+        if (!guard.active) return;
+        setHistorial(items);
+        const prev = portalCobrosCache.get(key) ?? { ts: 0 };
+        portalCobrosCache.set(key, { ...prev, ts: Date.now(), dispatches: items });
       })
       .catch(() => {
-        if (active) setHistorial([]);
+        if (guard.active && !cached?.dispatches) setHistorial([]);
       })
       .finally(() => {
-        if (active) setCargandoHistorial(false);
+        if (guard.active) setCargandoHistorial(false);
       });
     fetchPortalLinksApi(empresa.id)
       .then((items) => {
-        if (!active) return;
+        if (!guard.active) return;
         const map: Record<string, string> = {};
         for (const it of items) map[it.unitId] = it.token;
         setTokensPorUnidad(map);
+        const prev = portalCobrosCache.get(key) ?? { ts: 0 };
+        portalCobrosCache.set(key, { ...prev, ts: Date.now(), tokens: map });
       })
       .catch(() => {
-        if (active) setTokensPorUnidad({});
+        if (guard.active && !cached?.tokens) setTokensPorUnidad({});
       });
     return () => {
-      active = false;
+      guard.active = false;
     };
   }, [empresa.id, estado.periodo]);
 
@@ -406,6 +443,9 @@ export function PortalCobros(props: VistaProps) {
         setCargandoHistorial(true);
         const items = await fetchPortalDispatchesApi(empresa.id, estado.periodo);
         setHistorial(items);
+        const key = `${empresa.id}|${estado.periodo}`;
+        const prev = portalCobrosCache.get(key) ?? { ts: 0 };
+        portalCobrosCache.set(key, { ...prev, ts: Date.now(), dispatches: items });
         setCargandoHistorial(false);
       }
       toast({

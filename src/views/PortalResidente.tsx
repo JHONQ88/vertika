@@ -2146,7 +2146,10 @@ export function PortalResidente({
                       <div>
                         <strong style={{ fontSize: 14.5 }}>Movimientos de la unidad</strong>
                         <div style={{ fontSize: 12.5, color: '#52525B' }}>
-                          Cuota mensual: {fmtMoney(stmt.cuotaMensual)} · Saldo actual: {fmtMoney(stmt.saldoActual)}
+                          Cuota mensual: {fmtMoney(stmt.cuotaMensual)} ·{' '}
+                          {stmt.saldoActual < 0
+                            ? `Saldo a favor: ${fmtMoney(Math.abs(stmt.saldoActual))}`
+                            : `Saldo actual: ${fmtMoney(stmt.saldoActual)}`}
                         </div>
                       </div>
                       <Btn size="xs" variant="outline" icon="download" onClick={descargarCuentaCobro}>
@@ -2498,7 +2501,9 @@ export function PortalResidente({
                               2
                             </span>
                             <strong style={{ fontSize: 13.5, color: '#161236' }}>
-                              Elige cómo pagar ({fmtMoney(valorFinalAPagar)})
+                              {valorFinalAPagar > 0 && valorFinalAPagar <= stmt.saldoActual
+                                ? `Elige cómo pagar (${fmtMoney(valorFinalAPagar)})`
+                                : 'Elige cómo pagar'}
                             </strong>
                           </div>
 

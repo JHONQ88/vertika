@@ -696,10 +696,15 @@ impl PostgresRepo {
             return Err(ApiError::unprocessable("El monto reportado debe ser mayor a cero."));
         }
         let fig = compute_unit_portal_figures(&company, &unit, &estado.comprobantes);
-        if monto > fig.saldo_actual {
+        let deuda_actual = fig.saldo_actual.max(Decimal::ZERO);
+        if deuda_actual <= Decimal::ZERO {
+            return Err(ApiError::unprocessable(
+                "Tu unidad está al día o tiene saldo a favor; no requiere un abono adicional.",
+            ));
+        }
+        if monto > deuda_actual {
             return Err(ApiError::unprocessable(format!(
-                "El monto (${monto}) supera el saldo actual de la unidad (${}). Ajusta el valor reportado.",
-                fig.saldo_actual
+                "El monto (${monto}) supera el saldo actual de la unidad (${deuda_actual}). Ajusta el valor reportado."
             )));
         }
         let adjunto = req.comprobante_base64.trim().to_string();
@@ -833,8 +838,8 @@ impl PostgresRepo {
         .bind(unit_uuid)
         .fetch_one(&self.db.pool)
         .await?;
-        if pendiente_actual + monto > fig.saldo_actual {
-            let restante = (fig.saldo_actual - pendiente_actual).max(Decimal::ZERO);
+        if pendiente_actual + monto > deuda_actual {
+            let restante = (deuda_actual - pendiente_actual).max(Decimal::ZERO);
             return Err(ApiError::Conflict(format!(
                 "Ya tienes reportes pendientes por ${pendiente_actual}. El nuevo monto (${monto}) supera el saldo restante por reportar (${restante})."
             )));
@@ -1135,8 +1140,11 @@ impl PostgresRepo {
         ) = Self::load_portal_company_and_unit_tx(&mut tx, company_id, unit_id).await?;
         let entries = Self::load_entries_query(&mut tx, Some(company_uuid), None).await?;
         let fig = compute_unit_portal_figures(&company, &unit, &entries);
-        if fig.saldo_actual <= Decimal::ZERO {
-            return Err(ApiError::unprocessable("Esta unidad se encuentra al día ($ 0)."));
+        let deuda_actual = fig.saldo_actual.max(Decimal::ZERO);
+        if deuda_actual <= Decimal::ZERO {
+            return Err(ApiError::unprocessable(
+                "Tu unidad está al día o tiene saldo a favor; no requiere un abono adicional.",
+            ));
         }
 
         let aplicar_desc =
@@ -1144,10 +1152,10 @@ impl PostgresRepo {
         let max_payable = if aplicar_desc {
             fig.total_con_descuento
         } else {
-            fig.saldo_actual
+            deuda_actual
         };
         let requested = req.monto.map(ledger::round_cop).unwrap_or(max_payable);
-        if requested <= Decimal::ZERO || requested > fig.saldo_actual {
+        if requested <= Decimal::ZERO || requested > deuda_actual {
             return Err(ApiError::unprocessable(
                 "El monto a pagar debe ser mayor a $ 0 y no superar el saldo actual.",
             ));

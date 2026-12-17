@@ -4199,8 +4199,18 @@ async function bootstrapFromApi(requestedCompanyId?: string) {
     if (seq !== bootstrapSeq) return;
 
     if (boot?.datos) {
+      const bootComprobantes =
+        Array.isArray(boot.datos.comprobantes) && boot.datos.comprobantes.length > 0
+          ? boot.datos.comprobantes
+          : (Array.isArray(boot.estado?.comprobantes) ? boot.estado.comprobantes : []);
+      const bootPreAsientos =
+        Array.isArray(boot.datos.preAsientos) && boot.datos.preAsientos.length > 0
+          ? boot.datos.preAsientos
+          : (Array.isArray(boot.estado?.preAsientos) ? boot.estado.preAsientos : []);
       DATOS = {
         ...boot.datos,
+        comprobantes: bootComprobantes,
+        preAsientos: bootPreAsientos,
         companies: Array.isArray(boot.datos.companies)
           ? boot.datos.companies.map((c: Copropiedad) => ({
               ...c,
@@ -4238,7 +4248,10 @@ async function bootstrapFromApi(requestedCompanyId?: string) {
             : (DATOS.companies[0]?.id ?? ''));
 
     resetCustomPucMemory();
-    const puc = await fetchPucApi(activeId || undefined).catch(() => []);
+    const puc =
+      Array.isArray(boot?.puc) && boot.puc.length > 0
+        ? boot.puc
+        : await fetchPucApi(activeId || undefined).catch(() => []);
     if (seq !== bootstrapSeq) return;
     puc.map(mapBackendAccount).forEach(registerCuentaPuc);
 

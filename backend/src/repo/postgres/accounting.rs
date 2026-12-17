@@ -825,7 +825,7 @@ impl PostgresRepo {
         let company = Self::resolve_company_tx(&mut tx, company_id).await?;
         let accounts = Self::fetch_company_puc_tx(&mut tx, company.uuid).await?;
         tx.commit().await?;
-        let (datos, estado) = self
+        let (datos, estado, _) = self
             .load_bundle_inner(Some(&[company.slug.clone()]), Some(&company.slug.clone()), true)
             .await?;
         Ok((company, datos, estado, accounts))

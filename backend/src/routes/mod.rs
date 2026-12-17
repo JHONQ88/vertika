@@ -8,17 +8,17 @@ use serde::Deserialize;
 
 use crate::auth::AuthContext;
 use crate::error::ApiError;
-use crate::repo::Store;
+use crate::AppState;
 
-/// Obtiene la matriz funcional de la copropiedad y verifica el permiso.
+/// Obtiene la matriz funcional de la copropiedad (con caché breve) y verifica el permiso.
 /// La UI ya oculta las acciones; esto evita que se invoquen directo por API.
 pub async fn require_funcion(
-    store: &Store,
+    state: &AppState,
     ctx: &AuthContext,
     company_id: &str,
     permiso: &str,
 ) -> Result<(), ApiError> {
-    let matriz = store.company_matriz_roles(company_id).await?;
+    let matriz = state.company_matriz_roles_cached(company_id).await?;
     ctx.require_funcion(company_id, permiso, matriz.as_ref())
 }
 

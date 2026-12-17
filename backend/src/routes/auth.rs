@@ -271,6 +271,7 @@ pub async fn auth_logout(
 ) -> Result<Json<Value>, ApiError> {
     let ctx = extract_verified_auth(&state, &headers, true).await?;
     state.store.revoke_user_sessions(&ctx.user.id).await?;
+    state.invalidate_user_session(&ctx.user.id);
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -284,6 +285,7 @@ pub async fn auth_change_password(
         .store
         .change_password(&ctx.user.id, &req.current_password, &req.new_password)
         .await?;
+    state.invalidate_user_session(&ctx.user.id);
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -405,6 +407,7 @@ pub async fn auth_reset_password(
             "Este enlace ya fue utilizado o fue revocado. Solicita uno nuevo.".into(),
         ));
     }
+    state.invalidate_user_session(&claims.sub);
     let (ip_key, email_key) = auth::login_rate_keys(&headers, &claims.email);
     state.login_limiter.clear(&ip_key, &email_key);
     Ok(Json(json!({

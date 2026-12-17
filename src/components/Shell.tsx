@@ -174,6 +174,7 @@ export function Topbar({
 export function Sidebar({
   view,
   setView,
+  onPrefetch,
   empresa,
   pendientes,
   periodo,
@@ -183,6 +184,7 @@ export function Sidebar({
 }: {
   view: ViewKey;
   setView: (v: ViewKey) => void;
+  onPrefetch?: (v: ViewKey) => void;
   empresa: { id?: string; nombreCorto: string; grupoNiif: number; nit: string; ciudad: string };
   pendientes: number;
   periodo: string;
@@ -201,6 +203,8 @@ export function Sidebar({
             <button
               className={`nav-item ${view === 'admin' ? 'is-active' : ''}`}
               onClick={() => setView('admin')}
+              onMouseEnter={() => onPrefetch?.('admin')}
+              onFocus={() => onPrefetch?.('admin')}
             >
               <Icon name="shield" size={17} />
               <span>Control de plataforma</span>
@@ -215,6 +219,8 @@ export function Sidebar({
                 key={item.key}
                 className={`nav-item ${view === item.key ? 'is-active' : ''}`}
                 onClick={() => setView(item.key)}
+                onMouseEnter={() => onPrefetch?.(item.key)}
+                onFocus={() => onPrefetch?.(item.key)}
               >
                 <Icon name={item.icon} size={17} />
                 <span>{item.label}</span>

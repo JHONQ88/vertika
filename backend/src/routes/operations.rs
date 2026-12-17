@@ -245,11 +245,12 @@ pub async fn update_company_settings(
 ) -> Result<Json<Value>, ApiError> {
     let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
-    require_funcion(&state.store, &ctx, &company_id, "configurar_conjunto").await?;
+    require_funcion(&state, &ctx, &company_id, "configurar_conjunto").await?;
     let company = state
         .store
         .update_company_settings(&company_id, req, &ctx.actor_label())
         .await?;
+    state.invalidate_company_matriz(&company_id);
     Ok(Json(serde_json::to_value(company).unwrap_or_else(|_| json!({}))))
 }
 
@@ -260,7 +261,7 @@ pub async fn company_portal_links(
 ) -> Result<Json<Value>, ApiError> {
     let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
-    require_funcion(&state.store, &ctx, &company_id, "enviar_cobros").await?;
+    require_funcion(&state, &ctx, &company_id, "enviar_cobros").await?;
     let links = state.store.list_portal_links(&company_id).await?;
     Ok(Json(json!({ "links": links })))
 }
@@ -574,7 +575,7 @@ pub async fn update_unit_cobro(
 ) -> Result<Json<Value>, ApiError> {
     let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
-    require_funcion(&state.store, &ctx, &company_id, "gestionar_cobro").await?;
+    require_funcion(&state, &ctx, &company_id, "gestionar_cobro").await?;
     let unit = state
         .store
         .update_unit_cobro(&company_id, &unit_id, req, &ctx.actor_label())
@@ -607,7 +608,7 @@ pub async fn generar_dispersion(
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
-    require_funcion(&state.store, &ctx, &company_id, "pagar_proveedores").await?;
+    require_funcion(&state, &ctx, &company_id, "pagar_proveedores").await?;
     let res = state
         .store
         .generar_dispersion(
@@ -629,7 +630,7 @@ pub async fn listar_dispersion(
 ) -> Result<Json<Value>, ApiError> {
     let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
-    require_funcion(&state.store, &ctx, &company_id, "pagar_proveedores").await?;
+    require_funcion(&state, &ctx, &company_id, "pagar_proveedores").await?;
     let ordenes = state.store.listar_dispersion(&company_id, "").await?;
     Ok(Json(json!({ "ordenes": ordenes })))
 }
@@ -643,7 +644,7 @@ pub async fn confirmar_dispersion(
 ) -> Result<Json<Value>, ApiError> {
     let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
-    require_funcion(&state.store, &ctx, &company_id, "pagar_proveedores").await?;
+    require_funcion(&state, &ctx, &company_id, "pagar_proveedores").await?;
     let orden = state
         .store
         .confirmar_dispersion(
@@ -672,7 +673,7 @@ pub async fn listar_pagos_reportados(
 ) -> Result<Json<Value>, ApiError> {
     let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
-    require_funcion(&state.store, &ctx, &company_id, "cobrar_cuotas").await?;
+    require_funcion(&state, &ctx, &company_id, "cobrar_cuotas").await?;
     let pagos = state.store.listar_pagos_reportados(&company_id, "").await?;
     Ok(Json(json!({ "pagos": pagos })))
 }
@@ -684,7 +685,7 @@ pub async fn aprobar_pago_reportado(
 ) -> Result<Json<Value>, ApiError> {
     let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
-    require_funcion(&state.store, &ctx, &company_id, "cobrar_cuotas").await?;
+    require_funcion(&state, &ctx, &company_id, "cobrar_cuotas").await?;
     let pago = state
         .store
         .aprobar_pago_reportado(&company_id, &pago_id, &ctx.actor_label())
@@ -700,7 +701,7 @@ pub async fn rechazar_pago_reportado(
 ) -> Result<Json<Value>, ApiError> {
     let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
-    require_funcion(&state.store, &ctx, &company_id, "cobrar_cuotas").await?;
+    require_funcion(&state, &ctx, &company_id, "cobrar_cuotas").await?;
     let pago = state
         .store
         .rechazar_pago_reportado(&company_id, &pago_id, &req.motivo)

@@ -107,6 +107,7 @@ export function setAuthToken(token: string | null): void {
 export interface BootstrapPayload {
   datos: any;
   estado: EstadoApp;
+  puc?: BackendLedgerAccount[];
   mode?: 'demo-memory' | 'postgres' | string;
 }
 

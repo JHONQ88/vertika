@@ -3676,7 +3676,8 @@ pub fn compute_unit_portal_figures(
     movimientos.sort_by(|a, b| b.fecha.cmp(&a.fecha).then_with(|| b.comprobante.cmp(&a.comprobante)));
     // T06: el saldo se calcula con los montos crudos y se redondea una sola vez.
     // Redondear cargado y pagado por separado desalineaba el portal del cierre.
-    let saldo_actual = ledger::round_cop(cargado_total - pagado_total).max(Decimal::ZERO);
+    // Conservamos el signo negativo para mostrar saldo a favor en el portal.
+    let saldo_actual = ledger::round_cop(cargado_total - pagado_total);
     let cargado_r = ledger::round_cop(cargado_total);
     let pagado_r = ledger::round_cop(pagado_total);
 

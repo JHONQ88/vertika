@@ -22,15 +22,28 @@ use domain::Health;
 use error::ApiError;
 use repo::{memory::MemoryRepo, postgres::PostgresRepo, Store};
 use serde_json::Value;
-use std::{net::SocketAddr, sync::Arc};
-use tower_http::cors::{Any, CorsLayer};
+use std::{
+    collections::HashMap,
+    net::SocketAddr,
+    sync::{Arc, RwLock as StdRwLock},
+    time::{Duration, Instant},
+};
+use tower_http::{
+    compression::CompressionLayer,
+    cors::{Any, CorsLayer},
+};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
+
+const SESSION_CACHE_TTL: Duration = Duration::from_secs(15);
+const MATRIZ_CACHE_TTL: Duration = Duration::from_secs(60);
 
 pub struct AppState {
     pub store: Store,
     pub auth_required: bool,
     pub seed_demo: bool,
     pub login_limiter: auth::LoginRateLimiter,
+    session_cache: StdRwLock<HashMap<(String, i32), Instant>>,
+    matriz_cache: StdRwLock<HashMap<String, (Option<Value>, Instant)>>,
 }
 
 impl AppState {
@@ -86,6 +99,73 @@ impl AppState {
             auth_required,
             seed_demo,
             login_limiter: auth::LoginRateLimiter::new(),
+            session_cache: StdRwLock::new(HashMap::new()),
+            matriz_cache: StdRwLock::new(HashMap::new()),
+        }
+    }
+
+    pub async fn verify_session_cached(&self, user_id: &str, token_version: i32) -> Result<bool, ApiError> {
+        let key = (user_id.trim().to_string(), token_version);
+        let now = Instant::now();
+        if let Ok(guard) = self.session_cache.read() {
+            if let Some(&exp) = guard.get(&key) {
+                if exp > now {
+                    return Ok(true);
+                }
+            }
+        }
+        let valid = self.store.verify_user_session(&key.0, token_version).await?;
+        if valid {
+            if let Ok(mut guard) = self.session_cache.write() {
+                if guard.len() > 2000 {
+                    guard.retain(|_, &mut exp| exp > now);
+                }
+                guard.insert(key, now + SESSION_CACHE_TTL);
+            }
+        }
+        Ok(valid)
+    }
+
+    pub fn invalidate_user_session(&self, user_id: &str) {
+        let uid = user_id.trim();
+        if let Ok(mut guard) = self.session_cache.write() {
+            guard.retain(|(id, _), _| id != uid);
+        }
+    }
+
+    pub async fn company_matriz_roles_cached(&self, company_id: &str) -> Result<Option<Value>, ApiError> {
+        let key = company_id.trim().to_string();
+        let now = Instant::now();
+        if let Ok(guard) = self.matriz_cache.read() {
+            if let Some((val, exp)) = guard.get(&key) {
+                if *exp > now {
+                    return Ok(val.clone());
+                }
+            }
+        }
+        let val = self.store.company_matriz_roles(&key).await?;
+        if let Ok(mut guard) = self.matriz_cache.write() {
+            if guard.len() > 500 {
+                guard.retain(|_, (_, exp)| *exp > now);
+            }
+            guard.insert(key, (val.clone(), now + MATRIZ_CACHE_TTL));
+        }
+        Ok(val)
+    }
+
+    pub fn invalidate_company_matriz(&self, company_id: &str) {
+        let cid = company_id.trim();
+        if let Ok(mut guard) = self.matriz_cache.write() {
+            guard.remove(cid);
+        }
+    }
+
+    pub fn clear_caches(&self) {
+        if let Ok(mut guard) = self.session_cache.write() {
+            guard.clear();
+        }
+        if let Ok(mut guard) = self.matriz_cache.write() {
+            guard.clear();
         }
     }
 
@@ -108,6 +188,8 @@ impl AppState {
             auth_required,
             seed_demo,
             login_limiter: auth::LoginRateLimiter::new(),
+            session_cache: StdRwLock::new(HashMap::new()),
+            matriz_cache: StdRwLock::new(HashMap::new()),
         }
     }
 }
@@ -146,8 +228,7 @@ pub(crate) async fn extract_verified_auth(
     let ctx = auth::extract_auth(headers, required)?;
     if required || has_bearer {
         let valid = state
-            .store
-            .verify_user_session(&ctx.user.id, ctx.user.token_version)
+            .verify_session_cached(&ctx.user.id, ctx.user.token_version)
             .await?;
         if !valid {
             return Err(ApiError::Unauthorized(
@@ -492,6 +573,7 @@ fn build_router(state: Arc<AppState>) -> Router {
         .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
         .layer(middleware::from_fn(security_headers_middleware))
         .layer(build_cors_layer())
+        .layer(CompressionLayer::new())
 }
 
 async fn shutdown_signal() {
@@ -4401,6 +4483,8 @@ mod tests {
             auth_required: false,
             seed_demo: true,
             login_limiter: auth::LoginRateLimiter::new(),
+            session_cache: StdRwLock::new(HashMap::new()),
+            matriz_cache: StdRwLock::new(HashMap::new()),
         }));
         let h = router
             .clone()
@@ -6790,7 +6874,7 @@ mod tests {
         assert_eq!(boot_rev.status(), StatusCode::OK);
         let br = json_body(boot_rev).await;
         assert!(br["datos"]["reservas"].as_array().unwrap().is_empty());
-        assert!(!br["datos"]["comprobantes"].as_array().unwrap().is_empty());
+        assert!(!br["estado"]["comprobantes"].as_array().unwrap().is_empty());
         assert!(!br["datos"]["contratos"].as_array().unwrap().is_empty());
         assert!(!br["datos"]["personalOperativo"].as_array().unwrap().is_empty());
 
@@ -8986,5 +9070,120 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(del_new.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn portal_figures_preserve_negative_credit_balance_and_block_checkout() {
+        let state = Arc::new(AppState::demo_for_tests());
+        let router = build_router(state.clone());
+
+        let boot_res = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/bootstrap?companyId=altavista")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(boot_res.status(), StatusCode::OK);
+        let boot_json = json_body(boot_res).await;
+        let unit = &boot_json["datos"]["units"][0];
+        let unit_id = unit["id"].as_str().unwrap().to_string();
+        let tercero_id = unit["propietarioId"].as_str().unwrap().to_string();
+
+        // Registrar un RC con sobrepago sobre una unidad de Altavista para dejar saldo a favor
+        let rc_res = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/entries")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "companyId": "altavista",
+                            "period": "2026-11",
+                            "entryType": "RC",
+                            "date": "2026-11-20",
+                            "description": "Anticipo prueba saldo a favor",
+                            "lines": [
+                                {
+                                    "cuenta": "111005",
+                                    "descripcion": "Ingreso banco anticipo",
+                                    "debito": 5000000,
+                                    "credito": 0,
+                                    "terceroId": tercero_id,
+                                    "unidadId": unit_id
+                                },
+                                {
+                                    "cuenta": "130505",
+                                    "descripcion": "Anticipo cartera unidad",
+                                    "debito": 0,
+                                    "credito": 5000000,
+                                    "terceroId": tercero_id,
+                                    "unidadId": unit_id
+                                }
+                            ]
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rc_res.status(), StatusCode::CREATED);
+
+        // Emitir token del portal para la unidad y consultar su estado de cuenta
+        let tok_portal = auth::issue_portal_token("altavista", &unit_id).unwrap();
+        let stmt_res = router
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/v1/portal/unit/{tok_portal}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(stmt_res.status(), StatusCode::OK);
+        let stmt = json_body(stmt_res).await;
+        let saldo = stmt["saldoActual"].as_f64().unwrap();
+        assert!(saldo < 0.0, "saldoActual debe conservar signo negativo para saldo a favor, fue {saldo}");
+        assert_eq!(stmt["estadoCartera"].as_str().unwrap(), "AL_DIA");
+        assert_eq!(stmt["descuentoProntoPago"].as_f64().unwrap(), 0.0);
+        assert_eq!(stmt["totalConDescuento"].as_f64().unwrap(), 0.0);
+
+        // Intentar checkout o reportar pago sobre unidad con saldo a favor -> 422 sin negativos en el error
+        let checkout_res = router
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/v1/portal/unit/{tok_portal}/checkout"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "monto": 10000 }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(checkout_res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let checkout_err = json_body(checkout_res).await;
+        let msg = checkout_err["error"].as_str().unwrap_or("");
+        assert!(!msg.contains("-$"), "El mensaje de error no debe mostrar montos negativos: {msg}");
+
+        let report_res = router
+            .oneshot(
+                Request::post(format!("/api/v1/portal/unit/{tok_portal}/report-payment"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "monto": 10000,
+                            "referencia": "REF-FAVOR-1",
+                            "fechaPago": "2026-11-20",
+                            "canalPago": "NEQUI_BREB"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(report_res.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 }

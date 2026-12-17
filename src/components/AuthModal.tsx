@@ -43,6 +43,7 @@ export function AuthModal({
   const [invitarEmail, setInvitarEmail] = useState('');
   const [invitarCompanyId, setInvitarCompanyId] = useState<string>(() => DATOS.companies[0]?.id ?? '');
   const [invitarFallbackUrl, setInvitarFallbackUrl] = useState<string | null>(null);
+  const [invitarOkMsg, setInvitarOkMsg] = useState<string | null>(null);
 
   const esSuperAdmin = user.rol === 'SUPER_ADMIN' || user.isSuperAdmin;
   const puedeCrearUsuarios =
@@ -154,6 +155,7 @@ export function AuthModal({
     }
     setCargando(true);
     setInvitarFallbackUrl(null);
+    setInvitarOkMsg(null);
     try {
       const res = await acciones.invitarContador({
         email: invitarEmail,
@@ -166,12 +168,11 @@ export function AuthModal({
           title: 'Contador vinculado / invitado',
           msg: res.detalle,
         });
+        setInvitarOkMsg(res.detalle ?? 'Invitación procesada correctamente.');
         setInvitarNombre('');
         setInvitarEmail('');
         if (res.inviteUrl) {
           setInvitarFallbackUrl(res.inviteUrl);
-        } else {
-          setPanelExtra('none');
         }
       } else {
         toast({ tone: 'error', title: 'No se pudo invitar al Contador', msg: res.error });
@@ -353,8 +354,17 @@ export function AuthModal({
             </label>
           </div>
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-            <Btn type="button" variant="ghost" size="sm" onClick={() => setPanelExtra('none')}>
-              Cancelar
+            <Btn
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setInvitarOkMsg(null);
+                setInvitarFallbackUrl(null);
+                setPanelExtra('none');
+              }}
+            >
+              {invitarOkMsg ? 'Listo' : 'Cancelar'}
             </Btn>
             <Btn type="submit" variant="primary" size="sm" disabled={cargando}>
               Guardar clave
@@ -467,8 +477,17 @@ export function AuthModal({
             </label>
           </div>
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-            <Btn type="button" variant="ghost" size="sm" onClick={() => setPanelExtra('none')}>
-              Cancelar
+            <Btn
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setInvitarOkMsg(null);
+                setInvitarFallbackUrl(null);
+                setPanelExtra('none');
+              }}
+            >
+              {invitarOkMsg ? 'Listo' : 'Cancelar'}
             </Btn>
             <Btn type="submit" variant="primary" size="sm" disabled={cargando}>
               Crear usuario
@@ -526,6 +545,23 @@ export function AuthModal({
             </label>
           </div>
 
+          {invitarOkMsg && (
+            <div
+              role="status"
+              style={{
+                marginBottom: 10,
+                padding: '9px 12px',
+                borderRadius: 8,
+                background: 'var(--ok-bg, #ecfdf5)',
+                border: '1px solid #a7f3d0',
+                color: '#065f46',
+                fontSize: 12.5,
+              }}
+            >
+              {invitarOkMsg}
+            </div>
+          )}
+
           {invitarFallbackUrl && (
             <div
               style={{
@@ -549,8 +585,17 @@ export function AuthModal({
           )}
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-            <Btn type="button" variant="ghost" size="sm" onClick={() => setPanelExtra('none')}>
-              Cancelar
+            <Btn
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setInvitarOkMsg(null);
+                setInvitarFallbackUrl(null);
+                setPanelExtra('none');
+              }}
+            >
+              {invitarOkMsg ? 'Listo' : 'Cancelar'}
             </Btn>
             <Btn type="submit" variant="primary" size="sm" disabled={cargando || DATOS.companies.length === 0}>
               {cargando ? 'Enviando invitación…' : 'Enviar invitación al Contador'}

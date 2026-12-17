@@ -1,8 +1,28 @@
 use super::*;
 
 impl PostgresRepo {
+    async fn begin_scoped_tx(
+        &self,
+        filter_uuid: Option<Uuid>,
+    ) -> Result<Transaction<'_, Postgres>, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        if let Some(active_uuid) = filter_uuid {
+            sqlx::query(
+                "SELECT set_config('app.rls_bypass', 'off', true),
+                        set_config('app.current_copropiedad_id', $1, true)",
+            )
+            .bind(active_uuid.to_string())
+            .execute(&mut *tx)
+            .await?;
+        } else {
+            Self::set_rls_bypass_tx(&mut tx, true).await?;
+        }
+        Ok(tx)
+    }
+
     async fn load_bundle(&self) -> Result<(BootstrapDatos, FrontendEstadoApp), ApiError> {
-        self.load_bundle_inner(None, None, false).await
+        let (datos, estado, _) = self.load_bundle_inner(None, None, false).await?;
+        Ok((datos, estado))
     }
 
     pub(super) async fn load_bundle_inner(
@@ -10,7 +30,7 @@ impl PostgresRepo {
         allowed_companies: Option<&[String]>,
         requested_company_id: Option<&str>,
         single_company_only: bool,
-    ) -> Result<(BootstrapDatos, FrontendEstadoApp), ApiError> {
+    ) -> Result<(BootstrapDatos, FrontendEstadoApp, Vec<LedgerAccount>), ApiError> {
         if let Some(allowed) = allowed_companies {
             if allowed.is_empty() {
                 if requested_company_id.is_some_and(|s| !s.trim().is_empty()) {
@@ -43,6 +63,7 @@ impl PostgresRepo {
                         periodos_cerrados: HashMap::new(),
                         auditoria: Vec::new(),
                     },
+                    demo_puc(),
                 ));
             }
         }
@@ -107,6 +128,7 @@ impl PostgresRepo {
             let sql = format!("{select_cols} ORDER BY created_at, slug");
             sqlx::query(&sql).fetch_all(&mut *tx).await?
         };
+        tx.commit().await?;
 
         let mut companies = Vec::with_capacity(comp_rows.len());
         let mut slug_by_uuid: HashMap<Uuid, String> = HashMap::new();
@@ -187,7 +209,6 @@ impl PostgresRepo {
                     ApiError::NotFound("No existen copropiedades registradas.".into())
                 });
             }
-            tx.commit().await?;
             return Ok((
                 BootstrapDatos {
                     companies,
@@ -213,6 +234,7 @@ impl PostgresRepo {
                     periodos_cerrados: HashMap::new(),
                     auditoria: Vec::new(),
                 },
+                demo_puc(),
             ));
         }
 
@@ -238,531 +260,598 @@ impl PostgresRepo {
 
         let (active_uuid, active_company_id, periodo) = selected_meta;
         let filter_uuid: Option<Uuid> = if single_company_only || requested_trimmed.is_some() {
-            sqlx::query(
-                "SELECT set_config('app.rls_bypass', 'off', true),
-                        set_config('app.current_copropiedad_id', $1, true)",
-            )
-            .bind(active_uuid.to_string())
-            .execute(&mut *tx)
-            .await?;
             Some(active_uuid)
         } else {
-            Self::set_rls_bypass_tx(&mut tx, true).await?;
             None
         };
 
-        let link_rows = sqlx::query(
-            "SELECT v.unidad_id, v.rol_en_unidad, COALESCE(t.clave_externa, t.id::text) AS t_ext
-               FROM vinculos_unidad_tercero v
-               JOIN terceros t ON t.id = v.tercero_id
-               JOIN unidades_inmobiliarias u ON u.id = v.unidad_id
-              WHERE v.activo = TRUE
-                AND ($1::uuid IS NULL OR u.copropiedad_id = $1)",
-        )
-        .bind(filter_uuid)
-        .fetch_all(&mut *tx)
-        .await?;
-        let mut prop_map: HashMap<Uuid, String> = HashMap::new();
-        let mut arr_map: HashMap<Uuid, String> = HashMap::new();
-        for lr in link_rows {
-            let uid: Uuid = lr.try_get("unidad_id")?;
-            let rol: String = lr.try_get("rol_en_unidad")?;
-            let t_ext: String = lr.try_get("t_ext")?;
-            if rol == "PROPIETARIO" {
-                prop_map.insert(uid, t_ext);
-            } else if rol == "ARRENDATARIO" {
-                arr_map.insert(uid, t_ext);
+        let slug_map = &slug_by_uuid;
+        let companies_ref = &companies;
+        let active_company_ref = &active_company_id;
+
+        // Grupo 1: Censo (vínculos, unidades, vehículos, mascotas)
+        let fut_units = async {
+            let mut tx = self.begin_scoped_tx(filter_uuid).await?;
+            let link_rows = sqlx::query(
+                "SELECT v.unidad_id, v.rol_en_unidad, COALESCE(t.clave_externa, t.id::text) AS t_ext
+                   FROM vinculos_unidad_tercero v
+                   JOIN terceros t ON t.id = v.tercero_id
+                   JOIN unidades_inmobiliarias u ON u.id = v.unidad_id
+                  WHERE v.activo = TRUE
+                    AND ($1::uuid IS NULL OR u.copropiedad_id = $1)",
+            )
+            .bind(filter_uuid)
+            .fetch_all(&mut *tx)
+            .await?;
+            let mut prop_map: HashMap<Uuid, String> = HashMap::new();
+            let mut arr_map: HashMap<Uuid, String> = HashMap::new();
+            for lr in link_rows {
+                let uid: Uuid = lr.try_get("unidad_id")?;
+                let rol: String = lr.try_get("rol_en_unidad")?;
+                let t_ext: String = lr.try_get("t_ext")?;
+                if rol == "PROPIETARIO" {
+                    prop_map.insert(uid, t_ext);
+                } else if rol == "ARRENDATARIO" {
+                    arr_map.insert(uid, t_ext);
+                }
             }
-        }
 
-        let unit_rows = sqlx::query(
-            "SELECT u.id, COALESCE(u.clave_externa, u.id::text) AS ext_id, u.copropiedad_id,
-                    u.grupo_torre, u.numero_unidad, COALESCE(u.tipo, 'APARTAMENTO') AS tipo,
-                    COALESCE(u.area, 0) AS area, u.coeficiente,
-                    COALESCE(u.matricula_inmobiliaria, '') AS matricula, u.cartera_congelada,
-                    COALESCE(u.codigo_unidad, '') AS codigo_unidad, u.piso,
-                    COALESCE(NULLIF(u.tipo_ocupacion, ''), 'PROPIETARIO_RESIDENTE') AS tipo_ocupacion,
-                    COALESCE(u.inmobiliaria, '') AS inmobiliaria,
-                    COALESCE(u.num_residentes, 0::smallint) AS num_residentes,
-                    COALESCE(u.parqueadero, '') AS parqueadero,
-                    COALESCE(u.cuarto_util, '') AS cuarto_util,
-                    COALESCE(NULLIF(u.gestion_cobro, ''), 'SIN_NOVEDAD') AS gestion_cobro,
-                    COALESCE(u.fecha_gestion_cobro, '') AS fecha_gestion_cobro,
-                    COALESCE(u.nota_cobro, '') AS nota_cobro,
-                    COALESCE(u.suspender_zonas_comunes, FALSE) AS suspender_zonas_comunes,
-                    COALESCE(u.cuota_fija_mensual, 0) AS cuota_fija_mensual
-               FROM unidades_inmobiliarias u
-               JOIN copropiedades co ON co.id = u.copropiedad_id
-              WHERE ($1::uuid IS NULL OR u.copropiedad_id = $1)
-              ORDER BY COALESCE(co.slug, co.id::text), u.grupo_torre, u.numero_unidad",
-        )
-        .bind(filter_uuid)
-        .fetch_all(&mut *tx)
-        .await?;
-        let mut units = Vec::with_capacity(unit_rows.len());
-        let mut unit_ext_by_uuid: HashMap<Uuid, String> = HashMap::with_capacity(unit_rows.len());
-        for ur in unit_rows {
-            let uid: Uuid = ur.try_get("id")?;
-            let ext_id: String = ur.try_get("ext_id")?;
-            let cid: Uuid = ur.try_get("copropiedad_id")?;
-            let torre: String = ur.try_get("grupo_torre")?;
-            let numero: String = ur.try_get("numero_unidad")?;
-            let raw_codigo: String = ur.try_get("codigo_unidad")?;
-            let codigo_unidad = derive_codigo_unidad(&torre, &numero, &raw_codigo);
-            unit_ext_by_uuid.insert(uid, ext_id.clone());
-            units.push(FrontendUnidad {
-                id: ext_id,
-                empresa_id: slug_by_uuid.get(&cid).cloned().unwrap_or_else(|| cid.to_string()),
-                torre,
-                numero,
-                tipo: ur.try_get("tipo")?,
-                area: ur.try_get("area")?,
-                coeficiente: ur.try_get("coeficiente")?,
-                matricula: ur.try_get("matricula")?,
-                propietario_id: prop_map.remove(&uid).unwrap_or_default(),
-                arrendatario_id: arr_map.remove(&uid),
-                cartera_congelada: ur.try_get("cartera_congelada")?,
-                codigo_unidad,
-                piso: ur.try_get("piso")?,
-                tipo_ocupacion: ur.try_get("tipo_ocupacion")?,
-                inmobiliaria: ur.try_get("inmobiliaria")?,
-                num_residentes: ur.try_get("num_residentes")?,
-                parqueadero: ur.try_get("parqueadero")?,
-                cuarto_util: ur.try_get("cuarto_util")?,
-                gestion_cobro: ur.try_get("gestion_cobro")?,
-                fecha_gestion_cobro: ur.try_get("fecha_gestion_cobro")?,
-                nota_cobro: ur.try_get("nota_cobro")?,
-                suspender_zonas_comunes: ur.try_get("suspender_zonas_comunes")?,
-                cuota_fija_mensual: ur.try_get("cuota_fija_mensual").unwrap_or(Decimal::ZERO),
-            });
-        }
-
-        let veh_rows = sqlx::query(
-            "SELECT id, copropiedad_id, unidad_id, celda_parqueadero, placa_auto, placa_moto,
-                    tag_rfid, estado_autorizacion, responsable_nombre, responsable_telefono
-               FROM vehiculos_unidad
-              WHERE ($1::uuid IS NULL OR copropiedad_id = $1)
-              ORDER BY created_at, id",
-        )
-        .bind(filter_uuid)
-        .fetch_all(&mut *tx)
-        .await?;
-        let mut vehiculos = Vec::with_capacity(veh_rows.len());
-        for vr in veh_rows {
-            let id: Uuid = vr.try_get("id")?;
-            let cid: Uuid = vr.try_get("copropiedad_id")?;
-            let uid: Uuid = vr.try_get("unidad_id")?;
-            let Some(u_ext) = unit_ext_by_uuid.get(&uid).cloned() else {
-                continue;
-            };
-            vehiculos.push(FrontendVehiculo {
-                id: id.to_string(),
-                empresa_id: slug_by_uuid.get(&cid).cloned().unwrap_or_else(|| cid.to_string()),
-                unidad_id: u_ext,
-                celda_parqueadero: vr.try_get("celda_parqueadero")?,
-                placa_auto: vr.try_get("placa_auto")?,
-                placa_moto: vr.try_get("placa_moto")?,
-                tag_rfid: vr.try_get("tag_rfid")?,
-                estado_autorizacion: vr.try_get("estado_autorizacion")?,
-                responsable_nombre: vr.try_get("responsable_nombre")?,
-                responsable_telefono: vr.try_get("responsable_telefono")?,
-            });
-        }
-
-        let pet_rows = sqlx::query(
-            "SELECT id, copropiedad_id, unidad_id, tenedor_nombre, tenedor_telefono,
-                    descripcion, especie, cantidad, carnet_vacunacion, cumple_convivencia
-               FROM mascotas_unidad
-              WHERE ($1::uuid IS NULL OR copropiedad_id = $1)
-              ORDER BY created_at, id",
-        )
-        .bind(filter_uuid)
-        .fetch_all(&mut *tx)
-        .await?;
-        let mut mascotas = Vec::with_capacity(pet_rows.len());
-        for pr in pet_rows {
-            let id: Uuid = pr.try_get("id")?;
-            let cid: Uuid = pr.try_get("copropiedad_id")?;
-            let uid: Uuid = pr.try_get("unidad_id")?;
-            let Some(u_ext) = unit_ext_by_uuid.get(&uid).cloned() else {
-                continue;
-            };
-            mascotas.push(FrontendMascota {
-                id: id.to_string(),
-                empresa_id: slug_by_uuid.get(&cid).cloned().unwrap_or_else(|| cid.to_string()),
-                unidad_id: u_ext,
-                tenedor_nombre: pr.try_get("tenedor_nombre")?,
-                tenedor_telefono: pr.try_get("tenedor_telefono")?,
-                descripcion: pr.try_get("descripcion")?,
-                especie: pr.try_get("especie")?,
-                cantidad: pr.try_get("cantidad")?,
-                carnet_vacunacion: pr.try_get("carnet_vacunacion")?,
-                cumple_convivencia: pr.try_get("cumple_convivencia")?,
-            });
-        }
-
-        let mnt_rows = sqlx::query(
-            "SELECT m.id, m.copropiedad_id, m.codigo_equipo, m.activo, m.ubicacion,
-                    m.proveedor_nombre, COALESCE(t.clave_externa, t.id::text) AS prov_ext,
-                    m.frecuencia, m.ultimo_mantenimiento, m.proximo_mantenimiento,
-                    m.costo_mensual, m.estado_operativo, m.observaciones
-               FROM mantenimientos_ph m
-               LEFT JOIN terceros t ON t.id = m.proveedor_id
-              WHERE ($1::uuid IS NULL OR m.copropiedad_id = $1)
-              ORDER BY m.created_at, m.codigo_equipo",
-        )
-        .bind(filter_uuid)
-        .fetch_all(&mut *tx)
-        .await?;
-        let mut mantenimientos = Vec::with_capacity(mnt_rows.len());
-        for mr in mnt_rows {
-            let id: Uuid = mr.try_get("id")?;
-            let cid: Uuid = mr.try_get("copropiedad_id")?;
-            mantenimientos.push(FrontendMantenimientoPh {
-                id: id.to_string(),
-                empresa_id: slug_by_uuid.get(&cid).cloned().unwrap_or_else(|| cid.to_string()),
-                codigo_equipo: mr.try_get("codigo_equipo")?,
-                activo: mr.try_get("activo")?,
-                ubicacion: mr.try_get("ubicacion")?,
-                proveedor_nombre: mr.try_get("proveedor_nombre")?,
-                proveedor_id: mr.try_get("prov_ext")?,
-                frecuencia: mr.try_get("frecuencia")?,
-                ultimo_mantenimiento: mr.try_get("ultimo_mantenimiento")?,
-                proximo_mantenimiento: mr.try_get("proximo_mantenimiento")?,
-                costo_mensual: mr.try_get("costo_mensual")?,
-                estado_operativo: mr.try_get("estado_operativo")?,
-                observaciones: mr.try_get("observaciones")?,
-            });
-        }
-
-        let res_rows = sqlx::query(
-            "SELECT r.id, r.copropiedad_id, r.codigo_reserva, r.fecha_evento, r.horario,
-                    r.zona_comun, COALESCE(u.clave_externa, u.id::text) AS u_ext,
-                    r.unidad_codigo, r.solicitante, r.valor_alquiler, r.deposito_garantia,
-                    r.estado_reserva, r.deposito_devuelto, r.comprobante_id, r.observaciones
-               FROM reservas_zona_ph r
-               LEFT JOIN unidades_inmobiliarias u ON u.id = r.unidad_id
-              WHERE ($1::uuid IS NULL OR r.copropiedad_id = $1)
-              ORDER BY r.fecha_evento DESC, r.codigo_reserva DESC",
-        )
-        .bind(filter_uuid)
-        .fetch_all(&mut *tx)
-        .await?;
-        let mut reservas = Vec::with_capacity(res_rows.len());
-        for rr in res_rows {
-            let id: Uuid = rr.try_get("id")?;
-            let cid: Uuid = rr.try_get("copropiedad_id")?;
-            reservas.push(FrontendReservaZonaPh {
-                id: id.to_string(),
-                empresa_id: slug_by_uuid.get(&cid).cloned().unwrap_or_else(|| cid.to_string()),
-                codigo_reserva: rr.try_get("codigo_reserva")?,
-                fecha_evento: rr.try_get("fecha_evento")?,
-                horario: rr.try_get("horario")?,
-                zona_comun: rr.try_get("zona_comun")?,
-                unidad_id: rr.try_get("u_ext")?,
-                unidad_codigo: rr.try_get("unidad_codigo")?,
-                solicitante: rr.try_get("solicitante")?,
-                valor_alquiler: rr.try_get("valor_alquiler")?,
-                deposito_garantia: rr.try_get("deposito_garantia")?,
-                estado_reserva: rr.try_get("estado_reserva")?,
-                deposito_devuelto: rr.try_get("deposito_devuelto")?,
-                comprobante_id: rr.try_get("comprobante_id")?,
-                observaciones: rr.try_get("observaciones")?,
-            });
-        }
-
-        let pq_rows = sqlx::query(
-            "SELECT p.id, p.copropiedad_id, p.radicado, p.fecha_radicacion,
-                    COALESCE(u.clave_externa, u.id::text) AS u_ext, p.unidad_codigo,
-                    p.tipo_solicitud, p.categoria, p.descripcion, p.responsable_gestion,
-                    p.estado, p.fecha_respuesta, p.respuesta
-               FROM pqrs_ph p
-               LEFT JOIN unidades_inmobiliarias u ON u.id = p.unidad_id
-              WHERE ($1::uuid IS NULL OR p.copropiedad_id = $1)
-              ORDER BY p.fecha_radicacion DESC, p.radicado DESC",
-        )
-        .bind(filter_uuid)
-        .fetch_all(&mut *tx)
-        .await?;
-        let mut pqrs = Vec::with_capacity(pq_rows.len());
-        for qr in pq_rows {
-            let id: Uuid = qr.try_get("id")?;
-            let cid: Uuid = qr.try_get("copropiedad_id")?;
-            pqrs.push(FrontendPqrsPh {
-                id: id.to_string(),
-                empresa_id: slug_by_uuid.get(&cid).cloned().unwrap_or_else(|| cid.to_string()),
-                radicado: qr.try_get("radicado")?,
-                fecha_radicacion: qr.try_get("fecha_radicacion")?,
-                unidad_id: qr.try_get("u_ext")?,
-                unidad_codigo: qr.try_get("unidad_codigo")?,
-                tipo_solicitud: qr.try_get("tipo_solicitud")?,
-                categoria: qr.try_get("categoria")?,
-                descripcion: qr.try_get("descripcion")?,
-                responsable_gestion: qr.try_get("responsable_gestion")?,
-                estado: qr.try_get("estado")?,
-                fecha_respuesta: qr.try_get("fecha_respuesta")?,
-                respuesta: qr.try_get("respuesta")?,
-            });
-        }
-
-        let tp_rows = sqlx::query(
-            "SELECT id, COALESCE(clave_externa, id::text) AS ext_id, copropiedad_id,
-                    nombre, tipo, documento, dv, COALESCE(email, '') AS email,
-                    COALESCE(telefono, '') AS telefono, COALESCE(ciudad, '') AS ciudad,
-                    retefuente_pct, reteica_pct, reteiva_pct, no_obligado, regimen_especial,
-                    COALESCE(NULLIF(tipo_documento, ''), '13') AS tipo_documento,
-                    COALESCE(direccion, '') AS direccion,
-                    COALESCE(NULLIF(codigo_dane_mpio, ''), '11001') AS codigo_dane_mpio,
-                    COALESCE(NULLIF(codigo_pais, ''), '169') AS codigo_pais,
-                    COALESCE(banco, '') AS banco,
-                    COALESCE(tipo_cuenta, '') AS tipo_cuenta,
-                    COALESCE(cuenta_bancaria, '') AS cuenta_bancaria
-               FROM terceros
-              WHERE ($1::uuid IS NULL OR copropiedad_id IS NULL OR copropiedad_id = $1)
-              ORDER BY created_at, ext_id",
-        )
-        .bind(filter_uuid)
-        .fetch_all(&mut *tx)
-        .await?;
-        let mut terceros = Vec::with_capacity(tp_rows.len());
-        for tr in tp_rows {
-            let cid: Option<Uuid> = tr.try_get("copropiedad_id")?;
-            let reg: bool = tr.try_get("regimen_especial")?;
-            terceros.push(FrontendTercero {
-                id: tr.try_get("ext_id")?,
-                empresa_id: cid.and_then(|u| slug_by_uuid.get(&u).cloned()),
-                nombre: tr.try_get("nombre")?,
-                tipo: tr.try_get("tipo")?,
-                documento: tr.try_get("documento")?,
-                dv: tr.try_get("dv")?,
-                email: tr.try_get("email")?,
-                telefono: tr.try_get("telefono")?,
-                ciudad: tr.try_get("ciudad")?,
-                retefuente_pct: tr.try_get("retefuente_pct")?,
-                reteica_pct: tr.try_get("reteica_pct")?,
-                reteiva_pct: tr.try_get("reteiva_pct")?,
-                no_obligado: tr.try_get("no_obligado")?,
-                regimen_especial: if reg { Some(true) } else { None },
-                tipo_documento: tr.try_get("tipo_documento")?,
-                direccion: tr.try_get("direccion")?,
-                codigo_dane_mpio: tr.try_get("codigo_dane_mpio")?,
-                codigo_pais: tr.try_get("codigo_pais")?,
-                banco: tr.try_get("banco")?,
-                tipo_cuenta: tr.try_get("tipo_cuenta")?,
-                cuenta_bancaria: tr.try_get("cuenta_bancaria")?,
-            });
-        }
-
-        let rub_rows = sqlx::query(
-            "SELECT COALESCE(r.clave_externa, r.id::text) AS ext_id, r.copropiedad_id,
-                    r.clave, r.nombre, COALESCE(r.centro_costo, '') AS centro, r.presupuesto_anual,
-                    r.cuenta_codigo, COALESCE(r.proveedor_nombre, '') AS proveedor_nombre,
-                    COALESCE(t.clave_externa, t.id::text) AS prov_ext
-               FROM rubros_presupuestales r
-               JOIN copropiedades co ON co.id = r.copropiedad_id
-               LEFT JOIN terceros t ON t.id = r.proveedor_id
-              WHERE ($1::uuid IS NULL OR r.copropiedad_id = $1)
-              ORDER BY COALESCE(co.slug, co.id::text), r.clave",
-        )
-        .bind(filter_uuid)
-        .fetch_all(&mut *tx)
-        .await?;
-        let mut rubros = Vec::with_capacity(rub_rows.len());
-        for rr in rub_rows {
-            let cid: Uuid = rr.try_get("copropiedad_id")?;
-            rubros.push(FrontendRubro {
-                id: rr.try_get("ext_id")?,
-                empresa_id: slug_by_uuid.get(&cid).cloned().unwrap_or_else(|| cid.to_string()),
-                key: rr.try_get("clave")?,
-                nombre: rr.try_get("nombre")?,
-                centro: rr.try_get("centro")?,
-                presupuesto_anual: rr.try_get("presupuesto_anual")?,
-                cuenta: rr.try_get("cuenta_codigo")?,
-                proveedor_nombre: rr.try_get("proveedor_nombre")?,
-                proveedor_id: rr.try_get("prov_ext")?,
-            });
-        }
-
-        let ctr_rows = sqlx::query(
-            "SELECT c.id, c.copropiedad_id, c.codigo, c.tipo, c.nombre, c.proveedor_nombre,
-                    COALESCE(t.clave_externa, t.id::text) AS prov_ext, c.numero_documento,
-                    c.fecha_inicio, c.fecha_vencimiento, c.dias_preaviso,
-                    c.valor_anual, c.valor_mensual, c.estado, c.pila_verificada_periodo, c.observaciones,
-                    c.adjunto_pdf_base64, c.adjunto_pdf_nombre
-               FROM contratos_polizas_ph c
-               LEFT JOIN terceros t ON t.id = c.proveedor_id
-              WHERE ($1::uuid IS NULL OR c.copropiedad_id = $1)
-              ORDER BY c.fecha_vencimiento, c.codigo",
-        )
-        .bind(filter_uuid)
-        .fetch_all(&mut *tx)
-        .await?;
-        let mut contratos = Vec::with_capacity(ctr_rows.len());
-        for cr in ctr_rows {
-            let id: Uuid = cr.try_get("id")?;
-            let cid: Uuid = cr.try_get("copropiedad_id")?;
-            contratos.push(FrontendContratoPolizaPh {
-                id: id.to_string(),
-                empresa_id: slug_by_uuid.get(&cid).cloned().unwrap_or_else(|| cid.to_string()),
-                codigo: cr.try_get("codigo")?,
-                tipo: cr.try_get("tipo")?,
-                nombre: cr.try_get("nombre")?,
-                proveedor_nombre: cr.try_get("proveedor_nombre")?,
-                proveedor_id: cr.try_get("prov_ext")?,
-                numero_documento: cr.try_get("numero_documento")?,
-                fecha_inicio: cr.try_get("fecha_inicio")?,
-                fecha_vencimiento: cr.try_get("fecha_vencimiento")?,
-                dias_preaviso: cr.try_get("dias_preaviso")?,
-                valor_anual: cr.try_get("valor_anual")?,
-                valor_mensual: cr.try_get("valor_mensual")?,
-                estado: cr.try_get("estado")?,
-                pila_verificada_periodo: cr.try_get("pila_verificada_periodo")?,
-                observaciones: cr.try_get("observaciones")?,
-                adjunto_pdf_base64: cr.try_get("adjunto_pdf_base64")?,
-                adjunto_pdf_nombre: cr.try_get("adjunto_pdf_nombre")?,
-            });
-        }
-
-        let per_rows = sqlx::query(
-            "SELECT p.id, p.copropiedad_id, p.documento, p.nombre, p.cargo, p.empresa_contratista,
-                    COALESCE(t.clave_externa, t.id::text) AS prov_ext, p.puesto_asignado,
-                    p.turno_habitual, p.telefono, p.estado_arl, p.fecha_verificacion_pila, p.observaciones
-               FROM personal_operativo_ph p
-               LEFT JOIN terceros t ON t.id = p.proveedor_id
-              WHERE ($1::uuid IS NULL OR p.copropiedad_id = $1)
-              ORDER BY p.empresa_contratista, p.nombre",
-        )
-        .bind(filter_uuid)
-        .fetch_all(&mut *tx)
-        .await?;
-        let mut personal_operativo = Vec::with_capacity(per_rows.len());
-        for pr in per_rows {
-            let id: Uuid = pr.try_get("id")?;
-            let cid: Uuid = pr.try_get("copropiedad_id")?;
-            personal_operativo.push(FrontendPersonalOperativoPh {
-                id: id.to_string(),
-                empresa_id: slug_by_uuid.get(&cid).cloned().unwrap_or_else(|| cid.to_string()),
-                documento: pr.try_get("documento")?,
-                nombre: pr.try_get("nombre")?,
-                cargo: pr.try_get("cargo")?,
-                empresa_contratista: pr.try_get("empresa_contratista")?,
-                proveedor_id: pr.try_get("prov_ext")?,
-                puesto_asignado: pr.try_get("puesto_asignado")?,
-                turno_habitual: pr.try_get("turno_habitual")?,
-                telefono: pr.try_get("telefono")?,
-                estado_arl: pr.try_get("estado_arl")?,
-                fecha_verificacion_pila: pr.try_get("fecha_verificacion_pila")?,
-                observaciones: pr.try_get("observaciones")?,
-            });
-        }
-
-        let comprobantes = Self::load_entries_query(&mut tx, filter_uuid, None).await?;
-
-        let pre_rows = sqlx::query(
-            "SELECT COALESCE(p.clave_externa, p.id::text) AS ext_id, p.copropiedad_id,
-                    p.periodo, p.tipo_documento, p.fecha, p.agente,
-                    COALESCE(p.confianza, 95) AS confianza,
-                    COALESCE(t.clave_externa, t.id::text, '') AS tp_ext,
-                    COALESCE(u.clave_externa, u.id::text) AS u_ext,
-                    COALESCE(r.clave_externa, r.id::text) AS r_ext,
-                    p.descripcion, p.documento_json, p.lineas_json, p.estado, p.notas
-               FROM pre_asientos p
-               LEFT JOIN terceros t ON t.id = p.tercero_id
-               LEFT JOIN unidades_inmobiliarias u ON u.id = p.unidad_id
-               LEFT JOIN rubros_presupuestales r ON r.id = p.rubro_id
-              WHERE p.estado = 'PENDIENTE'
-                AND ($1::uuid IS NULL OR p.copropiedad_id = $1)
-              ORDER BY p.fecha, p.created_at",
-        )
-        .bind(filter_uuid)
-        .fetch_all(&mut *tx)
-        .await?;
-        let mut pre_asientos = Vec::with_capacity(pre_rows.len());
-        for pr in pre_rows {
-            let cid: Uuid = pr.try_get("copropiedad_id")?;
-            let fecha: NaiveDate = pr.try_get("fecha")?;
-            let lineas_val: Value = pr.try_get("lineas_json")?;
-            let notas_val: Value = pr.try_get("notas")?;
-            pre_asientos.push(FrontendPreAsiento {
-                id: pr.try_get("ext_id")?,
-                empresa_id: slug_by_uuid.get(&cid).cloned().unwrap_or_else(|| cid.to_string()),
-                periodo: pr.try_get::<String, _>("periodo")?.trim().to_string(),
-                tipo: pr.try_get("tipo_documento")?,
-                fecha: fecha.format("%Y-%m-%d").to_string(),
-                agente: pr.try_get("agente")?,
-                confianza: pr.try_get("confianza")?,
-                tercero_id: pr.try_get("tp_ext")?,
-                unidad_id: pr.try_get("u_ext")?,
-                rubro_id: pr.try_get("r_ext")?,
-                descripcion: pr.try_get("descripcion")?,
-                documento: pr.try_get("documento_json")?,
-                lineas: serde_json::from_value(lineas_val).unwrap_or_default(),
-                estado: pr.try_get("estado")?,
-                notas: serde_json::from_value(notas_val).unwrap_or_default(),
-            });
-        }
-
-        let closed_rows = sqlx::query(
-            "SELECT copropiedad_id, periodo
-               FROM periodos_cerrados
-              WHERE ($1::uuid IS NULL OR copropiedad_id = $1)
-              ORDER BY periodo",
-        )
-        .bind(filter_uuid)
-        .fetch_all(&mut *tx)
-        .await?;
-        let mut periodos_cerrados: HashMap<String, Vec<String>> = HashMap::new();
-        for c in &companies {
-            periodos_cerrados.insert(c.id.clone(), Vec::new());
-        }
-        for cr in closed_rows {
-            let cid: Uuid = cr.try_get("copropiedad_id")?;
-            if let Some(slug) = slug_by_uuid.get(&cid) {
-                periodos_cerrados
-                    .entry(slug.clone())
-                    .or_default()
-                    .push(cr.try_get::<String, _>("periodo")?.trim().to_string());
+            let unit_rows = sqlx::query(
+                "SELECT u.id, COALESCE(u.clave_externa, u.id::text) AS ext_id, u.copropiedad_id,
+                        u.grupo_torre, u.numero_unidad, COALESCE(u.tipo, 'APARTAMENTO') AS tipo,
+                        COALESCE(u.area, 0) AS area, u.coeficiente,
+                        COALESCE(u.matricula_inmobiliaria, '') AS matricula, u.cartera_congelada,
+                        COALESCE(u.codigo_unidad, '') AS codigo_unidad, u.piso,
+                        COALESCE(NULLIF(u.tipo_ocupacion, ''), 'PROPIETARIO_RESIDENTE') AS tipo_ocupacion,
+                        COALESCE(u.inmobiliaria, '') AS inmobiliaria,
+                        COALESCE(u.num_residentes, 0::smallint) AS num_residentes,
+                        COALESCE(u.parqueadero, '') AS parqueadero,
+                        COALESCE(u.cuarto_util, '') AS cuarto_util,
+                        COALESCE(NULLIF(u.gestion_cobro, ''), 'SIN_NOVEDAD') AS gestion_cobro,
+                        COALESCE(u.fecha_gestion_cobro, '') AS fecha_gestion_cobro,
+                        COALESCE(u.nota_cobro, '') AS nota_cobro,
+                        COALESCE(u.suspender_zonas_comunes, FALSE) AS suspender_zonas_comunes,
+                        COALESCE(u.cuota_fija_mensual, 0) AS cuota_fija_mensual
+                   FROM unidades_inmobiliarias u
+                   JOIN copropiedades co ON co.id = u.copropiedad_id
+                  WHERE ($1::uuid IS NULL OR u.copropiedad_id = $1)
+                  ORDER BY COALESCE(co.slug, co.id::text), u.grupo_torre, u.numero_unidad",
+            )
+            .bind(filter_uuid)
+            .fetch_all(&mut *tx)
+            .await?;
+            let mut units = Vec::with_capacity(unit_rows.len());
+            let mut unit_ext_by_uuid: HashMap<Uuid, String> = HashMap::with_capacity(unit_rows.len());
+            for ur in unit_rows {
+                let uid: Uuid = ur.try_get("id")?;
+                let ext_id: String = ur.try_get("ext_id")?;
+                let cid: Uuid = ur.try_get("copropiedad_id")?;
+                let torre: String = ur.try_get("grupo_torre")?;
+                let numero: String = ur.try_get("numero_unidad")?;
+                let raw_codigo: String = ur.try_get("codigo_unidad")?;
+                let codigo_unidad = derive_codigo_unidad(&torre, &numero, &raw_codigo);
+                unit_ext_by_uuid.insert(uid, ext_id.clone());
+                units.push(FrontendUnidad {
+                    id: ext_id,
+                    empresa_id: slug_map.get(&cid).cloned().unwrap_or_else(|| cid.to_string()),
+                    torre,
+                    numero,
+                    tipo: ur.try_get("tipo")?,
+                    area: ur.try_get("area")?,
+                    coeficiente: ur.try_get("coeficiente")?,
+                    matricula: ur.try_get("matricula")?,
+                    propietario_id: prop_map.remove(&uid).unwrap_or_default(),
+                    arrendatario_id: arr_map.remove(&uid),
+                    cartera_congelada: ur.try_get("cartera_congelada")?,
+                    codigo_unidad,
+                    piso: ur.try_get("piso")?,
+                    tipo_ocupacion: ur.try_get("tipo_ocupacion")?,
+                    inmobiliaria: ur.try_get("inmobiliaria")?,
+                    num_residentes: ur.try_get("num_residentes")?,
+                    parqueadero: ur.try_get("parqueadero")?,
+                    cuarto_util: ur.try_get("cuarto_util")?,
+                    gestion_cobro: ur.try_get("gestion_cobro")?,
+                    fecha_gestion_cobro: ur.try_get("fecha_gestion_cobro")?,
+                    nota_cobro: ur.try_get("nota_cobro")?,
+                    suspender_zonas_comunes: ur.try_get("suspender_zonas_comunes")?,
+                    cuota_fija_mensual: ur.try_get("cuota_fija_mensual").unwrap_or(Decimal::ZERO),
+                });
             }
-        }
 
-        let aud_rows = sqlx::query(
-            "SELECT id, copropiedad_id, actor, accion, COALESCE(detalle, '') AS detalle, metadata, created_at
-               FROM auditoria_eventos
-              WHERE ($1::uuid IS NULL OR copropiedad_id = $1)
-              ORDER BY created_at DESC
-              LIMIT 1000",
-        )
-        .bind(filter_uuid)
-        .fetch_all(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        let default_emp = if active_company_id.is_empty() {
-            companies.first().map(|c| c.id.clone()).unwrap_or_default()
-        } else {
-            active_company_id.clone()
+            let veh_rows = sqlx::query(
+                "SELECT id, copropiedad_id, unidad_id, celda_parqueadero, placa_auto, placa_moto,
+                        tag_rfid, estado_autorizacion, responsable_nombre, responsable_telefono
+                   FROM vehiculos_unidad
+                  WHERE ($1::uuid IS NULL OR copropiedad_id = $1)
+                  ORDER BY created_at, id",
+            )
+            .bind(filter_uuid)
+            .fetch_all(&mut *tx)
+            .await?;
+            let mut vehiculos = Vec::with_capacity(veh_rows.len());
+            for vr in veh_rows {
+                let id: Uuid = vr.try_get("id")?;
+                let cid: Uuid = vr.try_get("copropiedad_id")?;
+                let uid: Uuid = vr.try_get("unidad_id")?;
+                let Some(u_ext) = unit_ext_by_uuid.get(&uid).cloned() else {
+                    continue;
+                };
+                vehiculos.push(FrontendVehiculo {
+                    id: id.to_string(),
+                    empresa_id: slug_map.get(&cid).cloned().unwrap_or_else(|| cid.to_string()),
+                    unidad_id: u_ext,
+                    celda_parqueadero: vr.try_get("celda_parqueadero")?,
+                    placa_auto: vr.try_get("placa_auto")?,
+                    placa_moto: vr.try_get("placa_moto")?,
+                    tag_rfid: vr.try_get("tag_rfid")?,
+                    estado_autorizacion: vr.try_get("estado_autorizacion")?,
+                    responsable_nombre: vr.try_get("responsable_nombre")?,
+                    responsable_telefono: vr.try_get("responsable_telefono")?,
+                });
+            }
+
+            let pet_rows = sqlx::query(
+                "SELECT id, copropiedad_id, unidad_id, tenedor_nombre, tenedor_telefono,
+                        descripcion, especie, cantidad, carnet_vacunacion, cumple_convivencia
+                   FROM mascotas_unidad
+                  WHERE ($1::uuid IS NULL OR copropiedad_id = $1)
+                  ORDER BY created_at, id",
+            )
+            .bind(filter_uuid)
+            .fetch_all(&mut *tx)
+            .await?;
+            let mut mascotas = Vec::with_capacity(pet_rows.len());
+            for pr in pet_rows {
+                let id: Uuid = pr.try_get("id")?;
+                let cid: Uuid = pr.try_get("copropiedad_id")?;
+                let uid: Uuid = pr.try_get("unidad_id")?;
+                let Some(u_ext) = unit_ext_by_uuid.get(&uid).cloned() else {
+                    continue;
+                };
+                mascotas.push(FrontendMascota {
+                    id: id.to_string(),
+                    empresa_id: slug_map.get(&cid).cloned().unwrap_or_else(|| cid.to_string()),
+                    unidad_id: u_ext,
+                    tenedor_nombre: pr.try_get("tenedor_nombre")?,
+                    tenedor_telefono: pr.try_get("tenedor_telefono")?,
+                    descripcion: pr.try_get("descripcion")?,
+                    especie: pr.try_get("especie")?,
+                    cantidad: pr.try_get("cantidad")?,
+                    carnet_vacunacion: pr.try_get("carnet_vacunacion")?,
+                    cumple_convivencia: pr.try_get("cumple_convivencia")?,
+                });
+            }
+            tx.commit().await?;
+            Ok::<_, ApiError>((units, vehiculos, mascotas))
         };
-        let mut auditoria = Vec::with_capacity(aud_rows.len());
-        for ar in aud_rows {
-            let id: Uuid = ar.try_get("id")?;
-            let cid: Option<Uuid> = ar.try_get("copropiedad_id")?;
-            let meta: Value = ar.try_get("metadata")?;
-            let ext_id = meta
-                .get("external_id")
-                .and_then(|v| v.as_str())
-                .map(ToString::to_string)
-                .unwrap_or_else(|| id.to_string());
-            let ts: DateTime<Utc> = ar.try_get("created_at")?;
-            auditoria.push(FrontendAuditoria {
-                id: ext_id,
-                ts: ts.to_rfc3339(),
-                actor: ar.try_get("actor")?,
-                accion: ar.try_get("accion")?,
-                detalle: ar.try_get("detalle")?,
-                empresa_id: cid
-                    .and_then(|u| slug_by_uuid.get(&u).cloned())
-                    .unwrap_or_else(|| default_emp.clone()),
-            });
-        }
+
+        // Grupo 2: Terceros, rubros, periodos cerrados y PUC
+        let fut_catalog = async {
+            let mut tx = self.begin_scoped_tx(filter_uuid).await?;
+            let tp_rows = sqlx::query(
+                "SELECT id, COALESCE(clave_externa, id::text) AS ext_id, copropiedad_id,
+                        nombre, tipo, documento, dv, COALESCE(email, '') AS email,
+                        COALESCE(telefono, '') AS telefono, COALESCE(ciudad, '') AS ciudad,
+                        retefuente_pct, reteica_pct, reteiva_pct, no_obligado, regimen_especial,
+                        COALESCE(NULLIF(tipo_documento, ''), '13') AS tipo_documento,
+                        COALESCE(direccion, '') AS direccion,
+                        COALESCE(NULLIF(codigo_dane_mpio, ''), '11001') AS codigo_dane_mpio,
+                        COALESCE(NULLIF(codigo_pais, ''), '169') AS codigo_pais,
+                        COALESCE(banco, '') AS banco,
+                        COALESCE(tipo_cuenta, '') AS tipo_cuenta,
+                        COALESCE(cuenta_bancaria, '') AS cuenta_bancaria
+                   FROM terceros
+                  WHERE ($1::uuid IS NULL OR copropiedad_id IS NULL OR copropiedad_id = $1)
+                  ORDER BY created_at, ext_id",
+            )
+            .bind(filter_uuid)
+            .fetch_all(&mut *tx)
+            .await?;
+            let mut terceros = Vec::with_capacity(tp_rows.len());
+            for tr in tp_rows {
+                let cid: Option<Uuid> = tr.try_get("copropiedad_id")?;
+                let reg: bool = tr.try_get("regimen_especial")?;
+                terceros.push(FrontendTercero {
+                    id: tr.try_get("ext_id")?,
+                    empresa_id: cid.and_then(|u| slug_map.get(&u).cloned()),
+                    nombre: tr.try_get("nombre")?,
+                    tipo: tr.try_get("tipo")?,
+                    documento: tr.try_get("documento")?,
+                    dv: tr.try_get("dv")?,
+                    email: tr.try_get("email")?,
+                    telefono: tr.try_get("telefono")?,
+                    ciudad: tr.try_get("ciudad")?,
+                    retefuente_pct: tr.try_get("retefuente_pct")?,
+                    reteica_pct: tr.try_get("reteica_pct")?,
+                    reteiva_pct: tr.try_get("reteiva_pct")?,
+                    no_obligado: tr.try_get("no_obligado")?,
+                    regimen_especial: if reg { Some(true) } else { None },
+                    tipo_documento: tr.try_get("tipo_documento")?,
+                    direccion: tr.try_get("direccion")?,
+                    codigo_dane_mpio: tr.try_get("codigo_dane_mpio")?,
+                    codigo_pais: tr.try_get("codigo_pais")?,
+                    banco: tr.try_get("banco")?,
+                    tipo_cuenta: tr.try_get("tipo_cuenta")?,
+                    cuenta_bancaria: tr.try_get("cuenta_bancaria")?,
+                });
+            }
+
+            let rub_rows = sqlx::query(
+                "SELECT COALESCE(r.clave_externa, r.id::text) AS ext_id, r.copropiedad_id,
+                        r.clave, r.nombre, COALESCE(r.centro_costo, '') AS centro, r.presupuesto_anual,
+                        r.cuenta_codigo, COALESCE(r.proveedor_nombre, '') AS proveedor_nombre,
+                        COALESCE(t.clave_externa, t.id::text) AS prov_ext
+                   FROM rubros_presupuestales r
+                   JOIN copropiedades co ON co.id = r.copropiedad_id
+                   LEFT JOIN terceros t ON t.id = r.proveedor_id
+                  WHERE ($1::uuid IS NULL OR r.copropiedad_id = $1)
+                  ORDER BY COALESCE(co.slug, co.id::text), r.clave",
+            )
+            .bind(filter_uuid)
+            .fetch_all(&mut *tx)
+            .await?;
+            let mut rubros = Vec::with_capacity(rub_rows.len());
+            for rr in rub_rows {
+                let cid: Uuid = rr.try_get("copropiedad_id")?;
+                rubros.push(FrontendRubro {
+                    id: rr.try_get("ext_id")?,
+                    empresa_id: slug_map.get(&cid).cloned().unwrap_or_else(|| cid.to_string()),
+                    key: rr.try_get("clave")?,
+                    nombre: rr.try_get("nombre")?,
+                    centro: rr.try_get("centro")?,
+                    presupuesto_anual: rr.try_get("presupuesto_anual")?,
+                    cuenta: rr.try_get("cuenta_codigo")?,
+                    proveedor_nombre: rr.try_get("proveedor_nombre")?,
+                    proveedor_id: rr.try_get("prov_ext")?,
+                });
+            }
+
+            let closed_rows = sqlx::query(
+                "SELECT copropiedad_id, periodo
+                   FROM periodos_cerrados
+                  WHERE ($1::uuid IS NULL OR copropiedad_id = $1)
+                  ORDER BY periodo",
+            )
+            .bind(filter_uuid)
+            .fetch_all(&mut *tx)
+            .await?;
+            let mut periodos_cerrados: HashMap<String, Vec<String>> = HashMap::new();
+            for c in companies_ref {
+                periodos_cerrados.insert(c.id.clone(), Vec::new());
+            }
+            for cr in closed_rows {
+                let cid: Uuid = cr.try_get("copropiedad_id")?;
+                if let Some(slug) = slug_map.get(&cid) {
+                    periodos_cerrados
+                        .entry(slug.clone())
+                        .or_default()
+                        .push(cr.try_get::<String, _>("periodo")?.trim().to_string());
+                }
+            }
+
+            let puc_rows = sqlx::query(
+                "SELECT codigo_cuenta, nombre_cuenta, tipo_cuenta, naturaleza,
+                        rubro_presupuesto_key, requiere_tercero, requiere_unidad,
+                        es_efectivo, restringida, nota
+                   FROM puc_esal_cuentas
+                  WHERE copropiedad_id = $1
+                  ORDER BY codigo_cuenta",
+            )
+            .bind(active_uuid)
+            .fetch_all(&mut *tx)
+            .await?;
+            tx.commit().await?;
+
+            let puc = if puc_rows.is_empty() {
+                demo_puc()
+            } else {
+                let mut out = Vec::with_capacity(puc_rows.len());
+                for r in puc_rows {
+                    out.push(LedgerAccount {
+                        code: r.try_get("codigo_cuenta")?,
+                        name: r.try_get("nombre_cuenta")?,
+                        account_type: r.try_get("tipo_cuenta")?,
+                        nature: r.try_get::<String, _>("naturaleza")?.trim().to_string(),
+                        rubric_key: r.try_get("rubro_presupuesto_key")?,
+                        requires_third_party: r.try_get("requiere_tercero")?,
+                        requires_unit: r.try_get("requiere_unidad")?,
+                        is_cash: r.try_get("es_efectivo")?,
+                        restricted: r.try_get("restringida")?,
+                        note: r.try_get("nota")?,
+                    });
+                }
+                out
+            };
+            Ok::<_, ApiError>((terceros, rubros, periodos_cerrados, puc))
+        };
+
+        // Grupo 3: Comprobantes (ledger) y pre-asientos
+        let fut_accounting = async {
+            let mut tx = self.begin_scoped_tx(filter_uuid).await?;
+            let comprobantes = Self::load_entries_query(&mut tx, filter_uuid, None).await?;
+            let pre_rows = sqlx::query(
+                "SELECT COALESCE(p.clave_externa, p.id::text) AS ext_id, p.copropiedad_id,
+                        p.periodo, p.tipo_documento, p.fecha, p.agente,
+                        COALESCE(p.confianza, 95) AS confianza,
+                        COALESCE(t.clave_externa, t.id::text, '') AS tp_ext,
+                        COALESCE(u.clave_externa, u.id::text) AS u_ext,
+                        COALESCE(r.clave_externa, r.id::text) AS r_ext,
+                        p.descripcion, p.documento_json, p.lineas_json, p.estado, p.notas
+                   FROM pre_asientos p
+                   LEFT JOIN terceros t ON t.id = p.tercero_id
+                   LEFT JOIN unidades_inmobiliarias u ON u.id = p.unidad_id
+                   LEFT JOIN rubros_presupuestales r ON r.id = p.rubro_id
+                  WHERE p.estado = 'PENDIENTE'
+                    AND ($1::uuid IS NULL OR p.copropiedad_id = $1)
+                  ORDER BY p.fecha, p.created_at",
+            )
+            .bind(filter_uuid)
+            .fetch_all(&mut *tx)
+            .await?;
+            tx.commit().await?;
+
+            let mut pre_asientos = Vec::with_capacity(pre_rows.len());
+            for pr in pre_rows {
+                let cid: Uuid = pr.try_get("copropiedad_id")?;
+                let fecha: NaiveDate = pr.try_get("fecha")?;
+                let lineas_val: Value = pr.try_get("lineas_json")?;
+                let notas_val: Value = pr.try_get("notas")?;
+                pre_asientos.push(FrontendPreAsiento {
+                    id: pr.try_get("ext_id")?,
+                    empresa_id: slug_map.get(&cid).cloned().unwrap_or_else(|| cid.to_string()),
+                    periodo: pr.try_get::<String, _>("periodo")?.trim().to_string(),
+                    tipo: pr.try_get("tipo_documento")?,
+                    fecha: fecha.format("%Y-%m-%d").to_string(),
+                    agente: pr.try_get("agente")?,
+                    confianza: pr.try_get("confianza")?,
+                    tercero_id: pr.try_get("tp_ext")?,
+                    unidad_id: pr.try_get("u_ext")?,
+                    rubro_id: pr.try_get("r_ext")?,
+                    descripcion: pr.try_get("descripcion")?,
+                    documento: pr.try_get("documento_json")?,
+                    lineas: serde_json::from_value(lineas_val).unwrap_or_default(),
+                    estado: pr.try_get("estado")?,
+                    notas: serde_json::from_value(notas_val).unwrap_or_default(),
+                });
+            }
+            Ok::<_, ApiError>((comprobantes, pre_asientos))
+        };
+
+        // Grupo 4: Operación PH, contratos, personal y auditoría
+        let fut_ops = async {
+            let mut tx = self.begin_scoped_tx(filter_uuid).await?;
+            let mnt_rows = sqlx::query(
+                "SELECT m.id, m.copropiedad_id, m.codigo_equipo, m.activo, m.ubicacion,
+                        m.proveedor_nombre, COALESCE(t.clave_externa, t.id::text) AS prov_ext,
+                        m.frecuencia, m.ultimo_mantenimiento, m.proximo_mantenimiento,
+                        m.costo_mensual, m.estado_operativo, m.observaciones
+                   FROM mantenimientos_ph m
+                   LEFT JOIN terceros t ON t.id = m.proveedor_id
+                  WHERE ($1::uuid IS NULL OR m.copropiedad_id = $1)
+                  ORDER BY m.created_at, m.codigo_equipo",
+            )
+            .bind(filter_uuid)
+            .fetch_all(&mut *tx)
+            .await?;
+            let mut mantenimientos = Vec::with_capacity(mnt_rows.len());
+            for mr in mnt_rows {
+                let id: Uuid = mr.try_get("id")?;
+                let cid: Uuid = mr.try_get("copropiedad_id")?;
+                mantenimientos.push(FrontendMantenimientoPh {
+                    id: id.to_string(),
+                    empresa_id: slug_map.get(&cid).cloned().unwrap_or_else(|| cid.to_string()),
+                    codigo_equipo: mr.try_get("codigo_equipo")?,
+                    activo: mr.try_get("activo")?,
+                    ubicacion: mr.try_get("ubicacion")?,
+                    proveedor_nombre: mr.try_get("proveedor_nombre")?,
+                    proveedor_id: mr.try_get("prov_ext")?,
+                    frecuencia: mr.try_get("frecuencia")?,
+                    ultimo_mantenimiento: mr.try_get("ultimo_mantenimiento")?,
+                    proximo_mantenimiento: mr.try_get("proximo_mantenimiento")?,
+                    costo_mensual: mr.try_get("costo_mensual")?,
+                    estado_operativo: mr.try_get("estado_operativo")?,
+                    observaciones: mr.try_get("observaciones")?,
+                });
+            }
+
+            let res_rows = sqlx::query(
+                "SELECT r.id, r.copropiedad_id, r.codigo_reserva, r.fecha_evento, r.horario,
+                        r.zona_comun, COALESCE(u.clave_externa, u.id::text) AS u_ext,
+                        r.unidad_codigo, r.solicitante, r.valor_alquiler, r.deposito_garantia,
+                        r.estado_reserva, r.deposito_devuelto, r.comprobante_id, r.observaciones
+                   FROM reservas_zona_ph r
+                   LEFT JOIN unidades_inmobiliarias u ON u.id = r.unidad_id
+                  WHERE ($1::uuid IS NULL OR r.copropiedad_id = $1)
+                  ORDER BY r.fecha_evento DESC, r.codigo_reserva DESC",
+            )
+            .bind(filter_uuid)
+            .fetch_all(&mut *tx)
+            .await?;
+            let mut reservas = Vec::with_capacity(res_rows.len());
+            for rr in res_rows {
+                let id: Uuid = rr.try_get("id")?;
+                let cid: Uuid = rr.try_get("copropiedad_id")?;
+                reservas.push(FrontendReservaZonaPh {
+                    id: id.to_string(),
+                    empresa_id: slug_map.get(&cid).cloned().unwrap_or_else(|| cid.to_string()),
+                    codigo_reserva: rr.try_get("codigo_reserva")?,
+                    fecha_evento: rr.try_get("fecha_evento")?,
+                    horario: rr.try_get("horario")?,
+                    zona_comun: rr.try_get("zona_comun")?,
+                    unidad_id: rr.try_get("u_ext")?,
+                    unidad_codigo: rr.try_get("unidad_codigo")?,
+                    solicitante: rr.try_get("solicitante")?,
+                    valor_alquiler: rr.try_get("valor_alquiler")?,
+                    deposito_garantia: rr.try_get("deposito_garantia")?,
+                    estado_reserva: rr.try_get("estado_reserva")?,
+                    deposito_devuelto: rr.try_get("deposito_devuelto")?,
+                    comprobante_id: rr.try_get("comprobante_id")?,
+                    observaciones: rr.try_get("observaciones")?,
+                });
+            }
+
+            let pq_rows = sqlx::query(
+                "SELECT p.id, p.copropiedad_id, p.radicado, p.fecha_radicacion,
+                        COALESCE(u.clave_externa, u.id::text) AS u_ext, p.unidad_codigo,
+                        p.tipo_solicitud, p.categoria, p.descripcion, p.responsable_gestion,
+                        p.estado, p.fecha_respuesta, p.respuesta
+                   FROM pqrs_ph p
+                   LEFT JOIN unidades_inmobiliarias u ON u.id = p.unidad_id
+                  WHERE ($1::uuid IS NULL OR p.copropiedad_id = $1)
+                  ORDER BY p.fecha_radicacion DESC, p.radicado DESC",
+            )
+            .bind(filter_uuid)
+            .fetch_all(&mut *tx)
+            .await?;
+            let mut pqrs = Vec::with_capacity(pq_rows.len());
+            for qr in pq_rows {
+                let id: Uuid = qr.try_get("id")?;
+                let cid: Uuid = qr.try_get("copropiedad_id")?;
+                pqrs.push(FrontendPqrsPh {
+                    id: id.to_string(),
+                    empresa_id: slug_map.get(&cid).cloned().unwrap_or_else(|| cid.to_string()),
+                    radicado: qr.try_get("radicado")?,
+                    fecha_radicacion: qr.try_get("fecha_radicacion")?,
+                    unidad_id: qr.try_get("u_ext")?,
+                    unidad_codigo: qr.try_get("unidad_codigo")?,
+                    tipo_solicitud: qr.try_get("tipo_solicitud")?,
+                    categoria: qr.try_get("categoria")?,
+                    descripcion: qr.try_get("descripcion")?,
+                    responsable_gestion: qr.try_get("responsable_gestion")?,
+                    estado: qr.try_get("estado")?,
+                    fecha_respuesta: qr.try_get("fecha_respuesta")?,
+                    respuesta: qr.try_get("respuesta")?,
+                });
+            }
+
+            let ctr_rows = sqlx::query(
+                "SELECT c.id, c.copropiedad_id, c.codigo, c.tipo, c.nombre, c.proveedor_nombre,
+                        COALESCE(t.clave_externa, t.id::text) AS prov_ext, c.numero_documento,
+                        c.fecha_inicio, c.fecha_vencimiento, c.dias_preaviso,
+                        c.valor_anual, c.valor_mensual, c.estado, c.pila_verificada_periodo, c.observaciones,
+                        c.adjunto_pdf_base64, c.adjunto_pdf_nombre
+                   FROM contratos_polizas_ph c
+                   LEFT JOIN terceros t ON t.id = c.proveedor_id
+                  WHERE ($1::uuid IS NULL OR c.copropiedad_id = $1)
+                  ORDER BY c.fecha_vencimiento, c.codigo",
+            )
+            .bind(filter_uuid)
+            .fetch_all(&mut *tx)
+            .await?;
+            let mut contratos = Vec::with_capacity(ctr_rows.len());
+            for cr in ctr_rows {
+                let id: Uuid = cr.try_get("id")?;
+                let cid: Uuid = cr.try_get("copropiedad_id")?;
+                contratos.push(FrontendContratoPolizaPh {
+                    id: id.to_string(),
+                    empresa_id: slug_map.get(&cid).cloned().unwrap_or_else(|| cid.to_string()),
+                    codigo: cr.try_get("codigo")?,
+                    tipo: cr.try_get("tipo")?,
+                    nombre: cr.try_get("nombre")?,
+                    proveedor_nombre: cr.try_get("proveedor_nombre")?,
+                    proveedor_id: cr.try_get("prov_ext")?,
+                    numero_documento: cr.try_get("numero_documento")?,
+                    fecha_inicio: cr.try_get("fecha_inicio")?,
+                    fecha_vencimiento: cr.try_get("fecha_vencimiento")?,
+                    dias_preaviso: cr.try_get("dias_preaviso")?,
+                    valor_anual: cr.try_get("valor_anual")?,
+                    valor_mensual: cr.try_get("valor_mensual")?,
+                    estado: cr.try_get("estado")?,
+                    pila_verificada_periodo: cr.try_get("pila_verificada_periodo")?,
+                    observaciones: cr.try_get("observaciones")?,
+                    adjunto_pdf_base64: cr.try_get("adjunto_pdf_base64")?,
+                    adjunto_pdf_nombre: cr.try_get("adjunto_pdf_nombre")?,
+                });
+            }
+
+            let per_rows = sqlx::query(
+                "SELECT p.id, p.copropiedad_id, p.documento, p.nombre, p.cargo, p.empresa_contratista,
+                        COALESCE(t.clave_externa, t.id::text) AS prov_ext, p.puesto_asignado,
+                        p.turno_habitual, p.telefono, p.estado_arl, p.fecha_verificacion_pila, p.observaciones
+                   FROM personal_operativo_ph p
+                   LEFT JOIN terceros t ON t.id = p.proveedor_id
+                  WHERE ($1::uuid IS NULL OR p.copropiedad_id = $1)
+                  ORDER BY p.empresa_contratista, p.nombre",
+            )
+            .bind(filter_uuid)
+            .fetch_all(&mut *tx)
+            .await?;
+            let mut personal_operativo = Vec::with_capacity(per_rows.len());
+            for pr in per_rows {
+                let id: Uuid = pr.try_get("id")?;
+                let cid: Uuid = pr.try_get("copropiedad_id")?;
+                personal_operativo.push(FrontendPersonalOperativoPh {
+                    id: id.to_string(),
+                    empresa_id: slug_map.get(&cid).cloned().unwrap_or_else(|| cid.to_string()),
+                    documento: pr.try_get("documento")?,
+                    nombre: pr.try_get("nombre")?,
+                    cargo: pr.try_get("cargo")?,
+                    empresa_contratista: pr.try_get("empresa_contratista")?,
+                    proveedor_id: pr.try_get("prov_ext")?,
+                    puesto_asignado: pr.try_get("puesto_asignado")?,
+                    turno_habitual: pr.try_get("turno_habitual")?,
+                    telefono: pr.try_get("telefono")?,
+                    estado_arl: pr.try_get("estado_arl")?,
+                    fecha_verificacion_pila: pr.try_get("fecha_verificacion_pila")?,
+                    observaciones: pr.try_get("observaciones")?,
+                });
+            }
+
+            let aud_rows = sqlx::query(
+                "SELECT id, copropiedad_id, actor, accion, COALESCE(detalle, '') AS detalle, metadata, created_at
+                   FROM auditoria_eventos
+                  WHERE ($1::uuid IS NULL OR copropiedad_id = $1)
+                  ORDER BY created_at DESC
+                  LIMIT 1000",
+            )
+            .bind(filter_uuid)
+            .fetch_all(&mut *tx)
+            .await?;
+            tx.commit().await?;
+
+            let default_emp = if active_company_ref.is_empty() {
+                companies_ref.first().map(|c| c.id.clone()).unwrap_or_default()
+            } else {
+                active_company_ref.clone()
+            };
+            let mut auditoria = Vec::with_capacity(aud_rows.len());
+            for ar in aud_rows {
+                let id: Uuid = ar.try_get("id")?;
+                let cid: Option<Uuid> = ar.try_get("copropiedad_id")?;
+                let meta: Value = ar.try_get("metadata")?;
+                let ext_id = meta
+                    .get("external_id")
+                    .and_then(|v| v.as_str())
+                    .map(ToString::to_string)
+                    .unwrap_or_else(|| id.to_string());
+                let ts: DateTime<Utc> = ar.try_get("created_at")?;
+                auditoria.push(FrontendAuditoria {
+                    id: ext_id,
+                    ts: ts.to_rfc3339(),
+                    actor: ar.try_get("actor")?,
+                    accion: ar.try_get("accion")?,
+                    detalle: ar.try_get("detalle")?,
+                    empresa_id: cid
+                        .and_then(|u| slug_map.get(&u).cloned())
+                        .unwrap_or_else(|| default_emp.clone()),
+                });
+            }
+            Ok::<_, ApiError>((
+                mantenimientos,
+                reservas,
+                pqrs,
+                contratos,
+                personal_operativo,
+                auditoria,
+            ))
+        };
+
+        let (
+            (units, vehiculos, mascotas),
+            (terceros, rubros, periodos_cerrados, puc),
+            (comprobantes, pre_asientos),
+            (mantenimientos, reservas, pqrs, contratos, personal_operativo, auditoria),
+        ) = tokio::try_join!(fut_units, fut_catalog, fut_accounting, fut_ops)?;
 
         let datos = BootstrapDatos {
             companies,
@@ -788,7 +877,7 @@ impl PostgresRepo {
             periodos_cerrados,
             auditoria,
         };
-        Ok((datos, estado))
+        Ok((datos, estado, puc))
     }
 
     pub async fn bootstrap_scoped(
@@ -799,12 +888,16 @@ impl PostgresRepo {
     ) -> Result<Value, ApiError> {
         let scoped = single_company_only
             || requested_company_id.is_some_and(|s| !s.trim().is_empty());
-        let (datos, estado) = self
+        let (mut datos, estado, puc) = self
             .load_bundle_inner(allowed_companies, requested_company_id, scoped)
             .await?;
+        // Evitamos duplicar comprobantes/preAsientos en el payload: el frontend los hidrata desde `estado`.
+        datos.comprobantes.clear();
+        datos.pre_asientos.clear();
         Ok(json!({
             "datos": datos,
             "estado": estado,
+            "puc": puc,
             "mode": "postgres",
             "scoped": scoped,
         }))
@@ -846,5 +939,4 @@ impl PostgresRepo {
             "estado": estado,
         }))
     }
-
 }

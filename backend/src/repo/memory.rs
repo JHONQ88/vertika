@@ -2448,9 +2448,13 @@ impl MemoryRepo {
         }
 
         if !scoped && allowed_companies.is_none() {
+            let mut datos = g.datos.clone();
+            datos.comprobantes.clear();
+            datos.pre_asientos.clear();
             return Ok(json!({
-                "datos": g.datos,
+                "datos": datos,
                 "estado": g.estado,
+                "puc": g.puc,
                 "mode": "demo-memory",
                 "scoped": false,
             }));
@@ -2482,6 +2486,7 @@ impl MemoryRepo {
                     periodos_cerrados: HashMap::new(),
                     auditoria: Vec::new(),
                 },
+                "puc": g.puc,
                 "mode": "demo-memory",
                 "scoped": scoped,
             }));
@@ -2555,8 +2560,8 @@ impl MemoryRepo {
                 .filter(|r| matches_scope(&r.empresa_id))
                 .cloned()
                 .collect(),
-            comprobantes: comprobantes.clone(),
-            pre_asientos: pre_asientos.clone(),
+            comprobantes: Vec::new(),
+            pre_asientos: Vec::new(),
             vehiculos: g
                 .datos
                 .vehiculos
@@ -2620,6 +2625,7 @@ impl MemoryRepo {
         Ok(json!({
             "datos": datos,
             "estado": estado,
+            "puc": g.puc,
             "mode": "demo-memory",
             "scoped": scoped,
         }))
@@ -3326,10 +3332,15 @@ impl MemoryRepo {
             return Err(ApiError::unprocessable("El monto reportado debe ser mayor a cero."));
         }
         let fig = compute_unit_portal_figures(&company, &unit, &g.estado.comprobantes);
-        if monto > fig.saldo_actual {
+        let deuda_actual = fig.saldo_actual.max(Decimal::ZERO);
+        if deuda_actual <= Decimal::ZERO {
+            return Err(ApiError::unprocessable(
+                "Tu unidad está al día o tiene saldo a favor; no requiere un abono adicional.",
+            ));
+        }
+        if monto > deuda_actual {
             return Err(ApiError::unprocessable(format!(
-                "El monto (${monto}) supera el saldo actual de la unidad (${}). Ajusta el valor reportado.",
-                fig.saldo_actual
+                "El monto (${monto}) supera el saldo actual de la unidad (${deuda_actual}). Ajusta el valor reportado."
             )));
         }
         let adjunto = req.comprobante_base64.trim().to_string();
@@ -3413,8 +3424,8 @@ impl MemoryRepo {
             .filter(|p| p.company_id == company.id && p.unit_id == unit.id && p.estado == "PENDIENTE")
             .map(|p| p.monto)
             .sum();
-        if pendiente_actual + monto > fig.saldo_actual {
-            let restante = (fig.saldo_actual - pendiente_actual).max(Decimal::ZERO);
+        if pendiente_actual + monto > deuda_actual {
+            let restante = (deuda_actual - pendiente_actual).max(Decimal::ZERO);
             return Err(ApiError::Conflict(format!(
                 "Ya tienes reportes pendientes por ${pendiente_actual}. El nuevo monto (${monto}) supera el saldo restante por reportar (${restante})."
             )));
@@ -5481,8 +5492,11 @@ impl MemoryRepo {
                 .ok_or_else(|| ApiError::NotFound("Unidad no encontrada.".into()))?;
 
             let fig = compute_unit_portal_figures(&company, &unit, &g.estado.comprobantes);
-            if fig.saldo_actual <= Decimal::ZERO {
-                return Err(ApiError::unprocessable("Esta unidad se encuentra al día ($ 0)."));
+            let deuda_actual = fig.saldo_actual.max(Decimal::ZERO);
+            if deuda_actual <= Decimal::ZERO {
+                return Err(ApiError::unprocessable(
+                    "Tu unidad está al día o tiene saldo a favor; no requiere un abono adicional.",
+                ));
             }
 
             let aplicar_desc = req.aplicar_descuento.unwrap_or(true)
@@ -5490,10 +5504,10 @@ impl MemoryRepo {
             let max_payable = if aplicar_desc {
                 fig.total_con_descuento
             } else {
-                fig.saldo_actual
+                deuda_actual
             };
             let requested = req.monto.map(ledger::round_cop).unwrap_or(max_payable);
-            if requested <= Decimal::ZERO || requested > fig.saldo_actual {
+            if requested <= Decimal::ZERO || requested > deuda_actual {
                 return Err(ApiError::unprocessable(
                     "El monto a pagar debe ser mayor a $ 0 y no superar el saldo actual.",
                 ));

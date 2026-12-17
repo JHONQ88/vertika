@@ -31,6 +31,38 @@ const Ajustes = lazyWithRetry(() => import('./views/Ajustes').then((m) => ({ def
 const AdminPanel = lazyWithRetry(() => import('./views/AdminPanel').then((m) => ({ default: m.AdminPanel })));
 const OperacionPh = lazyWithRetry(() => import('./views/OperacionPh').then((m) => ({ default: m.OperacionPh })));
 
+const prefetchedViews = new Set<string>();
+function prefetchView(v: ViewKey): void {
+  if (prefetchedViews.has(v) || v === 'inicio') return;
+  prefetchedViews.add(v);
+  switch (v) {
+    case 'bandeja': void import('./views/Bandeja'); break;
+    case 'libro': void import('./views/Libro'); break;
+    case 'balance': void import('./views/Balance'); break;
+    case 'presupuesto': void import('./views/Presupuesto'); break;
+    case 'cartera': void import('./views/Cartera'); break;
+    case 'portal-cobros': void import('./views/PortalCobros'); break;
+    case 'proveedores-pagar': void import('./views/ProveedoresPagar'); break;
+    case 'comprobantes': void import('./views/Comprobantes'); break;
+    case 'maestros':
+    case 'unidades':
+    case 'proveedores':
+    case 'puc':
+      void import('./views/Maestros');
+      break;
+    case 'mantenimiento':
+    case 'reservas':
+    case 'pqrs':
+    case 'contratos':
+      void import('./views/OperacionPh');
+      break;
+    case 'cierre': void import('./views/Cierre'); break;
+    case 'auditoria': void import('./views/Auditoria'); break;
+    case 'ajustes': void import('./views/Ajustes'); break;
+    case 'admin': void import('./views/AdminPanel'); break;
+  }
+}
+
 type Overlay = 'palette' | 'empresas' | 'periodos' | 'ayuda' | 'auth' | 'nueva-empresa' | null;
 
 export default function App() {
@@ -567,6 +599,7 @@ export default function App() {
           <Sidebar
             view={view}
             setView={irA}
+            onPrefetch={prefetchView}
             empresa={empresa}
             pendientes={pendientes}
             periodo={estado.periodo}

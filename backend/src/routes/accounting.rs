@@ -221,25 +221,30 @@ pub async fn bootstrap(
         if let Some(allowed) = &allowed_opt {
             filter_bootstrap_by_companies(&mut bundle, allowed);
         }
-        // QA v3 #2: copropiedades cuya matriz habilita la bandeja al
-        // Administrador (`contabilizar_facturas`); ver filter_bootstrap_by_role.
+        // QA v3 #2: leer matrizRoles directo de bundle["datos"]["companies"] (evita N+1 a BD).
         let mut admin_preentry_companies = std::collections::HashSet::new();
-        if let Some(allowed) = &allowed_opt {
-            for slug in allowed {
-                if let Ok(Some(matriz)) = state.store.company_matriz_roles(slug).await {
-                    let permitido = matriz
-                        .get("ADMINISTRADOR")
-                        .and_then(|r| r.get("contabilizar_facturas"))
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or_else(|| {
-                            crate::domain::permisos::permiso_por_defecto(
-                                "ADMINISTRADOR",
-                                "contabilizar_facturas",
-                            )
-                        });
-                    if permitido {
-                        admin_preentry_companies.insert(slug.clone());
-                    }
+        if let Some(companies) = bundle
+            .get("datos")
+            .and_then(|d| d.get("companies"))
+            .and_then(|c| c.as_array())
+        {
+            for comp in companies {
+                let Some(slug) = comp.get("id").and_then(|v| v.as_str()) else {
+                    continue;
+                };
+                let permitido = comp
+                    .get("matrizRoles")
+                    .and_then(|m| m.get("ADMINISTRADOR"))
+                    .and_then(|r| r.get("contabilizar_facturas"))
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or_else(|| {
+                        crate::domain::permisos::permiso_por_defecto(
+                            "ADMINISTRADOR",
+                            "contabilizar_facturas",
+                        )
+                    });
+                if permitido {
+                    admin_preentry_companies.insert(slug.to_string());
                 }
             }
         }
@@ -291,7 +296,9 @@ pub async fn reset_state(
     for cid in state.store.all_company_ids().await? {
         ctx.require_company_roles(&cid, &[Role::Contador])?;
     }
-    Ok(Json(state.store.reset().await?))
+    let res = state.store.reset().await?;
+    state.clear_caches();
+    Ok(Json(res))
 }
 
 pub async fn puc_catalog(
@@ -415,7 +422,7 @@ pub async fn update_pre_entry_lines(
         .ok_or_else(|| ApiError::NotFound(format!("Pre-asiento '{id}' no encontrado.")))?;
     // QA v3 #2: el Administrador también opera la bandeja si su matriz lo habilita.
     ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
-    require_funcion(&state.store, &ctx, &company_id, "contabilizar_facturas").await?;
+    require_funcion(&state, &ctx, &company_id, "contabilizar_facturas").await?;
     let updated = state.store.update_pre_entry_lines(&id, req.lineas).await?;
     Ok(Json(serde_json::to_value(updated).unwrap_or_else(|_| json!({}))))
 }
@@ -432,7 +439,7 @@ pub async fn approve_pre_entry(
         .await?
         .ok_or_else(|| ApiError::NotFound(format!("Pre-asiento '{id}' no encontrado.")))?;
     ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
-    require_funcion(&state.store, &ctx, &company_id, "contabilizar_facturas").await?;
+    require_funcion(&state, &ctx, &company_id, "contabilizar_facturas").await?;
     let out = state
         .store
         .approve_pre_entry(&id, &ctx.actor_label())
@@ -452,7 +459,7 @@ pub async fn reject_pre_entry(
         .await?
         .ok_or_else(|| ApiError::NotFound(format!("Pre-asiento '{id}' no encontrado.")))?;
     ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
-    require_funcion(&state.store, &ctx, &company_id, "contabilizar_facturas").await?;
+    require_funcion(&state, &ctx, &company_id, "contabilizar_facturas").await?;
     let ev = state
         .store
         .reject_pre_entry(&id, &ctx.actor_label())
@@ -612,7 +619,7 @@ pub async fn company_cartera_report(
         &company_id,
         &[Role::Contador, Role::Administrador, Role::RevisorFiscal, Role::Consejo],
     )?;
-    require_funcion(&state.store, &ctx, &company_id, "ver_cartera").await?;
+    require_funcion(&state, &ctx, &company_id, "ver_cartera").await?;
     let rows = state
         .store
         .cartera_report(&company_id, q.period.as_deref().unwrap_or(""))
@@ -860,7 +867,7 @@ pub async fn bill_company_period(
     let ctx = extract_verified_auth(&state, &headers, false).await?;
     ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
     // M3: paridad UI/API — la matriz funcional gobierna la facturación.
-    require_funcion(&state.store, &ctx, &company_id, "cobrar_cuotas").await?;
+    require_funcion(&state, &ctx, &company_id, "cobrar_cuotas").await?;
     let req = body.map(|b| b.0).unwrap_or_default();
     let out = state
         .store

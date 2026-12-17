@@ -10,7 +10,7 @@ pub struct Db {
 impl Db {
     pub async fn connect(database_url: &str) -> Result<Self, sqlx::Error> {
         let pool = PgPoolOptions::new()
-            .max_connections(5)
+            .max_connections(10)
             .acquire_timeout(Duration::from_secs(5))
             .connect(database_url)
             .await?;
