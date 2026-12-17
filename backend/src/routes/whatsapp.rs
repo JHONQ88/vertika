@@ -147,6 +147,12 @@ pub async fn webhook_receive(
                         .whatsapp_contactos_por_telefono(&telefono)
                         .await
                         .unwrap_or_default();
+                    tracing::info!(
+                        "WhatsApp entrante tel=…{} contactos={} empresas={:?}",
+                        &telefono[telefono.len().saturating_sub(4)..],
+                        contactos.len(),
+                        contactos.iter().map(|c| c.empresa_id.clone()).collect::<Vec<_>>()
+                    );
                     let (empresa_id, contacto_id, unidad_sugerida) = if contactos.len() == 1 {
                         let c = &contactos[0];
                         (Some(c.empresa_id.clone()), Some(c.id.clone()), c.unidad_id.clone())
@@ -184,7 +190,7 @@ pub async fn webhook_receive(
                                         }
                                         match whatsapp::guardar_media(&cfg2, &bytes, &mime).await {
                                             Ok((key, sha)) => {
-                                                let _ = st
+                                                if let Err(e) = st
                                                     .store
                                                     .whatsapp_registrar_comprobante(
                                                         &WhatsappComprobanteInput {
@@ -199,7 +205,10 @@ pub async fn webhook_receive(
                                                             unidad_sugerida,
                                                         },
                                                     )
-                                                    .await;
+                                                    .await
+                                                {
+                                                    tracing::warn!("WhatsApp: no se pudo registrar el comprobante: {e:?}");
+                                                }
                                             }
                                             Err(e) => {
                                                 tracing::warn!("WhatsApp: no se pudo guardar el medio {media_id}: {e:?}")
