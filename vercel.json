@@ -5,6 +5,18 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
+      "source": "/privacidad",
+      "destination": "/politica-de-privacidad.html"
+    },
+    {
+      "source": "/terminos",
+      "destination": "/politica-de-privacidad.html"
+    },
+    {
+      "source": "/eliminacion-de-datos",
+      "destination": "/politica-de-privacidad.html"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }
