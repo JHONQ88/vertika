@@ -464,6 +464,7 @@ fn api_error_msg(err: ApiError) -> String {
         | ApiError::NotFound(m)
         | ApiError::Conflict(m)
         | ApiError::TooManyRequests(m)
+        | ApiError::ServiceUnavailable(m)
         | ApiError::Internal(m) => m,
         ApiError::Unprocessable { message, .. } => message,
     }

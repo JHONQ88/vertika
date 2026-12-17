@@ -17,6 +17,7 @@ pub enum ApiError {
         message: String,
         details: Option<Value>,
     },
+    ServiceUnavailable(String),
     Internal(String),
 }
 
@@ -49,6 +50,9 @@ impl IntoResponse for ApiError {
             }
             ApiError::Unprocessable { message, details } => {
                 (StatusCode::UNPROCESSABLE_ENTITY, "VALIDATION_ERROR", message, details)
+            }
+            ApiError::ServiceUnavailable(m) => {
+                (StatusCode::SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", m, None)
             }
             ApiError::Internal(m) => (StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", m, None),
         };

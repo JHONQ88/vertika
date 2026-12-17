@@ -31,7 +31,7 @@ use std::sync::Arc;
 const MAX_MEDIA_BYTES: u64 = 10_000_000;
 
 fn no_configurado() -> ApiError {
-    ApiError::Internal(
+    ApiError::ServiceUnavailable(
         "WhatsApp no está configurado en el servidor (revisa WHATSAPP_* en el entorno)."
             .into(),
     )

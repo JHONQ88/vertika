@@ -38,7 +38,7 @@ el dashboard y **nunca se commiten al repo**.
 
 ## 3. Webhook
 
-- **Callback URL:** `https://<tu-api>/api/v1/webhooks/whatsapp`
+- **Callback URL:** `https://vertika-api.onrender.com/api/v1/webhooks/whatsapp`
 - **Verify token:** el mismo valor de `WHATSAPP_VERIFY_TOKEN`
 - Suscribir el campo **`messages`** (recibidos + estados de entrega)
 - El servidor responde el `hub.challenge` solo si el token coincide; cada
@@ -76,11 +76,11 @@ administrador en la bandeja de revisión.
 
 ```bash
 # Verificación del webhook
-curl "https://<tu-api>/api/v1/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=TU_TOKEN&hub.challenge=12345"
+curl "https://vertika-api.onrender.com/api/v1/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=TU_TOKEN&hub.challenge=12345"
 # → debe responder: 12345
 
 # Envío de plantilla de prueba (rol Administrador/Contador, con opt-in)
-curl -X POST https://<tu-api>/api/v1/companies/<id>/whatsapp/send \
+curl -X POST https://vertika-api.onrender.com/api/v1/companies/<id>/whatsapp/send \
   -H "Authorization: Bearer <JWT>" -H 'Content-Type: application/json' \
   -d '{"telefono":"573001234567","plantilla":"hello_world","idioma":"es"}'
 ```
