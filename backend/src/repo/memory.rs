@@ -4357,6 +4357,62 @@ impl MemoryRepo {
         Ok(updated)
     }
 
+    pub async fn delete_unit(
+        &self,
+        company_id: &str,
+        unit_id: &str,
+        actor: &str,
+    ) -> Result<FrontendAuditoria, ApiError> {
+        let mut g = self.inner.write().await;
+        Self::find_company(&g.datos, company_id)?;
+        let idx = g
+            .datos
+            .units
+            .iter()
+            .position(|u| u.empresa_id == company_id && u.id == unit_id)
+            .ok_or_else(|| ApiError::NotFound(format!("Unidad '{unit_id}' no encontrada.")))?;
+        let unit = g.datos.units[idx].clone();
+
+        let has_ledger = g.estado.comprobantes.iter().any(|c| {
+            c.empresa_id == company_id
+                && c.lineas
+                    .iter()
+                    .any(|l| l.unidad_id.as_deref() == Some(unit.id.as_str()))
+        });
+        let has_intents = g
+            .payment_intents
+            .iter()
+            .any(|p| p.company_id == company_id && p.unit_id == unit.id);
+        let has_reported = g
+            .pagos_reportados
+            .iter()
+            .any(|p| p.company_id == company_id && p.unit_id == unit.id);
+
+        if has_ledger || has_intents || has_reported {
+            return Err(ApiError::Conflict(
+                "No se puede eliminar esta unidad porque ya tiene movimientos contables o pagos registrados.".into(),
+            ));
+        }
+
+        g.datos.units.remove(idx);
+        g.datos
+            .vehiculos
+            .retain(|v| !(v.empresa_id == company_id && v.unidad_id == unit.id));
+        g.datos
+            .mascotas
+            .retain(|m| !(m.empresa_id == company_id && m.unidad_id == unit.id));
+
+        let ev = Self::make_audit(
+            company_id,
+            actor,
+            "Eliminó unidad",
+            format!("Eliminó unidad {} {}", unit.torre, unit.numero),
+        );
+        g.estado.auditoria.insert(0, ev.clone());
+        g.estado.auditoria.truncate(200);
+        Ok(ev)
+    }
+
     pub async fn create_third_party(
         &self,
         company_id: &str,

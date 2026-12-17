@@ -91,6 +91,20 @@ pub async fn update_unit(
     Ok(Json(serde_json::to_value(unit).unwrap_or_else(|_| json!({}))))
 }
 
+pub async fn delete_unit(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((company_id, unit_id)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    let ev = state
+        .store
+        .delete_unit(&company_id, &unit_id, &ctx.actor_label())
+        .await?;
+    Ok(Json(json!({ "ok": true, "auditoria": ev })))
+}
+
 pub async fn create_third_party(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,

@@ -68,6 +68,7 @@ export function CargarFacturaModal({
   const [items, setItems] = useState<DocItem[]>([]);
   const [xmlRaw, setXmlRaw] = useState<string | undefined>(undefined);
   const [guardando, setGuardando] = useState(false);
+  const [errorForm, setErrorForm] = useState<string | null>(null);
 
   const proveedorSeleccionado = useMemo(
     () => terceros.find((t) => t.id === terceroId),
@@ -208,6 +209,7 @@ export function CargarFacturaModal({
 
   const alCambiarTercero = (nuevoId: string) => {
     setTerceroId(nuevoId);
+    setErrorForm(null);
     if (nuevoId) setXmlSinMatch(null);
     const t = terceros.find((x) => x.id === nuevoId);
     if (t && !xmlRaw) {
@@ -222,12 +224,17 @@ export function CargarFacturaModal({
 
   const enviar = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorForm(null);
     if (subtotal <= 0) {
-      toast({ tone: 'error', title: 'Subtotal requerido', msg: 'Ingresa un subtotal mayor a $ 0.' });
+      const msg = 'Ingresa un subtotal mayor a $ 0 antes de radicar.';
+      setErrorForm(msg);
+      toast({ tone: 'error', title: 'Subtotal requerido', msg });
       return;
     }
     if (!terceroId) {
-      toast({ tone: 'error', title: 'Tercero requerido', msg: 'Selecciona un proveedor.' });
+      const msg = 'Selecciona un proveedor antes de radicar la factura (o créalo si vino de un XML nuevo).';
+      setErrorForm(msg);
+      toast({ tone: 'error', title: 'Proveedor requerido', msg });
       return;
     }
 
@@ -292,7 +299,9 @@ export function CargarFacturaModal({
         onCreado(res.preAsiento.id);
         onClose();
       } else {
-        toast({ tone: 'error', title: 'No se pudo radicar', msg: res.error });
+        const msg = res.error ?? 'No se pudo radicar la factura.';
+        setErrorForm(msg);
+        toast({ tone: 'error', title: 'No se pudo radicar', msg });
       }
     } finally {
       setGuardando(false);
@@ -401,7 +410,7 @@ export function CargarFacturaModal({
         </div>
       )}
 
-      <form onSubmit={(e) => void enviar(e)}>
+      <form onSubmit={(e) => void enviar(e)} noValidate>
         <div className="campos" style={{ marginBottom: 10 }}>
           <label className="campo">
             <small>Tipo documento</small>
@@ -581,11 +590,28 @@ export function CargarFacturaModal({
           </Badge>
         </div>
 
+        {errorForm && (
+          <div
+            role="alert"
+            style={{
+              marginBottom: 12,
+              padding: '9px 12px',
+              borderRadius: 8,
+              border: '1px solid #FCA5A5',
+              background: '#FEF2F2',
+              color: '#991B1B',
+              fontSize: 12.5,
+            }}
+          >
+            {errorForm}
+          </div>
+        )}
+
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
           <Btn type="button" variant="ghost" size="sm" onClick={onClose}>
             Cancelar
           </Btn>
-          <Btn type="submit" variant="primary" size="sm" disabled={guardando || subtotal <= 0}>
+          <Btn type="submit" variant="primary" size="sm" disabled={guardando}>
             {guardando ? 'Radicando…' : 'Radicar factura en Bandeja'}
           </Btn>
         </div>

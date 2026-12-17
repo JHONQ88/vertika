@@ -303,6 +303,76 @@ impl PostgresRepo {
         })
     }
 
+    pub async fn delete_unit(
+        &self,
+        company_id: &str,
+        unit_id: &str,
+        actor: &str,
+    ) -> Result<FrontendAuditoria, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let unit_row = sqlx::query(
+            "SELECT id, torre, numero
+               FROM unidades_inmobiliarias
+              WHERE copropiedad_id = $1 AND (clave_externa = $2 OR id::text = $2)
+              FOR UPDATE",
+        )
+        .bind(company.uuid)
+        .bind(unit_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| ApiError::NotFound(format!("Unidad '{unit_id}' no encontrada.")))?;
+
+        let unit_uuid: Uuid = unit_row.try_get("id")?;
+        let torre: String = unit_row.try_get("torre")?;
+        let numero: String = unit_row.try_get("numero")?;
+
+        let movs_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM movimientos_ledger WHERE unidad_id = $1",
+        )
+        .bind(unit_uuid)
+        .fetch_one(&mut *tx)
+        .await?;
+        let intents_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM intenciones_pago WHERE unidad_id = $1",
+        )
+        .bind(unit_uuid)
+        .fetch_one(&mut *tx)
+        .await?;
+        let reported_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM pagos_reportados WHERE copropiedad_id = $1 AND unidad_id = $2",
+        )
+        .bind(company.uuid)
+        .bind(unit_uuid)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        if movs_count > 0 || intents_count > 0 || reported_count > 0 {
+            return Err(ApiError::Conflict(
+                "No se puede eliminar esta unidad porque ya tiene movimientos contables o pagos registrados.".into(),
+            ));
+        }
+
+        sqlx::query(
+            "DELETE FROM unidades_inmobiliarias WHERE id = $1 AND copropiedad_id = $2",
+        )
+        .bind(unit_uuid)
+        .bind(company.uuid)
+        .execute(&mut *tx)
+        .await?;
+
+        let ev = Self::insert_audit_tx(
+            &mut tx,
+            &company,
+            actor,
+            "Eliminó unidad",
+            &format!("Eliminó unidad {torre} {numero}"),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(ev)
+    }
+
     pub async fn create_third_party(
         &self,
         company_id: &str,

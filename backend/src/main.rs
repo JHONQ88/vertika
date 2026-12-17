@@ -360,7 +360,7 @@ fn build_router(state: Arc<AppState>) -> Router {
         )
         .route(
             "/api/v1/companies/:company_id/units/:unit_id",
-            put(routes::operations::update_unit),
+            put(routes::operations::update_unit).delete(routes::operations::delete_unit),
         )
         .route(
             "/api/v1/companies/:company_id/units/:unit_id/cobro",
@@ -8896,5 +8896,95 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(rev_void.status(), StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn delete_unit_blocks_with_ledger_moves_and_allows_unused_unit() {
+        let router = app();
+        let tok_admin = login_as(&router, "admin@vertika.co").await;
+
+        // 1. Obtener propietario existente y una unidad existente con movimientos en altavista
+        let links_res = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/companies/altavista/portal-links")
+                    .header("authorization", format!("Bearer {tok_admin}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(links_res.status(), StatusCode::OK);
+        let links_json = json_body(links_res).await;
+        let used_unit_id = links_json["links"][0]["unitId"].as_str().unwrap().to_string();
+
+        // Intentar eliminar unidad con movimientos contables -> 409 Conflict
+        let del_used = router
+            .clone()
+            .oneshot(
+                Request::delete(format!("/api/v1/companies/altavista/units/{used_unit_id}"))
+                    .header("authorization", format!("Bearer {tok_admin}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(del_used.status(), StatusCode::CONFLICT);
+
+        // 2. Crear una unidad nueva sin movimientos (usando el primer tercero de bootstrap)
+        let boot_res = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/bootstrap?companyId=altavista")
+                    .header("authorization", format!("Bearer {tok_admin}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(boot_res.status(), StatusCode::OK);
+        let boot_json = json_body(boot_res).await;
+        let prop_id = boot_json["datos"]["terceros"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let create_res = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/companies/altavista/units")
+                    .header("authorization", format!("Bearer {tok_admin}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "torre": "Torre Z",
+                            "numero": "999",
+                            "tipo": "APARTAMENTO",
+                            "area": 75.0,
+                            "coeficiente": 1.25,
+                            "matricula": "020-999999",
+                            "propietarioId": prop_id
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(create_res.status(), StatusCode::CREATED);
+        let created_unit = json_body(create_res).await;
+        let new_unit_id = created_unit["id"].as_str().unwrap().to_string();
+
+        // 3. Eliminar la unidad recién creada -> 200 OK
+        let del_new = router
+            .oneshot(
+                Request::delete(format!("/api/v1/companies/altavista/units/{new_unit_id}"))
+                    .header("authorization", format!("Bearer {tok_admin}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(del_new.status(), StatusCode::OK);
     }
 }

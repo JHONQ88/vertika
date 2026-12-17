@@ -104,6 +104,8 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
     telefono: '',
   });
   const [guardandoInlineTercero, setGuardandoInlineTercero] = useState(false);
+  const [confirmarEliminarUnidad, setConfirmarEliminarUnidad] = useState<Unidad | null>(null);
+  const [eliminandoUnidad, setEliminandoUnidad] = useState(false);
   const [filtroTipoTercero, setFiltroTipoTercero] = useState<'PROVEEDORES' | 'RESIDENTES' | 'TODOS'>('PROVEEDORES');
   const [unidadForm, setUnidadForm] = useState<{
     torre: string;
@@ -1071,7 +1073,26 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
           </div>
 
           {subTabUnidades === 'censo' && (
-            <div className="table-wrap">
+            <>
+              {todasUnidades.length > 0 && Math.abs(coefTotal - 100) >= 0.05 && (
+                <div
+                  role="alert"
+                  style={{
+                    marginBottom: 10,
+                    padding: '9px 12px',
+                    borderRadius: 8,
+                    border: '1px solid #FDE68A',
+                    background: '#FFFBEB',
+                    color: '#92400E',
+                    fontSize: 12.5,
+                  }}
+                >
+                  <strong>Atención coeficientes:</strong> la suma actual es{' '}
+                  <span className="mono">{coefTotal.toFixed(4)}%</span> (debe ser{' '}
+                  <span className="mono">100,0000%</span> según escritura Ley 675). Revisa las unidades antes de cobrar cuotas por coeficiente.
+                </div>
+              )}
+              <div className="table-wrap">
               <table className="table">
                 <thead>
                   <tr>
@@ -1175,14 +1196,27 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
                           {u.carteraCongelada ? (
                             <Badge tone="info">Acuerdo / Congelada</Badge>
                           ) : (
-                            <Badge tone="neutral">Mora activa</Badge>
+                            <Badge tone="neutral">
+                              <span title="Intereses de mora habilitados según tasa del conjunto">
+                                Cálculo normal
+                              </span>
+                            </Badge>
                           )}
                         </td>
                         {puedeEditarMaestros && (
                           <td>
-                            <Btn size="xs" variant="ghost" onClick={() => abrirEditarUnidad(u)}>
-                              Editar
-                            </Btn>
+                            <div style={{ display: 'flex', gap: 4, flexWrap: 'nowrap' }}>
+                              <Btn size="xs" variant="ghost" onClick={() => abrirEditarUnidad(u)}>
+                                Editar
+                              </Btn>
+                              <Btn
+                                size="xs"
+                                variant="ghost"
+                                onClick={() => setConfirmarEliminarUnidad(u)}
+                              >
+                                Eliminar
+                              </Btn>
+                            </div>
                           </td>
                         )}
                       </tr>
@@ -1209,6 +1243,7 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
                 onMostrarMas={() => mostrarMasMaestros(paginaUnidades.total)}
               />
             </div>
+            </>
           )}
 
           {subTabUnidades === 'vehiculos' && (
@@ -1697,6 +1732,19 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
                 onChange={(e) => setUnidadForm((prev) => ({ ...prev, coeficiente: e.target.value }))}
                 style={{ width: '100%', marginTop: 4 }}
               />
+              {(() => {
+                const coefNuevo = Number(unidadForm.coeficiente) || 0;
+                const coefActualUnidad = editandoUnidadId
+                  ? (todasUnidades.find((x) => x.id === editandoUnidadId)?.coeficiente ?? 0)
+                  : 0;
+                const coefProyectado = coefTotal - coefActualUnidad + coefNuevo;
+                if (todasUnidades.length === 0 || Math.abs(coefProyectado - 100) < 0.05) return null;
+                return (
+                  <small style={{ color: '#B45309', display: 'block', marginTop: 4 }}>
+                    Con este valor la suma total del conjunto quedará en {coefProyectado.toFixed(4)}% (objetivo Ley 675: 100%).
+                  </small>
+                );
+              })()}
             </label>
             <label className="campo">
               <small>Cuota fija mensual (COP · opcional)</small>
@@ -2484,6 +2532,57 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
           </div>
         </form>
       </Modal>
+
+      {confirmarEliminarUnidad && (
+        <Modal
+          open
+          onClose={() => !eliminandoUnidad && setConfirmarEliminarUnidad(null)}
+          title="Eliminar unidad"
+          subtitle={`${confirmarEliminarUnidad.torre} ${confirmarEliminarUnidad.numero}`}
+          width={440}
+        >
+          <p className="card-note" style={{ marginTop: 0 }}>
+            ¿Seguro que deseas eliminar <strong>{confirmarEliminarUnidad.torre} {confirmarEliminarUnidad.numero}</strong>?
+            Solo se permite si la unidad no tiene movimientos contables ni pagos registrados.
+          </p>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <Btn
+              variant="ghost"
+              disabled={eliminandoUnidad}
+              onClick={() => setConfirmarEliminarUnidad(null)}
+            >
+              Cancelar
+            </Btn>
+            <Btn
+              variant="danger"
+              disabled={eliminandoUnidad}
+              onClick={() => {
+                const target = confirmarEliminarUnidad;
+                setEliminandoUnidad(true);
+                void acciones.eliminarUnidad(target.id).then((res) => {
+                  setEliminandoUnidad(false);
+                  if (res.ok) {
+                    toast({
+                      tone: 'ok',
+                      title: 'Unidad eliminada',
+                      msg: `${target.torre} ${target.numero}`,
+                    });
+                    setConfirmarEliminarUnidad(null);
+                  } else {
+                    toast({
+                      tone: 'error',
+                      title: 'No se pudo eliminar',
+                      msg: res.error,
+                    });
+                  }
+                });
+              }}
+            >
+              {eliminandoUnidad ? 'Eliminando…' : 'Eliminar unidad'}
+            </Btn>
+          </div>
+        </Modal>
+      )}
 
       {importCsvKind && (
         <ImportarCsvModal

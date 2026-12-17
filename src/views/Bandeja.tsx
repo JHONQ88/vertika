@@ -109,7 +109,7 @@ function BuzonBanner({
           <div style={{ color: 'var(--muted)', marginTop: 2 }}>
             Pide a tus proveedores copiar este correo con el XML/ZIP DIAN al enviarte una factura
             electrónica: llega radicada aquí, en la Bandeja, para tu revisión. Los remitentes
-            autorizados se configuran en Ajustes → Buzón de Facturas Electrónicas.
+            autorizados se configuran en Configuración → 3. Portal y correo DIAN.
           </div>
         </div>
         <Badge tone={data.inboundConfigured ? 'ok' : 'warn'}>

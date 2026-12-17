@@ -753,6 +753,18 @@ impl Store {
         }
     }
 
+    pub async fn delete_unit(
+        &self,
+        company_id: &str,
+        unit_id: &str,
+        actor: &str,
+    ) -> Result<FrontendAuditoria, ApiError> {
+        match self {
+            Store::Memory(r) => r.delete_unit(company_id, unit_id, actor).await,
+            Store::Postgres(r) => r.delete_unit(company_id, unit_id, actor).await,
+        }
+    }
+
     pub async fn create_third_party(
         &self,
         company_id: &str,

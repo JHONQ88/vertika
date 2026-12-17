@@ -1367,6 +1367,16 @@ export async function updateUnitApi(
   );
 }
 
+export async function deleteUnitApi(
+  companyId: string,
+  unitId: string,
+): Promise<{ ok: boolean; auditoria?: EventoAuditoria }> {
+  return request<{ ok: boolean; auditoria?: EventoAuditoria }>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/units/${encodeURIComponent(unitId)}`,
+    { method: 'DELETE' },
+  );
+}
+
 export async function createThirdPartyApi(
   companyId: string,
   payload: UpsertThirdPartyPayload,

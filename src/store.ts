@@ -79,6 +79,7 @@ import {
   fetchResumenOperativoApi,
   previewCloseApi,
   copyThirdPartiesApi,
+  deleteUnitApi,
   createCompanyApi,
   createContratoPolizaApi,
   createAuditNoteApi,
@@ -3110,6 +3111,60 @@ export const acciones = {
     const ev = evento(actorActual(), 'Actualizó unidad', `${payload.torre} ${payload.numero}`);
     commitLocal({ ...state, auditoria: [ev, ...state.auditoria].slice(0, 200) });
     return { ok: true, detalle: `${payload.torre} ${payload.numero}` };
+  },
+
+  async eliminarUnidad(unitId: string): Promise<Resultado> {
+    if (!tienePermiso(authSession.user.rol, 'maestros')) {
+      return { ok: false, error: `El rol ${authSession.user.rol} no puede eliminar unidades.` };
+    }
+    const empresa = empresaActiva(state);
+    const unidad = DATOS.units.find((u) => u.empresaId === empresa.id && u.id === unitId);
+    if (!unidad) return { ok: false, error: 'Unidad no encontrada.' };
+    if (apiEnabled) {
+      try {
+        const res = await deleteUnitApi(empresa.id, unitId);
+        DATOS = {
+          ...DATOS,
+          units: DATOS.units.filter((u) => !(u.empresaId === empresa.id && u.id === unitId)),
+          vehiculos: (DATOS.vehiculos ?? []).filter(
+            (v) => !(v.empresaId === empresa.id && v.unidadId === unitId),
+          ),
+          mascotas: (DATOS.mascotas ?? []).filter(
+            (m) => !(m.empresaId === empresa.id && m.unidadId === unitId),
+          ),
+        };
+        commitLocal({
+          ...state,
+          auditoria: res.auditoria ? [res.auditoria, ...state.auditoria].slice(0, 200) : state.auditoria,
+        });
+        return { ok: true, detalle: `${unidad.torre} ${unidad.numero}` };
+      } catch (e: unknown) {
+        return { ok: false, error: e instanceof Error ? e.message : 'No se pudo eliminar la unidad.' };
+      }
+    }
+    const tieneMovs = state.comprobantes.some(
+      (c) => c.empresaId === empresa.id && c.lineas.some((l) => l.unidadId === unitId),
+    );
+    if (tieneMovs) {
+      return {
+        ok: false,
+        error: 'No se puede eliminar esta unidad porque ya tiene movimientos contables registrados.',
+      };
+    }
+    DATOS = {
+      ...DATOS,
+      units: DATOS.units.filter((u) => !(u.empresaId === empresa.id && u.id === unitId)),
+      vehiculos: (DATOS.vehiculos ?? []).filter(
+        (v) => !(v.empresaId === empresa.id && v.unidadId === unitId),
+      ),
+      mascotas: (DATOS.mascotas ?? []).filter(
+        (m) => !(m.empresaId === empresa.id && m.unidadId === unitId),
+      ),
+    };
+    saveDatosLocal();
+    const ev = evento(actorActual(), 'Eliminó unidad', `Eliminó unidad ${unidad.torre} ${unidad.numero}`);
+    commitLocal({ ...state, auditoria: [ev, ...state.auditoria].slice(0, 200) });
+    return { ok: true, detalle: `${unidad.torre} ${unidad.numero}` };
   },
 
   async actualizarCobroUnidad(unitId: string, payload: UpdateUnitCobroPayload): Promise<Resultado> {
