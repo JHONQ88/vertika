@@ -4016,4 +4016,15 @@ impl Store {
             Store::Postgres(p) => p.whatsapp_listar_comprobantes(empresa_id).await,
         }
     }
+
+    pub async fn whatsapp_obtener_comprobante(
+        &self,
+        empresa_id: &str,
+        comprobante_id: &str,
+    ) -> Result<Option<crate::domain::models::WhatsappComprobante>, ApiError> {
+        match self {
+            Store::Memory(m) => m.whatsapp_obtener_comprobante(empresa_id, comprobante_id).await,
+            Store::Postgres(p) => p.whatsapp_obtener_comprobante(empresa_id, comprobante_id).await,
+        }
+    }
 }

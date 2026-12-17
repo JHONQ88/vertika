@@ -218,4 +218,29 @@ impl PostgresRepo {
         }
         Ok(out)
     }
+
+    pub async fn whatsapp_obtener_comprobante(
+        &self,
+        empresa_id: &str,
+        comprobante_id: &str,
+    ) -> Result<Option<WhatsappComprobante>, ApiError> {
+        let id = Uuid::parse_str(comprobante_id)
+            .map_err(|_| ApiError::NotFound("Comprobante no encontrado.".into()))?;
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, empresa_id).await?;
+        let row = sqlx::query(
+            "SELECT id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, estado, unidad_sugerida, creado_en
+               FROM whatsapp_comprobantes
+              WHERE copropiedad_id = $1 AND id = $2",
+        )
+        .bind(company.uuid)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        match row {
+            Some(r) => Ok(Some(comprobante_desde(&r, Some(company.slug.clone()))?)),
+            None => Ok(None),
+        }
+    }
 }

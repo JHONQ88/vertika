@@ -3,12 +3,14 @@
 //! Seguridad: la firma del webhook se verifica con HMAC-SHA256 (app secret)
 //! en tiempo constante; el token de acceso es de servidor, jamás se expone
 //! al cliente ni se escribe en logs. Los comprobantes (imágenes/PDF) se
-//! guardan por clave de contenido (sha256) en WHATSAPP_MEDIA_DIR — en
-//! producción debe apuntar a un volumen o reemplazarse por R2/S3.
+//! guardan por clave de contenido (sha256) en Cloudflare R2 (bucket privado
+//! vía S3 SigV4) cuando R2_* está configurado; sin R2 se usa el directorio
+//! local WHATSAPP_MEDIA_DIR (solo desarrollo/pruebas).
 
 use crate::error::ApiError;
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -22,6 +24,10 @@ pub struct WhatsAppConfig {
     pub verify_token: String,
     pub graph_version: String,
     pub media_dir: String,
+    pub r2_endpoint: String,
+    pub r2_bucket: String,
+    pub r2_access_key: String,
+    pub r2_secret_key: String,
 }
 
 impl WhatsAppConfig {
@@ -38,7 +44,18 @@ impl WhatsAppConfig {
                 let d = env("WHATSAPP_MEDIA_DIR");
                 if d.is_empty() { "data/whatsapp-media".to_string() } else { d }
             },
+            r2_endpoint: env("R2_ENDPOINT").trim_end_matches('/').to_string(),
+            r2_bucket: env("R2_BUCKET"),
+            r2_access_key: env("R2_ACCESS_KEY_ID"),
+            r2_secret_key: env("R2_SECRET_ACCESS_KEY"),
         }
+    }
+
+    pub fn r2_configurado(&self) -> bool {
+        !self.r2_endpoint.is_empty()
+            && !self.r2_bucket.is_empty()
+            && !self.r2_access_key.is_empty()
+            && !self.r2_secret_key.is_empty()
     }
 
     pub fn configurado(&self) -> bool {
@@ -216,20 +233,163 @@ fn extension_para(mime: &str) -> &'static str {
     }
 }
 
+fn hex_bytes(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn sha256_hex(data: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(data);
+    hex_bytes(&hasher.finalize())
+}
+
+fn hmac_bytes(key: &[u8], data: &[u8]) -> Vec<u8> {
+    let mut mac = HmacSha256::new_from_slice(key).expect("hmac key");
+    mac.update(data);
+    mac.finalize().into_bytes().to_vec()
+}
+
+/// Firma SigV4 (S3/R2). `headers` debe ir en minúsculas y ordenado (BTreeMap).
+#[allow(clippy::too_many_arguments)]
+fn sigv4_authorization(
+    method: &str,
+    canonical_uri: &str,
+    canonical_query: &str,
+    headers: &BTreeMap<String, String>,
+    payload_hash: &str,
+    access_key: &str,
+    secret_key: &str,
+    region: &str,
+    service: &str,
+    date8: &str,
+    amz_date: &str,
+) -> String {
+    let canonical_headers: String = headers
+        .iter()
+        .map(|(k, v)| format!("{}:{}\n", k, v.trim()))
+        .collect();
+    let signed_headers: Vec<&String> = headers.keys().collect();
+    let signed_headers_str = signed_headers
+        .iter()
+        .map(|s| s.as_str())
+        .collect::<Vec<_>>()
+        .join(";");
+    let canonical_request = format!(
+        "{method}\n{canonical_uri}\n{canonical_query}\n{canonical_headers}\n{signed_headers_str}\n{payload_hash}"
+    );
+    let scope = format!("{date8}/{region}/{service}/aws4_request");
+    let string_to_sign = format!(
+        "AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{}",
+        sha256_hex(canonical_request.as_bytes())
+    );
+    let k_date = hmac_bytes(format!("AWS4{secret_key}").as_bytes(), date8.as_bytes());
+    let k_region = hmac_bytes(&k_date, region.as_bytes());
+    let k_service = hmac_bytes(&k_region, service.as_bytes());
+    let k_signing = hmac_bytes(&k_service, b"aws4_request");
+    let signature = hex_bytes(&hmac_bytes(&k_signing, string_to_sign.as_bytes()));
+    format!(
+        "AWS4-HMAC-SHA256 Credential={access_key}/{scope}, SignedHeaders={signed_headers_str}, Signature={signature}"
+    )
+}
+
+fn r2_host(endpoint: &str) -> String {
+    let e = endpoint.trim_end_matches('/');
+    let e = e.strip_prefix("https://").unwrap_or(e);
+    let e = e.strip_prefix("http://").unwrap_or(e);
+    e.split('/').next().unwrap_or(e).to_string()
+}
+
+/// Ejecuta PUT/GET firmado contra R2. Retorna (status, bytes de respuesta).
+async fn r2_execute(
+    cfg: &WhatsAppConfig,
+    method: &str,
+    key: &str,
+    body: Option<&[u8]>,
+    content_type: Option<&str>,
+) -> Result<(u16, Vec<u8>), ApiError> {
+    let payload: &[u8] = body.unwrap_or(&[]);
+    let payload_hash = sha256_hex(payload);
+    let now = chrono::Utc::now();
+    let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
+    let date8 = amz_date[..8].to_string();
+    let host = r2_host(&cfg.r2_endpoint);
+    let canonical_uri = format!("/{}/{}", cfg.r2_bucket, key);
+    let mut headers = BTreeMap::new();
+    if let Some(ct) = content_type {
+        headers.insert("content-type".to_string(), ct.to_string());
+    }
+    headers.insert("host".to_string(), host.clone());
+    headers.insert("x-amz-content-sha256".to_string(), payload_hash.clone());
+    headers.insert("x-amz-date".to_string(), amz_date.clone());
+    let auth = sigv4_authorization(
+        method,
+        &canonical_uri,
+        "",
+        &headers,
+        &payload_hash,
+        &cfg.r2_access_key,
+        &cfg.r2_secret_key,
+        "auto",
+        "s3",
+        &date8,
+        &amz_date,
+    );
+    let url = format!("{}{}", cfg.r2_endpoint.trim_end_matches('/'), canonical_uri);
+    let mut req = cliente()?
+        .request(reqwest::Method::from_bytes(method.as_bytes()).unwrap(), &url)
+        .header("Authorization", auth)
+        .header("x-amz-content-sha256", &payload_hash)
+        .header("x-amz-date", &amz_date);
+    if let Some(ct) = content_type {
+        req = req.header("Content-Type", ct);
+    }
+    if body.is_some() {
+        req = req.body(payload.to_vec());
+    }
+    let resp = req
+        .send()
+        .await
+        .map_err(|_| ApiError::Internal("Almacenamiento: error de red con R2.".into()))?;
+    let status = resp.status().as_u16();
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|_| ApiError::Internal("Almacenamiento: respuesta inválida de R2.".into()))?
+        .to_vec();
+    Ok((status, bytes))
+}
+
+fn mime_para_extension(ext: &str) -> &'static str {
+    match ext {
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        "pdf" => "application/pdf",
+        _ => "application/octet-stream",
+    }
+}
+
 /// Guarda el medio por clave de contenido (sha256). Retorna (storage_key, sha256_hex).
+/// Con R2 configurado escribe en el bucket privado; si falla, cae a disco local
+/// para no perder el comprobante (queda advertencia en logs).
 pub async fn guardar_media(
     cfg: &WhatsAppConfig,
     bytes: &[u8],
     mime: &str,
 ) -> Result<(String, String), ApiError> {
-    let mut hasher = Sha256::new();
-    hasher.update(bytes);
-    let sha: String = hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    let sha = sha256_hex(bytes);
     let key = format!("{}.{}", sha, extension_para(mime));
+    if cfg.r2_configurado() {
+        match r2_execute(cfg, "PUT", &key, Some(bytes), Some(mime)).await {
+            Ok((status, _)) if (200..300).contains(&status) => return Ok((key, sha)),
+            Ok((status, _)) => {
+                tracing::warn!("WhatsApp: R2 respondió {status} al guardar {key}; se usa disco local");
+            }
+            Err(e) => {
+                tracing::warn!("WhatsApp: error de R2 al guardar {key}: {e:?}; se usa disco local");
+            }
+        }
+    }
     let dir = PathBuf::from(&cfg.media_dir);
     tokio::fs::create_dir_all(&dir)
         .await
@@ -238,6 +398,32 @@ pub async fn guardar_media(
         .await
         .map_err(|_| ApiError::Internal("WhatsApp: no se pudo guardar el medio.".into()))?;
     Ok((key, sha))
+}
+
+/// Lee un medio guardado (R2 primero, disco local como respaldo).
+/// Retorna (bytes, mime).
+pub async fn leer_media(
+    cfg: &WhatsAppConfig,
+    storage_key: &str,
+) -> Result<(Vec<u8>, String), ApiError> {
+    let ext = storage_key.rsplit('.').next().unwrap_or("");
+    let mime = mime_para_extension(ext).to_string();
+    if cfg.r2_configurado() {
+        match r2_execute(cfg, "GET", storage_key, None, None).await {
+            Ok((status, bytes)) if (200..300).contains(&status) => return Ok((bytes, mime)),
+            Ok((status, _)) => {
+                tracing::warn!("WhatsApp: R2 respondió {status} al leer {storage_key}; se intenta disco local");
+            }
+            Err(e) => {
+                tracing::warn!("WhatsApp: error de R2 al leer {storage_key}: {e:?}; se intenta disco local");
+            }
+        }
+    }
+    let path = PathBuf::from(&cfg.media_dir).join(storage_key);
+    let bytes = tokio::fs::read(&path)
+        .await
+        .map_err(|_| ApiError::NotFound("Comprobante no encontrado en almacenamiento.".into()))?;
+    Ok((bytes, mime))
 }
 
 #[cfg(test)]
@@ -272,5 +458,34 @@ mod tests {
         assert_eq!(normalizar_telefono("300 123 4567"), "573001234567");
         assert_eq!(normalizar_telefono("+57 (300) 123-4567"), "573001234567");
         assert_eq!(normalizar_telefono("573001234567"), "573001234567");
+    }
+
+    #[test]
+    fn firma_sigv4_vector_aws() {
+        // Ejemplo oficial de AWS (get-vanilla): firma conocida para
+        // GET iam.amazonaws.com/?Action=ListUsers&Version=2010-05-08
+        let mut headers = BTreeMap::new();
+        headers.insert(
+            "content-type".to_string(),
+            "application/x-www-form-urlencoded; charset=utf-8".to_string(),
+        );
+        headers.insert("host".to_string(), "iam.amazonaws.com".to_string());
+        headers.insert("x-amz-date".to_string(), "20150830T123600Z".to_string());
+        let auth = sigv4_authorization(
+            "GET",
+            "/",
+            "Action=ListUsers&Version=2010-05-08",
+            &headers,
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "AKIDEXAMPLE",
+            "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+            "us-east-1",
+            "iam",
+            "20150830",
+            "20150830T123600Z",
+        );
+        assert!(auth.ends_with(
+            "Signature=5d672d79c15b13162d9279b0855cfba6789a8edb4c82c400e06b5924a6f2b5d7"
+        ));
     }
 }

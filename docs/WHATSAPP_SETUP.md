@@ -31,10 +31,21 @@ las respuestas/comprobantes entran por webhook a la bandeja de cada conjunto.
 | `WHATSAPP_APP_SECRET` | Secreto de la app (firma de webhooks) |
 | `WHATSAPP_VERIFY_TOKEN` | Cadena aleatoria elegida por ti (verificación GET) |
 | `WHATSAPP_GRAPH_VERSION` | Ej. `v23.0` |
-| `WHATSAPP_MEDIA_DIR` | Carpeta de comprobantes (en Render: volumen en `/data/...`) |
+| `WHATSAPP_MEDIA_DIR` | Carpeta local de respaldo (solo desarrollo/pruebas) |
+| `R2_ENDPOINT` | `https://<account_id>.r2.cloudflarestars.com` |
+| `R2_BUCKET` | Bucket privado de comprobantes (ej. `vertika-comprobantes`) |
+| `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` | Token R2 de Object *Read & Write* limitado al bucket |
 
 En Render están declaradas con `sync: false` en `render.yaml`: se llenan en
 el dashboard y **nunca se commiten al repo**.
+
+**Crear el bucket (una vez, cuenta Cloudflare):** R2 Object Storage →
+*Create bucket* `vertika-comprobantes` (privado) → *Manage API tokens* →
+Create token (Object Read & Write, solo ese bucket) → pegar en Render
+`R2_ENDPOINT` (con tu account id), `R2_BUCKET`, `R2_ACCESS_KEY_ID` y
+`R2_SECRET_ACCESS_KEY`. No usa Workers ni toca el sitio publicado en Vercel.
+Sin estas variables el backend cae a disco local (efímero en el plan free
+de Render: solo sirve para pruebas, no producción).
 
 ## 3. Webhook
 
@@ -63,8 +74,11 @@ registrada con fecha y origen).
 
 Imagen/PDF enviados por el residente → se descargan al instante (las URLs
 de Meta caducan), se guardan por clave de contenido
-(`{sha256}.{ext}` en `WHATSAPP_MEDIA_DIR`) y la base solo guarda metadatos
-(clave, mime, tamaño, sha256, estado). La asignación de copropiedad sale del
+(`{sha256}.{ext}` en el bucket privado de **Cloudflare R2** vía S3/SigV4 —
+o en `WHATSAPP_MEDIA_DIR` local solo si R2 no está configurado) y la base
+solo guarda metadatos (clave, mime, tamaño, sha256, estado). La bandeja lee
+el archivo con `GET /api/v1/companies/:id/whatsapp/comprobantes/:comprobante_id/archivo`
+(autenticado, stream desde R2/local). La asignación de copropiedad sale del
 registro de contacto por teléfono; si el teléfono está en varios conjuntos
 o en ninguno, queda **sin asignar** para resolución manual.
 

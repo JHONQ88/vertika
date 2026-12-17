@@ -2799,6 +2799,17 @@ impl MemoryRepo {
             .collect())
     }
 
+    pub async fn whatsapp_obtener_comprobante(
+        &self,
+        empresa_id: &str,
+        comprobante_id: &str,
+    ) -> Result<Option<WhatsappComprobante>, ApiError> {
+        let v = self.whatsapp_comprobantes.read().await;
+        Ok(v.iter()
+            .find(|c| c.empresa_id.as_deref() == Some(empresa_id) && c.id == comprobante_id)
+            .cloned())
+    }
+
     pub async fn list_puc(&self, _company_id: Option<&str>) -> Result<Vec<LedgerAccount>, ApiError> {
         let g = self.inner.read().await;
         Ok(g.puc.clone())

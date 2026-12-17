@@ -19,9 +19,10 @@ use crate::{
     AppState,
 };
 use axum::{
-    body::Bytes,
+    body::{Body, Bytes},
     extract::{Path, Query, State},
-    http::HeaderMap,
+    http::{header, HeaderMap, HeaderValue},
+    response::Response,
     Json,
 };
 use serde_json::{json, Value};
@@ -318,4 +319,43 @@ pub async fn list_comprobantes(
     Ok(Json(
         state.store.whatsapp_listar_comprobantes(&company_id).await?,
     ))
+}
+
+/// GET autenticado: archivo del comprobante (R2 privado o disco local de respaldo).
+pub async fn descargar_comprobante(
+    State(state): State<Arc<AppState>>,
+    Path((company_id, comprobante_id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(
+        &company_id,
+        &[
+            Role::Administrador,
+            Role::Contador,
+            Role::Consejo,
+            Role::RevisorFiscal,
+        ],
+    )?;
+    let comp = state
+        .store
+        .whatsapp_obtener_comprobante(&company_id, &comprobante_id)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("Comprobante no encontrado.".into()))?;
+    let (bytes, mime_detectado) = whatsapp::leer_media(&state.whatsapp, &comp.storage_key).await?;
+    let mime = if comp.mime.trim().is_empty() {
+        mime_detectado
+    } else {
+        comp.mime.clone()
+    };
+    let content_type =
+        HeaderValue::from_str(&mime).unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream"));
+    Response::builder()
+        .header(header::CONTENT_TYPE, content_type)
+        .header(
+            header::CONTENT_DISPOSITION,
+            format!("inline; filename=\"{}\"", comp.storage_key),
+        )
+        .body(Body::from(bytes))
+        .map_err(|_| ApiError::Internal("No se pudo preparar el archivo del comprobante.".into()))
 }
