@@ -292,6 +292,11 @@ export function ComprobantesWhatsapp({ empresaId, unidades, puedeAsentar, toast,
                   {fmtFechaHora(item.creadoEn)} · {esPdf(item) ? 'PDF' : 'Imagen'} ·{' '}
                   {Math.max(1, Math.round(item.tamanoBytes / 1024))} KB ·{' '}
                   <span className="mono">{item.sha256.slice(0, 10)}…</span>
+                  {item.telefono ? (
+                    <>
+                      {' '}· Tel <span className="mono">+{item.telefono}</span>
+                    </>
+                  ) : null}
                 </span>
                 <Btn size="xs" variant="outline" onClick={() => abrirDetalle(item)}>
                   Ver comprobante

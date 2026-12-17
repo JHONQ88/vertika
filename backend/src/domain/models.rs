@@ -2481,6 +2481,8 @@ pub struct WhatsappComprobante {
     pub pago_reportado_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unidad_confirmada_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub telefono: Option<String>,
     pub creado_en: String,
 }
 
@@ -2508,6 +2510,8 @@ pub struct AsignarWhatsappComprobanteRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WhatsappComprobanteInput {
+    #[serde(default)]
+    pub telefono: Option<String>,
     pub empresa_id: Option<String>,
     pub contacto_id: Option<String>,
     pub mensaje_wamid: String,

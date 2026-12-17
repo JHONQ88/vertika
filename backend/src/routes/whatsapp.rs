@@ -188,6 +188,7 @@ pub async fn webhook_receive(
                                                     .store
                                                     .whatsapp_registrar_comprobante(
                                                         &WhatsappComprobanteInput {
+                                                            telefono: Some(telefono.clone()),
                                                             empresa_id,
                                                             contacto_id,
                                                             mensaje_wamid: wamid,

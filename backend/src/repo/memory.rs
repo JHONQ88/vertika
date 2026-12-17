@@ -2784,6 +2784,7 @@ impl MemoryRepo {
             comprobante_rc_id: None,
             pago_reportado_id: None,
             unidad_confirmada_id: None,
+            telefono: input.telefono.clone(),
             creado_en: chrono::Utc::now().to_rfc3339(),
         };
         v.push(nuevo.clone());

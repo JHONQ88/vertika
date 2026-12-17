@@ -1831,6 +1831,7 @@ export interface WhatsappComprobanteApi {
   comprobanteRcId?: string | null;
   pagoReportadoId?: string | null;
   unidadConfirmadaId?: string | null;
+  telefono?: string | null;
   creadoEn: string;
 }
 
