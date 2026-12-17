@@ -82,7 +82,7 @@ pub async fn send_company_portal_emails(
         .await?;
 
     let effective_base = normalize_portal_base_url(&req.portal_base_url);
-    let email_cfg = mailer::EmailConfig::from_env("Vértika Cobros <cobros@vertikaph.com>");
+    let email_cfg = mailer::EmailConfig::from_env("Vértika Cobros <cobros@mail.vertikaph.com>");
     let live_email = !req.dry_run && email_cfg.is_configured();
     let modo = if live_email {
         email_cfg.mode_label()
@@ -533,7 +533,7 @@ pub async fn run_scheduled_dispatches(
     let day = fecha_obj.day() as i16;
     let effective_base = normalize_portal_base_url(req.portal_base_url.as_deref().unwrap_or(""));
 
-    let email_cfg = mailer::EmailConfig::from_env("Vértika Cobros <cobros@vertikaph.com>");
+    let email_cfg = mailer::EmailConfig::from_env("Vértika Cobros <cobros@mail.vertikaph.com>");
     let wa_token = std::env::var("WHATSAPP_TOKEN").unwrap_or_default().trim().to_string();
     let wa_phone_id = std::env::var("WHATSAPP_PHONE_NUMBER_ID")
         .unwrap_or_default()

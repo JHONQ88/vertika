@@ -304,7 +304,7 @@ pub async fn auth_forgot_password(
 
     let base_url = normalize_portal_base_url(req.reset_base_url.as_deref().unwrap_or(""));
 
-    let email_cfg = mailer::EmailConfig::from_env("Vértika <soporte@vertikaph.com>");
+    let email_cfg = mailer::EmailConfig::from_env("Vértika <soporte@mail.vertikaph.com>");
     if !email_cfg.is_configured() {
         tracing::warn!(
             "Recuperación de contraseña solicitada para {email}, pero no hay proveedor de correo configurado"
@@ -488,7 +488,7 @@ pub async fn auth_create_user(
     let base_url = normalize_portal_base_url("");
     let tok = auth::issue_invitation_token(&user.id, &user.email, user.token_version)?;
     let invite_url = format!("{base_url}/?reset_token={}", repo::url_encode_component(&tok));
-    let email_cfg = mailer::EmailConfig::from_env("Vértika <soporte@vertikaph.com>");
+    let email_cfg = mailer::EmailConfig::from_env("Vértika <soporte@mail.vertikaph.com>");
     let mut email_sent = false;
     if email_cfg.is_configured() {
         if let Ok(client) = reqwest::Client::builder()
@@ -554,7 +554,7 @@ pub async fn auth_invite_contador(
         .invite_contador(req, &ctx.user.id, &ctx.actor_label())
         .await?;
 
-    let email_cfg = mailer::EmailConfig::from_env("Vértika <soporte@vertikaph.com>");
+    let email_cfg = mailer::EmailConfig::from_env("Vértika <soporte@mail.vertikaph.com>");
     let mut email_sent = false;
     let mut invite_url_out: Option<String> = None;
 

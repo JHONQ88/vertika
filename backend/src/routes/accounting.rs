@@ -737,7 +737,7 @@ async fn notificar_aprobacion(
     asunto: String,
     cuerpo_html: String,
 ) {
-    let cfg = mailer::EmailConfig::from_env("Vértika <soporte@vertikaph.com>");
+    let cfg = mailer::EmailConfig::from_env("Vértika <soporte@mail.vertikaph.com>");
     if !cfg.is_configured() {
         return;
     }

@@ -17,6 +17,7 @@ pub struct EmailConfig {
     pub from_email: String,
     pub from_name: String,
     pub using_default_from: bool,
+    pub reply_to: Option<String>,
 }
 
 pub fn parse_from_header(raw: &str) -> (String, String) {
@@ -38,7 +39,7 @@ pub fn parse_from_header(raw: &str) -> (String, String) {
         }
     }
     if trimmed.is_empty() {
-        ("Vértika".to_string(), "soporte@vertika.co".to_string())
+        ("Vértika".to_string(), "soporte@mail.vertikaph.com".to_string())
     } else {
         ("Vértika".to_string(), trimmed.to_string())
     }
@@ -89,6 +90,7 @@ impl EmailConfig {
                 from_email,
                 from_name,
                 using_default_from: false,
+                reply_to: None,
             };
         }
 
@@ -117,7 +119,15 @@ impl EmailConfig {
             from_email,
             from_name,
             using_default_from,
+            reply_to: None,
         }
+    }
+
+    pub fn with_reply_to(mut self, reply_to: Option<String>) -> Self {
+        self.reply_to = reply_to
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        self
     }
 
     pub fn from_env(default_from: &str) -> Self {
@@ -131,6 +141,7 @@ impl EmailConfig {
             non_empty_env("RESEND_FROM_EMAIL"),
             default_from,
         )
+        .with_reply_to(non_empty_env("EMAIL_REPLY_TO"))
     }
 
     pub fn is_configured(&self) -> bool {
@@ -212,18 +223,22 @@ pub async fn send_email(
             Ok(body.get("id").and_then(|v| v.as_str()).map(str::to_string))
         }
         EmailProvider::Brevo => {
+            let mut payload = json!({
+                "sender": {
+                    "name": cfg.from_name,
+                    "email": cfg.from_email,
+                },
+                "to": [{ "email": to_email }],
+                "subject": subject,
+                "htmlContent": html,
+            });
+            if let Some(rt) = cfg.reply_to.as_deref().filter(|s| !s.is_empty()) {
+                payload["replyTo"] = json!({ "email": rt });
+            }
             let resp = client
                 .post("https://api.brevo.com/v3/smtp/email")
                 .header("api-key", &cfg.api_key)
-                .json(&json!({
-                    "sender": {
-                        "name": cfg.from_name,
-                        "email": cfg.from_email,
-                    },
-                    "to": [{ "email": to_email }],
-                    "subject": subject,
-                    "htmlContent": html,
-                }))
+                .json(&payload)
                 .send()
                 .await
                 .map_err(|e| e.to_string().chars().take(220).collect::<String>())?;
@@ -244,15 +259,19 @@ pub async fn send_email(
             }
         }
         EmailProvider::Resend => {
+            let mut payload = json!({
+                "from": cfg.formatted_from(),
+                "to": [to_email],
+                "subject": subject,
+                "html": html,
+            });
+            if let Some(rt) = cfg.reply_to.as_deref().filter(|s| !s.is_empty()) {
+                payload["reply_to"] = json!(rt);
+            }
             let resp = client
                 .post("https://api.resend.com/emails")
                 .bearer_auth(&cfg.api_key)
-                .json(&json!({
-                    "from": cfg.formatted_from(),
-                    "to": [to_email],
-                    "subject": subject,
-                    "html": html,
-                }))
+                .json(&payload)
                 .send()
                 .await
                 .map_err(|e| e.to_string().chars().take(220).collect::<String>())?;
@@ -342,5 +361,27 @@ mod tests {
         assert!(fallback.using_default_from);
         assert_eq!(fallback.mode_label(), "SIMULADO");
         assert_eq!(fallback.from_email, "cobros@vertika.co");
+    }
+
+    #[test]
+    fn with_reply_to_and_empty_fallback_use_verified_domain() {
+        assert_eq!(
+            parse_from_header(""),
+            ("Vértika".into(), "soporte@mail.vertikaph.com".into())
+        );
+        let cfg = EmailConfig::from_values(
+            None,
+            None,
+            None,
+            Some("re_test".into()),
+            None,
+            None,
+            None,
+            "Vértika <soporte@mail.vertikaph.com>",
+        )
+        .with_reply_to(Some("  soporte@vertikaph.com  ".into()));
+        assert_eq!(cfg.reply_to.as_deref(), Some("soporte@vertikaph.com"));
+        let empty_rt = cfg.with_reply_to(Some("   ".into()));
+        assert_eq!(empty_rt.reply_to, None);
     }
 }
