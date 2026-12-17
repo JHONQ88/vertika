@@ -8996,4 +8996,178 @@ mod tests {
         assert_eq!(wa_now.estado, "asentado");
         assert!(wa_now.comprobante_rc_id.is_some());
     }
+
+    // Flujo completo de los 20: abrir periodo (cerrar el anterior si ya causó),
+    // generar la cartera, registrar pagos en 18 de 20 y conciliarlos con un
+    // extracto tipo banco. Los 2 restantes deben seguir debiendo.
+    #[tokio::test]
+    async fn conciliacion_e2e_periodo_cartera_20_pagos() {
+        let seed: serde_json::Value =
+            serde_json::from_str(include_str!("../../seed_bootstrap.json")).unwrap();
+        let repo = MemoryRepo::new(seed).unwrap();
+        let periodo_inicial = {
+            let g = repo.inner.read().await;
+            g.datos
+                .companies
+                .iter()
+                .find(|c| c.id == "altavista")
+                .unwrap()
+                .periodo_actual
+                .clone()
+        };
+
+        // 1) Generar la cartera: si el periodo actual ya causó, se cierra y se
+        // abre el siguiente; luego se causa la cuota del mes nuevo.
+        let periodo = match repo
+            .bill_period(
+                "altavista",
+                &periodo_inicial,
+                crate::domain::BillPeriodRequest {
+                    incluir_mora: true,
+                    descripcion: None,
+                },
+                "test-e2e",
+            )
+            .await
+        {
+            Ok(_) => periodo_inicial.clone(),
+            Err(_) => {
+                repo.close_period(
+                    "altavista",
+                    &periodo_inicial,
+                    crate::domain::ClosePeriodRequest::default(),
+                    "test-e2e",
+                )
+                .await
+                .expect("cierre del periodo inicial");
+                let opened = repo
+                    .open_next_period("altavista", "test-e2e")
+                    .await
+                    .expect("apertura del siguiente periodo");
+                repo.bill_period(
+                    "altavista",
+                    &opened.periodo_nuevo,
+                    crate::domain::BillPeriodRequest {
+                        incluir_mora: true,
+                        descripcion: None,
+                    },
+                    "test-e2e",
+                )
+                .await
+                .expect("causación del periodo nuevo");
+                opened.periodo_nuevo
+            }
+        };
+
+        // 2) Primeras 20 unidades con deuda tras la causación.
+        let con_deuda: Vec<(FrontendUnidad, Decimal)> = {
+            let g = repo.inner.read().await;
+            let company = g
+                .datos
+                .companies
+                .iter()
+                .find(|c| c.id == "altavista")
+                .unwrap()
+                .clone();
+            g.datos
+                .units
+                .iter()
+                .filter(|u| u.empresa_id == company.id)
+                .filter_map(|u| {
+                    let fig = compute_unit_portal_figures(&company, u, &g.estado.comprobantes);
+                    (fig.saldo_actual > Decimal::ZERO).then(|| (u.clone(), fig.saldo_actual))
+                })
+                .take(20)
+                .collect()
+        };
+        assert_eq!(con_deuda.len(), 20, "se esperaban 20 unidades con deuda tras causar");
+
+        // 3) Pagos registrados por el portal en 18 de las 20 (2 quedan debiendo).
+        let fecha_pago = format!("{periodo}-05");
+        let mut rows: Vec<crate::domain::models::ImportRecaudoRow> = Vec::new();
+        for (i, (u, saldo)) in con_deuda.iter().take(18).enumerate() {
+            let referencia = format!("REF-E2E-{:02}", i + 1);
+            repo.reportar_pago(
+                "altavista",
+                &u.id.clone(),
+                crate::domain::ReportPaymentRequest {
+                    monto: *saldo,
+                    referencia: referencia.clone(),
+                    fecha_pago: fecha_pago.clone(),
+                    canal_pago: "TRANSFERENCIA".into(),
+                    nota: String::new(),
+                    comprobante_base64: String::new(),
+                },
+            )
+            .await
+            .unwrap();
+            rows.push(crate::domain::models::ImportRecaudoRow {
+                codigo_unidad: u.codigo_unidad.clone(),
+                torre: u.torre.clone(),
+                numero: u.numero.clone(),
+                fecha_pago: fecha_pago.clone(),
+                pagador: String::new(),
+                canal_pago: "Transferencia".into(),
+                referencia_bancaria: referencia,
+                valor_recaudado: *saldo,
+                descuento_pronto_pago: Decimal::ZERO,
+            });
+        }
+
+        // 4) Extracto bancario simulado con los 18 pagos -> conciliación total.
+        let res = repo
+            .bulk_import_recaudos(
+                "altavista",
+                BulkImportRecaudosRequest {
+                    period: periodo.clone(),
+                    cuenta_banco: "111005".into(),
+                    rows: rows.clone(),
+                },
+                "test-e2e",
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.conciliados_portal, 18);
+        assert_eq!(res.whatsapp_asentados, 0);
+        assert_eq!(res.creados, 0);
+        assert_eq!(res.duplicados_omitidos, 0);
+        assert!(res.errores.is_empty(), "errores: {:?}", res.errores);
+
+        // Los 18 que pagaron quedaron al día; los 2 omitidos siguen debiendo.
+        {
+            let g = repo.inner.read().await;
+            let company = g
+                .datos
+                .companies
+                .iter()
+                .find(|c| c.id == "altavista")
+                .unwrap()
+                .clone();
+            for (u, _) in con_deuda.iter().take(18) {
+                let fig = compute_unit_portal_figures(&company, u, &g.estado.comprobantes);
+                assert_eq!(fig.saldo_actual, Decimal::ZERO, "unidad {} debió quedar al día", u.id);
+            }
+            for (u, _) in con_deuda.iter().skip(18) {
+                let fig = compute_unit_portal_figures(&company, u, &g.estado.comprobantes);
+                assert!(fig.saldo_actual > Decimal::ZERO, "unidad {} debió seguir en mora", u.id);
+            }
+        }
+
+        // 5) Reimportar el mismo extracto: todo se omite por duplicado.
+        let res2 = repo
+            .bulk_import_recaudos(
+                "altavista",
+                BulkImportRecaudosRequest {
+                    period: periodo,
+                    cuenta_banco: "111005".into(),
+                    rows,
+                },
+                "test-e2e",
+            )
+            .await
+            .unwrap();
+        assert_eq!(res2.conciliados_portal, 0);
+        assert_eq!(res2.creados, 0);
+        assert_eq!(res2.duplicados_omitidos, 18);
+    }
 }
