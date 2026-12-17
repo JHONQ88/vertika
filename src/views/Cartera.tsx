@@ -10,6 +10,7 @@ import { cuotaMensual } from '../domain/seed';
 import {
   descargarArchivo,
   generarCartaCobroPrejuridicoHTML,
+  generarCarteleraMorososHTML,
   generarCuentaDeCobroHTML,
   generarPazYSalvoHTML,
 } from '../domain/reports';
@@ -40,6 +41,14 @@ export function Cartera(props: VistaProps) {
   const auth = useAuth();
   const [q, setQ] = useState('');
   const [rangoEdad, setRangoEdad] = useState<'ALL' | '0-30' | '31-60' | '61-90' | '90+'>('ALL');
+  // Filtro «quién pagó / quién debe»: accesible desde Inicio (tarjetas de cartera).
+  const [filtroEstado, setFiltroEstado] = useState<'TODAS' | 'EN_MORA' | 'AL_DIA'>(() =>
+    filtros.tab === 'mora' ? 'EN_MORA' : filtros.tab === 'al-dia' ? 'AL_DIA' : 'TODAS',
+  );
+  useEffect(() => {
+    if (filtros.tab === 'mora') setFiltroEstado('EN_MORA');
+    else if (filtros.tab === 'al-dia') setFiltroEstado('AL_DIA');
+  }, [filtros.tab]);
   // T17: paginación incremental de la tabla (160+ filas sin saturar el DOM).
   // El límite se reinicia al cambiar la clave de filtros (derivado en render).
   const [paginaFilasEstado, setPaginaFilasEstado] = useState({ clave: '', limite: FILAS_POR_PAGINA });
@@ -202,6 +211,9 @@ export function Cartera(props: VistaProps) {
     return out;
   }, [filas, filtros.unidadId, q]);
 
+  const conteoMora = filtradasBase.filter((f) => f.estado === 'EN_MORA').length;
+  const conteoAlDia = filtradasBase.filter((f) => f.estado === 'AL_DIA').length;
+
   const resumenEdades = useMemo(() => {
     const buckets = [
       { key: '0-30' as const, label: '0 a 30 días', total: 0, n: 0 },
@@ -231,14 +243,17 @@ export function Cartera(props: VistaProps) {
   }, [filtradasBase]);
 
   const filtradas = useMemo(() => {
-    if (rangoEdad === 'ALL') return filtradasBase;
-    if (rangoEdad === '0-30') return filtradasBase.filter((f) => f.edades.d0_30 > 0);
-    if (rangoEdad === '31-60') return filtradasBase.filter((f) => f.edades.d31_60 > 0);
-    if (rangoEdad === '61-90') return filtradasBase.filter((f) => f.edades.d61_90 > 0);
-    return filtradasBase.filter((f) => f.edades.d90Mas > 0);
-  }, [filtradasBase, rangoEdad]);
+    let out = filtradasBase;
+    if (filtroEstado === 'EN_MORA') out = out.filter((f) => f.estado === 'EN_MORA');
+    else if (filtroEstado === 'AL_DIA') out = out.filter((f) => f.estado === 'AL_DIA');
+    if (rangoEdad === '0-30') return out.filter((f) => f.edades.d0_30 > 0);
+    if (rangoEdad === '31-60') return out.filter((f) => f.edades.d31_60 > 0);
+    if (rangoEdad === '61-90') return out.filter((f) => f.edades.d61_90 > 0);
+    if (rangoEdad === '90+') return out.filter((f) => f.edades.d90Mas > 0);
+    return out;
+  }, [filtradasBase, rangoEdad, filtroEstado]);
 
-  const clavePagina = `${empresa.id}|${estado.periodo}|${modo}|${rangoEdad}|${q}|${filtros.unidadId ?? ''}`;
+  const clavePagina = `${empresa.id}|${estado.periodo}|${modo}|${rangoEdad}|${filtroEstado}|${q}|${filtros.unidadId ?? ''}`;
   const limiteFilas =
     paginaFilasEstado.clave === clavePagina ? paginaFilasEstado.limite : FILAS_POR_PAGINA;
   const paginaFilas = paginarFilas(filtradas, limiteFilas);
@@ -304,6 +319,21 @@ export function Cartera(props: VistaProps) {
       .join('\n');
     descargarArchivo(`cartera-${empresa.id}-${estado.periodo}.csv`, `﻿${csv}`, 'text/csv;charset=utf-8');
     toast({ tone: 'ok', title: 'Cartera exportada', msg: `${filtradas.length} unidades` });
+  };
+
+  const descargarCartelera = () => {
+    const morosos = filas.filter((f) => f.estado === 'EN_MORA');
+    if (morosos.length === 0) {
+      toast({ tone: 'error', title: 'Sin morosos', msg: 'Todas las unidades están al día.' });
+      return;
+    }
+    const html = generarCarteleraMorososHTML(empresa, morosos, estado.periodo);
+    descargarArchivo(`cartelera-morosos-${empresa.id}-${estado.periodo}.html`, html, 'text/html;charset=utf-8');
+    toast({
+      tone: 'ok',
+      title: 'Cartelera generada',
+      msg: `${morosos.length} unidad(es) en mora · abre el archivo e imprímelo (Ctrl+P → PDF)`,
+    });
   };
 
   const descargarPazYSalvo = (f: (typeof filas)[number]) => {
@@ -622,6 +652,16 @@ export function Cartera(props: VistaProps) {
             <Btn size="sm" icon="download" onClick={exportar} disabled={filtradas.length === 0}>
               Exportar CSV
             </Btn>
+            <Btn
+              size="sm"
+              variant="outline"
+              icon="file"
+              onClick={descargarCartelera}
+              disabled={conteoMora === 0}
+              title="Hoja pública para cartelera: solo unidad, antigüedad y saldo de quienes están en mora"
+            >
+              Cartelera PDF
+            </Btn>
           </>
         }
       />
@@ -755,7 +795,16 @@ export function Cartera(props: VistaProps) {
             />
           )}
         </div>
-        <div style={{ display: 'flex', gap: 6 }}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <Btn size="xs" variant={filtroEstado === 'TODAS' ? 'primary' : 'outline'} onClick={() => setFiltroEstado('TODAS')}>
+            Todas ({filtradasBase.length})
+          </Btn>
+          <Btn size="xs" variant={filtroEstado === 'EN_MORA' ? 'primary' : 'outline'} onClick={() => setFiltroEstado('EN_MORA')}>
+            En mora ({conteoMora})
+          </Btn>
+          <Btn size="xs" variant={filtroEstado === 'AL_DIA' ? 'primary' : 'outline'} onClick={() => setFiltroEstado('AL_DIA')}>
+            Al día ({conteoAlDia})
+          </Btn>
           <Btn size="xs" variant={modo === 0 ? 'primary' : 'outline'} onClick={() => setModo(0)}>
             Detalle
           </Btn>

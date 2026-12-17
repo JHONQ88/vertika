@@ -661,7 +661,7 @@ export function Inicio(props: VistaProps) {
                 icon="bot"
               />
             </div>
-            <div onClick={() => setView('cartera')} style={{ cursor: 'pointer' }}>
+            <div onClick={() => setView('cartera', { tab: 'mora' })} style={{ cursor: 'pointer' }}>
               <Stat
                 label="Cartera por cobrar"
                 value={fmtMoney(resumenCartera.total)}
@@ -695,7 +695,7 @@ export function Inicio(props: VistaProps) {
           </>
         ) : esConsejo ? (
           <>
-            <div onClick={() => setView('cartera')} style={{ cursor: 'pointer' }}>
+            <div onClick={() => setView('cartera', { tab: 'mora' })} style={{ cursor: 'pointer' }}>
               <Stat
                 label="Cartera por cobrar"
                 value={fmtMoney(resumenCartera.total)}
@@ -734,7 +734,7 @@ export function Inicio(props: VistaProps) {
           </>
         ) : esRevisor ? (
           <>
-            <div onClick={() => setView('cartera')} style={{ cursor: 'pointer' }}>
+            <div onClick={() => setView('cartera', { tab: 'mora' })} style={{ cursor: 'pointer' }}>
               <Stat
                 label="Cartera por cobrar"
                 value={fmtMoney(resumenCartera.total)}
@@ -786,7 +786,7 @@ export function Inicio(props: VistaProps) {
                 icon="wallet"
               />
             </div>
-            <div onClick={() => setView('cartera')} style={{ cursor: 'pointer' }}>
+            <div onClick={() => setView('cartera', { tab: 'mora' })} style={{ cursor: 'pointer' }}>
               <Stat
                 label="Cartera en mora"
                 value={fmtMoney(resumenCartera.vencida)}

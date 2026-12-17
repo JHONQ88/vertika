@@ -419,6 +419,69 @@ export function generarPazYSalvoHTML(
 </html>`;
 }
 
+/**
+ * Cartelera pública de unidades en mora: lista mínima para publicar en zona
+ * común (solo unidad, antigüedad y saldo; sin documentos ni teléfonos).
+ */
+export function generarCarteleraMorososHTML(
+  empresa: Copropiedad,
+  filas: FilaCartera[],
+  periodo: string,
+): string {
+  const fecha = fmtFecha(hoyISO());
+  const morosos = [...filas]
+    .filter((f) => f.estado === 'EN_MORA' && f.saldo > 0)
+    .sort((a, b) => b.diasVencido - a.diasVencido || b.saldo - a.saldo);
+  const total = morosos.reduce((s, f) => s + f.saldo, 0);
+  const rows = morosos
+    .map((f) => {
+      const uCod = f.unidad.codigoUnidad || `${f.unidad.torre} ${f.unidad.numero}`;
+      return `<tr>
+        <td class="mono">${escHtml(uCod)}</td>
+        <td class="num">${f.mesesMora}</td>
+        <td class="num">${f.diasVencido} días</td>
+        <td class="mono">${escHtml(f.periodoMasAntiguo ? fmtPeriodo(f.periodoMasAntiguo) : '—')}</td>
+        <td class="num mono"><strong>${escHtml(fmtMoney(f.saldo))}</strong></td>
+      </tr>`;
+    })
+    .join('');
+  return `<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<title>Cartelera de morosos - ${escHtml(empresa.nombreCorto)}</title>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; margin: 40px; color: #111827; line-height: 1.55; }
+  .box { max-width: 740px; margin: 0 auto; border: 1px solid #d1d5db; border-radius: 10px; padding: 32px; }
+  table { width: 100%; border-collapse: collapse; margin: 18px 0; font-size: 13.5px; }
+  td, th { border: 1px solid #e5e7eb; padding: 8px 12px; text-align: left; }
+  th { background: #f9fafb; }
+  .num { text-align: right; }
+  .mono { font-variant-numeric: tabular-nums; }
+  tfoot td { background: #f9fafb; font-weight: 700; }
+  .foot { margin-top: 24px; font-size: 11.5px; color: #6b7280; border-top: 1px dashed #d1d5db; padding-top: 10px; }
+  @media print { body { margin: 16px; } .box { border: none; } }
+</style>
+</head>
+<body>
+  <div class="box">
+    ${renderMembreteDocumento(empresa, 'Cartelera de unidades en mora', `Corte ${fecha} · Periodo ${escHtml(fmtPeriodo(periodo))}`)}
+    <p>La Administración publica la relación de unidades con cuotas de administración en mora a la fecha de corte. Si ya pagaste y tu unidad aún aparece, acércate a la administración con tu comprobante para actualizar tu estado de cuenta.</p>
+    <table>
+      <thead>
+        <tr><th>Unidad</th><th class="num">Meses en mora</th><th class="num">Antigüedad</th><th>Desde</th><th class="num">Saldo (COP)</th></tr>
+      </thead>
+      <tbody>${rows || '<tr><td colspan="5">Todas las unidades están al día</td></tr>'}</tbody>
+      <tfoot>
+        <tr><td colspan="4">Total cartera en mora (${morosos.length} unidad(es))</td><td class="num mono">${escHtml(fmtMoney(total))}</td></tr>
+      </tfoot>
+    </table>
+    <div class="foot">Generado por Vértika · Lista de corte al ${escHtml(fecha)} · Los valores incluyen capital e intereses de mora causados a la fecha.</div>
+  </div>
+</body>
+</html>`;
+}
+
 export function generarEstadosFinancierosHTML(
   empresa: Copropiedad,
   periodo: string,
