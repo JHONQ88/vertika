@@ -8,6 +8,7 @@ mod placetopay;
 mod repo;
 mod routes;
 mod ubl;
+mod whatsapp;
 
 use axum::{
     extract::{DefaultBodyLimit, Request as AxumRequest, State},
@@ -44,6 +45,7 @@ pub struct AppState {
     pub login_limiter: auth::LoginRateLimiter,
     session_cache: StdRwLock<HashMap<(String, i32), Instant>>,
     matriz_cache: StdRwLock<HashMap<String, (Option<Value>, Instant)>>,
+    pub whatsapp: whatsapp::WhatsAppConfig,
 }
 
 impl AppState {
@@ -101,6 +103,7 @@ impl AppState {
             login_limiter: auth::LoginRateLimiter::new(),
             session_cache: StdRwLock::new(HashMap::new()),
             matriz_cache: StdRwLock::new(HashMap::new()),
+            whatsapp: whatsapp::WhatsAppConfig::from_env(),
         }
     }
 
@@ -190,6 +193,7 @@ impl AppState {
             login_limiter: auth::LoginRateLimiter::new(),
             session_cache: StdRwLock::new(HashMap::new()),
             matriz_cache: StdRwLock::new(HashMap::new()),
+            whatsapp: whatsapp::WhatsAppConfig::from_env(),
         }
     }
 }
@@ -568,6 +572,22 @@ fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/api/v1/webhooks/wompi", post(routes::portal::wompi_webhook))
         .route("/api/v1/webhooks/placetopay", post(routes::portal::placetopay_webhook))
+        .route(
+            "/api/v1/webhooks/whatsapp",
+            get(routes::whatsapp::webhook_verify).post(routes::whatsapp::webhook_receive),
+        )
+        .route(
+            "/api/v1/companies/:company_id/whatsapp/contactos",
+            post(routes::whatsapp::upsert_contacto),
+        )
+        .route(
+            "/api/v1/companies/:company_id/whatsapp/send",
+            post(routes::whatsapp::send_template),
+        )
+        .route(
+            "/api/v1/companies/:company_id/whatsapp/comprobantes",
+            get(routes::whatsapp::list_comprobantes),
+        )
         .route("/api/v1/webhooks/inbound-invoice", post(routes::portal::inbound_invoice_webhook))
         .with_state(state)
         .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
@@ -4485,6 +4505,7 @@ mod tests {
             login_limiter: auth::LoginRateLimiter::new(),
             session_cache: StdRwLock::new(HashMap::new()),
             matriz_cache: StdRwLock::new(HashMap::new()),
+            whatsapp: whatsapp::WhatsAppConfig::from_env(),
         }));
         let h = router
             .clone()

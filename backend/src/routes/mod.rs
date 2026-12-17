@@ -3,6 +3,7 @@ pub mod admin;
 pub mod auth;
 pub mod operations;
 pub mod portal;
+pub mod whatsapp;
 
 use serde::Deserialize;
 

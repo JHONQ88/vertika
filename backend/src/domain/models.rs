@@ -2408,3 +2408,97 @@ mod tests {
         assert!(validate_matriz_roles(&bad_type).is_err());
     }
 }
+
+// ── WhatsApp Cloud API (número único de plataforma) ─────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WhatsappContacto {
+    pub id: String,
+    pub empresa_id: String,
+    pub telefono: String,
+    pub nombre: Option<String>,
+    pub unidad_id: Option<String>,
+    pub opt_in: bool,
+    pub opt_in_origen: Option<String>,
+    pub creado_en: String,
+    pub actualizado_en: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WhatsappContactoInput {
+    pub empresa_id: String,
+    pub telefono: String,
+    pub nombre: Option<String>,
+    pub unidad_id: Option<String>,
+    pub opt_in: bool,
+    pub opt_in_origen: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WhatsappMensaje {
+    pub id: String,
+    pub empresa_id: Option<String>,
+    pub contacto_id: Option<String>,
+    pub direccion: String,
+    pub tipo: String,
+    pub wamid: String,
+    pub referencia: Option<String>,
+    pub estado: String,
+    pub creado_en: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WhatsappMensajeInput {
+    pub empresa_id: Option<String>,
+    pub contacto_id: Option<String>,
+    pub direccion: String,
+    pub tipo: String,
+    pub wamid: String,
+    pub referencia: Option<String>,
+    pub estado: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WhatsappComprobante {
+    pub id: String,
+    pub empresa_id: Option<String>,
+    pub contacto_id: Option<String>,
+    pub mensaje_wamid: String,
+    pub storage_key: String,
+    pub mime: String,
+    pub tamano_bytes: i64,
+    pub sha256: String,
+    pub estado: String,
+    pub unidad_sugerida: Option<String>,
+    pub creado_en: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WhatsappComprobanteInput {
+    pub empresa_id: Option<String>,
+    pub contacto_id: Option<String>,
+    pub mensaje_wamid: String,
+    pub storage_key: String,
+    pub mime: String,
+    pub tamano_bytes: i64,
+    pub sha256: String,
+    pub unidad_sugerida: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendWhatsappTemplateRequest {
+    pub telefono: String,
+    pub plantilla: String,
+    pub idioma: Option<String>,
+    pub parametros: Vec<String>,
+    pub referencia: Option<String>,
+    pub nombre: Option<String>,
+    pub unidad_id: Option<String>,
+}

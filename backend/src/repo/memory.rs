@@ -28,6 +28,8 @@ use crate::domain::{
     BulkImportRubrosResult, UpsertContratoPolizaRequest, UpsertPersonalOperativoRequest,
     BulkImportBlindajeRequest, BulkImportBlindajeResult, CompanyInboundInvoicesResponse,
     InboundEmailLogItem, InboundEmailWebhookRequest, InboundEmailWebhookResponse,
+    WhatsappComprobante, WhatsappComprobanteInput, WhatsappContacto, WhatsappContactoInput,
+    WhatsappMensaje, WhatsappMensajeInput,
 };
 use crate::domain::models::{
     compute_dian_dv, derive_codigo_unidad, normalize_contrato_estado, normalize_contrato_tipo,
@@ -174,6 +176,9 @@ struct MemoryData {
 pub struct MemoryRepo {
     seed: Value,
     inner: RwLock<MemoryData>,
+    whatsapp_contactos: RwLock<Vec<WhatsappContacto>>,
+    whatsapp_mensajes: RwLock<Vec<WhatsappMensaje>>,
+    whatsapp_comprobantes: RwLock<Vec<WhatsappComprobante>>,
 }
 
 impl MemoryRepo {
@@ -182,6 +187,9 @@ impl MemoryRepo {
         Ok(Self {
             seed,
             inner: RwLock::new(data),
+            whatsapp_contactos: RwLock::new(Vec::new()),
+            whatsapp_mensajes: RwLock::new(Vec::new()),
+            whatsapp_comprobantes: RwLock::new(Vec::new()),
         })
     }
 
@@ -2660,11 +2668,135 @@ impl MemoryRepo {
         let fresh = Self::build_data(&self.seed)?;
         let mut g = self.inner.write().await;
         *g = fresh;
+        self.whatsapp_contactos.write().await.clear();
+        self.whatsapp_mensajes.write().await.clear();
+        self.whatsapp_comprobantes.write().await.clear();
         Ok(json!({
             "ok": true,
             "datos": g.datos,
             "estado": g.estado,
         }))
+    }
+}
+
+impl MemoryRepo {
+    pub async fn whatsapp_upsert_contacto(
+        &self,
+        input: &WhatsappContactoInput,
+    ) -> Result<WhatsappContacto, ApiError> {
+        let telefono = crate::whatsapp::normalizar_telefono(&input.telefono);
+        let ahora = chrono::Utc::now().to_rfc3339();
+        let mut v = self.whatsapp_contactos.write().await;
+        if let Some(ex) = v
+            .iter_mut()
+            .find(|c| c.empresa_id == input.empresa_id && c.telefono == telefono)
+        {
+            if input.nombre.is_some() {
+                ex.nombre = input.nombre.clone();
+            }
+            if input.unidad_id.is_some() {
+                ex.unidad_id = input.unidad_id.clone();
+            }
+            ex.opt_in = input.opt_in;
+            if input.opt_in_origen.is_some() {
+                ex.opt_in_origen = input.opt_in_origen.clone();
+            }
+            ex.actualizado_en = ahora;
+            return Ok(ex.clone());
+        }
+        let nuevo = WhatsappContacto {
+            id: uuid::Uuid::new_v4().to_string(),
+            empresa_id: input.empresa_id.clone(),
+            telefono,
+            nombre: input.nombre.clone(),
+            unidad_id: input.unidad_id.clone(),
+            opt_in: input.opt_in,
+            opt_in_origen: input.opt_in_origen.clone(),
+            creado_en: ahora.clone(),
+            actualizado_en: ahora,
+        };
+        v.push(nuevo.clone());
+        Ok(nuevo)
+    }
+
+    pub async fn whatsapp_contactos_por_telefono(
+        &self,
+        telefono: &str,
+    ) -> Result<Vec<WhatsappContacto>, ApiError> {
+        let tel = crate::whatsapp::normalizar_telefono(telefono);
+        let v = self.whatsapp_contactos.read().await;
+        Ok(v.iter().filter(|c| c.telefono == tel).cloned().collect())
+    }
+
+    pub async fn whatsapp_registrar_mensaje(
+        &self,
+        input: &WhatsappMensajeInput,
+    ) -> Result<bool, ApiError> {
+        let mut v = self.whatsapp_mensajes.write().await;
+        if v.iter().any(|m| m.wamid == input.wamid) {
+            return Ok(false);
+        }
+        v.push(WhatsappMensaje {
+            id: uuid::Uuid::new_v4().to_string(),
+            empresa_id: input.empresa_id.clone(),
+            contacto_id: input.contacto_id.clone(),
+            direccion: input.direccion.clone(),
+            tipo: input.tipo.clone(),
+            wamid: input.wamid.clone(),
+            referencia: input.referencia.clone(),
+            estado: input.estado.clone(),
+            creado_en: chrono::Utc::now().to_rfc3339(),
+        });
+        Ok(true)
+    }
+
+    pub async fn whatsapp_actualizar_estado_mensaje(
+        &self,
+        wamid: &str,
+        estado: &str,
+    ) -> Result<(), ApiError> {
+        let mut v = self.whatsapp_mensajes.write().await;
+        if let Some(m) = v.iter_mut().find(|m| m.wamid == wamid) {
+            m.estado = estado.to_string();
+        }
+        Ok(())
+    }
+
+    pub async fn whatsapp_registrar_comprobante(
+        &self,
+        input: &WhatsappComprobanteInput,
+    ) -> Result<WhatsappComprobante, ApiError> {
+        let mut v = self.whatsapp_comprobantes.write().await;
+        if let Some(ex) = v.iter().find(|c| c.mensaje_wamid == input.mensaje_wamid) {
+            return Ok(ex.clone());
+        }
+        let nuevo = WhatsappComprobante {
+            id: uuid::Uuid::new_v4().to_string(),
+            empresa_id: input.empresa_id.clone(),
+            contacto_id: input.contacto_id.clone(),
+            mensaje_wamid: input.mensaje_wamid.clone(),
+            storage_key: input.storage_key.clone(),
+            mime: input.mime.clone(),
+            tamano_bytes: input.tamano_bytes,
+            sha256: input.sha256.clone(),
+            estado: "recibido".to_string(),
+            unidad_sugerida: input.unidad_sugerida.clone(),
+            creado_en: chrono::Utc::now().to_rfc3339(),
+        };
+        v.push(nuevo.clone());
+        Ok(nuevo)
+    }
+
+    pub async fn whatsapp_listar_comprobantes(
+        &self,
+        empresa_id: &str,
+    ) -> Result<Vec<WhatsappComprobante>, ApiError> {
+        let v = self.whatsapp_comprobantes.read().await;
+        Ok(v.iter()
+            .filter(|c| c.empresa_id.as_deref() == Some(empresa_id))
+            .rev()
+            .cloned()
+            .collect())
     }
 
     pub async fn list_puc(&self, _company_id: Option<&str>) -> Result<Vec<LedgerAccount>, ApiError> {

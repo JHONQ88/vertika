@@ -3954,3 +3954,66 @@ pub fn ubl_documento_json(
         "asuntoCorreo": asunto,
     })
 }
+
+impl Store {
+    pub async fn whatsapp_upsert_contacto(
+        &self,
+        input: &crate::domain::models::WhatsappContactoInput,
+    ) -> Result<crate::domain::models::WhatsappContacto, ApiError> {
+        match self {
+            Store::Memory(m) => m.whatsapp_upsert_contacto(input).await,
+            Store::Postgres(p) => p.whatsapp_upsert_contacto(input).await,
+        }
+    }
+
+    pub async fn whatsapp_contactos_por_telefono(
+        &self,
+        telefono: &str,
+    ) -> Result<Vec<crate::domain::models::WhatsappContacto>, ApiError> {
+        match self {
+            Store::Memory(m) => m.whatsapp_contactos_por_telefono(telefono).await,
+            Store::Postgres(p) => p.whatsapp_contactos_por_telefono(telefono).await,
+        }
+    }
+
+    pub async fn whatsapp_registrar_mensaje(
+        &self,
+        input: &crate::domain::models::WhatsappMensajeInput,
+    ) -> Result<bool, ApiError> {
+        match self {
+            Store::Memory(m) => m.whatsapp_registrar_mensaje(input).await,
+            Store::Postgres(p) => p.whatsapp_registrar_mensaje(input).await,
+        }
+    }
+
+    pub async fn whatsapp_actualizar_estado_mensaje(
+        &self,
+        wamid: &str,
+        estado: &str,
+    ) -> Result<(), ApiError> {
+        match self {
+            Store::Memory(m) => m.whatsapp_actualizar_estado_mensaje(wamid, estado).await,
+            Store::Postgres(p) => p.whatsapp_actualizar_estado_mensaje(wamid, estado).await,
+        }
+    }
+
+    pub async fn whatsapp_registrar_comprobante(
+        &self,
+        input: &crate::domain::models::WhatsappComprobanteInput,
+    ) -> Result<crate::domain::models::WhatsappComprobante, ApiError> {
+        match self {
+            Store::Memory(m) => m.whatsapp_registrar_comprobante(input).await,
+            Store::Postgres(p) => p.whatsapp_registrar_comprobante(input).await,
+        }
+    }
+
+    pub async fn whatsapp_listar_comprobantes(
+        &self,
+        empresa_id: &str,
+    ) -> Result<Vec<crate::domain::models::WhatsappComprobante>, ApiError> {
+        match self {
+            Store::Memory(m) => m.whatsapp_listar_comprobantes(empresa_id).await,
+            Store::Postgres(p) => p.whatsapp_listar_comprobantes(empresa_id).await,
+        }
+    }
+}

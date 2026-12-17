@@ -1,0 +1,221 @@
+use super::*;
+use crate::domain::models::{
+    WhatsappComprobante, WhatsappComprobanteInput, WhatsappContacto, WhatsappContactoInput,
+    WhatsappMensajeInput,
+};
+
+fn contacto_desde(r: &sqlx::postgres::PgRow, slug: &str) -> Result<WhatsappContacto, ApiError> {
+    Ok(WhatsappContacto {
+        id: r.try_get::<Uuid, _>("id")?.to_string(),
+        empresa_id: slug.to_string(),
+        telefono: r.try_get("telefono")?,
+        nombre: r.try_get("nombre")?,
+        unidad_id: r.try_get("unidad_id")?,
+        opt_in: r.try_get("opt_in")?,
+        opt_in_origen: r.try_get("opt_in_origen")?,
+        creado_en: r.try_get::<DateTime<Utc>, _>("creado_en")?.to_rfc3339(),
+        actualizado_en: r.try_get::<DateTime<Utc>, _>("actualizado_en")?.to_rfc3339(),
+    })
+}
+
+fn comprobante_desde(
+    r: &sqlx::postgres::PgRow,
+    slug: Option<String>,
+) -> Result<WhatsappComprobante, ApiError> {
+    Ok(WhatsappComprobante {
+        id: r.try_get::<Uuid, _>("id")?.to_string(),
+        empresa_id: slug,
+        contacto_id: r
+            .try_get::<Option<Uuid>, _>("contacto_id")?
+            .map(|u| u.to_string()),
+        mensaje_wamid: r.try_get("mensaje_wamid")?,
+        storage_key: r.try_get("storage_key")?,
+        mime: r.try_get("mime")?,
+        tamano_bytes: r.try_get("tamano_bytes")?,
+        sha256: r.try_get("sha256")?,
+        estado: r.try_get("estado")?,
+        unidad_sugerida: r.try_get("unidad_sugerida")?,
+        creado_en: r.try_get::<DateTime<Utc>, _>("creado_en")?.to_rfc3339(),
+    })
+}
+
+impl PostgresRepo {
+    pub async fn whatsapp_upsert_contacto(
+        &self,
+        input: &WhatsappContactoInput,
+    ) -> Result<WhatsappContacto, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, &input.empresa_id).await?;
+        let row = sqlx::query(
+            "INSERT INTO whatsapp_contactos (id, copropiedad_id, telefono, nombre, unidad_id, opt_in, opt_in_origen)
+             VALUES ($1,$2,$3,$4,$5,$6,$7)
+             ON CONFLICT (copropiedad_id, telefono) DO UPDATE SET
+                 nombre = COALESCE(EXCLUDED.nombre, whatsapp_contactos.nombre),
+                 unidad_id = COALESCE(EXCLUDED.unidad_id, whatsapp_contactos.unidad_id),
+                 opt_in = EXCLUDED.opt_in,
+                 opt_in_origen = COALESCE(EXCLUDED.opt_in_origen, whatsapp_contactos.opt_in_origen),
+                 actualizado_en = now()
+             RETURNING id, telefono, nombre, unidad_id, opt_in, opt_in_origen, creado_en, actualizado_en",
+        )
+        .bind(Uuid::new_v4())
+        .bind(company.uuid)
+        .bind(&input.telefono)
+        .bind(&input.nombre)
+        .bind(&input.unidad_id)
+        .bind(input.opt_in)
+        .bind(&input.opt_in_origen)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        contacto_desde(&row, &company.slug)
+    }
+
+    pub async fn whatsapp_contactos_por_telefono(
+        &self,
+        telefono: &str,
+    ) -> Result<Vec<WhatsappContacto>, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
+        let rows = sqlx::query(
+            "SELECT w.id, w.telefono, w.nombre, w.unidad_id, w.opt_in, w.opt_in_origen,
+                    w.creado_en, w.actualizado_en, c.slug AS slug
+               FROM whatsapp_contactos w
+               JOIN copropiedades c ON c.id = w.copropiedad_id
+              WHERE w.telefono = $1
+              ORDER BY w.creado_en",
+        )
+        .bind(telefono)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for r in &rows {
+            let slug: String = r.try_get("slug")?;
+            out.push(contacto_desde(r, &slug)?);
+        }
+        Ok(out)
+    }
+
+    pub async fn whatsapp_registrar_mensaje(
+        &self,
+        input: &WhatsappMensajeInput,
+    ) -> Result<bool, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
+        let copropiedad_id: Option<Uuid> = match &input.empresa_id {
+            Some(eid) => Some(Self::resolve_company_tx(&mut tx, eid).await?.uuid),
+            None => None,
+        };
+        let contacto_id: Option<Uuid> = input
+            .contacto_id
+            .as_deref()
+            .and_then(|s| Uuid::parse_str(s).ok());
+        let row = sqlx::query(
+            "INSERT INTO whatsapp_mensajes (id, copropiedad_id, contacto_id, direccion, tipo, wamid, referencia, estado)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+             ON CONFLICT (wamid) DO NOTHING
+             RETURNING id",
+        )
+        .bind(Uuid::new_v4())
+        .bind(copropiedad_id)
+        .bind(contacto_id)
+        .bind(&input.direccion)
+        .bind(&input.tipo)
+        .bind(&input.wamid)
+        .bind(&input.referencia)
+        .bind(&input.estado)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(row.is_some())
+    }
+
+    pub async fn whatsapp_actualizar_estado_mensaje(
+        &self,
+        wamid: &str,
+        estado: &str,
+    ) -> Result<(), ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
+        sqlx::query("UPDATE whatsapp_mensajes SET estado = $2 WHERE wamid = $1")
+            .bind(wamid)
+            .bind(estado)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn whatsapp_registrar_comprobante(
+        &self,
+        input: &WhatsappComprobanteInput,
+    ) -> Result<WhatsappComprobante, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
+        let (copropiedad_id, slug): (Option<Uuid>, Option<String>) = match &input.empresa_id {
+            Some(eid) => {
+                let c = Self::resolve_company_tx(&mut tx, eid).await?;
+                (Some(c.uuid), Some(c.slug))
+            }
+            None => (None, None),
+        };
+        let contacto_id: Option<Uuid> = input
+            .contacto_id
+            .as_deref()
+            .and_then(|s| Uuid::parse_str(s).ok());
+        let inserted = sqlx::query(
+            "INSERT INTO whatsapp_comprobantes (id, copropiedad_id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, unidad_sugerida)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+             ON CONFLICT (mensaje_wamid) DO NOTHING
+             RETURNING id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, estado, unidad_sugerida, creado_en",
+        )
+        .bind(Uuid::new_v4())
+        .bind(copropiedad_id)
+        .bind(contacto_id)
+        .bind(&input.mensaje_wamid)
+        .bind(&input.storage_key)
+        .bind(&input.mime)
+        .bind(input.tamano_bytes)
+        .bind(&input.sha256)
+        .bind(&input.unidad_sugerida)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(row) = inserted {
+            tx.commit().await?;
+            return comprobante_desde(&row, slug);
+        }
+        let row = sqlx::query(
+            "SELECT id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, estado, unidad_sugerida, creado_en
+               FROM whatsapp_comprobantes WHERE mensaje_wamid = $1",
+        )
+        .bind(&input.mensaje_wamid)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        comprobante_desde(&row, slug)
+    }
+
+    pub async fn whatsapp_listar_comprobantes(
+        &self,
+        empresa_id: &str,
+    ) -> Result<Vec<WhatsappComprobante>, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, empresa_id).await?;
+        let rows = sqlx::query(
+            "SELECT id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, estado, unidad_sugerida, creado_en
+               FROM whatsapp_comprobantes
+              WHERE copropiedad_id = $1
+              ORDER BY creado_en DESC
+              LIMIT 200",
+        )
+        .bind(company.uuid)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for r in &rows {
+            out.push(comprobante_desde(r, Some(company.slug.clone()))?);
+        }
+        Ok(out)
+    }
+}

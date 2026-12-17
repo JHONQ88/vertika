@@ -5,6 +5,7 @@ mod auth_repo;
 mod bootstrap;
 mod operations;
 mod portal;
+mod whatsapp;
 
 use crate::auth::{
     self, AdminActivityMetrics, AdminCompanyBrief, AdminContadorItem, AdminDeleteCompanyResponse, AdminDeleteUserResponse,

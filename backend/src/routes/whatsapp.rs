@@ -1,0 +1,321 @@
+//! WhatsApp Business Cloud API (número único de plataforma Vértika).
+//!
+//! - Webhook público firmado (HMAC-SHA256) con descarga asíncrona de medios.
+//! - Envío de plantillas autenticado, con empresa derivada de la sesión y
+//!   opt-in obligatorio del contacto (validación en servidor).
+//! - El dinero nunca pasa por aquí: este módulo solo notifica y registra
+//!   comprobantes para revisión/conciliación posterior.
+
+use crate::{
+    auth::Role,
+    domain::models::{
+        SendWhatsappTemplateRequest, WhatsappComprobanteInput, WhatsappContactoInput,
+        WhatsappMensajeInput,
+    },
+    error::ApiError,
+    extract_verified_auth,
+    routes::constant_time_str_eq,
+    whatsapp,
+    AppState,
+};
+use axum::{
+    body::Bytes,
+    extract::{Path, Query, State},
+    http::HeaderMap,
+    Json,
+};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+const MAX_MEDIA_BYTES: u64 = 10_000_000;
+
+fn no_configurado() -> ApiError {
+    ApiError::Internal(
+        "WhatsApp no está configurado en el servidor (revisa WHATSAPP_* en el entorno)."
+            .into(),
+    )
+}
+
+/// GET de verificación del webhook de Meta (hub.challenge).
+pub async fn webhook_verify(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<String, ApiError> {
+    let cfg = &state.whatsapp;
+    if !cfg.webhook_configurado() {
+        return Err(no_configurado());
+    }
+    let mode = q.get("hub.mode").map(|s| s.as_str()).unwrap_or("");
+    let token = q.get("hub.verify_token").map(|s| s.as_str()).unwrap_or("");
+    let challenge = q.get("hub.challenge").map(|s| s.as_str()).unwrap_or("");
+    if mode == "subscribe" && constant_time_str_eq(token, &cfg.verify_token) {
+        Ok(challenge.to_string())
+    } else {
+        Err(ApiError::Forbidden(
+            "Verificación de webhook WhatsApp rechazada.".into(),
+        ))
+    }
+}
+
+fn estado_desde_meta(s: &str) -> String {
+    match s {
+        "sent" => "enviado",
+        "delivered" => "entregado",
+        "read" => "leido",
+        "failed" => "fallido",
+        otro => return otro.to_string(),
+    }
+    .to_string()
+}
+
+/// POST del webhook de Meta: firma obligatoria, idempotente por wamid,
+/// descarga de medios en segundo plano tras responder.
+pub async fn webhook_receive(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>, ApiError> {
+    let cfg = &state.whatsapp;
+    if !cfg.webhook_configurado() {
+        return Err(no_configurado());
+    }
+    let sig = headers
+        .get("x-hub-signature-256")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if !whatsapp::verify_signature(&body, sig, &cfg.app_secret) {
+        return Err(ApiError::Forbidden("Firma de webhook WhatsApp inválida.".into()));
+    }
+    let parsed: Value = serde_json::from_slice(&body)
+        .map_err(|_| ApiError::BadRequest("Payload de webhook inválido.".into()))?;
+
+    let mut procesados: usize = 0;
+    let entries = parsed.get("entry").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    for entry in &entries {
+        let changes = entry
+            .get("changes")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        for change in &changes {
+            let value = match change.get("value") {
+                Some(v) => v,
+                None => continue,
+            };
+            if let Some(statuses) = value.get("statuses").and_then(|v| v.as_array()) {
+                for st in statuses {
+                    let wamid = st.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                    let estado_raw = st.get("status").and_then(|v| v.as_str()).unwrap_or("");
+                    if !wamid.is_empty() && !estado_raw.is_empty() {
+                        let _ = state
+                            .store
+                            .whatsapp_actualizar_estado_mensaje(wamid, &estado_desde_meta(estado_raw))
+                            .await;
+                    }
+                }
+            }
+            if let Some(messages) = value.get("messages").and_then(|v| v.as_array()) {
+                for msg in messages {
+                    procesados += 1;
+                    let wamid = msg.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    if wamid.is_empty() {
+                        continue;
+                    }
+                    let from_raw = msg.get("from").and_then(|v| v.as_str()).unwrap_or("");
+                    let telefono = whatsapp::normalizar_telefono(from_raw);
+                    let tipo_raw = msg.get("type").and_then(|v| v.as_str()).unwrap_or("text");
+                    let tipo_db = match tipo_raw {
+                        "image" => "imagen",
+                        "document" => "documento",
+                        "text" => "texto",
+                        otro => otro,
+                    }
+                    .to_string();
+                    let referencia = msg
+                        .get("context")
+                        .and_then(|c| c.get("id"))
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string());
+                    // La copropiedad se resuelve SOLO desde contactos registrados:
+                    // si el teléfono vive en una sola empresa se asigna; si vive
+                    // en varias (o en ninguna) queda sin asignar para revisión.
+                    let contactos = state
+                        .store
+                        .whatsapp_contactos_por_telefono(&telefono)
+                        .await
+                        .unwrap_or_default();
+                    let (empresa_id, contacto_id, unidad_sugerida) = if contactos.len() == 1 {
+                        let c = &contactos[0];
+                        (Some(c.empresa_id.clone()), Some(c.id.clone()), c.unidad_id.clone())
+                    } else {
+                        (None, None, None)
+                    };
+                    let _ = state
+                        .store
+                        .whatsapp_registrar_mensaje(&WhatsappMensajeInput {
+                            empresa_id: empresa_id.clone(),
+                            contacto_id: contacto_id.clone(),
+                            direccion: "entrante".to_string(),
+                            tipo: tipo_db.clone(),
+                            wamid: wamid.clone(),
+                            referencia,
+                            estado: "recibido".to_string(),
+                        })
+                        .await;
+                    if tipo_db == "imagen" || tipo_db == "documento" {
+                        let media_id = msg
+                            .get(tipo_raw)
+                            .and_then(|m| m.get("id"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        if !media_id.is_empty() {
+                            let st = state.clone();
+                            tokio::spawn(async move {
+                                let cfg2 = st.whatsapp.clone();
+                                match whatsapp::download_media(&cfg2, &media_id).await {
+                                    Ok((bytes, mime)) => {
+                                        if (bytes.len() as u64) > MAX_MEDIA_BYTES {
+                                            tracing::warn!("WhatsApp: medio {media_id} excede el tamaño máximo; se descarta");
+                                            return;
+                                        }
+                                        match whatsapp::guardar_media(&cfg2, &bytes, &mime).await {
+                                            Ok((key, sha)) => {
+                                                let _ = st
+                                                    .store
+                                                    .whatsapp_registrar_comprobante(
+                                                        &WhatsappComprobanteInput {
+                                                            empresa_id,
+                                                            contacto_id,
+                                                            mensaje_wamid: wamid,
+                                                            storage_key: key,
+                                                            mime,
+                                                            tamano_bytes: bytes.len() as i64,
+                                                            sha256: sha,
+                                                            unidad_sugerida,
+                                                        },
+                                                    )
+                                                    .await;
+                                            }
+                                            Err(e) => {
+                                                tracing::warn!("WhatsApp: no se pudo guardar el medio {media_id}: {e:?}")
+                                            }
+                                        }
+                                    }
+                                    Err(e) => {
+                                        tracing::warn!("WhatsApp: no se pudo descargar el medio {media_id}: {e:?}")
+                                    }
+                                }
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(Json(json!({"status": "ok", "procesados": procesados})))
+}
+
+/// POST autenticado: envío de plantilla por WhatsApp a un contacto con opt-in.
+pub async fn send_template(
+    State(state): State<Arc<AppState>>,
+    Path(company_id): Path<String>,
+    headers: HeaderMap,
+    Json(req): Json<SendWhatsappTemplateRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Administrador, Role::Contador])?;
+    if !state.whatsapp.configurado() {
+        return Err(no_configurado());
+    }
+    let telefono = whatsapp::normalizar_telefono(&req.telefono);
+    if telefono.len() < 10 || telefono.len() > 15 {
+        return Err(ApiError::BadRequest("Número de WhatsApp inválido.".into()));
+    }
+    if req.plantilla.trim().is_empty() {
+        return Err(ApiError::BadRequest("La plantilla es obligatoria.".into()));
+    }
+    if req.parametros.len() > 10 {
+        return Err(ApiError::BadRequest("Máximo 10 parámetros por plantilla.".into()));
+    }
+    let contacto = state
+        .store
+        .whatsapp_contactos_por_telefono(&telefono)
+        .await?
+        .into_iter()
+        .find(|c| c.empresa_id == company_id);
+    let contacto = match contacto {
+        Some(c) if c.opt_in => c,
+        _ => {
+            return Err(ApiError::Conflict(
+                "El residente no tiene registrado opt-in de WhatsApp en este conjunto."
+                    .into(),
+            ))
+        }
+    };
+    let idioma = req.idioma.as_deref().unwrap_or("es").to_string();
+    let wamid = whatsapp::send_template(
+        &state.whatsapp,
+        &telefono,
+        req.plantilla.trim(),
+        &idioma,
+        &req.parametros,
+    )
+    .await?;
+    let _ = state
+        .store
+        .whatsapp_registrar_mensaje(&WhatsappMensajeInput {
+            empresa_id: Some(company_id.clone()),
+            contacto_id: Some(contacto.id.clone()),
+            direccion: "saliente".to_string(),
+            tipo: "plantilla".to_string(),
+            wamid: wamid.clone(),
+            referencia: req.referencia.clone(),
+            estado: "enviado".to_string(),
+        })
+        .await;
+    Ok(Json(json!({
+        "wamid": wamid,
+        "telefono": telefono,
+        "plantilla": req.plantilla,
+    })))
+}
+
+/// POST autenticado: registra/actualiza el opt-in de un residente.
+pub async fn upsert_contacto(
+    State(state): State<Arc<AppState>>,
+    Path(company_id): Path<String>,
+    headers: HeaderMap,
+    Json(mut input): Json<WhatsappContactoInput>,
+) -> Result<Json<crate::domain::models::WhatsappContacto>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Administrador, Role::Contador])?;
+    input.empresa_id = company_id.clone();
+    input.telefono = whatsapp::normalizar_telefono(&input.telefono);
+    if input.telefono.len() < 10 || input.telefono.len() > 15 {
+        return Err(ApiError::BadRequest("Número de WhatsApp inválido.".into()));
+    }
+    Ok(Json(state.store.whatsapp_upsert_contacto(&input).await?))
+}
+
+/// GET autenticado: comprobantes recibidos en este conjunto (bandeja de revisión).
+pub async fn list_comprobantes(
+    State(state): State<Arc<AppState>>,
+    Path(company_id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<crate::domain::models::WhatsappComprobante>>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(
+        &company_id,
+        &[
+            Role::Administrador,
+            Role::Contador,
+            Role::Consejo,
+            Role::RevisorFiscal,
+        ],
+    )?;
+    Ok(Json(
+        state.store.whatsapp_listar_comprobantes(&company_id).await?,
+    ))
+}
