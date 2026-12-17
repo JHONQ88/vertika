@@ -2499,6 +2499,14 @@ pub struct AsentarWhatsappComprobanteRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AsignarWhatsappComprobanteRequest {
+    pub company_id: String,
+    #[serde(default)]
+    pub unidad_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WhatsappComprobanteInput {
     pub empresa_id: Option<String>,
     pub contacto_id: Option<String>,

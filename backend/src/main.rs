@@ -596,6 +596,18 @@ fn build_router(state: Arc<AppState>) -> Router {
             "/api/v1/companies/:company_id/whatsapp/comprobantes/:comprobante_id/asentar",
             post(routes::whatsapp::asentar_comprobante),
         )
+        .route(
+            "/api/v1/whatsapp/comprobantes-sin-asignar",
+            get(routes::whatsapp::listar_sin_asignar),
+        )
+        .route(
+            "/api/v1/whatsapp/comprobantes/:comprobante_id/archivo",
+            get(routes::whatsapp::descargar_sin_asignar),
+        )
+        .route(
+            "/api/v1/whatsapp/comprobantes/:comprobante_id/asignar",
+            post(routes::whatsapp::asignar_comprobante),
+        )
         .route("/api/v1/webhooks/inbound-invoice", post(routes::portal::inbound_invoice_webhook))
         .with_state(state)
         .layer(DefaultBodyLimit::max(4 * 1024 * 1024))

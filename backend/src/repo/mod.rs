@@ -4028,6 +4028,37 @@ impl Store {
         }
     }
 
+    pub async fn whatsapp_listar_sin_asignar(
+        &self,
+    ) -> Result<Vec<crate::domain::models::WhatsappComprobante>, ApiError> {
+        match self {
+            Store::Memory(m) => m.whatsapp_listar_sin_asignar().await,
+            Store::Postgres(p) => p.whatsapp_listar_sin_asignar().await,
+        }
+    }
+
+    pub async fn whatsapp_obtener_global(
+        &self,
+        comprobante_id: &str,
+    ) -> Result<Option<crate::domain::models::WhatsappComprobante>, ApiError> {
+        match self {
+            Store::Memory(m) => m.whatsapp_obtener_global(comprobante_id).await,
+            Store::Postgres(p) => p.whatsapp_obtener_global(comprobante_id).await,
+        }
+    }
+
+    pub async fn whatsapp_asignar(
+        &self,
+        empresa_id: &str,
+        comprobante_id: &str,
+        unidad_id: Option<&str>,
+    ) -> Result<crate::domain::models::WhatsappComprobante, ApiError> {
+        match self {
+            Store::Memory(m) => m.whatsapp_asignar(empresa_id, comprobante_id, unidad_id).await,
+            Store::Postgres(p) => p.whatsapp_asignar(empresa_id, comprobante_id, unidad_id).await,
+        }
+    }
+
     pub async fn whatsapp_marcar_asentado(
         &self,
         empresa_id: &str,

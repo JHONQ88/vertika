@@ -247,6 +247,94 @@ impl PostgresRepo {
         }
     }
 
+    pub async fn whatsapp_listar_sin_asignar(
+        &self,
+    ) -> Result<Vec<WhatsappComprobante>, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
+        let rows = sqlx::query(
+            "SELECT id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, estado, unidad_sugerida, comprobante_rc_id, pago_reportado_id, unidad_confirmada_id, creado_en
+               FROM whatsapp_comprobantes
+              WHERE copropiedad_id IS NULL
+              ORDER BY creado_en DESC
+              LIMIT 200",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for r in &rows {
+            out.push(comprobante_desde(r, None)?);
+        }
+        Ok(out)
+    }
+
+    pub async fn whatsapp_obtener_global(
+        &self,
+        comprobante_id: &str,
+    ) -> Result<Option<WhatsappComprobante>, ApiError> {
+        let id = Uuid::parse_str(comprobante_id)
+            .map_err(|_| ApiError::NotFound("Comprobante no encontrado.".into()))?;
+        let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
+        let row = sqlx::query(
+            "SELECT id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, estado, unidad_sugerida, comprobante_rc_id, pago_reportado_id, unidad_confirmada_id, creado_en
+               FROM whatsapp_comprobantes
+              WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        match row {
+            Some(r) => Ok(Some(comprobante_desde(&r, None)?)),
+            None => Ok(None),
+        }
+    }
+
+    pub async fn whatsapp_asignar(
+        &self,
+        empresa_id: &str,
+        comprobante_id: &str,
+        unidad_id: Option<&str>,
+    ) -> Result<WhatsappComprobante, ApiError> {
+        let id = Uuid::parse_str(comprobante_id)
+            .map_err(|_| ApiError::NotFound("Comprobante no encontrado.".into()))?;
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, empresa_id).await?;
+        let row = sqlx::query(
+            "UPDATE whatsapp_comprobantes
+                SET copropiedad_id = $2,
+                    unidad_sugerida = COALESCE($3, unidad_sugerida),
+                    actualizado_en = now()
+              WHERE id = $1 AND copropiedad_id IS NULL
+              RETURNING id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, estado, unidad_sugerida, comprobante_rc_id, pago_reportado_id, unidad_confirmada_id, creado_en",
+        )
+        .bind(id)
+        .bind(company.uuid)
+        .bind(unidad_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(r) = row {
+            tx.commit().await?;
+            return comprobante_desde(&r, Some(company.slug.clone()));
+        }
+        let existe = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM whatsapp_comprobantes WHERE id = $1)",
+        )
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        if existe {
+            Err(ApiError::Conflict(
+                "Este comprobante ya está asignado a un conjunto.".into(),
+            ))
+        } else {
+            Err(ApiError::NotFound("Comprobante no encontrado.".into()))
+        }
+    }
+
     pub async fn whatsapp_marcar_asentado(
         &self,
         empresa_id: &str,

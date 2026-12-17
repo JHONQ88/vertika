@@ -25,6 +25,7 @@ import {
 import { fmtMoney } from '../domain/format';
 import { etiquetaRol, type ToastData } from '../ui-types';
 import { Badge, Btn, Logo, Modal, Stat, ViewHeader } from '../components/ui';
+import { SinAsignarWhatsapp } from './SinAsignarWhatsapp';
 
 type ConsoleTab = 'resumen' | 'planes' | 'usuarios' | 'copropiedades' | 'operacion';
 
@@ -929,6 +930,10 @@ export function AdminPanel({
 
       {data && tab === 'resumen' && (
         <>
+          <SinAsignarWhatsapp
+            empresas={data.copropiedades.map((c) => ({ id: c.id, label: c.nombreCorto }))}
+            toast={toast}
+          />
           <div className="stat-grid">
             <Stat
               label="MRR Propiedades"

@@ -9,8 +9,9 @@
 use crate::{
     auth::Role,
     domain::models::{
-        AsentarWhatsappComprobanteRequest, ReportPaymentRequest, SendWhatsappTemplateRequest,
-        WhatsappComprobanteInput, WhatsappContactoInput, WhatsappMensajeInput,
+        AsentarWhatsappComprobanteRequest, AsignarWhatsappComprobanteRequest,
+        ReportPaymentRequest, SendWhatsappTemplateRequest, WhatsappComprobanteInput,
+        WhatsappContactoInput, WhatsappMensajeInput,
     },
     error::ApiError,
     extract_verified_auth,
@@ -445,4 +446,71 @@ pub async fn descargar_comprobante(
         )
         .body(Body::from(bytes))
         .map_err(|_| ApiError::Internal("No se pudo preparar el archivo del comprobante.".into()))
+}
+
+/// GET solo SUPER_ADMIN: comprobantes sin asignar (teléfono no registrado en
+/// ningún conjunto, o registrado en varios). Bandeja global de plataforma.
+pub async fn listar_sin_asignar(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<crate::domain::models::WhatsappComprobante>>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_super_admin()?;
+    Ok(Json(state.store.whatsapp_listar_sin_asignar().await?))
+}
+
+/// GET solo SUPER_ADMIN: archivo de un comprobante sin asignar.
+pub async fn descargar_sin_asignar(
+    State(state): State<Arc<AppState>>,
+    Path(comprobante_id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_super_admin()?;
+    let comp = state
+        .store
+        .whatsapp_obtener_global(&comprobante_id)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("Comprobante no encontrado.".into()))?;
+    let (bytes, mime_detectado) = whatsapp::leer_media(&state.whatsapp, &comp.storage_key).await?;
+    let mime = if comp.mime.trim().is_empty() {
+        mime_detectado
+    } else {
+        comp.mime.clone()
+    };
+    let content_type =
+        HeaderValue::from_str(&mime).unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream"));
+    Response::builder()
+        .header(header::CONTENT_TYPE, content_type)
+        .header(
+            header::CONTENT_DISPOSITION,
+            format!("inline; filename=\"{}\"", comp.storage_key),
+        )
+        .body(Body::from(bytes))
+        .map_err(|_| ApiError::Internal("No se pudo preparar el archivo del comprobante.".into()))
+}
+
+/// POST solo SUPER_ADMIN: asigna un comprobante huérfano a un conjunto (y
+/// unidad sugerida); desde ahí aparece en la bandeja Cartera de ese conjunto.
+pub async fn asignar_comprobante(
+    State(state): State<Arc<AppState>>,
+    Path(comprobante_id): Path<String>,
+    headers: HeaderMap,
+    Json(req): Json<AsignarWhatsappComprobanteRequest>,
+) -> Result<Json<crate::domain::models::WhatsappComprobante>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_super_admin()?;
+    if req.company_id.trim().is_empty() {
+        return Err(ApiError::BadRequest("El conjunto destino es obligatorio.".into()));
+    }
+    Ok(Json(
+        state
+            .store
+            .whatsapp_asignar(
+                req.company_id.trim(),
+                &comprobante_id,
+                req.unidad_id.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()),
+            )
+            .await?,
+    ))
 }

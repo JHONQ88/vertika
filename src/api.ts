@@ -1883,6 +1883,33 @@ export async function asentarComprobanteWhatsappApi(
   );
 }
 
+/// Bandeja global de plataforma (solo SUPER_ADMIN): comprobantes sin asignar.
+export async function listarComprobantesSinAsignarApi(): Promise<WhatsappComprobanteApi[]> {
+  return request<WhatsappComprobanteApi[]>('/api/v1/whatsapp/comprobantes-sin-asignar');
+}
+
+export async function descargarComprobanteSinAsignarApi(comprobanteId: string): Promise<Blob> {
+  const token = getAuthToken();
+  const res = await fetch(
+    `${API_URL}/api/v1/whatsapp/comprobantes/${encodeURIComponent(comprobanteId)}/archivo`,
+    { headers: token ? { Authorization: `Bearer ${token}` } : {} },
+  );
+  if (!res.ok) {
+    throw new ApiError(res.status, 'No se pudo cargar el archivo del comprobante.');
+  }
+  return res.blob();
+}
+
+export async function asignarComprobanteWhatsappApi(
+  comprobanteId: string,
+  payload: { companyId: string; unidadId?: string },
+): Promise<WhatsappComprobanteApi> {
+  return request<WhatsappComprobanteApi>(
+    `/api/v1/whatsapp/comprobantes/${encodeURIComponent(comprobanteId)}/asignar`,
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+}
+
 export interface PlacetoPayTestResult {
   ok: boolean;
   configured: boolean;

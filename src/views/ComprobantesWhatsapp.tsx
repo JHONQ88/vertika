@@ -202,7 +202,28 @@ export function ComprobantesWhatsapp({ empresaId, unidades, puedeAsentar, toast,
     );
   }
 
-  if (!cargando && recibidos.length === 0 && asentados.length === 0) return null;
+  if (!cargando && recibidos.length === 0 && asentados.length === 0) {
+    return (
+      <div
+        style={{
+          border: '1px solid var(--line)',
+          background: 'var(--surface-2)',
+          borderRadius: 10,
+          padding: '12px 14px',
+          marginBottom: 14,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 4,
+        }}
+      >
+        <strong style={{ fontSize: 14 }}>Comprobantes de WhatsApp</strong>
+        <span style={{ fontSize: 12.5, color: 'var(--muted)' }}>
+          Sin comprobantes recibidos en este conjunto todavía. Los que lleguen de teléfonos no
+          registrados quedan en la bandeja global de plataforma hasta que se asignen a un conjunto.
+        </span>
+      </div>
+    );
+  }
 
   const opcionesUnidad = [...unidades].sort((a, b) =>
     `${a.torre} ${a.numero}`.localeCompare(`${b.torre} ${b.numero}`),

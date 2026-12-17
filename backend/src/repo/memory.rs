@@ -2813,6 +2813,48 @@ impl MemoryRepo {
             .cloned())
     }
 
+    pub async fn whatsapp_listar_sin_asignar(
+        &self,
+    ) -> Result<Vec<WhatsappComprobante>, ApiError> {
+        let v = self.whatsapp_comprobantes.read().await;
+        Ok(v.iter()
+            .filter(|c| c.empresa_id.is_none())
+            .rev()
+            .cloned()
+            .collect())
+    }
+
+    pub async fn whatsapp_obtener_global(
+        &self,
+        comprobante_id: &str,
+    ) -> Result<Option<WhatsappComprobante>, ApiError> {
+        let v = self.whatsapp_comprobantes.read().await;
+        Ok(v.iter().find(|c| c.id == comprobante_id).cloned())
+    }
+
+    pub async fn whatsapp_asignar(
+        &self,
+        empresa_id: &str,
+        comprobante_id: &str,
+        unidad_id: Option<&str>,
+    ) -> Result<WhatsappComprobante, ApiError> {
+        let mut v = self.whatsapp_comprobantes.write().await;
+        let found = v
+            .iter_mut()
+            .find(|c| c.id == comprobante_id)
+            .ok_or_else(|| ApiError::NotFound("Comprobante no encontrado.".into()))?;
+        if found.empresa_id.is_some() {
+            return Err(ApiError::Conflict(
+                "Este comprobante ya está asignado a un conjunto.".into(),
+            ));
+        }
+        found.empresa_id = Some(empresa_id.to_string());
+        if let Some(u) = unidad_id.filter(|s| !s.trim().is_empty()) {
+            found.unidad_sugerida = Some(u.to_string());
+        }
+        Ok(found.clone())
+    }
+
     pub async fn whatsapp_marcar_asentado(
         &self,
         empresa_id: &str,
