@@ -19,6 +19,7 @@ import { acciones, bootstrapSinLibros, DATOS, esPeriodoBloqueado, tienePermiso, 
 import type { EtapaCobro } from '../domain/types';
 import type { VistaProps } from '../ui-types';
 import { ImportarCsvModal } from '../components/ImportarCsvModal';
+import { ComprobantesWhatsapp } from './ComprobantesWhatsapp';
 import { BotonMostrarMas } from '../components/PaginacionTabla';
 import { FILAS_POR_PAGINA, paginarFilas, siguienteLimite } from '../domain/paginacion';
 import { Badge, Btn, Chip, Empty, Modal, Stat, Toggle, ViewHeader } from '../components/ui';
@@ -58,6 +59,11 @@ export function Cartera(props: VistaProps) {
   // La compuerta espeja la API (roles Contador/Admin + cobrar_cuotas), no la de causación.
   const puedeVerificarPagos =
     apiEnabled && puedeFuncion(auth.user.rol, 'cobrar_cuotas', empresa.id);
+  // Comprobantes de WhatsApp: mismos roles que el endpoint de listado en el
+  // servidor (Admin/Contador asientan; Consejo/Revisor solo ven).
+  const puedeVerWa =
+    puedeVerificarPagos ||
+    (apiEnabled && (auth.user.rol === 'CONSEJO' || auth.user.rol === 'REVISOR_FISCAL'));
   const [pagosPendientes, setPagosPendientes] = useState<PagoReportadoApi[]>([]);
   const [verificandoId, setVerificandoId] = useState<string | null>(null);
   const [motivoRechazo, setMotivoRechazo] = useState<Record<string, string>>({});
@@ -700,6 +706,16 @@ export function Cartera(props: VistaProps) {
             );
           })}
         </div>
+      )}
+
+      {puedeVerWa && (
+        <ComprobantesWhatsapp
+          empresaId={empresa.id}
+          unidades={DATOS.units.filter((u) => u.empresaId === empresa.id)}
+          puedeAsentar={puedeVerificarPagos}
+          toast={toast}
+          onAsentado={() => refrescarCarteraServidor()}
+        />
       )}
 
       {sinLibros && errorCarteraApi && (

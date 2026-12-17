@@ -35,6 +35,9 @@ fn comprobante_desde(
         sha256: r.try_get("sha256")?,
         estado: r.try_get("estado")?,
         unidad_sugerida: r.try_get("unidad_sugerida")?,
+        comprobante_rc_id: r.try_get("comprobante_rc_id").unwrap_or(None),
+        pago_reportado_id: r.try_get("pago_reportado_id").unwrap_or(None),
+        unidad_confirmada_id: r.try_get("unidad_confirmada_id").unwrap_or(None),
         creado_en: r.try_get::<DateTime<Utc>, _>("creado_en")?.to_rfc3339(),
     })
 }
@@ -167,7 +170,7 @@ impl PostgresRepo {
             "INSERT INTO whatsapp_comprobantes (id, copropiedad_id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, unidad_sugerida)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
              ON CONFLICT (mensaje_wamid) DO NOTHING
-             RETURNING id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, estado, unidad_sugerida, creado_en",
+             RETURNING id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, estado, unidad_sugerida, comprobante_rc_id, pago_reportado_id, unidad_confirmada_id, creado_en",
         )
         .bind(Uuid::new_v4())
         .bind(copropiedad_id)
@@ -185,7 +188,7 @@ impl PostgresRepo {
             return comprobante_desde(&row, slug);
         }
         let row = sqlx::query(
-            "SELECT id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, estado, unidad_sugerida, creado_en
+            "SELECT id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, estado, unidad_sugerida, comprobante_rc_id, pago_reportado_id, unidad_confirmada_id, creado_en
                FROM whatsapp_comprobantes WHERE mensaje_wamid = $1",
         )
         .bind(&input.mensaje_wamid)
@@ -202,7 +205,7 @@ impl PostgresRepo {
         let mut tx = self.db.pool.begin().await?;
         let company = Self::resolve_company_tx(&mut tx, empresa_id).await?;
         let rows = sqlx::query(
-            "SELECT id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, estado, unidad_sugerida, creado_en
+            "SELECT id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, estado, unidad_sugerida, comprobante_rc_id, pago_reportado_id, unidad_confirmada_id, creado_en
                FROM whatsapp_comprobantes
               WHERE copropiedad_id = $1
               ORDER BY creado_en DESC
@@ -229,7 +232,7 @@ impl PostgresRepo {
         let mut tx = self.db.pool.begin().await?;
         let company = Self::resolve_company_tx(&mut tx, empresa_id).await?;
         let row = sqlx::query(
-            "SELECT id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, estado, unidad_sugerida, creado_en
+            "SELECT id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, estado, unidad_sugerida, comprobante_rc_id, pago_reportado_id, unidad_confirmada_id, creado_en
                FROM whatsapp_comprobantes
               WHERE copropiedad_id = $1 AND id = $2",
         )
@@ -241,6 +244,53 @@ impl PostgresRepo {
         match row {
             Some(r) => Ok(Some(comprobante_desde(&r, Some(company.slug.clone()))?)),
             None => Ok(None),
+        }
+    }
+
+    pub async fn whatsapp_marcar_asentado(
+        &self,
+        empresa_id: &str,
+        comprobante_id: &str,
+        comprobante_rc_id: Option<&str>,
+        pago_reportado_id: Option<&str>,
+        unidad_confirmada_id: Option<&str>,
+    ) -> Result<WhatsappComprobante, ApiError> {
+        let id = Uuid::parse_str(comprobante_id)
+            .map_err(|_| ApiError::NotFound("Comprobante no encontrado.".into()))?;
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, empresa_id).await?;
+        let row = sqlx::query(
+            "UPDATE whatsapp_comprobantes
+                SET estado = 'asentado', comprobante_rc_id = $3, pago_reportado_id = $4,
+                    unidad_confirmada_id = $5, actualizado_en = now()
+              WHERE copropiedad_id = $1 AND id = $2 AND estado = 'recibido'
+              RETURNING id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, estado, unidad_sugerida, comprobante_rc_id, pago_reportado_id, unidad_confirmada_id, creado_en",
+        )
+        .bind(company.uuid)
+        .bind(id)
+        .bind(comprobante_rc_id)
+        .bind(pago_reportado_id)
+        .bind(unidad_confirmada_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(r) = row {
+            tx.commit().await?;
+            return comprobante_desde(&r, Some(company.slug.clone()));
+        }
+        let existe = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM whatsapp_comprobantes WHERE copropiedad_id = $1 AND id = $2)",
+        )
+        .bind(company.uuid)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        if existe {
+            Err(ApiError::Conflict(
+                "Este comprobante ya no está en estado recibido (ya fue asentado o descartado).".into(),
+            ))
+        } else {
+            Err(ApiError::NotFound("Comprobante no encontrado.".into()))
         }
     }
 }

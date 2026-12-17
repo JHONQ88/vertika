@@ -9,8 +9,8 @@
 use crate::{
     auth::Role,
     domain::models::{
-        SendWhatsappTemplateRequest, WhatsappComprobanteInput, WhatsappContactoInput,
-        WhatsappMensajeInput,
+        AsentarWhatsappComprobanteRequest, ReportPaymentRequest, SendWhatsappTemplateRequest,
+        WhatsappComprobanteInput, WhatsappContactoInput, WhatsappMensajeInput,
     },
     error::ApiError,
     extract_verified_auth,
@@ -319,6 +319,93 @@ pub async fn list_comprobantes(
     Ok(Json(
         state.store.whatsapp_listar_comprobantes(&company_id).await?,
     ))
+}
+
+/// POST autenticado: asienta un comprobante de WhatsApp creando el pago
+/// reportado (con la unidad/monto confirmados por el administrador) y su
+/// Recibo de Caja. Reutiliza el flujo «Ya pagué»: reportar + aprobar.
+/// La referencia por defecto WA-<sha256> impide asentar dos veces el mismo
+/// archivo (reportar_pago rechaza referencias ya aprobadas).
+pub async fn asentar_comprobante(
+    State(state): State<Arc<AppState>>,
+    Path((company_id, comprobante_id)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(req): Json<AsentarWhatsappComprobanteRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Administrador, Role::Contador])?;
+    let comp = state
+        .store
+        .whatsapp_obtener_comprobante(&company_id, &comprobante_id)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("Comprobante no encontrado.".into()))?;
+    if comp.estado == "asentado" {
+        return Err(ApiError::Conflict(
+            "Este comprobante ya fue asentado.".into(),
+        ));
+    }
+    if comp.estado != "recibido" {
+        return Err(ApiError::Conflict(
+            "Este comprobante no está en estado recibido.".into(),
+        ));
+    }
+    if req.unidad_id.trim().is_empty() {
+        return Err(ApiError::BadRequest("La unidad es obligatoria.".into()));
+    }
+    if req.monto <= rust_decimal::Decimal::ZERO {
+        return Err(ApiError::BadRequest("El monto debe ser mayor a cero.".into()));
+    }
+    let referencia = req
+        .referencia
+        .as_deref()
+        .map(|r| r.trim().to_string())
+        .filter(|r| !r.is_empty())
+        .unwrap_or_else(|| {
+            let n = comp.sha256.len().min(12);
+            format!("WA-{}", comp.sha256[..n].to_uppercase())
+        });
+    let pago = state
+        .store
+        .reportar_pago(
+            &company_id,
+            req.unidad_id.trim(),
+            ReportPaymentRequest {
+                monto: req.monto,
+                referencia,
+                fecha_pago: req.fecha_pago.unwrap_or_default(),
+                canal_pago: req
+                    .canal_pago
+                    .unwrap_or_else(|| "TRANSFERENCIA".to_string()),
+                nota: format!(
+                    "Comprobante WhatsApp · wamid {} · sha256 {}",
+                    comp.mensaje_wamid,
+                    &comp.sha256[..comp.sha256.len().min(12)]
+                ),
+                comprobante_base64: String::new(),
+            },
+        )
+        .await?;
+    let aprobado = state
+        .store
+        .aprobar_pago_reportado(&company_id, &pago.id, &ctx.actor_label())
+        .await?;
+    let rc_id = aprobado.comprobante_rc_id.clone();
+    state
+        .store
+        .whatsapp_marcar_asentado(
+            &company_id,
+            &comp.id,
+            rc_id.as_deref(),
+            Some(&pago.id),
+            Some(req.unidad_id.trim()),
+        )
+        .await?;
+    Ok(Json(json!({
+        "comprobanteId": comp.id,
+        "pagoReportadoId": pago.id,
+        "comprobanteRcId": rc_id,
+        "estado": "asentado",
+    })))
 }
 
 /// GET autenticado: archivo del comprobante (R2 privado o disco local de respaldo).

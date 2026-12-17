@@ -4027,4 +4027,36 @@ impl Store {
             Store::Postgres(p) => p.whatsapp_obtener_comprobante(empresa_id, comprobante_id).await,
         }
     }
+
+    pub async fn whatsapp_marcar_asentado(
+        &self,
+        empresa_id: &str,
+        comprobante_id: &str,
+        comprobante_rc_id: Option<&str>,
+        pago_reportado_id: Option<&str>,
+        unidad_confirmada_id: Option<&str>,
+    ) -> Result<crate::domain::models::WhatsappComprobante, ApiError> {
+        match self {
+            Store::Memory(m) => {
+                m.whatsapp_marcar_asentado(
+                    empresa_id,
+                    comprobante_id,
+                    comprobante_rc_id,
+                    pago_reportado_id,
+                    unidad_confirmada_id,
+                )
+                .await
+            }
+            Store::Postgres(p) => {
+                p.whatsapp_marcar_asentado(
+                    empresa_id,
+                    comprobante_id,
+                    comprobante_rc_id,
+                    pago_reportado_id,
+                    unidad_confirmada_id,
+                )
+                .await
+            }
+        }
+    }
 }

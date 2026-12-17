@@ -2781,6 +2781,9 @@ impl MemoryRepo {
             sha256: input.sha256.clone(),
             estado: "recibido".to_string(),
             unidad_sugerida: input.unidad_sugerida.clone(),
+            comprobante_rc_id: None,
+            pago_reportado_id: None,
+            unidad_confirmada_id: None,
             creado_en: chrono::Utc::now().to_rfc3339(),
         };
         v.push(nuevo.clone());
@@ -2808,6 +2811,32 @@ impl MemoryRepo {
         Ok(v.iter()
             .find(|c| c.empresa_id.as_deref() == Some(empresa_id) && c.id == comprobante_id)
             .cloned())
+    }
+
+    pub async fn whatsapp_marcar_asentado(
+        &self,
+        empresa_id: &str,
+        comprobante_id: &str,
+        comprobante_rc_id: Option<&str>,
+        pago_reportado_id: Option<&str>,
+        unidad_confirmada_id: Option<&str>,
+    ) -> Result<WhatsappComprobante, ApiError> {
+        let mut v = self.whatsapp_comprobantes.write().await;
+        let found = v
+            .iter_mut()
+            .find(|c| c.empresa_id.as_deref() == Some(empresa_id) && c.id == comprobante_id)
+            .ok_or_else(|| ApiError::NotFound("Comprobante no encontrado.".into()))?;
+        if found.estado != "recibido" {
+            return Err(ApiError::Conflict(
+                "Este comprobante ya no está en estado recibido (ya fue asentado o descartado)."
+                    .into(),
+            ));
+        }
+        found.estado = "asentado".to_string();
+        found.comprobante_rc_id = comprobante_rc_id.map(|s| s.to_string());
+        found.pago_reportado_id = pago_reportado_id.map(|s| s.to_string());
+        found.unidad_confirmada_id = unidad_confirmada_id.map(|s| s.to_string());
+        Ok(found.clone())
     }
 
     pub async fn list_puc(&self, _company_id: Option<&str>) -> Result<Vec<LedgerAccount>, ApiError> {

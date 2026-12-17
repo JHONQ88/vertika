@@ -2475,7 +2475,26 @@ pub struct WhatsappComprobante {
     pub sha256: String,
     pub estado: String,
     pub unidad_sugerida: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comprobante_rc_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pago_reportado_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unidad_confirmada_id: Option<String>,
     pub creado_en: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AsentarWhatsappComprobanteRequest {
+    pub unidad_id: String,
+    pub monto: Decimal,
+    #[serde(default)]
+    pub fecha_pago: Option<String>,
+    #[serde(default)]
+    pub referencia: Option<String>,
+    #[serde(default)]
+    pub canal_pago: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

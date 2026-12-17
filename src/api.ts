@@ -1817,6 +1817,72 @@ export async function rechazarPagoReportadoApi(
   );
 }
 
+export interface WhatsappComprobanteApi {
+  id: string;
+  empresaId?: string | null;
+  contactoId?: string | null;
+  mensajeWamid: string;
+  storageKey: string;
+  mime: string;
+  tamanoBytes: number;
+  sha256: string;
+  estado: string;
+  unidadSugerida?: string | null;
+  comprobanteRcId?: string | null;
+  pagoReportadoId?: string | null;
+  unidadConfirmadaId?: string | null;
+  creadoEn: string;
+}
+
+export async function listarComprobantesWhatsappApi(
+  companyId: string,
+): Promise<WhatsappComprobanteApi[]> {
+  return request<WhatsappComprobanteApi[]>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/whatsapp/comprobantes`,
+  );
+}
+
+export async function descargarComprobanteWhatsappApi(
+  companyId: string,
+  comprobanteId: string,
+): Promise<Blob> {
+  const token = getAuthToken();
+  const res = await fetch(
+    `${API_URL}/api/v1/companies/${encodeURIComponent(companyId)}/whatsapp/comprobantes/${encodeURIComponent(comprobanteId)}/archivo`,
+    { headers: token ? { Authorization: `Bearer ${token}` } : {} },
+  );
+  if (!res.ok) {
+    throw new ApiError(res.status, 'No se pudo cargar el archivo del comprobante.');
+  }
+  return res.blob();
+}
+
+export interface AsentarWhatsappPayload {
+  unidadId: string;
+  monto: number;
+  fechaPago?: string;
+  referencia?: string;
+  canalPago?: string;
+}
+
+export interface AsentarWhatsappResponse {
+  comprobanteId: string;
+  pagoReportadoId: string;
+  comprobanteRcId?: string | null;
+  estado: string;
+}
+
+export async function asentarComprobanteWhatsappApi(
+  companyId: string,
+  comprobanteId: string,
+  payload: AsentarWhatsappPayload,
+): Promise<AsentarWhatsappResponse> {
+  return request<AsentarWhatsappResponse>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/whatsapp/comprobantes/${encodeURIComponent(comprobanteId)}/asentar`,
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+}
+
 export interface PlacetoPayTestResult {
   ok: boolean;
   configured: boolean;
