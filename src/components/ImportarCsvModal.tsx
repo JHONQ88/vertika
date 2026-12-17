@@ -44,9 +44,10 @@ import {
   type VehiculoCsvRow,
 } from '../domain/csvImport';
 import { CUENTAS } from '../domain/puc';
+import { cartera } from '../domain/engine';
 import { compararImportacionRubros } from '../domain/presupuestoImport';
 import { fmtMoney } from '../domain/format';
-import { acciones, rubrosDe, tercerosDe, unidadesDe } from '../store';
+import { acciones, DATOS, rubrosDe, tercerosDe, unidadesDe } from '../store';
 import { ApiError } from '../api';
 import type { Copropiedad, EstadoApp } from '../domain/types';
 import type { ToastData } from '../ui-types';
@@ -306,6 +307,21 @@ export function ImportarCsvModal({
     return canales;
   }, [recaudosParsed, estado.comprobantes, empresa.id]);
 
+  const recaudosSobrepagosCount = useMemo(() => {
+    if (!recaudosParsed || recaudosParsed.rows.length === 0) return 0;
+    const unidades = unidadesDe(estado);
+    const filasCartera = cartera(estado.comprobantes, empresa, unidades, DATOS.terceros, estado.periodo);
+    const saldoPorUnidad = new Map(filasCartera.map((f) => [f.unidad.id, Math.max(0, Math.round(f.saldo))]));
+    let count = 0;
+    for (const r of recaudosParsed.rows) {
+      const m = matchUnidadCodigo(unidades, r.codigoUnidad);
+      if (!m) continue;
+      const saldoActual = saldoPorUnidad.get(m.id) ?? 0;
+      if (Math.round(r.valorRecaudado) > saldoActual) count += 1;
+    }
+    return count;
+  }, [recaudosParsed, estado, empresa]);
+
   const rubrosParsed = useMemo<RubrosParseResult | null>(() => {
     if (kind !== 'rubros') return null;
     if (xlsxSheets && xlsxSheets.length > 0) {
@@ -347,6 +363,7 @@ export function ImportarCsvModal({
   const parsed = useMemo(() => {
     if (
       kind === 'unidades' ||
+      kind === 'vehiculos' ||
       kind === 'operacion' ||
       kind === 'recaudos' ||
       kind === 'rubros' ||
@@ -1824,6 +1841,11 @@ export function ImportarCsvModal({
               {recaudosDuplicadosPrevios > 0 && (
                 <Badge tone="warn">
                   {recaudosDuplicadosPrevios} referencia(s) ya conciliadas (se omitirán)
+                </Badge>
+              )}
+              {recaudosSobrepagosCount > 0 && (
+                <Badge tone="warn">
+                  {recaudosSobrepagosCount} fila(s) superan el saldo actual (quedarán como saldo a favor)
                 </Badge>
               )}
               {recaudosParsed.errors.length > 0 && (

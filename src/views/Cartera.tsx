@@ -152,6 +152,8 @@ export function Cartera(props: VistaProps) {
   const [rcFecha, setRcFecha] = useState(hoyISO());
   const [rcRef, setRcRef] = useState('');
   const [rcGuardando, setRcGuardando] = useState(false);
+  const [rcConfirmSobrepago, setRcConfirmSobrepago] = useState(false);
+  const [errorCausar, setErrorCausar] = useState<string | null>(null);
 
   // Conciliación masiva de recaudos + gestión de cobro prejurídico
   const [modalImportarRecaudos, setModalImportarRecaudos] = useState(false);
@@ -318,6 +320,7 @@ export function Cartera(props: VistaProps) {
 
   const ejecutarCausacion = async () => {
     setCausando(true);
+    setErrorCausar(null);
     try {
       const res = await acciones.causarExpensasMes(estado.periodo, incluirMora);
       if (res.ok) {
@@ -325,6 +328,7 @@ export function Cartera(props: VistaProps) {
         setModalCausar(false);
         refrescarCarteraServidor();
       } else {
+        setErrorCausar(res.error ?? 'No se pudo generar el cobro del mes.');
         toast({ tone: 'error', title: 'No se pudo causar', msg: res.error });
       }
     } finally {
@@ -339,6 +343,7 @@ export function Cartera(props: VistaProps) {
     setRcBanco('111005');
     setRcFecha(hoyISO());
     setRcRef(`BREB-${f.unidad.torre}-${f.unidad.numero}`);
+    setRcConfirmSobrepago(false);
   };
 
   const registrarPagoRc = async (e: React.FormEvent) => {
@@ -348,6 +353,12 @@ export function Cartera(props: VistaProps) {
     const descuento = Math.max(0, Math.round(Number(rcDescuento) || 0));
     if (valor <= 0) {
       toast({ tone: 'error', title: 'Valor inválido', msg: 'El pago debe ser mayor a $ 0.' });
+      return;
+    }
+    const totalAbono = valor + descuento;
+    const saldoPendiente = Math.max(0, Math.round(rcFila.saldo));
+    if (totalAbono > saldoPendiente && !rcConfirmSobrepago) {
+      setRcConfirmSobrepago(true);
       return;
     }
     const pagadorId = rcFila.arrendatario?.id || rcFila.propietario?.id;
@@ -805,10 +816,22 @@ export function Cartera(props: VistaProps) {
                   <td className="num">{fmtMoney(cuotaMensual(empresa, f.unidad))}</td>
                   <td className="num">{fmtMoney(f.cargado)}</td>
                   <td className="num">{fmtMoney(f.pagado)}</td>
-                  <td className={`num ${f.saldo > 0 ? 'text-warn' : 'text-ok'}`}>{fmtMoney(f.saldo)}</td>
+                  <td className={`num ${f.saldo > 0 ? 'text-warn' : 'text-ok'}`}>
+                    {f.saldo < 0 ? (
+                      <span title="Saldo a favor del copropietario">
+                        A favor {fmtMoney(Math.abs(f.saldo))}
+                      </span>
+                    ) : (
+                      fmtMoney(f.saldo)
+                    )}
+                  </td>
                   <td>{f.diasVencido > 0 ? `${f.diasVencido} días` : '—'}</td>
                   <td>
-                    {f.estado === 'AL_DIA' && <Badge tone="ok">Paz y salvo</Badge>}
+                    {f.estado === 'AL_DIA' && (
+                      <Badge tone={f.saldo < 0 ? 'info' : 'ok'}>
+                        {f.saldo < 0 ? 'Saldo a favor' : 'Paz y salvo'}
+                      </Badge>
+                    )}
                     {f.estado === 'EN_MORA' && <Badge tone="error">En mora</Badge>}
                     {f.estado === 'POR_VENCER' && <Badge tone="warn">Por vencer</Badge>}
                     {f.estado === 'CONGELADA' && <Badge tone="info">Congelada</Badge>}
@@ -823,7 +846,7 @@ export function Cartera(props: VistaProps) {
                   </td>
                   <td>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      {puedeEnviarCobros && (
+                      {puedeEnviarCobros && f.saldo > 0 && (
                         <Btn size="xs" variant="outline" onClick={() => void abrirModalCobro(f)}>
                           Cobro / Link
                         </Btn>
@@ -1015,8 +1038,30 @@ export function Cartera(props: VistaProps) {
             </div>
           </div>
         </div>
+        {errorCausar && (
+          <div
+            role="alert"
+            style={{
+              margin: '0 0 12px',
+              padding: '9px 12px',
+              borderRadius: 8,
+              border: '1px solid #FCA5A5',
+              background: '#FEF2F2',
+              color: '#991B1B',
+              fontSize: 12.5,
+            }}
+          >
+            {errorCausar}
+          </div>
+        )}
         <div className="cierre-acciones" style={{ justifyContent: 'flex-end' }}>
-          <Btn variant="ghost" onClick={() => setModalCausar(false)}>
+          <Btn
+            variant="ghost"
+            onClick={() => {
+              setErrorCausar(null);
+              setModalCausar(false);
+            }}
+          >
             Cancelar
           </Btn>
           <Btn variant="primary" icon="check" onClick={() => void ejecutarCausacion()} disabled={causando}>
@@ -1042,7 +1087,10 @@ export function Cartera(props: VistaProps) {
                   min={1}
                   required
                   value={rcValor}
-                  onChange={(e) => setRcValor(e.target.value)}
+                  onChange={(e) => {
+                    setRcValor(e.target.value);
+                    setRcConfirmSobrepago(false);
+                  }}
                 />
               </label>
               <label className="field">
@@ -1051,7 +1099,10 @@ export function Cartera(props: VistaProps) {
                   type="number"
                   min={0}
                   value={rcDescuento}
-                  onChange={(e) => setRcDescuento(e.target.value)}
+                  onChange={(e) => {
+                    setRcDescuento(e.target.value);
+                    setRcConfirmSobrepago(false);
+                  }}
                 />
               </label>
             </div>
@@ -1086,12 +1137,39 @@ export function Cartera(props: VistaProps) {
                 <input value={rcRef} onChange={(e) => setRcRef(e.target.value)} placeholder="Transferencia / consignación" />
               </label>
             </div>
+            {rcConfirmSobrepago && (() => {
+              const totalAbono = (Math.round(Number(rcValor) || 0)) + Math.max(0, Math.round(Number(rcDescuento) || 0));
+              const saldoPendiente = Math.max(0, Math.round(rcFila.saldo));
+              const excedente = Math.max(0, totalAbono - saldoPendiente);
+              return (
+                <div
+                  role="alert"
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 8,
+                    border: '1px solid #FDE68A',
+                    background: '#FFFBEB',
+                    color: '#92400E',
+                    fontSize: 12.5,
+                    lineHeight: 1.45,
+                  }}
+                >
+                  <strong>Sobrepago detectado:</strong> el abono ({fmtMoney(totalAbono)}) supera el saldo actual (
+                  {fmtMoney(saldoPendiente)}) en <strong>{fmtMoney(excedente)}</strong>. Si es un pago anticipado,
+                  pulsa <em>Confirmar pago anticipado</em> para registrarlo como saldo a favor.
+                </div>
+              );
+            })()}
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
               <Btn type="button" variant="ghost" onClick={() => setRcFila(null)}>
                 Cancelar
               </Btn>
               <Btn type="submit" variant="primary" disabled={rcGuardando}>
-                {rcGuardando ? 'Asentando…' : 'Asentar Recibo de Caja (RC)'}
+                {rcGuardando
+                  ? 'Asentando…'
+                  : rcConfirmSobrepago
+                    ? 'Confirmar pago anticipado'
+                    : 'Asentar Recibo de Caja (RC)'}
               </Btn>
             </div>
           </form>

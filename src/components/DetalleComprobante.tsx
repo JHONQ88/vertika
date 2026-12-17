@@ -29,6 +29,10 @@ export function DetalleComprobante({
   const tercero = (id?: string) => terceros.find((t) => t.id === id);
   const unidad = (id?: string) => unidades.find((u) => u.id === id);
   const cuadra = Math.abs(c.totalDebito - c.totalCredito) < 0.01;
+  const esReverso =
+    c.estado === 'ANULADO' &&
+    c.tipo === 'NC' &&
+    (c.descripcion.startsWith('Anulación ') || c.descripcion.startsWith('Reapertura '));
   const confirmando = confirmId === c.id;
 
   const ejecutarAnulacion = async () => {
@@ -58,8 +62,8 @@ export function DetalleComprobante({
               <h2>
                 {c.tipo}-{c.consecutivo}
               </h2>
-              <Badge tone={c.estado === 'ANULADO' ? 'error' : cuadra ? 'ok' : 'error'}>
-                {c.estado === 'ANULADO' ? 'Anulado' : cuadra ? 'Cuadra' : 'Descuadrado'}
+              <Badge tone={esReverso ? 'neutral' : c.estado === 'ANULADO' ? 'error' : cuadra ? 'ok' : 'error'}>
+                {esReverso ? 'Reverso' : c.estado === 'ANULADO' ? 'Anulado' : cuadra ? 'Cuadra' : 'Descuadrado'}
               </Badge>
             </div>
             <p>{c.descripcion}</p>

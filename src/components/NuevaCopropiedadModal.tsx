@@ -34,6 +34,7 @@ export function NuevaCopropiedadModal({
   const [portalLogoUrl, setPortalLogoUrl] = useState('');
   const [portalColorPrimario, setPortalColorPrimario] = useState('#0F766E');
   const [guardando, setGuardando] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const esSuperAdmin = user.rol === 'SUPER_ADMIN' || user.isSuperAdmin;
   const maxCupo = user.maxCopropiedades ?? 1;
@@ -74,6 +75,7 @@ export function NuevaCopropiedadModal({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMsg(null);
 
     // Se interpretan los valores tal como los escribe una persona en Colombia
     // ("180.000.000", "180,000,000", "1,5"). Nunca se usa Number() directo.
@@ -83,38 +85,46 @@ export function NuevaCopropiedadModal({
 
     const nitDigitos = nit.replace(/\D/g, '');
     if (nitDigitos.length < 6) {
+      const msg = 'Escribe el NIT con al menos 6 dígitos. Ej: 901.234.567-8';
+      setErrorMsg(msg);
       toast({
         tone: 'error',
         title: 'NIT inválido',
-        msg: 'Escribe el NIT con al menos 6 dígitos. Ej: 901.234.567-8',
+        msg,
       });
       return;
     }
 
     if (presupuesto === null || presupuesto < 1_000_000) {
+      const msg =
+        modoPresupuesto === 'MENSUAL'
+          ? 'Escribe un monto mensual mayor o igual a $84.000 (equivale a $1.000.000 al año).'
+          : 'Escribe un monto anual en pesos mayor o igual a 1.000.000. Ej: 180.000.000';
+      setErrorMsg(msg);
       toast({
         tone: 'error',
         title: modoPresupuesto === 'MENSUAL' ? 'Presupuesto mensual inválido' : 'Presupuesto anual inválido',
-        msg:
-          modoPresupuesto === 'MENSUAL'
-            ? 'Escribe un monto mensual mayor o igual a $84.000 (equivale a $1.000.000 al año).'
-            : 'Escribe un monto anual en pesos mayor o igual a 1.000.000. Ej: 180.000.000',
+        msg,
       });
       return;
     }
     if (fondo === null || fondo < 1 || fondo > 20) {
+      const msg = 'El porcentaje del fondo debe estar entre 1 y 20. Ej: 1 (para 1%).';
+      setErrorMsg(msg);
       toast({
         tone: 'error',
         title: 'Fondo de imprevistos inválido',
-        msg: 'El porcentaje debe estar entre 1 y 20. Ej: 1 (para 1%).',
+        msg,
       });
       return;
     }
     if (mora === null || mora < 0 || mora > 5) {
+      const msg = 'La tasa mensual debe estar entre 0 y 5. Ej: 1,5 (para 1,5%).';
+      setErrorMsg(msg);
       toast({
         tone: 'error',
         title: 'Tasa de mora inválida',
-        msg: 'La tasa mensual debe estar entre 0 y 5. Ej: 1,5 (para 1,5%).',
+        msg,
       });
       return;
     }
@@ -123,10 +133,12 @@ export function NuevaCopropiedadModal({
     const presupuestoCentavos = fromCents(toCents(presupuesto));
     const depreciacionMensualVal = parseMoneyInput(depreciacionMensual);
     if (depreciacionMensualVal === null || depreciacionMensualVal < 0) {
+      const msg = 'Escribe la depreciación mensual en pesos (0 si el conjunto no deprecia). Ej: 2.500.000.';
+      setErrorMsg(msg);
       toast({
         tone: 'error',
         title: 'Depreciación inválida',
-        msg: 'Escribe la depreciación mensual en pesos (0 si el conjunto no deprecia). Ej: 2.500.000.',
+        msg,
       });
       return;
     }
@@ -161,8 +173,10 @@ export function NuevaCopropiedadModal({
         setPresupuestoInput('');
         setPortalLogoUrl('');
         setPortalColorPrimario('#0F766E');
+        setErrorMsg(null);
         onClose();
       } else {
+        setErrorMsg(res.error ?? 'No se pudo crear la copropiedad.');
         toast({ tone: 'error', title: 'No se pudo crear', msg: res.error });
       }
     } finally {
@@ -482,6 +496,22 @@ export function NuevaCopropiedadModal({
               </div>
             </div>
           </div>
+
+          {errorMsg && (
+            <div
+              role="alert"
+              style={{
+                padding: '9px 12px',
+                borderRadius: 8,
+                border: '1px solid #FCA5A5',
+                background: '#FEF2F2',
+                color: '#991B1B',
+                fontSize: 12.5,
+              }}
+            >
+              {errorMsg}
+            </div>
+          )}
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
             <Btn type="button" variant="ghost" onClick={onClose}>

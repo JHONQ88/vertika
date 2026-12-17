@@ -169,7 +169,17 @@ export function Comprobantes(props: VistaProps) {
                   <td className="mono">{c.referencia ?? '—'}</td>
                   <td className="num">{fmtMoney(c.totalDebito)}</td>
                   <td>
-                    <Badge tone={c.estado === 'ASENTADO' ? 'ok' : 'error'}>{c.estado}</Badge>
+                    {(() => {
+                      const esReverso =
+                        c.estado === 'ANULADO' &&
+                        c.tipo === 'NC' &&
+                        (c.descripcion.startsWith('Anulación ') || c.descripcion.startsWith('Reapertura '));
+                      return (
+                        <Badge tone={esReverso ? 'neutral' : c.estado === 'ASENTADO' ? 'ok' : 'error'}>
+                          {esReverso ? 'REVERSO' : c.estado}
+                        </Badge>
+                      );
+                    })()}
                   </td>
                 </tr>
               ))}

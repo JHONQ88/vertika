@@ -590,7 +590,7 @@ impl PostgresRepo {
         let rev_lines = build_reversal_lines(&orig_lines, "rev");
         let puc = Self::fetch_company_puc_tx(&mut tx, company.uuid).await?;
 
-        let reverso = Self::insert_voucher_tx(
+        let mut reverso = Self::insert_voucher_tx(
             &mut tx,
             &company,
             "NC",
@@ -619,6 +619,14 @@ impl PostgresRepo {
         .bind(rev_uuid)
         .execute(&mut *tx)
         .await?;
+
+        // El reverso NC también queda en estado ANULADO para que original + reverso
+        // sumen neto $0 en balance, libro auxiliar, cartera y portal sin doble reverso.
+        sqlx::query("UPDATE comprobantes_contables SET estado = 'ANULADO' WHERE id = $1")
+            .bind(rev_uuid)
+            .execute(&mut *tx)
+            .await?;
+        reverso.estado = "ANULADO".into();
 
         let ev = Self::insert_audit_tx(
             &mut tx,
@@ -1327,7 +1335,7 @@ impl PostgresRepo {
             .execute(&mut *tx)
             .await?;
 
-        let reverso = Self::insert_voucher_tx(
+        let mut reverso = Self::insert_voucher_tx(
             &mut tx,
             &company,
             "NC",
@@ -1356,6 +1364,12 @@ impl PostgresRepo {
         .bind(rev_uuid)
         .execute(&mut *tx)
         .await?;
+
+        sqlx::query("UPDATE comprobantes_contables SET estado = 'ANULADO' WHERE id = $1")
+            .bind(rev_uuid)
+            .execute(&mut *tx)
+            .await?;
+        reverso.estado = "ANULADO".into();
 
         let ev = Self::insert_audit_tx(
             &mut tx,

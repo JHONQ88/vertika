@@ -5,9 +5,10 @@ import {
   type MappableCsvKind,
 } from '../domain/csvImport';
 import { marcarComplementoRevisado } from '../domain/onboarding';
+import { puedeFuncion } from '../domain/roles';
 import type { Copropiedad, EstadoApp } from '../domain/types';
 import { tienePermiso, useAuth } from '../store';
-import type { ToastData, ViewKey } from '../ui-types';
+import type { FiltrosVista, ToastData, ViewKey } from '../ui-types';
 import { ImportarCsvModal } from './ImportarCsvModal';
 import { Badge, Btn, Modal } from './ui';
 
@@ -31,11 +32,33 @@ export function CentroCargaExcelModal({
   onClose: () => void;
   empresa: Copropiedad;
   estado: EstadoApp;
-  setView: (v: ViewKey) => void;
+  setView: (v: ViewKey, f?: Partial<FiltrosVista>) => void;
   toast: (t: ToastData) => void;
 }) {
   const auth = useAuth();
   const puedeSaldos = tienePermiso(auth.user.rol, 'contabilidad');
+
+  const puedeImportarKind = (kind: CsvImportKind): boolean => {
+    const rol = auth.user.rol;
+    switch (kind) {
+      case 'unidades':
+      case 'vehiculos':
+        return puedeFuncion(rol, 'gestionar_unidades', empresa.id);
+      case 'operacion':
+        return puedeFuncion(rol, 'gestionar_operacion', empresa.id);
+      case 'blindaje':
+        return puedeFuncion(rol, 'ver_contratos_arl', empresa.id) || puedeFuncion(rol, 'gestionar_operacion', empresa.id);
+      case 'terceros':
+        return puedeFuncion(rol, 'pagar_proveedores', empresa.id) || puedeFuncion(rol, 'contabilizar_facturas', empresa.id);
+      case 'recaudos':
+        return puedeFuncion(rol, 'cobrar_cuotas', empresa.id);
+      case 'rubros':
+        return puedeFuncion(rol, 'contabilizar_facturas', empresa.id) || rol === 'ADMINISTRADOR';
+      case 'saldos':
+      case 'puc':
+        return puedeSaldos;
+    }
+  };
 
   const [sheets, setSheets] = useState<Array<{ sheet: string; data: unknown[][] }>>([]);
   const [archivosCargados, setArchivosCargados] = useState<string[]>([]);
@@ -100,12 +123,20 @@ export function CentroCargaExcelModal({
   };
 
   const abrirImportador = (kind: CsvImportKind, openMapper = false, sheetIdx?: number) => {
-    setActiveImport({
+    if (!puedeImportarKind(kind)) {
+      toast({
+        tone: 'error',
+        title: 'Sin permiso para tu rol',
+        msg: 'Tu perfil no tiene habilitado este módulo en la matriz de permisos del conjunto.',
+      });
+      return;
+    }
+    setActiveImport((prev) => ({
       kind,
       openMapper,
       sheetIdx,
-      nonce: Date.now(),
-    });
+      nonce: (prev?.nonce ?? 0) + 1,
+    }));
   };
 
   const limpiar = () => {
@@ -200,6 +231,7 @@ export function CentroCargaExcelModal({
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: 10 }}>
                     {clasificacion.importables.map((t) => {
                       const hecho = Boolean(importados[t.kind]);
+                      const permitido = puedeImportarKind(t.kind);
                       return (
                         <div
                           key={`${t.kind}-${t.hojas.join(',')}`}
@@ -208,6 +240,7 @@ export function CentroCargaExcelModal({
                             borderRadius: 8,
                             padding: '10px 12px',
                             background: hecho ? '#F0FDF4' : '#FFFFFF',
+                            opacity: permitido ? 1 : 0.72,
                             display: 'flex',
                             flexDirection: 'column',
                             justifyContent: 'space-between',
@@ -217,8 +250,8 @@ export function CentroCargaExcelModal({
                           <div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                               <strong style={{ fontSize: 13 }}>{t.titulo}</strong>
-                              <Badge tone={hecho ? 'ok' : t.abrirMapeador ? 'warn' : 'neutral'}>
-                                {hecho ? '✓ Importado' : `${t.cantidad}`}
+                              <Badge tone={!permitido ? 'warn' : hecho ? 'ok' : t.abrirMapeador ? 'warn' : 'neutral'}>
+                                {!permitido ? 'Sin permiso' : hecho ? '✓ Importado' : `${t.cantidad}`}
                               </Badge>
                             </div>
                             <p style={{ margin: '4px 0 4px', fontSize: 12.5, color: 'var(--ink-2)' }}>
@@ -232,15 +265,19 @@ export function CentroCargaExcelModal({
                             <Btn
                               size="xs"
                               variant={hecho ? 'ghost' : 'primary'}
+                              disabled={!permitido}
+                              title={!permitido ? 'No autorizado para tu rol en la matriz de permisos' : undefined}
                               onClick={() =>
                                 abrirImportador(t.kind, Boolean(t.abrirMapeador), t.sheetIdxSugerido)
                               }
                             >
-                              {t.abrirMapeador
-                                ? 'Mapear columnas'
-                                : hecho
-                                  ? 'Volver a revisar'
-                                  : 'Revisar e importar'}
+                              {!permitido
+                                ? 'Restringido por rol'
+                                : t.abrirMapeador
+                                  ? 'Mapear columnas'
+                                  : hecho
+                                    ? 'Volver a revisar'
+                                    : 'Revisar e importar'}
                             </Btn>
                           </div>
                         </div>
@@ -281,7 +318,7 @@ export function CentroCargaExcelModal({
                         variant="primary"
                         onClick={() => {
                           onClose();
-                          setView('maestros');
+                          setView('comprobantes');
                         }}
                       >
                         Ir a Saldos iniciales
@@ -292,7 +329,7 @@ export function CentroCargaExcelModal({
                         variant="outline"
                         onClick={() => {
                           onClose();
-                          setView('ajustes');
+                          setView('ajustes', { tab: 'equipo' });
                         }}
                       >
                         Invitar / gestionar Contador
@@ -324,16 +361,21 @@ export function CentroCargaExcelModal({
                   3. ¿Alguna hoja tiene columnas atípicas? Ábrela con mapeo manual:
                 </span>
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  {MODULOS_MAPEO_MANUAL.map((m) => (
-                    <Btn
-                      key={m.kind}
-                      size="xs"
-                      variant="outline"
-                      onClick={() => abrirImportador(m.kind, true)}
-                    >
-                      {m.label}
-                    </Btn>
-                  ))}
+                  {MODULOS_MAPEO_MANUAL.map((m) => {
+                    const permitido = puedeImportarKind(m.kind);
+                    return (
+                      <Btn
+                        key={m.kind}
+                        size="xs"
+                        variant="outline"
+                        disabled={!permitido}
+                        title={!permitido ? 'Sin permiso para tu rol' : undefined}
+                        onClick={() => abrirImportador(m.kind, true)}
+                      >
+                        {m.label}
+                      </Btn>
+                    );
+                  })}
                 </div>
               </div>
             </>

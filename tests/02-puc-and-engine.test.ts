@@ -326,4 +326,91 @@ describe('Módulo 02 · Catálogo PUC ESAL, motor contable y cartera', () => {
     assert.equal(prev.carteraVencida, 1_000_000);
     assert.equal(prev.provision, 50_000);
   });
+
+  it('P0.1 · anular un RC con reverso NC deja efecto neto $0 en cartera, balance y ESF', () => {
+    const periodo = '2026-12';
+    const u1 = unidades[0];
+    const baseComps: Comprobante[] = [
+      {
+        id: 'p01-cc',
+        empresaId: empresa.id,
+        periodo,
+        tipo: 'CC',
+        consecutivo: 1,
+        fecha: '2026-12-01',
+        descripcion: 'Causación dic',
+        origen: 'CAUSACION_AUTOMATICA',
+        estado: 'ASENTADO',
+        lineas: [
+          { id: 'l1', cuenta: '130505', descripcion: 'Cuota', debito: 600_000, credito: 0, unidadId: u1.id },
+          { id: 'l2', cuenta: '417005', descripcion: 'Ingreso', debito: 0, credito: 600_000 },
+        ],
+        totalDebito: 600_000,
+        totalCredito: 600_000,
+        hash: 'h-cc',
+        creadoPor: 'test',
+        createdAt: '2026-12-01T00:00:00.000Z',
+      },
+    ];
+    const rcAnulado: Comprobante = {
+      id: 'p01-rc',
+      empresaId: empresa.id,
+      periodo,
+      tipo: 'RC',
+      consecutivo: 1,
+      fecha: '2026-12-05',
+      descripcion: 'Pago errado',
+      origen: 'CONTADOR_MANUAL',
+      estado: 'ANULADO',
+      lineas: [
+        { id: 'r1', cuenta: '111005', descripcion: 'Banco', debito: 600_000, credito: 0, unidadId: u1.id },
+        { id: 'r2', cuenta: '130505', descripcion: 'CxC', debito: 0, credito: 600_000, unidadId: u1.id },
+      ],
+      totalDebito: 600_000,
+      totalCredito: 600_000,
+      hash: 'h-rc',
+      creadoPor: 'test',
+      createdAt: '2026-12-05T00:00:00.000Z',
+    };
+    const ncReverso: Comprobante = {
+      id: 'p01-nc',
+      empresaId: empresa.id,
+      periodo,
+      tipo: 'NC',
+      consecutivo: 1,
+      fecha: '2026-12-05',
+      descripcion: 'Anulación RC-1: error',
+      origen: 'CONTADOR_MANUAL',
+      estado: 'ANULADO',
+      lineas: [
+        { id: 'n1', cuenta: '111005', descripcion: 'Reverso: Banco', debito: 0, credito: 600_000, unidadId: u1.id },
+        { id: 'n2', cuenta: '130505', descripcion: 'Reverso: CxC', debito: 600_000, credito: 0, unidadId: u1.id },
+      ],
+      totalDebito: 600_000,
+      totalCredito: 600_000,
+      referencia: 'RC-1',
+      hash: 'h-nc',
+      creadoPor: 'test',
+      createdAt: '2026-12-05T00:00:00.000Z',
+    };
+
+    const empresaLimpia = { ...empresa, saldosIniciales: {} };
+    const carteraAntes = cartera(baseComps, empresaLimpia, [u1], seed.terceros, periodo);
+    const carteraDespues = cartera([...baseComps, rcAnulado, ncReverso], empresaLimpia, [u1], seed.terceros, periodo);
+    assert.equal(carteraDespues[0].saldo, carteraAntes[0].saldo);
+    assert.equal(carteraDespues[0].saldo, 600_000);
+
+    const balAntes = balancePrueba(baseComps, empresaLimpia, periodo);
+    const balDespues = balancePrueba([...baseComps, rcAnulado, ncReverso], empresaLimpia, periodo);
+    assert.equal(balDespues.cuadra, true);
+    assert.deepEqual(balDespues.totales, balAntes.totales);
+    assert.equal(
+      saldoCuenta([...baseComps, rcAnulado, ncReverso], empresaLimpia, '111005', periodo),
+      saldoCuenta(baseComps, empresaLimpia, '111005', periodo),
+    );
+    assert.equal(
+      saldoCuenta([...baseComps, rcAnulado, ncReverso], empresaLimpia, '130505', periodo),
+      600_000,
+    );
+  });
 });

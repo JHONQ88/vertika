@@ -1,4 +1,4 @@
-import { Component, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react';
+import { Component, useEffect, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon, type IconName } from './Icon';
 import { intentarRecargaPorChunk } from '../lib/lazyWithRetry';
@@ -211,6 +211,15 @@ export function Modal({
   width?: number;
   closeOnBackdrop?: boolean;
 }) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
   // U1 (QA): portal al body — ningún ancestro con transform/stacking puede
   // dejar el backdrop o el panel derecho por encima del modal.

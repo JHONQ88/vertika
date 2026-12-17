@@ -1826,15 +1826,15 @@ export function PortalResidente({
                     <strong style={{ fontSize: 15 }}>
                       {u.torre} {u.numero}
                     </strong>
-                    <Badge tone={u.saldoActual <= 0 ? 'ok' : u.estadoCartera === 'EN_MORA' ? 'error' : 'warn'}>
-                      {u.saldoActual <= 0 ? 'Al día' : u.estadoCartera === 'EN_MORA' ? 'En mora' : 'Pendiente'}
+                    <Badge tone={u.saldoActual < 0 ? 'info' : u.saldoActual <= 0 ? 'ok' : u.estadoCartera === 'EN_MORA' ? 'error' : 'warn'}>
+                      {u.saldoActual < 0 ? 'Saldo a favor' : u.saldoActual <= 0 ? 'Al día' : u.estadoCartera === 'EN_MORA' ? 'En mora' : 'Pendiente'}
                     </Badge>
                   </div>
                   <div style={{ fontSize: 12.5, color: '#52525B' }}>
                     {u.tipoUnidad} · Cuota {fmtMoney(u.cuotaMensual)}
                   </div>
                   <div className="mono" style={{ fontSize: 18, fontWeight: 600 }}>
-                    {fmtMoney(u.saldoActual)}
+                    {u.saldoActual < 0 ? `A favor ${fmtMoney(Math.abs(u.saldoActual))}` : fmtMoney(u.saldoActual)}
                   </div>
                   <Btn size="sm" variant="primary" onClick={() => seleccionarUnidad(u.token)}>
                     Ver cuenta y pagar
@@ -1862,8 +1862,8 @@ export function PortalResidente({
                   Acá podrás ver tus cuentas de cobro, descargar tu factura de cada mes y pagar en línea.
                 </p>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
-                  <Badge tone={stmt.saldoActual <= 0 ? 'ok' : stmt.estadoCartera === 'EN_MORA' ? 'error' : 'warn'}>
-                    {stmt.saldoActual <= 0 ? 'Al día' : stmt.estadoCartera === 'EN_MORA' ? 'En mora' : 'Saldo pendiente'}
+                  <Badge tone={stmt.saldoActual < 0 ? 'info' : stmt.saldoActual <= 0 ? 'ok' : stmt.estadoCartera === 'EN_MORA' ? 'error' : 'warn'}>
+                    {stmt.saldoActual < 0 ? 'Saldo a favor' : stmt.saldoActual <= 0 ? 'Al día' : stmt.estadoCartera === 'EN_MORA' ? 'En mora' : 'Saldo pendiente'}
                   </Badge>
                   <span style={{ fontSize: 13, color: '#27272A' }}>
                     <strong>Unidad {stmt.torre} {stmt.numero}</strong> · {stmt.propietarioNombre} · Coef.{' '}
@@ -2268,9 +2268,13 @@ export function PortalResidente({
                       >
                         <Icon name="check" size={22} />
                       </div>
-                      <strong style={{ fontSize: 17, color: '#161236' }}>¡Tu inmueble está al día!</strong>
+                      <strong style={{ fontSize: 17, color: '#161236' }}>
+                        {stmt.saldoActual < 0 ? '¡Tienes un saldo a favor!' : '¡Tu inmueble está al día!'}
+                      </strong>
                       <span className="mono" style={{ fontSize: 14, color: '#0F766E', fontWeight: 600 }}>
-                        Saldo actual: $ 0
+                        {stmt.saldoActual < 0
+                          ? `Saldo a favor: ${fmtMoney(Math.abs(stmt.saldoActual))}`
+                          : 'Saldo actual: $ 0'}
                       </span>
                       <Btn size="sm" variant="primary" icon="check" onClick={descargarPazYSalvo}>
                         Descargar Paz y Salvo
@@ -2383,7 +2387,7 @@ export function PortalResidente({
 
                       {montoMode === 'parcial' && (
                         <label className="field">
-                          <span>Valor a abonar (COP)</span>
+                          <span>Valor a abonar (COP · máx. {fmtMoney(stmt.saldoActual)})</span>
                           <input
                             type="number"
                             min={1000}
@@ -2391,6 +2395,11 @@ export function PortalResidente({
                             value={montoParcial}
                             onChange={(e) => setMontoParcial(e.target.value)}
                           />
+                          {valorFinalAPagar > stmt.saldoActual && (
+                            <small style={{ color: '#B91C1C', fontWeight: 600 }}>
+                              El abono no puede superar el saldo pendiente ({fmtMoney(stmt.saldoActual)}).
+                            </small>
+                          )}
                         </label>
                       )}
 
@@ -2462,7 +2471,7 @@ export function PortalResidente({
                               }
                               setPasoPago(3);
                             }}
-                            disabled={valorFinalAPagar <= 0}
+                            disabled={valorFinalAPagar <= 0 || valorFinalAPagar > stmt.saldoActual}
                             style={{ width: '100%', justifyContent: 'center' }}
                           >
                             Continuar a confirmación

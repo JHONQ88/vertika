@@ -835,7 +835,7 @@ mod tests {
         let void_body = json_body(void_res).await;
         assert_eq!(void_body["anulado"]["estado"], "ANULADO");
         assert_eq!(void_body["reverso"]["tipo"], "NC");
-        assert_eq!(void_body["reverso"]["estado"], "ASENTADO");
+        assert_eq!(void_body["reverso"]["estado"], "ANULADO");
 
         let void_dup = router
             .clone()
@@ -8735,5 +8735,166 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(other_res.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn void_entry_rc_leaves_zero_net_effect_on_balance_cartera_and_portal() {
+        let router = app();
+        let tok_contador = login_as(&router, "contador@vertika.co").await;
+
+        // 1. Obtener una unidad con saldo pendiente en altavista y su token de portal
+        let links_res = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/companies/altavista/portal-links")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(links_res.status(), StatusCode::OK);
+        let links_body = json_body(links_res).await;
+        let first_link = links_body["links"].as_array().unwrap().first().unwrap();
+        let unit_id = first_link["unitId"].as_str().unwrap().to_string();
+        let portal_tok = first_link["token"].as_str().unwrap().to_string();
+
+        // 2. Capturar balance de prueba y estado de portal antes del RC
+        let tb_before = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/companies/altavista/reports/balance?period=2026-11")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(tb_before.status(), StatusCode::OK);
+        let tb_before_json = json_body(tb_before).await;
+        let saldo_cuenta = |tb: &serde_json::Value, codigo: &str| -> f64 {
+            tb["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["account"].as_str() == Some(codigo))
+                .and_then(|r| {
+                    r["balance"]
+                        .as_f64()
+                        .or_else(|| r["balance"].as_str().and_then(|s| s.parse::<f64>().ok()))
+                })
+                .unwrap_or(0.0)
+        };
+        let banco_before = saldo_cuenta(&tb_before_json, "111005");
+        let cxc_before = saldo_cuenta(&tb_before_json, "130505");
+
+        let st_before = router
+            .clone()
+            .oneshot(Request::get(format!("/api/v1/portal/unit/{portal_tok}")).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(st_before.status(), StatusCode::OK);
+        let st_before_json = json_body(st_before).await;
+        let portal_saldo_before = st_before_json["saldoActual"].as_f64().unwrap();
+
+        // 3. Crear un RC manual por $50.000 para esa unidad
+        let rc_res = router
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/entries")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "companyId": "altavista",
+                            "period": "2026-11",
+                            "entryType": "RC",
+                            "date": "2026-11-20",
+                            "description": "RC prueba anulacion P0.1",
+                            "lines": [
+                                {
+                                    "id": "l1",
+                                    "cuenta": "111005",
+                                    "descripcion": "Ingreso banco prueba",
+                                    "debito": 50000,
+                                    "credito": 0,
+                                    "unidadId": unit_id
+                                },
+                                {
+                                    "id": "l2",
+                                    "cuenta": "130505",
+                                    "descripcion": "Abono CxC prueba",
+                                    "debito": 0,
+                                    "credito": 50000,
+                                    "unidadId": unit_id
+                                }
+                            ]
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rc_res.status(), StatusCode::CREATED);
+        let rc_json = json_body(rc_res).await;
+        let rc_id = rc_json["comprobante"]["id"].as_str().unwrap().to_string();
+
+        // 4. Anular el RC
+        let void_res = router
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/v1/entries/{rc_id}/void"))
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "reason": "Error de digitación" }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(void_res.status(), StatusCode::OK);
+        let void_json = json_body(void_res).await;
+        assert_eq!(void_json["anulado"]["estado"], "ANULADO");
+        assert_eq!(void_json["reverso"]["estado"], "ANULADO");
+        let rev_id = void_json["reverso"]["id"].as_str().unwrap().to_string();
+
+        // 5. Balance de prueba y portal deben volver exactamente al estado previo (neto $0)
+        let tb_after = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/companies/altavista/reports/balance?period=2026-11")
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(tb_after.status(), StatusCode::OK);
+        let tb_after_json = json_body(tb_after).await;
+        assert_eq!(tb_after_json["balanced"], true);
+        assert!((saldo_cuenta(&tb_after_json, "111005") - banco_before).abs() < 0.01);
+        assert!((saldo_cuenta(&tb_after_json, "130505") - cxc_before).abs() < 0.01);
+
+        let st_after = router
+            .clone()
+            .oneshot(Request::get(format!("/api/v1/portal/unit/{portal_tok}")).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(st_after.status(), StatusCode::OK);
+        let st_after_json = json_body(st_after).await;
+        assert!((st_after_json["saldoActual"].as_f64().unwrap() - portal_saldo_before).abs() < 0.01);
+
+        // 6. Intentar anular el reverso NC devuelve 409 Conflict
+        let rev_void = router
+            .oneshot(
+                Request::post(format!("/api/v1/entries/{rev_id}/void"))
+                    .header("authorization", format!("Bearer {tok_contador}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "reason": "Intento doble" }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rev_void.status(), StatusCode::CONFLICT);
     }
 }

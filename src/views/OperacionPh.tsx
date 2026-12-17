@@ -69,6 +69,28 @@ function esEstadoOptimo(estado: string): boolean {
   return norm.includes('optimo') || norm.includes('normal') || norm.includes('programado');
 }
 
+function parseHorarioInterval(horario: string): [number, number] | null {
+  const m = horario.match(/(\d{1,2})(?::(\d{2}))?\s*[-–aA]\s*(\d{1,2})(?::(\d{2}))?/);
+  if (!m) return null;
+  const h1 = Number(m[1]);
+  const m1 = Number(m[2] ?? '0');
+  const h2 = Number(m[3]);
+  const m2 = Number(m[4] ?? '0');
+  if (![h1, m1, h2, m2].every(Number.isFinite)) return null;
+  const start = h1 * 60 + m1;
+  const end = h2 * 60 + m2;
+  return end > start ? [start, end] : null;
+}
+
+function horariosSeCruzan(a: string, b: string): boolean {
+  const ia = parseHorarioInterval(a);
+  const ib = parseHorarioInterval(b);
+  if (ia && ib) {
+    return ia[0] < ib[1] && ib[0] < ia[1];
+  }
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
 function esReservaCancelada(estado: string): boolean {
   return estado.toLowerCase().includes('cancel');
 }
@@ -381,8 +403,8 @@ export function OperacionPh(
         r.id !== resEditId &&
         !esReservaCancelada(r.estadoReserva) &&
         r.fechaEvento.trim() === resForm.fechaEvento.trim() &&
-        r.horario.trim().toLowerCase() === resForm.horario.trim().toLowerCase() &&
-        r.zonaComun.trim().toLowerCase() === resForm.zonaComun.trim().toLowerCase(),
+        r.zonaComun.trim().toLowerCase() === resForm.zonaComun.trim().toLowerCase() &&
+        horariosSeCruzan(r.horario, resForm.horario),
     );
     if (cruce && !esReservaCancelada(resForm.estadoReserva)) {
       toast({

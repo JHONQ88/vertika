@@ -381,11 +381,22 @@ export function Cierre(props: VistaProps) {
               icon="lock"
               onClick={abrirConfirmacionCierre}
               disabled={bloqueado || !puedeContabilizar || lineasPreview.length === 0}
-              title={!puedeContabilizar ? 'Solo el contador puede ejecutar cierres' : undefined}
+              title={
+                !puedeContabilizar
+                  ? 'Solo el contador puede ejecutar cierres'
+                  : !bloqueado && lineasPreview.length === 0
+                    ? 'No hay movimientos automáticos por causar ($ 0)'
+                    : undefined
+              }
             >
               {bloqueado ? 'Periodo cerrado' : 'Ejecutar cierre y bloquear periodo'}
             </Btn>
           </div>
+          {!bloqueado && puedeContabilizar && lineasPreview.length === 0 && (
+            <p className="card-note" style={{ marginTop: 8, marginBottom: 0 }}>
+              No hay movimientos automáticos por causar este mes (depreciación, provisión sobre mora y traslado al fondo suman $ 0). Activa al menos un ajuste o registra causaciones del periodo para ejecutar el cierre.
+            </p>
+          )}
         </Card>
 
         <Card
