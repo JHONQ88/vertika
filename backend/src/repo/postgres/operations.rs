@@ -3762,6 +3762,8 @@ impl PostgresRepo {
 
         let mut creados = 0usize;
         let mut duplicados_omitidos = 0usize;
+        let mut conciliados_portal = 0usize;
+        let mut whatsapp_asentados = 0usize;
         let mut total_recaudado = Decimal::ZERO;
         let mut errores = Vec::new();
         let mut comprobantes = Vec::new();
@@ -3816,6 +3818,290 @@ impl PostgresRepo {
             } else {
                 format!("{}-15", req.period)
             };
+
+            // Conciliación automática 1): pago del portal («Ya pagué») pendiente
+            // con mismo monto+fecha(+referencia) -> se aprueba y nace su RC,
+            // en vez de crear un recibo nuevo (evita el doble registro).
+            let portal_candidatos = sqlx::query(
+                "SELECT p.id, p.monto, p.referencia, p.canal_pago,
+                        u.grupo_torre, u.numero_unidad, u.tipo AS u_tipo, u.area,
+                        COALESCE(u.coeficiente, 0) AS coeficiente,
+                        COALESCE(u.matricula_inmobiliaria, '') AS matricula,
+                        COALESCE(u.cartera_congelada, FALSE) AS congelada,
+                        t.clave_externa AS tp_ext
+                   FROM pagos_reportados p
+                   JOIN unidades_inmobiliarias u ON u.id = p.unidad_id
+                   LEFT JOIN terceros t ON t.id = p.tercero_id
+                  WHERE p.copropiedad_id = $1 AND p.unidad_id = $2
+                    AND p.estado = 'PENDIENTE' AND p.monto = $3 AND p.fecha_pago = $4::date
+                  ORDER BY p.created_at
+                  FOR UPDATE OF p",
+            )
+            .bind(company.uuid)
+            .bind(uid)
+            .bind(row.valor_recaudado)
+            .bind(&fecha_str)
+            .fetch_all(&mut *tx)
+            .await?;
+            let portal_match = portal_candidatos.iter().find(|r| {
+                let pref: String = r.try_get("referencia").unwrap_or_default();
+                ref_clean.is_empty()
+                    || pref.trim().is_empty()
+                    || pref.trim().eq_ignore_ascii_case(&ref_clean)
+            });
+            if let Some(prow) = portal_match {
+                let pago_uuid: Uuid = prow.try_get("id")?;
+                let pago_monto: Decimal = prow.try_get("monto")?;
+                let pago_ref: String = prow.try_get("referencia")?;
+                let pago_canal: String = prow.try_get("canal_pago")?;
+                let ref_display = if pago_ref.trim().is_empty() {
+                    pago_uuid.to_string()
+                } else {
+                    pago_ref.clone()
+                };
+                let tp_ext_p: String = prow
+                    .try_get::<Option<String>, _>("tp_ext")?
+                    .unwrap_or_default();
+                let pay_torre: String = prow.try_get("grupo_torre")?;
+                let pay_num: String = prow.try_get("numero_unidad")?;
+                let unit_dto = FrontendUnidad {
+                    id: u_ext.clone(),
+                    empresa_id: company.slug.clone(),
+                    torre: pay_torre.clone(),
+                    numero: pay_num.clone(),
+                    tipo: prow.try_get("u_tipo")?,
+                    area: prow.try_get("area")?,
+                    coeficiente: prow.try_get("coeficiente")?,
+                    matricula: prow.try_get("matricula")?,
+                    propietario_id: tp_ext_p.clone(),
+                    arrendatario_id: None,
+                    cartera_congelada: prow.try_get("congelada")?,
+                    codigo_unidad: derive_codigo_unidad(&pay_torre, &pay_num, ""),
+                    piso: None,
+                    tipo_ocupacion: "PROPIETARIO_RESIDENTE".into(),
+                    inmobiliaria: String::new(),
+                    num_residentes: 0,
+                    parqueadero: String::new(),
+                    cuarto_util: String::new(),
+                    gestion_cobro: "SIN_NOVEDAD".into(),
+                    fecha_gestion_cobro: String::new(),
+                    nota_cobro: String::new(),
+                    suspender_zonas_comunes: false,
+                    cuota_fija_mensual: Decimal::ZERO,
+                };
+                let mut rc_lines = build_portal_rc_lines(
+                    &unit_dto,
+                    &tp_ext_p,
+                    &ref_display,
+                    pago_monto,
+                    row.descuento_pronto_pago,
+                );
+                if banco_code != "111005" && !rc_lines.is_empty() {
+                    rc_lines[0].cuenta = banco_code.clone();
+                }
+                let desc = format!(
+                    "Pago reportado portal conciliado extracto {} {} · {}",
+                    pay_torre, pay_num, ref_display
+                );
+                let canal_opt = if pago_canal.trim().is_empty() {
+                    None
+                } else {
+                    Some(pago_canal.as_str())
+                };
+                let comp = Self::insert_voucher_with_channel_tx(
+                    &mut tx,
+                    &company,
+                    "RC",
+                    &req.period,
+                    &fecha_str,
+                    "PORTAL_REPORTE",
+                    &desc,
+                    Some(&ref_display),
+                    canal_opt,
+                    actor,
+                    rc_lines,
+                    &puc,
+                )
+                .await?;
+                sqlx::query(
+                    "UPDATE pagos_reportados SET estado = 'APROBADO', comprobante_rc_id = $2, updated_at = NOW() WHERE id = $1",
+                )
+                .bind(pago_uuid)
+                .bind(&comp.id)
+                .execute(&mut *tx)
+                .await?;
+                if !ref_key.is_empty() {
+                    seen_refs.insert(ref_key.clone());
+                }
+                total_recaudado += pago_monto;
+                conciliados_portal += 1;
+                comprobantes.push(comp);
+                continue;
+            }
+
+            // Conciliación automática 2): comprobante de WhatsApp recibido de
+            // esta unidad con fecha ±2 días -> el extracto prueba el dinero y
+            // el pago se asienta con el monto de la fila del extracto.
+            let wa_row = sqlx::query(
+                "SELECT id, mensaje_wamid, sha256
+                   FROM whatsapp_comprobantes
+                  WHERE copropiedad_id = $1 AND unidad_sugerida = $2 AND estado = 'recibido'
+                    AND (creado_en AT TIME ZONE 'UTC')::date BETWEEN ($3::date - 2) AND ($3::date + 2)
+                  ORDER BY creado_en DESC
+                  LIMIT 1
+                  FOR UPDATE",
+            )
+            .bind(company.uuid)
+            .bind(&u_ext)
+            .bind(&fecha_str)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if let Some(wrow) = wa_row {
+                let wa_id: Uuid = wrow.try_get("id")?;
+                let wa_wamid: String = wrow.try_get("mensaje_wamid")?;
+                let wa_sha: String = wrow.try_get("sha256")?;
+                let ref_display = if ref_clean.is_empty() {
+                    let n = wa_sha.len().min(12);
+                    format!("WA-{}", wa_sha[..n].to_uppercase())
+                } else {
+                    ref_clean.clone()
+                };
+                let canal_up = {
+                    let c = canal_clean.trim().to_uppercase();
+                    if c.is_empty() {
+                        "TRANSFERENCIA".to_string()
+                    } else {
+                        c.chars().take(40).collect()
+                    }
+                };
+                let unit_row = sqlx::query(
+                    "SELECT u.grupo_torre, u.numero_unidad, u.tipo AS u_tipo, u.area,
+                            COALESCE(u.coeficiente, 0) AS coeficiente,
+                            COALESCE(u.matricula_inmobiliaria, '') AS matricula,
+                            COALESCE(u.cartera_congelada, FALSE) AS congelada,
+                            t.id AS tercero_uuid, t.clave_externa AS tp_ext,
+                            COALESCE(t.nombre, '') AS pagador_nombre
+                       FROM unidades_inmobiliarias u
+                       LEFT JOIN vinculos_unidad_tercero v
+                         ON v.unidad_id = u.id AND v.rol_en_unidad IN ('PROPIETARIO','ARRENDATARIO')
+                       LEFT JOIN terceros t ON t.id = v.tercero_id
+                      WHERE u.id = $1
+                      ORDER BY CASE WHEN v.rol_en_unidad = 'ARRENDATARIO' THEN 0 ELSE 1 END
+                      LIMIT 1",
+                )
+                .bind(uid)
+                .fetch_one(&mut *tx)
+                .await?;
+                let tercero_uuid: Option<Uuid> = unit_row.try_get("tercero_uuid")?;
+                let tp_ext_w: String = unit_row
+                    .try_get::<Option<String>, _>("tp_ext")?
+                    .unwrap_or_default();
+                let pagador_nombre: String = unit_row.try_get("pagador_nombre")?;
+                let pay_torre: String = unit_row.try_get("grupo_torre")?;
+                let pay_num: String = unit_row.try_get("numero_unidad")?;
+                let fecha_naive = chrono::NaiveDate::parse_from_str(&fecha_str, "%Y-%m-%d").ok();
+                let pago_id: Uuid = sqlx::query_scalar(
+                    "INSERT INTO pagos_reportados
+                        (copropiedad_id, unidad_id, tercero_id, pagador, monto, referencia, fecha_pago, canal_pago, nota, comprobante_adjunto, comprobante_hash)
+                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'','')
+                     RETURNING id",
+                )
+                .bind(company.uuid)
+                .bind(uid)
+                .bind(tercero_uuid)
+                .bind(&pagador_nombre)
+                .bind(row.valor_recaudado)
+                .bind(&ref_display)
+                .bind(fecha_naive)
+                .bind(&canal_up)
+                .bind(format!(
+                    "Comprobante WhatsApp · wamid {} · sha256 {}",
+                    wa_wamid,
+                    &wa_sha[..wa_sha.len().min(12)]
+                ))
+                .fetch_one(&mut *tx)
+                .await?;
+                let unit_dto = FrontendUnidad {
+                    id: u_ext.clone(),
+                    empresa_id: company.slug.clone(),
+                    torre: pay_torre.clone(),
+                    numero: pay_num.clone(),
+                    tipo: unit_row.try_get("u_tipo")?,
+                    area: unit_row.try_get("area")?,
+                    coeficiente: unit_row.try_get("coeficiente")?,
+                    matricula: unit_row.try_get("matricula")?,
+                    propietario_id: tp_ext_w.clone(),
+                    arrendatario_id: None,
+                    cartera_congelada: unit_row.try_get("congelada")?,
+                    codigo_unidad: unit_code.clone(),
+                    piso: None,
+                    tipo_ocupacion: "PROPIETARIO_RESIDENTE".into(),
+                    inmobiliaria: String::new(),
+                    num_residentes: 0,
+                    parqueadero: String::new(),
+                    cuarto_util: String::new(),
+                    gestion_cobro: "SIN_NOVEDAD".into(),
+                    fecha_gestion_cobro: String::new(),
+                    nota_cobro: String::new(),
+                    suspender_zonas_comunes: false,
+                    cuota_fija_mensual: Decimal::ZERO,
+                };
+                let mut rc_lines = build_portal_rc_lines(
+                    &unit_dto,
+                    &tp_ext_w,
+                    &ref_display,
+                    row.valor_recaudado,
+                    row.descuento_pronto_pago,
+                );
+                if banco_code != "111005" && !rc_lines.is_empty() {
+                    rc_lines[0].cuenta = banco_code.clone();
+                }
+                let desc = format!(
+                    "Comprobante WhatsApp conciliado extracto {} {} · {}",
+                    pay_torre, pay_num, ref_display
+                );
+                let comp = Self::insert_voucher_with_channel_tx(
+                    &mut tx,
+                    &company,
+                    "RC",
+                    &req.period,
+                    &fecha_str,
+                    "PORTAL_REPORTE",
+                    &desc,
+                    Some(&ref_display),
+                    Some(canal_up.as_str()),
+                    actor,
+                    rc_lines,
+                    &puc,
+                )
+                .await?;
+                sqlx::query(
+                    "UPDATE pagos_reportados SET estado = 'APROBADO', comprobante_rc_id = $2, updated_at = NOW() WHERE id = $1",
+                )
+                .bind(pago_id)
+                .bind(&comp.id)
+                .execute(&mut *tx)
+                .await?;
+                sqlx::query(
+                    "UPDATE whatsapp_comprobantes
+                        SET estado = 'asentado', comprobante_rc_id = $2, pago_reportado_id = $3,
+                            unidad_confirmada_id = $4, actualizado_en = now()
+                      WHERE id = $1",
+                )
+                .bind(wa_id)
+                .bind(&comp.id)
+                .bind(pago_id.to_string())
+                .bind(&u_ext)
+                .execute(&mut *tx)
+                .await?;
+                if !ref_key.is_empty() {
+                    seen_refs.insert(ref_key.clone());
+                }
+                total_recaudado += row.valor_recaudado;
+                whatsapp_asentados += 1;
+                comprobantes.push(comp);
+                continue;
+            }
 
             let mut lines = vec![FrontendLinea {
                 id: format!("rc-{}-1", idx + 1),
@@ -3898,7 +4184,7 @@ impl PostgresRepo {
             &company,
             actor,
             "Concilió recaudos bancarios en lote",
-            &format!("{creados} RC creados, {duplicados_omitidos} duplicados omitidos · ${total_recaudado}"),
+            &format!("{creados} RC creados, {conciliados_portal} conciliados del portal, {whatsapp_asentados} de WhatsApp, {duplicados_omitidos} duplicados omitidos · ${total_recaudado}"),
         )
         .await?;
         tx.commit().await?;
@@ -3907,6 +4193,8 @@ impl PostgresRepo {
             creados,
             duplicados_omitidos,
             total_recaudado,
+            conciliados_portal,
+            whatsapp_asentados,
             errores,
             comprobantes,
             auditoria,

@@ -711,12 +711,17 @@ export function ImportarCsvModal({
         if (res.ok) {
           const d = res.data;
           toast({
-            tone: d.errores.length > 0 && d.creados === 0 ? 'error' : 'ok',
+            tone:
+              d.errores.length > 0 && d.creados === 0 && !(d.conciliadosPortal ?? 0) && !(d.whatsappAsentados ?? 0)
+                ? 'error'
+                : 'ok',
             title: 'Conciliación bancaria completada',
-            msg: `${d.creados} RC creados (${fmtMoney(d.totalRecaudado)}) · ${d.duplicadosOmitidos} duplicados omitidos${d.errores.length > 0 ? ` · ${d.errores.length} aviso(s)` : ''}`,
+            msg: `${d.creados} RC creados (${fmtMoney(d.totalRecaudado)}) · ${d.conciliadosPortal ?? 0} conciliados del portal · ${d.whatsappAsentados ?? 0} de WhatsApp · ${d.duplicadosOmitidos} duplicados omitidos${d.errores.length > 0 ? ` · ${d.errores.length} aviso(s)` : ''}`,
           });
           mostrarResumen('Conciliación bancaria completada', [
             { label: 'RC creados', valor: String(d.creados) },
+            { label: 'Conciliados del portal («Ya pagué»)', valor: String(d.conciliadosPortal ?? 0) },
+            { label: 'Comprobantes de WhatsApp asentados', valor: String(d.whatsappAsentados ?? 0) },
             { label: 'Duplicados omitidos', valor: String(d.duplicadosOmitidos) },
             { label: 'Total recaudado', valor: fmtMoney(d.totalRecaudado) },
           ], d.errores);

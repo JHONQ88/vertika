@@ -7945,6 +7945,8 @@ impl MemoryRepo {
 
         let mut creados = 0usize;
         let mut duplicados_omitidos = 0usize;
+        let mut conciliados_portal = 0usize;
+        let mut whatsapp_asentados = 0usize;
         let mut total_recaudado = Decimal::ZERO;
         let mut errores = Vec::new();
         let mut comprobantes = Vec::new();
@@ -8034,6 +8036,217 @@ impl MemoryRepo {
             } else {
                 format!("{}-15", req.period)
             };
+
+            // Conciliación automática 1): pago del portal («Ya pagué») pendiente
+            // con mismo monto+fecha(+referencia) -> se aprueba y nace su RC,
+            // en vez de crear un recibo nuevo (evita el doble registro).
+            let portal_idx = g.pagos_reportados.iter().position(|p| {
+                p.company_id == company.id
+                    && p.unit_id == unit.id
+                    && p.estado == "PENDIENTE"
+                    && p.monto == row.valor_recaudado
+                    && p.fecha_pago == fecha_str
+                    && (ref_clean.is_empty()
+                        || p.referencia.trim().is_empty()
+                        || p.referencia.trim().eq_ignore_ascii_case(&ref_clean))
+            });
+            if let Some(pidx) = portal_idx {
+                let pago = g.pagos_reportados[pidx].clone();
+                let ref_display = if pago.referencia.trim().is_empty() {
+                    pago.id.clone()
+                } else {
+                    pago.referencia.clone()
+                };
+                let consecutivo = Self::next_consecutive(&g.estado, &company.id, "RC");
+                let comp_id = format!("{}-RC-{consecutivo}", company.id);
+                let mut raw_lines = build_portal_rc_lines(
+                    unit,
+                    &pagador_id,
+                    &ref_display,
+                    pago.monto,
+                    row.descuento_pronto_pago,
+                );
+                if banco_code != "111005" && !raw_lines.is_empty() {
+                    raw_lines[0].cuenta = banco_code.clone();
+                }
+                let lines = normalize_frontend_lines(raw_lines, &comp_id);
+                let desc = format!(
+                    "Pago reportado portal conciliado extracto {} {} · {}",
+                    unit.torre, unit.numero, ref_display
+                );
+                let (total_d, total_c, hash) = validate_and_hash_frontend_lines(
+                    &company.id,
+                    &req.period,
+                    "RC",
+                    &fecha_str,
+                    &desc,
+                    &lines,
+                    &g.puc,
+                )?;
+                let comp = FrontendComprobante {
+                    id: comp_id.clone(),
+                    empresa_id: company.id.clone(),
+                    periodo: req.period.clone(),
+                    tipo: "RC".into(),
+                    consecutivo,
+                    fecha: fecha_str.clone(),
+                    estado: "ASENTADO".into(),
+                    origen: "PORTAL_REPORTE".into(),
+                    descripcion: desc,
+                    lineas: lines,
+                    total_debito: total_d,
+                    total_credito: total_c,
+                    referencia: Some(ref_display.clone()),
+                    canal_pago: Some(format!("Pago reportado · {}", pago.canal_pago)),
+                    hash,
+                    creado_por: actor.to_string(),
+                    created_at: Utc::now().to_rfc3339(),
+                };
+                if !ref_key.is_empty() {
+                    seen_refs.insert(ref_key.clone());
+                }
+                g.estado.comprobantes.push(comp.clone());
+                comprobantes.push(comp);
+                let out = &mut g.pagos_reportados[pidx];
+                out.estado = "APROBADO".into();
+                out.comprobante_rc_id = Some(comp_id);
+                conciliados_portal += 1;
+                total_recaudado += pago.monto;
+                continue;
+            }
+
+            // Conciliación automática 2): comprobante de WhatsApp recibido de
+            // esta unidad con fecha ±2 días -> el extracto prueba el dinero y
+            // el pago se asienta con el monto de la fila del extracto.
+            let unit_id_owned = unit.id.clone();
+            let wa_match = {
+                let ws = self.whatsapp_comprobantes.read().await;
+                let fdate = chrono::NaiveDate::parse_from_str(&fecha_str, "%Y-%m-%d").ok();
+                ws.iter()
+                    .filter(|c| {
+                        c.empresa_id.as_deref() == Some(company.id.as_str())
+                            && c.estado == "recibido"
+                            && c.unidad_sugerida.as_deref() == Some(unit_id_owned.as_str())
+                    })
+                    .find(|c| match fdate {
+                        Some(fd) => c
+                            .creado_en
+                            .get(..10)
+                            .and_then(|s| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok())
+                            .map(|cd| (cd - fd).num_days().abs() <= 2)
+                            .unwrap_or(false),
+                        None => false,
+                    })
+                    .cloned()
+            };
+            if let Some(wa) = wa_match {
+                let ref_display = if ref_clean.is_empty() {
+                    let n = wa.sha256.len().min(12);
+                    format!("WA-{}", wa.sha256[..n].to_uppercase())
+                } else {
+                    ref_clean.clone()
+                };
+                let canal_up = {
+                    let c = canal_clean.trim().to_uppercase();
+                    if c.is_empty() {
+                        "TRANSFERENCIA".to_string()
+                    } else {
+                        c.chars().take(40).collect()
+                    }
+                };
+                let pagador_nombre = g
+                    .datos
+                    .terceros
+                    .iter()
+                    .find(|t| t.id == pagador_id)
+                    .map(|t| t.nombre.clone())
+                    .unwrap_or_default();
+                let consecutivo = Self::next_consecutive(&g.estado, &company.id, "RC");
+                let comp_id = format!("{}-RC-{consecutivo}", company.id);
+                let pago_id = format!("pr-{}", Uuid::new_v4().simple());
+                let mut raw_lines = build_portal_rc_lines(
+                    unit,
+                    &pagador_id,
+                    &ref_display,
+                    row.valor_recaudado,
+                    row.descuento_pronto_pago,
+                );
+                if banco_code != "111005" && !raw_lines.is_empty() {
+                    raw_lines[0].cuenta = banco_code.clone();
+                }
+                let lines = normalize_frontend_lines(raw_lines, &comp_id);
+                let desc = format!(
+                    "Comprobante WhatsApp conciliado extracto {} {} · {}",
+                    unit.torre, unit.numero, ref_display
+                );
+                let (total_d, total_c, hash) = validate_and_hash_frontend_lines(
+                    &company.id,
+                    &req.period,
+                    "RC",
+                    &fecha_str,
+                    &desc,
+                    &lines,
+                    &g.puc,
+                )?;
+                let comp = FrontendComprobante {
+                    id: comp_id.clone(),
+                    empresa_id: company.id.clone(),
+                    periodo: req.period.clone(),
+                    tipo: "RC".into(),
+                    consecutivo,
+                    fecha: fecha_str.clone(),
+                    estado: "ASENTADO".into(),
+                    origen: "PORTAL_REPORTE".into(),
+                    descripcion: desc,
+                    lineas: lines,
+                    total_debito: total_d,
+                    total_credito: total_c,
+                    referencia: Some(ref_display.clone()),
+                    canal_pago: Some(format!("WhatsApp · {canal_up}")),
+                    hash,
+                    creado_por: actor.to_string(),
+                    created_at: Utc::now().to_rfc3339(),
+                };
+                if !ref_key.is_empty() {
+                    seen_refs.insert(ref_key.clone());
+                }
+                g.estado.comprobantes.push(comp.clone());
+                comprobantes.push(comp);
+                g.pagos_reportados.push(crate::domain::PagoReportadoOut {
+                    id: pago_id.clone(),
+                    company_id: company.id.clone(),
+                    unit_id: unit_id_owned.clone(),
+                    unidad_codigo: unit_label.clone(),
+                    tercero_id: Some(pagador_id.clone()),
+                    pagador: pagador_nombre,
+                    monto: row.valor_recaudado,
+                    referencia: ref_display.clone(),
+                    fecha_pago: fecha_str.clone(),
+                    canal_pago: canal_up.clone(),
+                    nota: format!(
+                        "Comprobante WhatsApp · wamid {} · sha256 {}",
+                        wa.mensaje_wamid,
+                        &wa.sha256[..wa.sha256.len().min(12)]
+                    ),
+                    estado: "APROBADO".into(),
+                    motivo_rechazo: String::new(),
+                    comprobante_rc_id: Some(comp_id.clone()),
+                    comprobante_adjunto: String::new(),
+                    created_at: Utc::now().to_rfc3339(),
+                });
+                total_recaudado += row.valor_recaudado;
+                whatsapp_asentados += 1;
+                let _ = self
+                    .whatsapp_marcar_asentado(
+                        &company.id,
+                        &wa.id,
+                        Some(&comp_id),
+                        Some(&pago_id),
+                        Some(&unit_id_owned),
+                    )
+                    .await;
+                continue;
+            }
 
             let consecutivo = Self::next_consecutive(&g.estado, &company.id, "RC");
             let id = format!("{}-RC-{}", company.id, consecutivo);
@@ -8132,7 +8345,7 @@ impl MemoryRepo {
             &company.id,
             actor,
             "Concilió recaudos bancarios en lote",
-            format!("{creados} RC creados, {duplicados_omitidos} duplicados omitidos · ${total_recaudado}"),
+            format!("{creados} RC creados, {conciliados_portal} conciliados del portal, {whatsapp_asentados} de WhatsApp, {duplicados_omitidos} duplicados omitidos · ${total_recaudado}"),
         );
         g.estado.auditoria.insert(0, auditoria.clone());
         g.estado.auditoria.truncate(200);
@@ -8141,6 +8354,8 @@ impl MemoryRepo {
             creados,
             duplicados_omitidos,
             total_recaudado,
+            conciliados_portal,
+            whatsapp_asentados,
             errores,
             comprobantes,
             auditoria,
@@ -8652,5 +8867,133 @@ impl MemoryRepo {
             pre_asiento_id: dup.pre_asiento_id,
             detail: format!("Factura ya radicada previamente ({duplicadas} duplicada(s) por CUFE / Message-ID)."),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Extracto simulado (filas tipo banco) contra pagos ya registrados:
+    // 1 del portal + 1 de WhatsApp concilian solos; 1 nuevo crea RC;
+    // 1 repetido se omite. Prueba la conciliación automática sin tocar prod.
+    #[tokio::test]
+    async fn bulk_import_concilia_portal_y_whatsapp_y_omite_duplicados() {
+        let seed: serde_json::Value =
+            serde_json::from_str(include_str!("../../seed_bootstrap.json")).unwrap();
+        let repo = MemoryRepo::new(seed).unwrap();
+
+        let (company, con_deuda) = {
+            let g = repo.inner.read().await;
+            let company = g
+                .datos
+                .companies
+                .iter()
+                .find(|c| c.id == "altavista")
+                .unwrap()
+                .clone();
+            let mut v = Vec::new();
+            for u in g.datos.units.iter().filter(|u| u.empresa_id == company.id) {
+                let fig = compute_unit_portal_figures(&company, u, &g.estado.comprobantes);
+                if fig.saldo_actual > Decimal::ZERO {
+                    v.push((u.clone(), fig.saldo_actual));
+                }
+            }
+            (company, v)
+        };
+        assert!(con_deuda.len() >= 3, "semilla sin unidades con deuda suficientes");
+        let (u1, s1) = &con_deuda[0];
+        let (u2, s2) = &con_deuda[1];
+        let (u3, _) = &con_deuda[2];
+        let monto1 = (*s1).min(Decimal::new(100_000, 0));
+        let monto2 = (*s2).min(Decimal::new(80_000, 0));
+
+        // Pago ya registrado por el portal («Ya pagué»), pendiente.
+        let pago = repo
+            .reportar_pago(
+                "altavista",
+                &u1.id.clone(),
+                crate::domain::ReportPaymentRequest {
+                    monto: monto1,
+                    referencia: "REF-CONC-1".into(),
+                    fecha_pago: "2026-12-05".into(),
+                    canal_pago: "TRANSFERENCIA".into(),
+                    nota: String::new(),
+                    comprobante_base64: String::new(),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(pago.estado, "PENDIENTE");
+
+        // Comprobante de WhatsApp ya registrado y asignado a otra unidad.
+        let wa = repo
+            .whatsapp_registrar_comprobante(&WhatsappComprobanteInput {
+                telefono: Some("573001234567".into()),
+                empresa_id: Some("altavista".into()),
+                contacto_id: None,
+                mensaje_wamid: "wamid-test-conc-1".into(),
+                storage_key: "test.jpg".into(),
+                mime: "image/jpeg".into(),
+                tamano_bytes: 1234,
+                sha256: "a".repeat(64),
+                unidad_sugerida: Some(u2.id.clone()),
+            })
+            .await
+            .unwrap();
+        assert_eq!(wa.estado, "recibido");
+
+        let hoy = Utc::now().format("%Y-%m-%d").to_string();
+        let fila = |u: &FrontendUnidad, fecha: &str, referencia: &str, valor: Decimal| {
+            crate::domain::models::ImportRecaudoRow {
+                codigo_unidad: u.codigo_unidad.clone(),
+                torre: u.torre.clone(),
+                numero: u.numero.clone(),
+                fecha_pago: fecha.to_string(),
+                pagador: String::new(),
+                canal_pago: "Transferencia".into(),
+                referencia_bancaria: referencia.to_string(),
+                valor_recaudado: valor,
+                descuento_pronto_pago: Decimal::ZERO,
+            }
+        };
+        let rows = vec![
+            fila(u1, "2026-12-05", "REF-CONC-1", monto1),
+            fila(u2, &hoy, "EXT-WA-1", monto2),
+            fila(u3, &hoy, "EXT-NUEVO-1", Decimal::new(50_000, 0)),
+            fila(u1, "2026-12-05", "REF-CONC-1", monto1),
+        ];
+        let res = repo
+            .bulk_import_recaudos(
+                "altavista",
+                BulkImportRecaudosRequest {
+                    period: company.periodo_actual.clone(),
+                    cuenta_banco: "111005".into(),
+                    rows,
+                },
+                "test-conciliacion",
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.conciliados_portal, 1);
+        assert_eq!(res.whatsapp_asentados, 1);
+        assert_eq!(res.creados, 1);
+        assert_eq!(res.duplicados_omitidos, 1);
+        assert!(res.errores.is_empty(), "errores: {:?}", res.errores);
+
+        let pagos = repo
+            .listar_pagos_reportados("altavista", "APROBADO")
+            .await
+            .unwrap();
+        assert!(pagos
+            .iter()
+            .any(|p| p.id == pago.id && p.comprobante_rc_id.is_some()));
+        let wa_now = repo
+            .whatsapp_obtener_comprobante("altavista", &wa.id.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(wa_now.estado, "asentado");
+        assert!(wa_now.comprobante_rc_id.is_some());
     }
 }

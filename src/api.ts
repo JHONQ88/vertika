@@ -2430,6 +2430,8 @@ export interface BulkImportRecaudosResult {
   creados: number;
   duplicadosOmitidos: number;
   totalRecaudado: number;
+  conciliadosPortal?: number;
+  whatsappAsentados?: number;
   errores: string[];
   comprobantes: Comprobante[];
   auditoria: EventoAuditoria;

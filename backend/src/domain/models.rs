@@ -2059,6 +2059,10 @@ pub struct BulkImportRecaudosResult {
     pub creados: usize,
     pub duplicados_omitidos: usize,
     pub total_recaudado: Decimal,
+    #[serde(default)]
+    pub conciliados_portal: usize,
+    #[serde(default)]
+    pub whatsapp_asentados: usize,
     pub errores: Vec<String>,
     pub comprobantes: Vec<FrontendComprobante>,
     pub auditoria: FrontendAuditoria,
