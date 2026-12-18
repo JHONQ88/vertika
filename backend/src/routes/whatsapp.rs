@@ -334,6 +334,7 @@ pub async fn send_template(
         req.plantilla.trim(),
         &idioma,
         &req.parametros,
+        req.nombres_parametros.as_deref(),
     )
     .await?;
     let _ = state

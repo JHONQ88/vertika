@@ -230,6 +230,7 @@ pub async fn send_template(
     plantilla: &str,
     idioma: &str,
     parametros: &[String],
+    nombres_parametros: Option<&[String]>,
 ) -> Result<String, ApiError> {
     if !cfg.configurado() {
         return Err(ApiError::Internal(
@@ -242,9 +243,22 @@ pub async fn send_template(
         "language": { "code": idioma },
     });
     if !parametros.is_empty() {
+        // Plantillas creadas con variables nombradas ({{nombre_residente}}, …)
+        // exigen parameter_name en cada parámetro; si no vienen nombres se
+        // mantiene el formato posicional clásico.
+        let params: Vec<serde_json::Value> = parametros
+            .iter()
+            .enumerate()
+            .map(|(i, p)| match nombres_parametros.and_then(|n| n.get(i)) {
+                Some(name) if !name.trim().is_empty() => {
+                    serde_json::json!({"type":"text","parameter_name":name,"text":p})
+                }
+                _ => serde_json::json!({"type":"text","text":p}),
+            })
+            .collect();
         template["components"] = serde_json::json!([{
             "type": "body",
-            "parameters": parametros.iter().map(|p| serde_json::json!({"type":"text","text":p})).collect::<Vec<_>>()
+            "parameters": params
         }]);
     }
     let body = serde_json::json!({

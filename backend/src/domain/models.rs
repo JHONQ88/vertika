@@ -2545,6 +2545,8 @@ pub struct SendWhatsappTemplateRequest {
     pub plantilla: String,
     pub idioma: Option<String>,
     pub parametros: Vec<String>,
+    #[serde(default)]
+    pub nombres_parametros: Option<Vec<String>>,
     pub referencia: Option<String>,
     pub nombre: Option<String>,
     pub unidad_id: Option<String>,
