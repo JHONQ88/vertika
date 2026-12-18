@@ -53,7 +53,7 @@ use crate::repo::{
     compute_ces_dispersion, compute_cuentas_por_pagar, compute_ejecucion,
     dispersion_csv, dispersion_desde_ces,
     compute_resumen_operativo, compute_resumen_periodo, EjecucionReportOut, ProveedoresReportOut,
-    ResumenOperativoOut, normalize_approval_decision, validate_approval_input, build_billing_lines, build_portal_rc_lines, build_pre_entry_document,
+    ResumenOperativoOut, normalize_approval_decision, validate_approval_input, build_billing_lines, build_portal_rc_lines, build_portal_rc_lines_asignadas, asignar_credito_desde_saldos, saldos_cartera_unidad, build_pre_entry_document,
     build_reversal_lines, build_wompi_checkout_url, closing_audit_detail,
     compute_unit_overdue_balances, compute_unit_portal_figures,
     derive_sigla, extract_digits, last_day_of_period, next_period_ym,

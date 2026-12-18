@@ -1333,6 +1333,33 @@ export async function billPeriodApi(
   );
 }
 
+export interface CuotaExtraordinariaPayload {
+  concepto: string;
+  periodo?: string;
+  fecha?: string;
+  montoTotal?: number;
+  montoPorUnidad?: number;
+  distribucion?: string;
+}
+
+export interface CuotaExtraordinariaResult {
+  comprobante: Comprobante;
+  unidadesCargadas: number;
+  omitidasCongeladas: number;
+  totalCargado: number;
+  auditoria: EventoAuditoria;
+}
+
+export async function crearCuotaExtraordinariaApi(
+  companyId: string,
+  payload: CuotaExtraordinariaPayload,
+): Promise<CuotaExtraordinariaResult> {
+  return request<CuotaExtraordinariaResult>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/cuotas-extraordinarias`,
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+}
+
 export async function openNextPeriodApi(companyId: string): Promise<OpenNextPeriodResponse> {
   return request<OpenNextPeriodResponse>(
     `/api/v1/companies/${encodeURIComponent(companyId)}/periods/open-next`,

@@ -40,7 +40,8 @@ use crate::domain::models::{
 use crate::error::ApiError;
 use crate::placetopay::{self, PlacetoPayConfig, PlacetoPaySessionInput};
 use crate::repo::{
-    append_query_param, build_billing_lines, build_portal_rc_lines, build_pre_entry_document,
+    append_query_param, asignar_credito_desde_saldos, build_billing_lines, build_portal_rc_lines,
+    build_portal_rc_lines_asignadas, build_pre_entry_document, saldos_cartera_unidad,
     build_reversal_lines, build_wompi_checkout_url, CarteraFilaOut, closing_audit_detail,
     compute_cartera_morosa, compute_cartera_rows, compute_ces_dispersion, compute_cuentas_por_pagar,
     dispersion_csv, dispersion_desde_ces,
@@ -3810,7 +3811,18 @@ impl MemoryRepo {
         };
         let pagador_id = pago.tercero_id.clone().unwrap_or_default();
         let raw_lines =
-            build_portal_rc_lines(&unit, &pagador_id, &ref_display, pago.monto, Decimal::ZERO);
+            build_portal_rc_lines_asignadas(
+                &unit,
+                &pagador_id,
+                &ref_display,
+                pago.monto,
+                Decimal::ZERO,
+                &asignar_credito_desde_saldos(
+                    &saldos_cartera_unidad(&g.estado.comprobantes, &company.id, &unit.id),
+                    pago.monto,
+                    Decimal::ZERO,
+                ),
+            );
         let lines = normalize_frontend_lines(raw_lines, &comp_id);
         let fecha_rc = if pago.fecha_pago.trim().is_empty() {
             Utc::now().format("%Y-%m-%d").to_string()
@@ -4423,6 +4435,148 @@ impl MemoryRepo {
             comprobante: comp,
             auditoria: ev,
             unidades_facturadas: billed_units,
+        })
+    }
+
+    pub async fn cuota_extraordinaria_crear(
+        &self,
+        company_id: &str,
+        req: crate::domain::CuotaExtraordinariaRequest,
+        actor: &str,
+    ) -> Result<crate::domain::CuotaExtraordinariaResult, ApiError> {
+        let concepto = req.concepto.trim().to_string();
+        if concepto.is_empty() {
+            return Err(ApiError::unprocessable(
+                "El concepto de la cuota extraordinaria es obligatorio.",
+            ));
+        }
+        let mut g = self.inner.write().await;
+        let company = Self::find_company(&g.datos, company_id)?.clone();
+        let period = req
+            .periodo
+            .as_deref()
+            .map(|p| p.trim())
+            .filter(|p| !p.is_empty())
+            .unwrap_or(company.periodo_actual.as_str())
+            .to_string();
+        Self::ensure_period_open(&g.estado, &company, &period)?;
+        let fecha = req
+            .fecha
+            .as_deref()
+            .map(|f| f.trim())
+            .filter(|f| f.len() >= 10)
+            .map(|f| f[..10].to_string())
+            .unwrap_or_else(|| format!("{period}-15"));
+
+        let units: Vec<FrontendUnidad> = g
+            .datos
+            .units
+            .iter()
+            .filter(|u| u.empresa_id == company.id)
+            .cloned()
+            .collect();
+        if units.is_empty() {
+            return Err(ApiError::unprocessable(
+                "La copropiedad no tiene unidades inmobiliarias registradas.",
+            ));
+        }
+        let coeficientes: Vec<Decimal> = units.iter().map(|u| u.coeficiente).collect();
+        let congeladas: Vec<bool> = units.iter().map(|u| u.cartera_congelada).collect();
+        let (montos, omitidas) = crate::repo::distribuir_cuota_extraordinaria_valores(
+            &coeficientes,
+            &congeladas,
+            req.monto_total,
+            req.monto_por_unidad,
+            req.distribucion.as_deref().unwrap_or(""),
+        )?;
+
+        let consecutivo = Self::next_consecutive(&g.estado, &company.id, "CC");
+        let comp_id = format!("{}-CC-{}", company.id, consecutivo);
+        let mut lines: Vec<FrontendLinea> = Vec::new();
+        let mut total = Decimal::ZERO;
+        let mut cargadas = 0usize;
+        for (i, (u, monto)) in units.iter().zip(montos.iter()).enumerate() {
+            let Some(valor) = monto else { continue };
+            if *valor <= Decimal::ZERO {
+                continue;
+            }
+            let pagador_id = u
+                .arrendatario_id
+                .clone()
+                .unwrap_or_else(|| u.propietario_id.clone());
+            lines.push(FrontendLinea {
+                id: format!("{comp_id}-{}", i + 1),
+                cuenta: "130510".into(),
+                descripcion: format!("Cuota extraordinaria {} {} · {concepto}", u.torre, u.numero),
+                debito: *valor,
+                credito: Decimal::ZERO,
+                tercero_id: Some(pagador_id),
+                unidad_id: Some(u.id.clone()),
+                rubro_id: None,
+            });
+            total += *valor;
+            cargadas += 1;
+        }
+        if cargadas == 0 || total <= Decimal::ZERO {
+            return Err(ApiError::unprocessable(
+                "Ninguna unidad activa recibió cargo de cuota extraordinaria.",
+            ));
+        }
+        lines.push(FrontendLinea {
+            id: format!("{comp_id}-ing"),
+            cuenta: "417010".into(),
+            descripcion: format!("Cuota extraordinaria · {concepto}"),
+            debito: Decimal::ZERO,
+            credito: total,
+            tercero_id: None,
+            unidad_id: None,
+            rubro_id: None,
+        });
+        let normalized = normalize_frontend_lines(lines, &comp_id);
+        let descripcion = format!("Cuota extraordinaria · {concepto}");
+        let (total_d, total_c, hash) = validate_and_hash_frontend_lines(
+            &company.id,
+            &period,
+            "CC",
+            &fecha,
+            &descripcion,
+            &normalized,
+            &g.puc,
+        )?;
+        let comp = FrontendComprobante {
+            id: comp_id,
+            empresa_id: company.id.clone(),
+            periodo: period.clone(),
+            tipo: "CC".into(),
+            consecutivo,
+            fecha,
+            estado: "ASENTADO".into(),
+            origen: "CUOTA_EXTRAORDINARIA".into(),
+            descripcion,
+            lineas: normalized,
+            total_debito: total_d,
+            total_credito: total_c,
+            referencia: None,
+            canal_pago: None,
+            hash,
+            creado_por: actor.to_string(),
+            created_at: Utc::now().to_rfc3339(),
+        };
+        g.estado.comprobantes.push(comp.clone());
+        let auditoria = Self::make_audit(
+            &company.id,
+            actor,
+            "Causó cuota extraordinaria",
+            format!("{concepto} · {cargadas} unidades · ${total}"),
+        );
+        g.estado.auditoria.insert(0, auditoria.clone());
+        g.estado.auditoria.truncate(200);
+        Ok(crate::domain::CuotaExtraordinariaResult {
+            comprobante: comp,
+            unidades_cargadas: cargadas,
+            omitidas_congeladas: omitidas,
+            total_cargado: total,
+            auditoria,
         })
     }
 
@@ -8124,12 +8278,18 @@ impl MemoryRepo {
                 };
                 let consecutivo = Self::next_consecutive(&g.estado, &company.id, "RC");
                 let comp_id = format!("{}-RC-{consecutivo}", company.id);
-                let mut raw_lines = build_portal_rc_lines(
+                let asignaciones = asignar_credito_desde_saldos(
+                    &saldos_cartera_unidad(&g.estado.comprobantes, &company.id, &unit.id),
+                    pago.monto,
+                    row.descuento_pronto_pago,
+                );
+                let mut raw_lines = build_portal_rc_lines_asignadas(
                     unit,
                     &pagador_id,
                     &ref_display,
                     pago.monto,
                     row.descuento_pronto_pago,
+                    &asignaciones,
                 );
                 if banco_code != "111005" && !raw_lines.is_empty() {
                     raw_lines[0].cuenta = banco_code.clone();
@@ -8261,12 +8421,18 @@ impl MemoryRepo {
                 let consecutivo = Self::next_consecutive(&g.estado, &company.id, "RC");
                 let comp_id = format!("{}-RC-{consecutivo}", company.id);
                 let pago_id = format!("pr-{}", Uuid::new_v4().simple());
-                let mut raw_lines = build_portal_rc_lines(
+                let asignaciones = asignar_credito_desde_saldos(
+                    &saldos_cartera_unidad(&g.estado.comprobantes, &company.id, &unit.id),
+                    row.valor_recaudado,
+                    row.descuento_pronto_pago,
+                );
+                let mut raw_lines = build_portal_rc_lines_asignadas(
                     unit,
                     &pagador_id,
                     &ref_display,
                     row.valor_recaudado,
                     row.descuento_pronto_pago,
+                    &asignaciones,
                 );
                 if banco_code != "111005" && !raw_lines.is_empty() {
                     raw_lines[0].cuenta = banco_code.clone();
@@ -9475,5 +9641,118 @@ mod tests {
             .filter(|p| p.unit_id == unidad.id && p.monto == monto)
             .count();
         assert_eq!(aprobados, 1);
+    }
+
+    #[tokio::test]
+    async fn cuota_extraordinaria_crea_cc_130510_por_coeficiente_y_fijo() {
+        let seed: serde_json::Value =
+            serde_json::from_str(include_str!("../../seed_bootstrap.json")).unwrap();
+        let repo = MemoryRepo::new(seed).unwrap();
+        let (activas, periodo) = {
+            let g = repo.inner.read().await;
+            let company = g
+                .datos
+                .companies
+                .iter()
+                .find(|c| c.id == "altavista")
+                .unwrap();
+            let activas = g
+                .datos
+                .units
+                .iter()
+                .filter(|u| u.empresa_id == company.id && !u.cartera_congelada && u.coeficiente > Decimal::ZERO)
+                .count();
+            (activas, company.periodo_actual.clone())
+        };
+        assert!(activas >= 2);
+
+        // Por coeficiente: la suma de débitos 130510 = total exacto.
+        let res = repo
+            .cuota_extraordinaria_crear(
+                "altavista",
+                crate::domain::CuotaExtraordinariaRequest {
+                    concepto: "Prueba técnica".into(),
+                    periodo: None,
+                    fecha: None,
+                    monto_total: Some(Decimal::new(1_200_000, 0)),
+                    monto_por_unidad: None,
+                    distribucion: Some("COEFICIENTE".into()),
+                },
+                "test-ce",
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.unidades_cargadas, activas);
+        assert_eq!(res.total_cargado, Decimal::new(1_200_000, 0));
+        assert_eq!(res.comprobante.tipo, "CC");
+        assert_eq!(res.comprobante.origen, "CUOTA_EXTRAORDINARIA");
+        assert_eq!(res.comprobante.periodo, periodo);
+        let deb_130510: Decimal = res
+            .comprobante
+            .lineas
+            .iter()
+            .filter(|l| l.cuenta == "130510")
+            .map(|l| l.debito)
+            .sum();
+        let cred_417010: Decimal = res
+            .comprobante
+            .lineas
+            .iter()
+            .filter(|l| l.cuenta == "417010")
+            .map(|l| l.credito)
+            .sum();
+        assert_eq!(deb_130510, Decimal::new(1_200_000, 0));
+        assert_eq!(cred_417010, Decimal::new(1_200_000, 0));
+
+        // Valor fijo por unidad.
+        let res2 = repo
+            .cuota_extraordinaria_crear(
+                "altavista",
+                crate::domain::CuotaExtraordinariaRequest {
+                    concepto: "Prueba fija".into(),
+                    periodo: None,
+                    fecha: None,
+                    monto_total: None,
+                    monto_por_unidad: Some(Decimal::new(100_000, 0)),
+                    distribucion: Some("FIJO".into()),
+                },
+                "test-ce",
+            )
+            .await
+            .unwrap();
+        assert_eq!(res2.unidades_cargadas, activas);
+        assert_eq!(
+            res2.total_cargado,
+            Decimal::new(100_000, 0) * Decimal::from(activas as i64)
+        );
+    }
+
+    #[test]
+    fn asignacion_credito_respeta_antiguedad_y_cuenta() {
+        let saldos = vec![
+            ("2026-11".to_string(), "130505".to_string(), Decimal::new(100_000, 0)),
+            ("2026-12".to_string(), "130510".to_string(), Decimal::new(50_000, 0)),
+            ("2026-12".to_string(), "130505".to_string(), Decimal::new(200_000, 0)),
+        ];
+        let asignacion = crate::repo::asignar_credito_desde_saldos(
+            &saldos,
+            Decimal::new(120_000, 0),
+            Decimal::ZERO,
+        );
+        assert_eq!(
+            asignacion,
+            vec![
+                ("130505".to_string(), Decimal::new(100_000, 0)),
+                ("130505".to_string(), Decimal::new(20_000, 0)),
+            ]
+        );
+        // Sin saldo previo suficiente, el remanente va a 130505.
+        let asignacion2 = crate::repo::asignar_credito_desde_saldos(
+            &saldos,
+            Decimal::new(500_000, 0),
+            Decimal::ZERO,
+        );
+        let total: Decimal = asignacion2.iter().map(|x| x.1).sum();
+        assert_eq!(total, Decimal::new(500_000, 0));
     }
 }

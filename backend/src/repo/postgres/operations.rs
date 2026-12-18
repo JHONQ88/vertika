@@ -3655,6 +3655,183 @@ impl PostgresRepo {
         })
     }
 
+    pub async fn cuota_extraordinaria_crear(
+        &self,
+        company_id: &str,
+        req: crate::domain::CuotaExtraordinariaRequest,
+        actor: &str,
+    ) -> Result<crate::domain::CuotaExtraordinariaResult, ApiError> {
+        let concepto = req.concepto.trim().to_string();
+        if concepto.is_empty() {
+            return Err(ApiError::unprocessable(
+                "El concepto de la cuota extraordinaria es obligatorio.",
+            ));
+        }
+        let mut tx = self.db.pool.begin().await?;
+        let company = Self::resolve_company_tx(&mut tx, company_id).await?;
+        let period = req
+            .periodo
+            .as_deref()
+            .map(|p| p.trim())
+            .filter(|p| !p.is_empty())
+            .unwrap_or(company.periodo_actual.as_str())
+            .to_string();
+        Self::ensure_period_open_tx(&mut tx, &company, &period).await?;
+        let puc = Self::fetch_company_puc_tx(&mut tx, company.uuid).await?;
+        let fecha = req
+            .fecha
+            .as_deref()
+            .map(|f| f.trim())
+            .filter(|f| f.len() >= 10)
+            .map(|f| f[..10].to_string())
+            .unwrap_or_else(|| format!("{period}-15"));
+
+        let unit_rows = sqlx::query(
+            "SELECT COALESCE(u.clave_externa, u.id::text) AS ext,
+                    COALESCE(u.coeficiente, 0) AS coef,
+                    COALESCE(u.cartera_congelada, FALSE) AS congelada,
+                    u.grupo_torre, u.numero_unidad,
+                    (SELECT t.clave_externa
+                       FROM vinculos_unidad_tercero v
+                       JOIN terceros t ON t.id = v.tercero_id
+                      WHERE v.unidad_id = u.id
+                      ORDER BY CASE WHEN v.rol_en_unidad = 'ARRENDATARIO' THEN 0 ELSE 1 END
+                      LIMIT 1) AS tp_ext
+               FROM unidades_inmobiliarias u
+              WHERE u.copropiedad_id = $1
+              ORDER BY u.grupo_torre, u.numero_unidad",
+        )
+        .bind(company.uuid)
+        .fetch_all(&mut *tx)
+        .await?;
+        if unit_rows.is_empty() {
+            return Err(ApiError::unprocessable(
+                "La copropiedad no tiene unidades inmobiliarias registradas.",
+            ));
+        }
+        let coeficientes: Vec<Decimal> = unit_rows
+            .iter()
+            .map(|r| r.try_get::<Decimal, _>("coef").unwrap_or(Decimal::ZERO))
+            .collect();
+        let congeladas: Vec<bool> = unit_rows
+            .iter()
+            .map(|r| r.try_get::<bool, _>("congelada").unwrap_or(false))
+            .collect();
+        let (montos, omitidas) = crate::repo::distribuir_cuota_extraordinaria_valores(
+            &coeficientes,
+            &congeladas,
+            req.monto_total,
+            req.monto_por_unidad,
+            req.distribucion.as_deref().unwrap_or(""),
+        )?;
+
+        let mut lines: Vec<FrontendLinea> = Vec::new();
+        let mut total = Decimal::ZERO;
+        let mut cargadas = 0usize;
+        for (i, (row, monto)) in unit_rows.iter().zip(montos.iter()).enumerate() {
+            let Some(valor) = monto else { continue };
+            if *valor <= Decimal::ZERO {
+                continue;
+            }
+            let ext: String = row.try_get("ext")?;
+            let torre: String = row.try_get("grupo_torre")?;
+            let numero: String = row.try_get("numero_unidad")?;
+            let tp_ext: Option<String> = row.try_get("tp_ext")?;
+            lines.push(FrontendLinea {
+                id: format!("ex-{}", i + 1),
+                cuenta: "130510".into(),
+                descripcion: format!("Cuota extraordinaria {torre} {numero} · {concepto}"),
+                debito: *valor,
+                credito: Decimal::ZERO,
+                tercero_id: tp_ext,
+                unidad_id: Some(ext),
+                rubro_id: None,
+            });
+            total += *valor;
+            cargadas += 1;
+        }
+        if cargadas == 0 || total <= Decimal::ZERO {
+            return Err(ApiError::unprocessable(
+                "Ninguna unidad activa recibió cargo de cuota extraordinaria.",
+            ));
+        }
+        lines.push(FrontendLinea {
+            id: "ex-ing".into(),
+            cuenta: "417010".into(),
+            descripcion: format!("Cuota extraordinaria · {concepto}"),
+            debito: Decimal::ZERO,
+            credito: total,
+            tercero_id: None,
+            unidad_id: None,
+            rubro_id: None,
+        });
+        let descripcion = format!("Cuota extraordinaria · {concepto}");
+        let comp = Self::insert_voucher_with_channel_tx(
+            &mut tx,
+            &company,
+            "CC",
+            &period,
+            &fecha,
+            "CUOTA_EXTRAORDINARIA",
+            &descripcion,
+            None,
+            None,
+            actor,
+            lines,
+            &puc,
+        )
+        .await?;
+        let auditoria = Self::insert_audit_tx(
+            &mut tx,
+            &company,
+            actor,
+            "Causó cuota extraordinaria",
+            &format!("{concepto} · {cargadas} unidades · ${total}"),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(crate::domain::CuotaExtraordinariaResult {
+            comprobante: comp,
+            unidades_cargadas: cargadas,
+            omitidas_congeladas: omitidas,
+            total_cargado: total,
+            auditoria,
+        })
+    }
+
+    async fn saldos_cartera_unidad_tx(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        company_uuid: Uuid,
+        uid: Uuid,
+    ) -> Result<Vec<(String, String, Decimal)>, ApiError> {
+        let rows = sqlx::query(
+            "SELECT cc.periodo, l.cuenta_codigo AS cuenta,
+                    COALESCE(SUM(l.debito - l.credito), 0) AS saldo
+               FROM comprobantes_contables cc
+               JOIN movimientos_ledger l ON l.comprobante_id = cc.id
+              WHERE cc.copropiedad_id = $1 AND cc.estado <> 'ANULADO'
+                AND l.unidad_id = $2
+                AND l.cuenta_codigo IN ('130505', '130510', '130515', '130520')
+              GROUP BY cc.periodo, l.cuenta_codigo
+             HAVING COALESCE(SUM(l.debito - l.credito), 0) > 0",
+        )
+        .bind(company_uuid)
+        .bind(uid)
+        .fetch_all(&mut **tx)
+        .await?;
+        Ok(rows
+            .iter()
+            .map(|r| {
+                (
+                    r.try_get::<String, _>("periodo").unwrap_or_default(),
+                    r.try_get::<String, _>("cuenta").unwrap_or_default(),
+                    r.try_get::<Decimal, _>("saldo").unwrap_or(Decimal::ZERO),
+                )
+            })
+            .collect())
+    }
+
     pub async fn bulk_import_recaudos(
         &self,
         company_id: &str,
@@ -3886,12 +4063,21 @@ impl PostgresRepo {
                     suspender_zonas_comunes: false,
                     cuota_fija_mensual: Decimal::ZERO,
                 };
-                let mut rc_lines = build_portal_rc_lines(
+                let saldos_previos = self
+                    .saldos_cartera_unidad_tx(&mut tx, company.uuid, uid)
+                    .await?;
+                let asignaciones = asignar_credito_desde_saldos(
+                    &saldos_previos,
+                    pago_monto,
+                    row.descuento_pronto_pago,
+                );
+                let mut rc_lines = build_portal_rc_lines_asignadas(
                     &unit_dto,
                     &tp_ext_p,
                     &ref_display,
                     pago_monto,
                     row.descuento_pronto_pago,
+                    &asignaciones,
                 );
                 if banco_code != "111005" && !rc_lines.is_empty() {
                     rc_lines[0].cuenta = banco_code.clone();
@@ -4086,12 +4272,21 @@ impl PostgresRepo {
                     suspender_zonas_comunes: false,
                     cuota_fija_mensual: Decimal::ZERO,
                 };
-                let mut rc_lines = build_portal_rc_lines(
+                let saldos_previos = self
+                    .saldos_cartera_unidad_tx(&mut tx, company.uuid, uid)
+                    .await?;
+                let asignaciones = asignar_credito_desde_saldos(
+                    &saldos_previos,
+                    row.valor_recaudado,
+                    row.descuento_pronto_pago,
+                );
+                let mut rc_lines = build_portal_rc_lines_asignadas(
                     &unit_dto,
                     &tp_ext_w,
                     &ref_display,
                     row.valor_recaudado,
                     row.descuento_pronto_pago,
+                    &asignaciones,
                 );
                 if banco_code != "111005" && !rc_lines.is_empty() {
                     rc_lines[0].cuenta = banco_code.clone();

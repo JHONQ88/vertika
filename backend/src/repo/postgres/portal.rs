@@ -1004,7 +1004,18 @@ impl PostgresRepo {
             suspender_zonas_comunes: false,
                         cuota_fija_mensual: Decimal::ZERO,
         };
-        let rc_lines = build_portal_rc_lines(&unit_dto, &tp_ext, &ref_display, monto, Decimal::ZERO);
+        let rc_lines = build_portal_rc_lines_asignadas(
+            &unit_dto,
+            &tp_ext,
+            &ref_display,
+            monto,
+            Decimal::ZERO,
+            &asignar_credito_desde_saldos(
+                &saldos_cartera_unidad(&_estado.comprobantes, &company.id, &unit_dto.id),
+                monto,
+                Decimal::ZERO,
+            ),
+        );
         let fecha_pago: Option<chrono::NaiveDate> = prow.try_get("fecha_pago")?;
         let today = fecha_pago
             .map(|d| d.format("%Y-%m-%d").to_string())

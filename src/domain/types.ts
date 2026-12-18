@@ -18,6 +18,8 @@ export type Origen =
   | 'TESORERIA_PAYOUT'
   | 'CIERRE_AUTOMATICO'
   | 'CONTADOR_MANUAL'
+  | 'PORTAL_REPORTE'
+  | 'CUOTA_EXTRAORDINARIA'
   | 'REAPERTURA_SUPERADMIN';
 
 export interface CuentaPuc {

@@ -2070,6 +2070,34 @@ pub struct BulkImportRecaudosResult {
     pub auditoria: FrontendAuditoria,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CuotaExtraordinariaRequest {
+    pub concepto: String,
+    #[serde(default)]
+    pub periodo: Option<String>,
+    #[serde(default)]
+    pub fecha: Option<String>,
+    #[serde(default)]
+    pub monto_total: Option<Decimal>,
+    #[serde(default)]
+    pub monto_por_unidad: Option<Decimal>,
+    /// "COEFICIENTE" (prorrateo por coeficiente) o "FIJO" (monto por unidad).
+    /// Vacío = se infiere según el monto enviado.
+    #[serde(default)]
+    pub distribucion: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CuotaExtraordinariaResult {
+    pub comprobante: FrontendComprobante,
+    pub unidades_cargadas: usize,
+    pub omitidas_congeladas: usize,
+    pub total_cargado: Decimal,
+    pub auditoria: FrontendAuditoria,
+}
+
 fn default_tipo_ocupacion() -> String {
     "PROPIETARIO_RESIDENTE".into()
 }

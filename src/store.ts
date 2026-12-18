@@ -48,6 +48,7 @@ import {
   approvePreEntryApi,
   billPeriodApi,
   bulkImportBlindajeApi,
+  crearCuotaExtraordinariaApi,
   bulkImportCensoApi,
   bulkImportOperacionApi,
   bulkImportRecaudosApi,
@@ -1753,6 +1754,139 @@ export const acciones = {
       /* noop */
     }
     return { ok: true, comprobante: comp, detalle: `${comp.tipo}-${comp.consecutivo} · ${units.length} unidades` };
+  },
+
+  async crearCuotaExtraordinaria(payload: {
+    concepto: string;
+    periodo?: string;
+    fecha?: string;
+    montoTotal?: number;
+    montoPorUnidad?: number;
+    distribucion?: string;
+  }): Promise<Resultado> {
+    if (!tienePermiso(authSession.user.rol, 'maestros')) {
+      return { ok: false, error: `El rol ${authSession.user.rol} no puede causar cuotas extraordinarias.` };
+    }
+    const concepto = payload.concepto.trim();
+    if (!concepto) return { ok: false, error: 'El concepto de la cuota extraordinaria es obligatorio.' };
+    const empresa = empresaActiva(state);
+    const periodo = (payload.periodo || state.periodo || '').trim();
+    if (!periodo) return { ok: false, error: 'Selecciona el periodo de causación.' };
+    if (apiEnabled) {
+      setSyncStatus({ syncing: true, lastError: null });
+      try {
+        const res = await crearCuotaExtraordinariaApi(empresa.id, { ...payload, concepto, periodo });
+        commitLocal({
+          ...state,
+          comprobantes: [...state.comprobantes, res.comprobante],
+          auditoria: [res.auditoria, ...state.auditoria].slice(0, 200),
+        });
+        setSyncStatus({ syncing: false, lastError: null });
+        return {
+          ok: true,
+          comprobante: res.comprobante,
+          detalle: `${res.comprobante.tipo}-${res.comprobante.consecutivo} · ${res.unidadesCargadas} unidades · $${res.totalCargado.toLocaleString('es-CO')}`,
+        };
+      } catch (e: unknown) {
+        const msg = e instanceof Error ? e.message : 'No se pudo causar la cuota extraordinaria.';
+        setSyncStatus({ syncing: false, lastError: msg });
+        return { ok: false, error: msg };
+      }
+    }
+
+    // Rama local (demo sin API): espeja la causación del servidor.
+    if (esPeriodoBloqueado(state, periodo)) {
+      return { ok: false, error: `El periodo ${fmtPeriodo(periodo)} está cerrado o sin abrir.` };
+    }
+    const units = unidadesDe(state);
+    if (units.length === 0) return { ok: false, error: 'No hay unidades registradas.' };
+    const round100 = (n: number) => Math.round(n / 100) * 100;
+    const modo = (payload.distribucion || '').trim().toUpperCase();
+    const fijo = modo === 'FIJO' || (payload.montoPorUnidad != null && payload.montoTotal == null);
+    const porUnidad = round100(payload.montoPorUnidad ?? 0);
+    const totalDest = round100(payload.montoTotal ?? 0);
+    if (fijo && porUnidad <= 0) return { ok: false, error: 'Indica el monto por unidad de la cuota extraordinaria.' };
+    if (!fijo && totalDest <= 0) return { ok: false, error: 'Indica el monto total de la cuota extraordinaria.' };
+    const montos: Array<number | null> = units.map((u) => {
+      if (u.carteraCongelada) return null;
+      if (fijo) return porUnidad;
+      return u.coeficiente > 0 ? round100((totalDest * u.coeficiente) / 100) : null;
+    });
+    if (!fijo) {
+      const suma = montos.reduce<number>((s, m) => s + (m ?? 0), 0);
+      const diff = totalDest - suma;
+      if (diff !== 0) {
+        let idxMax: number | null = null;
+        montos.forEach((m, i) => {
+          if (m != null && (idxMax == null || units[i].coeficiente > units[idxMax!].coeficiente)) idxMax = i;
+        });
+        if (idxMax != null) {
+          const ajustado = (montos[idxMax!] ?? 0) + diff;
+          if (ajustado <= 0) return { ok: false, error: 'El monto total es demasiado bajo para distribuirlo por coeficiente.' };
+          montos[idxMax!] = ajustado;
+        }
+      }
+    }
+    const consecutivo = proximoConsecutivo(state.comprobantes, empresa.id, 'CC');
+    const compId = `${empresa.id}-CC-${consecutivo}`;
+    const lineas: Linea[] = [];
+    let totalExp = 0;
+    let cargadas = 0;
+    units.forEach((u, i) => {
+      const monto = montos[i];
+      if (monto == null || monto <= 0) return;
+      totalExp += monto;
+      cargadas += 1;
+      lineas.push({
+        id: `${compId}-${i + 1}`,
+        cuenta: '130510',
+        descripcion: `Cuota extraordinaria ${u.torre} ${u.numero} · ${concepto}`,
+        debito: monto,
+        credito: 0,
+        unidadId: u.id,
+        terceroId: u.arrendatarioId || u.propietarioId,
+      });
+    });
+    if (cargadas === 0 || totalExp <= 0) {
+      return { ok: false, error: 'Ninguna unidad activa recibió cargo de cuota extraordinaria.' };
+    }
+    lineas.push({
+      id: `${compId}-ing`,
+      cuenta: '417010',
+      descripcion: `Cuota extraordinaria · ${concepto}`,
+      debito: 0,
+      credito: totalExp,
+    });
+    const valid = validarAsiento(lineas);
+    if (!valid.ok) return { ok: false, error: valid.errores[0] ?? 'La causación no cuadra.' };
+    const base: Omit<Comprobante, 'hash'> = {
+      id: compId,
+      empresaId: empresa.id,
+      periodo,
+      tipo: 'CC',
+      consecutivo,
+      fecha: payload.fecha?.trim().slice(0, 10) || `${periodo}-15`,
+      estado: 'ASENTADO',
+      origen: 'CUOTA_EXTRAORDINARIA',
+      descripcion: `Cuota extraordinaria · ${concepto}`,
+      lineas,
+      totalDebito: valid.totalDebito,
+      totalCredito: valid.totalCredito,
+      creadoPor: actorActual(),
+      createdAt: new Date().toISOString(),
+    };
+    const comp: Comprobante = { ...base, hash: hashDe(base) };
+    const ev = evento(
+      actorActual(),
+      'Causó cuota extraordinaria',
+      `${comp.tipo}-${comp.consecutivo} · ${cargadas} unidades · $${totalExp.toLocaleString('es-CO')}`,
+    );
+    commitLocal({
+      ...state,
+      comprobantes: [...state.comprobantes, comp],
+      auditoria: [ev, ...state.auditoria].slice(0, 200),
+    });
+    return { ok: true, comprobante: comp, detalle: `${comp.tipo}-${comp.consecutivo} · ${cargadas} unidades · $${totalExp.toLocaleString('es-CO')}` };
   },
 
   async abrirSiguientePeriodo(): Promise<Resultado> {

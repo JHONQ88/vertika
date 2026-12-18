@@ -387,6 +387,10 @@ fn build_router(state: Arc<AppState>) -> Router {
             post(routes::accounting::bill_company_period),
         )
         .route(
+            "/api/v1/companies/:company_id/cuotas-extraordinarias",
+            post(routes::accounting::crear_cuota_extraordinaria),
+        )
+        .route(
             "/api/v1/companies/:company_id/periods/open-next",
             post(routes::accounting::open_next_company_period),
         )

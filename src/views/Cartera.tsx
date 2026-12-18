@@ -53,6 +53,14 @@ export function Cartera(props: VistaProps) {
   // El límite se reinicia al cambiar la clave de filtros (derivado en render).
   const [paginaFilasEstado, setPaginaFilasEstado] = useState({ clave: '', limite: FILAS_POR_PAGINA });
   const [modalCausar, setModalCausar] = useState(false);
+  const [modalCuotaExtra, setModalCuotaExtra] = useState(false);
+  const [ceConcepto, setCeConcepto] = useState('');
+  const [ceModo, setCeModo] = useState<'COEFICIENTE' | 'FIJO'>('COEFICIENTE');
+  const [ceMontoTotal, setCeMontoTotal] = useState('');
+  const [ceMontoPorUnidad, setCeMontoPorUnidad] = useState('');
+  const [ceFecha, setCeFecha] = useState('');
+  const [ceGuardando, setCeGuardando] = useState(false);
+  const [ceError, setCeError] = useState<string | null>(null);
   const [incluirMora, setIncluirMora] = useState(true);
   const [causando, setCausando] = useState(false);
 
@@ -372,6 +380,43 @@ export function Cartera(props: VistaProps) {
     }
   };
 
+  const ejecutarCuotaExtraordinaria = async () => {
+    const concepto = ceConcepto.trim();
+    if (!concepto) {
+      setCeError('Escribe el concepto de la cuota extraordinaria (ej.: impermeabilización aprobada en asamblea).');
+      return;
+    }
+    const monto = Math.round(Number(ceModo === 'FIJO' ? ceMontoPorUnidad : ceMontoTotal) || 0);
+    if (monto <= 0) {
+      setCeError(ceModo === 'FIJO' ? 'Indica el monto por unidad.' : 'Indica el monto total a distribuir.');
+      return;
+    }
+    setCeGuardando(true);
+    setCeError(null);
+    try {
+      const res = await acciones.crearCuotaExtraordinaria({
+        concepto,
+        periodo: estado.periodo,
+        fecha: ceFecha || undefined,
+        distribucion: ceModo,
+        ...(ceModo === 'FIJO' ? { montoPorUnidad: monto } : { montoTotal: monto }),
+      });
+      if (res.ok) {
+        toast({ tone: 'ok', title: 'Cuota extraordinaria causada', msg: res.detalle });
+        setModalCuotaExtra(false);
+        setCeConcepto('');
+        setCeMontoTotal('');
+        setCeMontoPorUnidad('');
+        refrescarCarteraServidor();
+      } else {
+        setCeError(res.error ?? 'No se pudo causar la cuota extraordinaria.');
+        toast({ tone: 'error', title: 'No se pudo causar', msg: res.error });
+      }
+    } finally {
+      setCeGuardando(false);
+    }
+  };
+
   const abrirModalRc = (f: (typeof filas)[number]) => {
     setRcFila(f);
     setRcValor(String(Math.max(0, Math.round(f.saldo))));
@@ -639,6 +684,26 @@ export function Cartera(props: VistaProps) {
               }
             >
               Cobrar administración del mes
+            </Btn>
+            <Btn
+              size="sm"
+              variant="outline"
+              icon="coins"
+              onClick={() => {
+                setCeFecha(`${estado.periodo}-15`);
+                setCeError(null);
+                setModalCuotaExtra(true);
+              }}
+              disabled={bloqueado || !puedeCausar}
+              title={
+                !puedeCausar
+                  ? 'Requiere rol Contador o Administrador'
+                  : bloqueado
+                    ? 'Periodo cerrado o sin abrir'
+                    : 'Causar una cuota extraordinaria aprobada en asamblea'
+              }
+            >
+              Cuota extraordinaria
             </Btn>
             <Btn
               size="sm"
@@ -1155,6 +1220,100 @@ export function Cartera(props: VistaProps) {
           </Btn>
           <Btn variant="primary" icon="check" onClick={() => void ejecutarCausacion()} disabled={causando}>
             {causando ? 'Generando…' : 'Generar cuentas de cobro (CC)'}
+          </Btn>
+        </div>
+      </Modal>
+
+      <Modal
+        open={modalCuotaExtra}
+        onClose={() => {
+          setCeError(null);
+          setModalCuotaExtra(false);
+        }}
+        title="Cuota extraordinaria"
+        subtitle={`${empresa.nombreCorto} · ${fmtPeriodo(estado.periodo)}`}
+        width={520}
+      >
+        <p className="card-note" style={{ marginTop: 0 }}>
+          Se causará a todas las unidades activas (las congeladas se omiten): débito{' '}
+          <span className="mono">130510</span> por unidad y crédito <span className="mono">417010</span> por el
+          total. Aparecerá en la cartera y en el portal del residente como una cuenta pendiente más.
+        </p>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <label className="field">
+            <span>Concepto (proyecto / acta que la aprobó)</span>
+            <input
+              value={ceConcepto}
+              onChange={(e) => setCeConcepto(e.target.value)}
+              placeholder="Ej.: Impermeabilización fachada — Acta 03"
+            />
+          </label>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <Btn size="xs" variant={ceModo === 'COEFICIENTE' ? 'primary' : 'outline'} onClick={() => setCeModo('COEFICIENTE')}>
+              Por coeficiente
+            </Btn>
+            <Btn size="xs" variant={ceModo === 'FIJO' ? 'primary' : 'outline'} onClick={() => setCeModo('FIJO')}>
+              Valor fijo por unidad
+            </Btn>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
+            {ceModo === 'FIJO' ? (
+              <label className="field">
+                <span>Monto por unidad (COP)</span>
+                <input
+                  type="number"
+                  min={1}
+                  value={ceMontoPorUnidad}
+                  onChange={(e) => setCeMontoPorUnidad(e.target.value)}
+                  placeholder="Ej.: 450000"
+                />
+              </label>
+            ) : (
+              <label className="field">
+                <span>Monto total a distribuir (COP)</span>
+                <input
+                  type="number"
+                  min={1}
+                  value={ceMontoTotal}
+                  onChange={(e) => setCeMontoTotal(e.target.value)}
+                  placeholder="Ej.: 1200000"
+                />
+              </label>
+            )}
+            <label className="field">
+              <span>Fecha de causación</span>
+              <input type="date" value={ceFecha} onChange={(e) => setCeFecha(e.target.value)} />
+            </label>
+          </div>
+        </div>
+        {ceError && (
+          <div
+            role="alert"
+            style={{
+              marginTop: 12,
+              padding: '9px 12px',
+              borderRadius: 8,
+              border: '1px solid #FCA5A5',
+              background: '#FEF2F2',
+              color: '#991B1B',
+              fontSize: 12.5,
+            }}
+          >
+            {ceError}
+          </div>
+        )}
+        <div className="cierre-acciones" style={{ justifyContent: 'flex-end', marginTop: 14 }}>
+          <Btn
+            variant="ghost"
+            onClick={() => {
+              setCeError(null);
+              setModalCuotaExtra(false);
+            }}
+          >
+            Cancelar
+          </Btn>
+          <Btn variant="primary" icon="check" onClick={() => void ejecutarCuotaExtraordinaria()} disabled={ceGuardando}>
+            {ceGuardando ? 'Causando…' : 'Causar cuota extraordinaria'}
           </Btn>
         </div>
       </Modal>

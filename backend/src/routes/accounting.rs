@@ -3,7 +3,7 @@ use crate::{
     domain::{
         ledger::{self, EntryDraft, PreEntryDraft},
         ApprovalDecisionInput, ApprovalRequestInput, AuditNoteRequest, BalanceRequest, BillPeriodRequest, ClosePeriodRequest, CreateCompanyRequest,
-        CreateEntryRequest, CreatePreEntryRequest, LedgerAccount, UpdatePreEntryLinesRequest,
+        CreateEntryRequest, CreatePreEntryRequest, CuotaExtraordinariaRequest, LedgerAccount, UpdatePreEntryLinesRequest,
         ValidationResult, VoidEntryRequest,
     },
     error::ApiError,
@@ -874,6 +874,25 @@ pub async fn bill_company_period(
         .bill_period(&company_id, &period, req, &ctx.actor_label())
         .await?;
     Ok(Json(serde_json::to_value(out).unwrap_or_else(|_| json!({}))))
+}
+
+pub async fn crear_cuota_extraordinaria(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(company_id): Path<String>,
+    Json(req): Json<CuotaExtraordinariaRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let ctx = extract_verified_auth(&state, &headers, false).await?;
+    ctx.require_company_roles(&company_id, &[Role::Contador, Role::Administrador])?;
+    require_funcion(&state, &ctx, &company_id, "cobrar_cuotas").await?;
+    let out = state
+        .store
+        .cuota_extraordinaria_crear(&company_id, req, &ctx.actor_label())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(out).unwrap_or_else(|_| json!({}))),
+    ))
 }
 
 pub async fn open_next_company_period(

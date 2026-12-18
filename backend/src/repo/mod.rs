@@ -3758,6 +3758,199 @@ pub fn build_portal_rc_lines(
     lines
 }
 
+/// Saldos netos de cartera por (periodo, cuenta) de una unidad, desde la
+/// lista de comprobantes (solo cuentas 130505/130510/130515/130520 con saldo > 0).
+pub fn saldos_cartera_unidad(
+    comprobantes: &[FrontendComprobante],
+    company_id: &str,
+    unidad_id: &str,
+) -> Vec<(String, String, Decimal)> {
+    use std::collections::BTreeMap;
+    let mut mapa: BTreeMap<(String, String), Decimal> = BTreeMap::new();
+    for c in comprobantes {
+        if c.estado == "ANULADO" || c.empresa_id != company_id {
+            continue;
+        }
+        for l in &c.lineas {
+            if l.unidad_id.as_deref() != Some(unidad_id) {
+                continue;
+            }
+            if !["130505", "130510", "130515", "130520"].contains(&l.cuenta.as_str()) {
+                continue;
+            }
+            *mapa
+                .entry((c.periodo.clone(), l.cuenta.clone()))
+                .or_default() += l.debito - l.credito;
+        }
+    }
+    mapa.into_iter()
+        .map(|((p, cuenta), s)| (p, cuenta, s))
+        .filter(|x| x.2 > Decimal::ZERO)
+        .collect()
+}
+
+/// Asigna un abono (monto + descuento) a los saldos de cartera más antiguos
+/// primero; el remanente sin saldo previo se acredita a 130505.
+pub fn asignar_credito_desde_saldos(
+    saldos: &[(String, String, Decimal)],
+    monto: Decimal,
+    descuento: Decimal,
+) -> Vec<(String, Decimal)> {
+    let total = monto + descuento;
+    let mut buckets: Vec<(String, String, Decimal)> = saldos
+        .iter()
+        .filter(|x| x.2 > Decimal::ZERO)
+        .cloned()
+        .collect();
+    buckets.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    let mut out: Vec<(String, Decimal)> = Vec::new();
+    let mut restante = total;
+    for (_, cuenta, saldo) in buckets {
+        if restante <= Decimal::ZERO {
+            break;
+        }
+        let aplica = saldo.min(restante);
+        if aplica > Decimal::ZERO {
+            out.push((cuenta, aplica));
+            restante -= aplica;
+        }
+    }
+    if restante > Decimal::ZERO {
+        if let Some(e) = out.iter_mut().find(|(c, _)| c == "130505") {
+            e.1 += restante;
+        } else {
+            out.push(("130505".into(), restante));
+        }
+    }
+    out
+}
+
+/// Igual que `build_portal_rc_lines` pero acreditando cada cuenta de cartera
+/// según la asignación calculada (ordinaria 130505, extraordinaria 130510, …).
+pub fn build_portal_rc_lines_asignadas(
+    unit: &FrontendUnidad,
+    pagador_id: &str,
+    referencia: &str,
+    monto_pagado: Decimal,
+    monto_descuento: Decimal,
+    asignaciones: &[(String, Decimal)],
+) -> Vec<FrontendLinea> {
+    let mut lines = vec![FrontendLinea {
+        id: "l-1".into(),
+        cuenta: "111005".into(),
+        descripcion: format!("Recaudo en línea portal · {referencia}"),
+        debito: monto_pagado,
+        credito: Decimal::ZERO,
+        tercero_id: Some(pagador_id.to_string()),
+        unidad_id: Some(unit.id.clone()),
+        rubro_id: None,
+    }];
+    if monto_descuento > Decimal::ZERO {
+        lines.push(FrontendLinea {
+            id: "l-2".into(),
+            cuenta: "417035".into(),
+            descripcion: format!("Descuento pronto pago · {referencia}"),
+            debito: monto_descuento,
+            credito: Decimal::ZERO,
+            tercero_id: Some(pagador_id.to_string()),
+            unidad_id: Some(unit.id.clone()),
+            rubro_id: None,
+        });
+    }
+    for (i, (cuenta, valor)) in asignaciones.iter().enumerate() {
+        lines.push(FrontendLinea {
+            id: format!("l-cr-{}", i + 1),
+            cuenta: cuenta.clone(),
+            descripcion: format!(
+                "Pago expensas unidad {} {} · {referencia}",
+                unit.torre, unit.numero
+            ),
+            debito: Decimal::ZERO,
+            credito: *valor,
+            tercero_id: Some(pagador_id.to_string()),
+            unidad_id: Some(unit.id.clone()),
+            rubro_id: None,
+        });
+    }
+    lines
+}
+
+/// Distribuye una cuota extraordinaria entre unidades (sin congeladas).
+/// Devuelve los montos alineados con `coeficientes`/`congeladas` (None = omitida).
+pub fn distribuir_cuota_extraordinaria_valores(
+    coeficientes: &[Decimal],
+    congeladas: &[bool],
+    monto_total: Option<Decimal>,
+    monto_por_unidad: Option<Decimal>,
+    distribucion: &str,
+) -> Result<(Vec<Option<Decimal>>, usize), ApiError> {
+    let modo = distribucion.trim().to_ascii_uppercase();
+    let fijo = modo == "FIJO" || (monto_por_unidad.is_some() && monto_total.is_none());
+    let omitidas = congeladas.iter().filter(|c| **c).count();
+    let mut montos: Vec<Option<Decimal>> = Vec::with_capacity(coeficientes.len());
+    if fijo {
+        let por_unidad = ledger::round_cop(monto_por_unidad.unwrap_or(Decimal::ZERO));
+        if por_unidad <= Decimal::ZERO {
+            return Err(ApiError::unprocessable(
+                "Indica el monto por unidad de la cuota extraordinaria.",
+            ));
+        }
+        for i in 0..coeficientes.len() {
+            montos.push(if congeladas.get(i).copied().unwrap_or(false) {
+                None
+            } else {
+                Some(por_unidad)
+            });
+        }
+    } else {
+        let total = ledger::round_cop(monto_total.unwrap_or(Decimal::ZERO));
+        if total <= Decimal::ZERO {
+            return Err(ApiError::unprocessable(
+                "Indica el monto total de la cuota extraordinaria.",
+            ));
+        }
+        let hundred = Decimal::from(100);
+        let mut suma = Decimal::ZERO;
+        for (i, coef) in coeficientes.iter().enumerate() {
+            if congeladas.get(i).copied().unwrap_or(false) || *coef <= Decimal::ZERO {
+                montos.push(None);
+                continue;
+            }
+            let valor = ledger::round_cop(total * coef / hundred);
+            suma += valor;
+            montos.push(Some(valor));
+        }
+        // Ajuste de redondeo sobre la unidad de mayor coeficiente.
+        let diff = total - suma;
+        if diff != Decimal::ZERO {
+            let idx_max = montos
+                .iter()
+                .enumerate()
+                .filter_map(|(i, m)| m.map(|_| i))
+                .max_by(|&a, &b| {
+                    coeficientes[a]
+                        .partial_cmp(&coeficientes[b])
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                });
+            if let Some(idx) = idx_max {
+                let ajustado = montos[idx].unwrap() + diff;
+                if ajustado <= Decimal::ZERO {
+                    return Err(ApiError::unprocessable(
+                        "El monto total es demasiado bajo para distribuirlo por coeficiente.",
+                    ));
+                }
+                montos[idx] = Some(ajustado);
+            }
+        }
+    }
+    if montos.iter().all(|m| m.is_none()) {
+        return Err(ApiError::unprocessable(
+            "No hay unidades activas para cargar la cuota extraordinaria.",
+        ));
+    }
+    Ok((montos, omitidas))
+}
+
 pub fn inbound_email_domain() -> String {
     std::env::var("INBOUND_EMAIL_DOMAIN")
         .ok()
@@ -4078,6 +4271,18 @@ impl Store {
         match self {
             Store::Memory(m) => m.whatsapp_resolver_unidad(empresa_id, torre, numero).await,
             Store::Postgres(p) => p.whatsapp_resolver_unidad(empresa_id, torre, numero).await,
+        }
+    }
+
+    pub async fn cuota_extraordinaria_crear(
+        &self,
+        company_id: &str,
+        req: crate::domain::CuotaExtraordinariaRequest,
+        actor: &str,
+    ) -> Result<crate::domain::CuotaExtraordinariaResult, ApiError> {
+        match self {
+            Store::Memory(m) => m.cuota_extraordinaria_crear(company_id, req, actor).await,
+            Store::Postgres(p) => p.cuota_extraordinaria_crear(company_id, req, actor).await,
         }
     }
 
