@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   apiEnabled,
+  enviarWhatsAppDirectoApi,
   fetchPortalDispatchesApi,
   fetchPortalLinksApi,
   sendPortalEmailsApi,
@@ -243,6 +244,7 @@ export function PortalCobros(props: VistaProps) {
 
   const cacheKey = `${empresa.id}|${estado.periodo}`;
   const [exportandoLinks, setExportandoLinks] = useState(false);
+  const [enviandoWaId, setEnviandoWaId] = useState<string | null>(null);
   const [soloConSaldo, setSoloConSaldo] = useState(true);
   const [busquedaWa, setBusquedaWa] = useState('');
   const [tokensPorUnidad, setTokensPorUnidad] = useState<Record<string, string>>(
@@ -368,6 +370,58 @@ export function PortalCobros(props: VistaProps) {
       `(${f.unidad.torre} ${f.unidad.numero}) correspondiente a *${fmtPeriodo(estado.periodo)}*. ${saldoTxt} ` +
       `Consulta tu factura mensual y paga en línea (PSE, Nequi, tarjeta o Bre-B) aquí: ${payUrl}`
     );
+  };
+
+  // Envío individual por WhatsApp Cloud API (plantilla oficial) a un solo propietario.
+  const enviarPlantillaWa = async (
+    f: (typeof filasWa)[number],
+    telWa: string,
+    payUrl: string,
+  ) => {
+    if (!apiEnabled) {
+      toast({ tone: 'error', title: 'Requiere conexión API', msg: 'Conecta el servidor para enviar por WhatsApp.' });
+      return;
+    }
+    const dest0 = f.arrendatario ?? f.propietario;
+    const nombre = dest0?.nombre ?? f.propietario?.nombre ?? 'Propietario';
+    const unidadLabel = f.unidad.codigoUnidad || `${f.unidad.torre} ${f.unidad.numero}`;
+    const [anio, mesStr] = estado.periodo.split('-');
+    const meses = [
+      'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
+      'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre',
+    ];
+    const mesNombre = meses[(Number(mesStr) || 1) - 1] ?? '';
+    const vencimiento = `${empresa.diaCorteProntoPago} de ${mesNombre} de ${anio}`;
+    setEnviandoWaId(f.unidad.id);
+    try {
+      await enviarWhatsAppDirectoApi(empresa.id, {
+        telefono: telWa,
+        plantilla: 'recordatorio_cuota',
+        idioma: 'es_CO',
+        parametros: [nombre, empresa.nombreCorto, unidadLabel, fmtMoney(f.saldo), vencimiento, payUrl],
+        nombresParametros: [
+          'nombre_residente',
+          'copropiedad',
+          'unidad',
+          'monto',
+          'vencimiento',
+          'enlace_pago',
+        ],
+      });
+      toast({
+        tone: 'ok',
+        title: 'Recordatorio enviado por WhatsApp',
+        msg: `${unidadLabel} · plantilla oficial de Vértika`,
+      });
+    } catch (e: unknown) {
+      toast({
+        tone: 'error',
+        title: 'No se pudo enviar por WhatsApp',
+        msg: e instanceof Error ? e.message : 'Inténtalo de nuevo.',
+      });
+    } finally {
+      setEnviandoWaId(null);
+    }
   };
 
   const exportarLinksCsv = async () => {
@@ -717,11 +771,21 @@ export function PortalCobros(props: VistaProps) {
                       </td>
                       <td>
                         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                          {waHref ? (
+                          {puedeGestionar && telWa && (
                             <Btn
                               size="xs"
                               variant="primary"
                               icon="arrowRight"
+                              disabled={enviandoWaId === f.unidad.id}
+                              onClick={() => void enviarPlantillaWa(f, telWa, payUrl)}
+                            >
+                              {enviandoWaId === f.unidad.id ? 'Enviando…' : 'Enviar plantilla'}
+                            </Btn>
+                          )}
+                          {waHref ? (
+                            <Btn
+                              size="xs"
+                              variant="outline"
                               onClick={() => window.open(waHref, '_blank', 'noopener')}
                             >
                               WhatsApp

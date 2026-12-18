@@ -1913,6 +1913,22 @@ export async function asentarComprobanteWhatsappApi(
 }
 
 /// Bandeja global de plataforma (solo SUPER_ADMIN): comprobantes sin asignar.
+export async function enviarWhatsAppDirectoApi(
+  companyId: string,
+  payload: {
+    telefono: string;
+    plantilla: string;
+    idioma?: string;
+    parametros: string[];
+    nombresParametros?: string[];
+  },
+): Promise<{ wamid: string; telefono: string; plantilla: string }> {
+  return request<{ wamid: string; telefono: string; plantilla: string }>(
+    `/api/v1/companies/${encodeURIComponent(companyId)}/whatsapp/send`,
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+}
+
 export async function listarComprobantesSinAsignarApi(): Promise<WhatsappComprobanteApi[]> {
   return request<WhatsappComprobanteApi[]>('/api/v1/whatsapp/comprobantes-sin-asignar');
 }

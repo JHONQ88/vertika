@@ -340,16 +340,26 @@ pub async fn dispatch_email_targets(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn vencimiento_despacho(company: &FrontendCopropiedad, periodo: &str) -> String {
+    let mut partes = periodo.split('-');
+    let anio = partes.next().unwrap_or("");
+    let mes: u32 = partes.next().and_then(|m| m.parse().ok()).unwrap_or(1);
+    let meses = [
+        "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre",
+        "octubre", "noviembre", "diciembre",
+    ];
+    let mes_nombre = meses[(mes.max(1).min(12) - 1) as usize];
+    format!("{} de {} de {}", company.dia_corte_pronto_pago, mes_nombre, anio)
+}
+
 pub async fn dispatch_whatsapp_targets(
     company: &FrontendCopropiedad,
     target_periodo: &str,
     regla: &str,
     targets: &[PortalEmailTarget],
     effective_base: &str,
-    wa_token: &str,
-    wa_phone_id: &str,
+    wa_cfg: Option<&crate::whatsapp::WhatsAppConfig>,
     template_name: &str,
-    client: Option<&reqwest::Client>,
 ) -> (Vec<RecordPortalDispatchInput>, usize, usize, usize, usize) {
     let mut env_inputs = Vec::with_capacity(targets.len());
     let mut enviados = 0usize;
@@ -382,48 +392,47 @@ pub async fn dispatch_whatsapp_targets(
             repo::url_encode_component(&t.token)
         );
 
-        if let Some(http) = client {
+        if let Some(cfg) = wa_cfg {
             if idx > 0 {
                 tokio::time::sleep(std::time::Duration::from_millis(80)).await;
             }
             let unidad_label = format!("{} {}", t.torre, t.numero);
-            let url = format!("https://graph.facebook.com/v21.0/{wa_phone_id}/messages");
-            let resp = http
-                .post(&url)
-                .bearer_auth(wa_token)
-                .json(&json!({
-                    "messaging_product": "whatsapp",
-                    "to": phone,
-                    "type": "template",
-                    "template": {
-                        "name": template_name,
-                        "language": { "code": "es_CO" },
-                        "components": [{
-                            "type": "body",
-                            "parameters": [
-                                { "type": "text", "text": t.destinatario_nombre },
-                                { "type": "text", "text": company.nombre_corto },
-                                { "type": "text", "text": unidad_label },
-                                { "type": "text", "text": target_periodo },
-                                { "type": "text", "text": format_cop_amount(t.saldo_actual) },
-                                { "type": "text", "text": pay_url }
-                            ]
-                        }]
-                    }
-                }))
-                .send()
-                .await;
+            let vencimiento = vencimiento_despacho(company, target_periodo);
+            let nombres_parametros: Vec<String> = [
+                "nombre_residente",
+                "copropiedad",
+                "unidad",
+                "monto",
+                "vencimiento",
+                "enlace_pago",
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+            let resp = crate::whatsapp::send_template(
+                cfg,
+                &phone,
+                template_name,
+                "es_CO",
+                &[
+                    t.destinatario_nombre.clone(),
+                    company.nombre_corto.clone(),
+                    unidad_label,
+                    format_cop_amount(t.saldo_actual),
+                    vencimiento,
+                    pay_url.clone(),
+                ],
+                Some(&nombres_parametros),
+            )
+            .await;
 
             match resp {
-                Ok(r) if r.status().is_success() => {
-                    let body_val: Value = r.json().await.unwrap_or_else(|_| json!({}));
-                    let prov_id = body_val
-                        .get("messages")
-                        .and_then(|m| m.as_array())
-                        .and_then(|arr| arr.first())
-                        .and_then(|item| item.get("id"))
-                        .and_then(|v| v.as_str())
-                        .map(str::to_string);
+                Ok(prov_id) => {
+                    let prov_id_opt = if prov_id.trim().is_empty() {
+                        None
+                    } else {
+                        Some(prov_id)
+                    };
                     enviados += 1;
                     env_inputs.push(RecordPortalDispatchInput {
                         periodo: target_periodo.to_string(),
@@ -434,14 +443,23 @@ pub async fn dispatch_whatsapp_targets(
                         canal: "WHATSAPP".into(),
                         regla: regla.to_string(),
                         estado: "ENVIADO".into(),
-                        proveedor_id: prov_id,
+                        proveedor_id: prov_id_opt,
                         detalle_error: None,
                     });
                 }
-                Ok(r) => {
-                    let status = r.status();
-                    let err_txt = r.text().await.unwrap_or_default();
+                Err(e) => {
                     errores += 1;
+                    let err_txt = match &e {
+                        ApiError::BadRequest(m)
+                        | ApiError::Unauthorized(m)
+                        | ApiError::Forbidden(m)
+                        | ApiError::NotFound(m)
+                        | ApiError::Conflict(m)
+                        | ApiError::TooManyRequests(m)
+                        | ApiError::ServiceUnavailable(m)
+                        | ApiError::Internal(m) => m.clone(),
+                        ApiError::Unprocessable { message, .. } => message.clone(),
+                    };
                     env_inputs.push(RecordPortalDispatchInput {
                         periodo: target_periodo.to_string(),
                         unit_id: t.unit_id.clone(),
@@ -452,25 +470,7 @@ pub async fn dispatch_whatsapp_targets(
                         regla: regla.to_string(),
                         estado: "ERROR".into(),
                         proveedor_id: None,
-                        detalle_error: Some(format!(
-                            "WhatsApp HTTP {status}: {}",
-                            err_txt.chars().take(180).collect::<String>()
-                        )),
-                    });
-                }
-                Err(err) => {
-                    errores += 1;
-                    env_inputs.push(RecordPortalDispatchInput {
-                        periodo: target_periodo.to_string(),
-                        unit_id: t.unit_id.clone(),
-                        torre: t.torre.clone(),
-                        numero: t.numero.clone(),
-                        email_destino: phone,
-                        canal: "WHATSAPP".into(),
-                        regla: regla.to_string(),
-                        estado: "ERROR".into(),
-                        proveedor_id: None,
-                        detalle_error: Some(err.to_string().chars().take(180).collect()),
+                        detalle_error: Some(err_txt.chars().take(180).collect()),
                     });
                 }
             }
@@ -534,18 +534,13 @@ pub async fn run_scheduled_dispatches(
     let effective_base = normalize_portal_base_url(req.portal_base_url.as_deref().unwrap_or(""));
 
     let email_cfg = mailer::EmailConfig::from_env("Vértika Cobros <cobros@mail.vertikaph.com>");
-    let wa_token = std::env::var("WHATSAPP_TOKEN").unwrap_or_default().trim().to_string();
-    let wa_phone_id = std::env::var("WHATSAPP_PHONE_NUMBER_ID")
-        .unwrap_or_default()
-        .trim()
-        .to_string();
     let wa_template = std::env::var("WHATSAPP_TEMPLATE_NAME")
-        .unwrap_or_else(|_| "vertika_cuenta_cobro".into())
+        .unwrap_or_else(|_| "recordatorio_cuota".into())
         .trim()
         .to_string();
 
     let live_email = !req.dry_run && email_cfg.is_configured();
-    let live_wa = !req.dry_run && !wa_token.is_empty() && !wa_phone_id.is_empty();
+    let live_wa = !req.dry_run && state.whatsapp.configurado();
     let http_client = if live_email || live_wa {
         Some(
             reqwest::Client::builder()
@@ -664,10 +659,12 @@ pub async fn run_scheduled_dispatches(
                         regla,
                         &pendientes,
                         &effective_base,
-                        &wa_token,
-                        &wa_phone_id,
+                        if live_wa {
+                            Some(&state.whatsapp)
+                        } else {
+                            None
+                        },
                         &wa_template,
-                        if live_wa { http_client.as_ref() } else { None },
                     )
                     .await;
                     total_enviados += env;
