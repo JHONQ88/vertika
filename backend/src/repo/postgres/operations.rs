@@ -3764,6 +3764,7 @@ impl PostgresRepo {
         let mut duplicados_omitidos = 0usize;
         let mut conciliados_portal = 0usize;
         let mut whatsapp_asentados = 0usize;
+        let mut whatsapp_vinculados = 0usize;
         let mut total_recaudado = Decimal::ZERO;
         let mut errores = Vec::new();
         let mut comprobantes = Vec::new();
@@ -3771,10 +3772,6 @@ impl PostgresRepo {
         for (idx, row) in req.rows.into_iter().enumerate() {
             let ref_clean = row.referencia_bancaria.trim().to_string();
             let ref_key = ref_clean.to_ascii_lowercase();
-            if !ref_key.is_empty() && seen_refs.contains(&ref_key) {
-                duplicados_omitidos += 1;
-                continue;
-            }
             if row.valor_recaudado <= Decimal::ZERO {
                 errores.push(format!("Recaudo #{}: valor recaudado debe ser mayor a 0.", idx + 1));
                 continue;
@@ -3960,6 +3957,49 @@ impl PostgresRepo {
                 let wa_id: Uuid = wrow.try_get("id")?;
                 let wa_wamid: String = wrow.try_get("mensaje_wamid")?;
                 let wa_sha: String = wrow.try_get("sha256")?;
+                // Mismo dinero ya aplicado vía portal aprobado: se vincula el
+                // comprobante a ese RC existente sin crear un pago nuevo.
+                let aprobados_previos = sqlx::query(
+                    "SELECT id, referencia, comprobante_rc_id
+                       FROM pagos_reportados
+                      WHERE copropiedad_id = $1 AND unidad_id = $2 AND estado = 'APROBADO'
+                        AND monto = $3 AND fecha_pago = $4::date
+                      ORDER BY created_at DESC
+                      LIMIT 5",
+                )
+                .bind(company.uuid)
+                .bind(uid)
+                .bind(row.valor_recaudado)
+                .bind(&fecha_str)
+                .fetch_all(&mut *tx)
+                .await?;
+                let aprobado_previo = aprobados_previos.iter().find(|r| {
+                    let pref: String = r.try_get("referencia").unwrap_or_default();
+                    ref_clean.is_empty()
+                        || pref.trim().is_empty()
+                        || pref.trim().eq_ignore_ascii_case(&ref_clean)
+                });
+                if let Some(prev) = aprobado_previo {
+                    let prev_id: Uuid = prev.try_get("id")?;
+                    let prev_rc: Option<String> = prev.try_get("comprobante_rc_id")?;
+                    sqlx::query(
+                        "UPDATE whatsapp_comprobantes
+                            SET estado = 'asentado', comprobante_rc_id = $2, pago_reportado_id = $3,
+                                unidad_confirmada_id = $4, actualizado_en = now()
+                          WHERE id = $1",
+                    )
+                    .bind(wa_id)
+                    .bind(&prev_rc)
+                    .bind(prev_id.to_string())
+                    .bind(&u_ext)
+                    .execute(&mut *tx)
+                    .await?;
+                    whatsapp_vinculados += 1;
+                    if !ref_key.is_empty() {
+                        seen_refs.insert(ref_key.clone());
+                    }
+                    continue;
+                }
                 let ref_display = if ref_clean.is_empty() {
                     let n = wa_sha.len().min(12);
                     format!("WA-{}", wa_sha[..n].to_uppercase())
@@ -4103,6 +4143,32 @@ impl PostgresRepo {
                 continue;
             }
 
+            // Guarda general: fila cuyo dinero ya fue aplicado vía portal aprobado.
+            let ya_aprobado: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM pagos_reportados
+                  WHERE copropiedad_id = $1 AND unidad_id = $2 AND estado = 'APROBADO'
+                    AND monto = $3 AND fecha_pago = $4::date
+                    AND ($5 = '' OR referencia = '' OR UPPER(referencia) = UPPER($5)))",
+            )
+            .bind(company.uuid)
+            .bind(uid)
+            .bind(row.valor_recaudado)
+            .bind(&fecha_str)
+            .bind(&ref_clean)
+            .fetch_one(&mut *tx)
+            .await?;
+            if ya_aprobado {
+                duplicados_omitidos += 1;
+                if !ref_key.is_empty() {
+                    seen_refs.insert(ref_key.clone());
+                }
+                continue;
+            }
+            if !ref_key.is_empty() && seen_refs.contains(&ref_key) {
+                duplicados_omitidos += 1;
+                continue;
+            }
+
             let mut lines = vec![FrontendLinea {
                 id: format!("rc-{}-1", idx + 1),
                 cuenta: banco_code.clone(),
@@ -4184,7 +4250,7 @@ impl PostgresRepo {
             &company,
             actor,
             "Concilió recaudos bancarios en lote",
-            &format!("{creados} RC creados, {conciliados_portal} conciliados del portal, {whatsapp_asentados} de WhatsApp, {duplicados_omitidos} duplicados omitidos · ${total_recaudado}"),
+            &format!("{creados} RC creados, {conciliados_portal} conciliados del portal, {whatsapp_asentados} de WhatsApp, {whatsapp_vinculados} vinculados a pago ya aprobado, {duplicados_omitidos} duplicados omitidos · ${total_recaudado}"),
         )
         .await?;
         tx.commit().await?;
@@ -4195,6 +4261,7 @@ impl PostgresRepo {
             total_recaudado,
             conciliados_portal,
             whatsapp_asentados,
+            whatsapp_vinculados,
             errores,
             comprobantes,
             auditoria,

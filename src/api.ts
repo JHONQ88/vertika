@@ -2433,6 +2433,7 @@ export interface BulkImportRecaudosResult {
   totalRecaudado: number;
   conciliadosPortal?: number;
   whatsappAsentados?: number;
+  whatsappVinculados?: number;
   errores: string[];
   comprobantes: Comprobante[];
   auditoria: EventoAuditoria;
