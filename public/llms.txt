@@ -16,6 +16,13 @@ Vértika está diseñado para contadores públicos que gestionan múltiples copr
 - [Inicio](https://www.vertikaph.com/): Presentación general de la plataforma, módulos y planes.
 - [Política de privacidad y términos](https://www.vertikaph.com/privacidad): Tratamiento de datos personales y términos de uso.
 
+## Planes y precios (COP/mes)
+- Plan Básico: $149.000/mes, hasta 60 unidades, 1 copropiedad.
+- Plan Estándar: $249.000/mes, hasta 150 unidades, 1 copropiedad.
+- Plan Firma Contable: $390.000/mes, hasta 300 unidades, hasta 5 copropiedades.
+- Plan Enterprise: $790.000/mes, hasta 1.000 unidades, hasta 20 copropiedades.
+- Todos los planes incluyen prueba gratuita de 30 días (hasta 50 unidades, sin tarjeta).
+
 ## Información comercial
 - País: Colombia
 - Idioma: Español (es-CO)
