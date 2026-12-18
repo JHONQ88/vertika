@@ -1,0 +1,24 @@
+# Vértika
+
+> Software SaaS de contabilidad, cartera, recaudo y administración para propiedad horizontal en Colombia (Ley 675 de 2001 y PUC ESAL).
+
+Vértika está diseñado para contadores públicos que gestionan múltiples copropiedades, administradores de conjuntos residenciales, consejos de administración y revisores fiscales en Colombia. Es una plataforma de software en la nube, no un edificio ni un inmueble físico.
+
+## Funcionalidades principales
+- Contabilidad multi-copropiedad bajo PUC ESAL y Ley 675.
+- Causación mensual de cuotas de administración y control de cartera con intereses de mora.
+- Recaudo por portal del residente y por WhatsApp: recepción de comprobantes, bandeja de verificación y asentamiento con Recibo de Caja.
+- Conciliación bancaria desde extracto (Excel/CSV): cruza pagos reportados y comprobantes de WhatsApp sin duplicar referencias.
+- Buzón de facturas electrónicas DIAN (XML UBL 2.1) con pre-asiento y causación asistida.
+- Paz y salvo, cuenta de cobro y reportes de cartera, incluida la lista pública de unidades en mora para cartelera.
+
+## Páginas principales
+- [Inicio](https://www.vertikaph.com/): Presentación general de la plataforma, módulos y planes.
+- [Política de privacidad y términos](https://www.vertikaph.com/privacidad): Tratamiento de datos personales y términos de uso.
+
+## Información comercial
+- País: Colombia
+- Idioma: Español (es-CO)
+- Contacto: WhatsApp +57 311 6935001
+- Acceso a la plataforma: https://www.vertikaph.com/?ingresar
+- Portal de residentes: https://www.vertikaph.com/portal/<slug-del-conjunto>

@@ -1,2 +1,6 @@
 User-agent: *
 Allow: /
+Disallow: /pagar/
+Disallow: /portal/
+
+Sitemap: https://www.vertikaph.com/sitemap.xml
