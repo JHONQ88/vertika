@@ -240,6 +240,9 @@ export interface UpsertUnitPayload {
   numResidentes?: number;
   parqueadero?: string;
   cuartoUtil?: string;
+  coefApto?: number;
+  parqueaderosDetalle?: Array<{ celda: string; coeficiente?: number; matricula?: string }>;
+  cuartosUtilesDetalle?: Array<{ codigo: string; coeficiente?: number; matricula?: string }>;
   propietarioDocumento?: string;
   propietarioTelefono?: string;
   propietarioEmail?: string;

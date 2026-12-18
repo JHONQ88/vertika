@@ -2432,6 +2432,9 @@ impl PostgresRepo {
                 nota_cobro: String::new(),
                 suspender_zonas_comunes: false,
                 cuota_fija_mensual: ur.try_get("cuota_fija_mensual").unwrap_or(Decimal::ZERO),
+                coef_apto: None,
+                parqueaderos_detalle: Vec::new(),
+                cuartos_utiles_detalle: Vec::new(),
             });
         }
 

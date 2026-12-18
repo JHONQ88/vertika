@@ -104,6 +104,18 @@ export type EtapaCobro =
   | 'ABOGADO_EXTERNO'
   | 'ACUERDO_CONSEJO';
 
+export interface DetalleParqueaderoUnidad {
+  celda: string;
+  coeficiente?: number;
+  matricula?: string;
+}
+
+export interface DetalleCuartoUtilUnidad {
+  codigo: string;
+  coeficiente?: number;
+  matricula?: string;
+}
+
 export interface Unidad {
   id: string;
   empresaId: string;
@@ -123,6 +135,9 @@ export interface Unidad {
   numResidentes?: number;
   parqueadero?: string;
   cuartoUtil?: string;
+  coefApto?: number;
+  parqueaderosDetalle?: DetalleParqueaderoUnidad[];
+  cuartosUtilesDetalle?: DetalleCuartoUtilUnidad[];
   gestionCobro?: EtapaCobro;
   fechaGestionCobro?: string;
   notaCobro?: string;

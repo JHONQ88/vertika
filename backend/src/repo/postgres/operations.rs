@@ -46,8 +46,8 @@ impl PostgresRepo {
                 id, clave_externa, copropiedad_id, grupo_torre, numero_unidad, tipo,
                 area, matricula_inmobiliaria, coeficiente, esta_arrendado, cartera_congelada,
                 codigo_unidad, piso, tipo_ocupacion, inmobiliaria, num_residentes, parqueadero, cuarto_util,
-                cuota_fija_mensual
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)",
+                cuota_fija_mensual, coef_apto, parqueaderos_detalle, cuartos_utiles_detalle
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)",
         )
         .bind(uid)
         .bind(&ext_id)
@@ -68,6 +68,15 @@ impl PostgresRepo {
         .bind(&parq)
         .bind(&cu)
         .bind(req.cuota_fija_mensual)
+        .bind(req.coef_apto)
+        .bind(
+            serde_json::to_value(&req.parqueaderos_detalle)
+                .unwrap_or(serde_json::json!([])),
+        )
+        .bind(
+            serde_json::to_value(&req.cuartos_utiles_detalle)
+                .unwrap_or(serde_json::json!([])),
+        )
         .execute(&mut *tx)
         .await?;
 
@@ -125,6 +134,9 @@ impl PostgresRepo {
             nota_cobro: String::new(),
             suspender_zonas_comunes: false,
             cuota_fija_mensual: req.cuota_fija_mensual,
+            coef_apto: req.coef_apto,
+            parqueaderos_detalle: req.parqueaderos_detalle,
+            cuartos_utiles_detalle: req.cuartos_utiles_detalle,
         })
     }
 
@@ -198,7 +210,8 @@ impl PostgresRepo {
                     matricula_inmobiliaria = $6, coeficiente = $7, esta_arrendado = $8,
                     cartera_congelada = $9, codigo_unidad = $10, piso = $11,
                     tipo_ocupacion = $12, inmobiliaria = $13, num_residentes = $14,
-                    parqueadero = $15, cuarto_util = $16, cuota_fija_mensual = $17
+                    parqueadero = $15, cuarto_util = $16, cuota_fija_mensual = $17,
+                    coef_apto = $18, parqueaderos_detalle = $19, cuartos_utiles_detalle = $20
               WHERE id = $1",
         )
         .bind(uid)
@@ -218,6 +231,15 @@ impl PostgresRepo {
         .bind(&parq)
         .bind(&cu)
         .bind(req.cuota_fija_mensual)
+        .bind(req.coef_apto)
+        .bind(
+            serde_json::to_value(&req.parqueaderos_detalle)
+                .unwrap_or(serde_json::json!([])),
+        )
+        .bind(
+            serde_json::to_value(&req.cuartos_utiles_detalle)
+                .unwrap_or(serde_json::json!([])),
+        )
         .execute(&mut *tx)
         .await?;
 
@@ -300,6 +322,9 @@ impl PostgresRepo {
             nota_cobro: String::new(),
             suspender_zonas_comunes: false,
             cuota_fija_mensual: req.cuota_fija_mensual,
+            coef_apto: req.coef_apto,
+            parqueaderos_detalle: req.parqueaderos_detalle,
+            cuartos_utiles_detalle: req.cuartos_utiles_detalle,
         })
     }
 
@@ -1706,6 +1731,9 @@ impl PostgresRepo {
         let mut u_parqs: Vec<String> = Vec::new();
         let mut u_cus: Vec<String> = Vec::new();
         let mut u_cuotas_fijas: Vec<Decimal> = Vec::new();
+        let mut u_coef_apto: Vec<Option<Decimal>> = Vec::new();
+        let mut u_parq_detalle: Vec<serde_json::Value> = Vec::new();
+        let mut u_cuarto_detalle: Vec<serde_json::Value> = Vec::new();
 
         let mut v_unit_ids: Vec<Uuid> = Vec::new();
         let mut v_tp_ids: Vec<Uuid> = Vec::new();
@@ -1897,6 +1925,13 @@ impl PostgresRepo {
             u_cus.push(cu.clone());
             let cuota_fija_u = row.cuota_fija_mensual.max(Decimal::ZERO);
             u_cuotas_fijas.push(cuota_fija_u);
+            u_coef_apto.push(row.coef_apto);
+            u_parq_detalle.push(
+                serde_json::to_value(&row.parqueaderos_detalle).unwrap_or(serde_json::json!([])),
+            );
+            u_cuarto_detalle.push(
+                serde_json::to_value(&row.cuartos_utiles_detalle).unwrap_or(serde_json::json!([])),
+            );
 
             v_unit_ids.push(uid);
             v_tp_ids.push(prop_uuid);
@@ -1945,6 +1980,9 @@ impl PostgresRepo {
                 nota_cobro: String::new(),
                 suspender_zonas_comunes: false,
                 cuota_fija_mensual: cuota_fija_u,
+                coef_apto: row.coef_apto,
+                parqueaderos_detalle: row.parqueaderos_detalle,
+                cuartos_utiles_detalle: row.cuartos_utiles_detalle,
             });
             existing_units.insert(u_key);
             creadas += 1;
@@ -1981,22 +2019,22 @@ impl PostgresRepo {
                     id, clave_externa, copropiedad_id, grupo_torre, numero_unidad, tipo,
                     area, matricula_inmobiliaria, coeficiente, esta_arrendado, cartera_congelada,
                     codigo_unidad, piso, tipo_ocupacion, inmobiliaria, num_residentes, parqueadero, cuarto_util,
-                    cuota_fija_mensual
+                    cuota_fija_mensual, coef_apto, parqueaderos_detalle, cuartos_utiles_detalle
                 )
-                SELECT u.id, u.clave_externa, $19, u.torre, u.numero, u.tipo,
+                SELECT u.id, u.clave_externa, $22, u.torre, u.numero, u.tipo,
                        u.area, u.matricula, u.coeficiente, u.arrendado, u.congelada,
                        u.codigo_unidad, u.piso, u.tipo_ocupacion, u.inmobiliaria, u.num_residentes, u.parqueadero, u.cuarto_util,
-                       u.cuota_fija_mensual
+                       u.cuota_fija_mensual, u.coef_apto, u.parqueaderos_detalle, u.cuartos_utiles_detalle
                   FROM UNNEST(
                        $1::uuid[], $2::text[], $3::text[], $4::text[], $5::text[],
                        $6::numeric[], $7::text[], $8::numeric[], $9::boolean[], $10::boolean[],
                        $11::text[], $12::smallint[], $13::text[], $14::text[], $15::smallint[],
-                       $16::text[], $17::text[], $18::numeric[]
+                       $16::text[], $17::text[], $18::numeric[], $19::numeric[], $20::jsonb[], $21::jsonb[]
                   ) AS u(
                        id, clave_externa, torre, numero, tipo,
                        area, matricula, coeficiente, arrendado, congelada,
                        codigo_unidad, piso, tipo_ocupacion, inmobiliaria, num_residentes, parqueadero, cuarto_util,
-                       cuota_fija_mensual
+                       cuota_fija_mensual, coef_apto, parqueaderos_detalle, cuartos_utiles_detalle
                   )",
             )
             .bind(&u_ids)
@@ -2017,6 +2055,9 @@ impl PostgresRepo {
             .bind(&u_parqs)
             .bind(&u_cus)
             .bind(&u_cuotas_fijas)
+            .bind(&u_coef_apto)
+            .bind(&u_parq_detalle)
+            .bind(&u_cuarto_detalle)
             .bind(company.uuid)
             .execute(&mut **tx)
             .await?;
@@ -3652,6 +3693,9 @@ impl PostgresRepo {
             nota_cobro: nota,
             suspender_zonas_comunes: req.suspender_zonas_comunes,
             cuota_fija_mensual: row.try_get("cuota_fija_mensual").unwrap_or(Decimal::ZERO),
+            coef_apto: None,
+            parqueaderos_detalle: Vec::new(),
+            cuartos_utiles_detalle: Vec::new(),
         })
     }
 
@@ -4062,6 +4106,9 @@ impl PostgresRepo {
                     nota_cobro: String::new(),
                     suspender_zonas_comunes: false,
                     cuota_fija_mensual: Decimal::ZERO,
+                    coef_apto: None,
+                    parqueaderos_detalle: Vec::new(),
+                    cuartos_utiles_detalle: Vec::new(),
                 };
                 let saldos_previos = self
                     .saldos_cartera_unidad_tx(&mut tx, company.uuid, uid)
@@ -4271,6 +4318,9 @@ impl PostgresRepo {
                     nota_cobro: String::new(),
                     suspender_zonas_comunes: false,
                     cuota_fija_mensual: Decimal::ZERO,
+                    coef_apto: None,
+                    parqueaderos_detalle: Vec::new(),
+                    cuartos_utiles_detalle: Vec::new(),
                 };
                 let saldos_previos = self
                     .saldos_cartera_unidad_tx(&mut tx, company.uuid, uid)

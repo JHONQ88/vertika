@@ -221,6 +221,9 @@ impl PostgresRepo {
                         nota_cobro: String::new(),
                         suspender_zonas_comunes: false,
                         cuota_fija_mensual: Decimal::ZERO,
+                        coef_apto: None,
+                        parqueaderos_detalle: Vec::new(),
+                        cuartos_utiles_detalle: Vec::new(),
                     },
                     r.try_get("prop_nombre")?,
                 ));
@@ -485,6 +488,9 @@ impl PostgresRepo {
             nota_cobro: String::new(),
             suspender_zonas_comunes: false,
                         cuota_fija_mensual: Decimal::ZERO,
+                        coef_apto: None,
+                        parqueaderos_detalle: Vec::new(),
+                        cuartos_utiles_detalle: Vec::new(),
         };
         let prop_nombre: String = unit_row.try_get("prop_nombre")?;
         let prop_doc: String = unit_row.try_get("prop_doc")?;
@@ -1003,6 +1009,9 @@ impl PostgresRepo {
             nota_cobro: String::new(),
             suspender_zonas_comunes: false,
                         cuota_fija_mensual: Decimal::ZERO,
+                        coef_apto: None,
+                        parqueaderos_detalle: Vec::new(),
+                        cuartos_utiles_detalle: Vec::new(),
         };
         let rc_lines = build_portal_rc_lines_asignadas(
             &unit_dto,
@@ -1416,6 +1425,9 @@ impl PostgresRepo {
             nota_cobro: String::new(),
             suspender_zonas_comunes: false,
                         cuota_fija_mensual: Decimal::ZERO,
+                        coef_apto: None,
+                        parqueaderos_detalle: Vec::new(),
+                        cuartos_utiles_detalle: Vec::new(),
         };
         let pagador_ext = unit_dto.propietario_id.clone();
         let rc_lines = build_portal_rc_lines(
@@ -2214,6 +2226,9 @@ impl PostgresRepo {
                 nota_cobro: String::new(),
                 suspender_zonas_comunes: false,
                         cuota_fija_mensual: Decimal::ZERO,
+                        coef_apto: None,
+                        parqueaderos_detalle: Vec::new(),
+                        cuartos_utiles_detalle: Vec::new(),
             };
             let fig = compute_unit_portal_figures(&company_dto, &unit, &entries);
             if solo_con_saldo && fig.saldo_actual <= Decimal::ZERO {

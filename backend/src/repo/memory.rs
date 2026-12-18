@@ -4691,6 +4691,9 @@ impl MemoryRepo {
             nota_cobro: String::new(),
             suspender_zonas_comunes: false,
             cuota_fija_mensual: req.cuota_fija_mensual,
+            coef_apto: req.coef_apto,
+            parqueaderos_detalle: req.parqueaderos_detalle,
+            cuartos_utiles_detalle: req.cuartos_utiles_detalle,
         };
         let ev = Self::make_audit(
             company_id,
@@ -4772,6 +4775,9 @@ impl MemoryRepo {
         g.datos.units[idx].parqueadero = req.parqueadero.trim().into();
         g.datos.units[idx].cuarto_util = req.cuarto_util.trim().into();
         g.datos.units[idx].cuota_fija_mensual = req.cuota_fija_mensual;
+        g.datos.units[idx].coef_apto = req.coef_apto;
+        g.datos.units[idx].parqueaderos_detalle = req.parqueaderos_detalle;
+        g.datos.units[idx].cuartos_utiles_detalle = req.cuartos_utiles_detalle;
         let updated = g.datos.units[idx].clone();
 
         if req.propietario_documento.is_some()
@@ -6729,6 +6735,9 @@ impl MemoryRepo {
                 nota_cobro: String::new(),
                 suspender_zonas_comunes: false,
                 cuota_fija_mensual: row.cuota_fija_mensual.max(Decimal::ZERO),
+                coef_apto: row.coef_apto,
+                parqueaderos_detalle: row.parqueaderos_detalle,
+                cuartos_utiles_detalle: row.cuartos_utiles_detalle,
             };
             g.datos.units.push(unit.clone());
             new_units.push(unit);

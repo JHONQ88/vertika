@@ -166,6 +166,26 @@ pub struct FrontendCopropiedad {
     pub codigo_dane_mpio: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DetalleParqueaderoUnidad {
+    pub celda: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coeficiente: Option<Decimal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matricula: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DetalleCuartoUtilUnidad {
+    pub codigo: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coeficiente: Option<Decimal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matricula: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FrontendUnidad {
     pub id: String,
@@ -207,6 +227,12 @@ pub struct FrontendUnidad {
     pub suspender_zonas_comunes: bool,
     #[serde(rename = "cuotaFijaMensual", default)]
     pub cuota_fija_mensual: Decimal,
+    #[serde(rename = "coefApto", default, skip_serializing_if = "Option::is_none")]
+    pub coef_apto: Option<Decimal>,
+    #[serde(rename = "parqueaderosDetalle", default, skip_serializing_if = "Vec::is_empty")]
+    pub parqueaderos_detalle: Vec<DetalleParqueaderoUnidad>,
+    #[serde(rename = "cuartosUtilesDetalle", default, skip_serializing_if = "Vec::is_empty")]
+    pub cuartos_utiles_detalle: Vec<DetalleCuartoUtilUnidad>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -785,6 +811,12 @@ pub struct UpsertUnitRequest {
     pub propietario_email: Option<String>,
     #[serde(rename = "cuotaFijaMensual", alias = "cuota_fija_mensual", default)]
     pub cuota_fija_mensual: Decimal,
+    #[serde(rename = "coefApto", alias = "coef_apto", default)]
+    pub coef_apto: Option<Decimal>,
+    #[serde(rename = "parqueaderosDetalle", alias = "parqueaderos_detalle", default)]
+    pub parqueaderos_detalle: Vec<DetalleParqueaderoUnidad>,
+    #[serde(rename = "cuartosUtilesDetalle", alias = "cuartos_utiles_detalle", default)]
+    pub cuartos_utiles_detalle: Vec<DetalleCuartoUtilUnidad>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1652,6 +1684,12 @@ pub struct ImportUnitRow {
     pub arrendatario_email: String,
     #[serde(default, alias = "cuota_fija_mensual")]
     pub cuota_fija_mensual: Decimal,
+    #[serde(rename = "coefApto", alias = "coef_apto", default)]
+    pub coef_apto: Option<Decimal>,
+    #[serde(rename = "parqueaderosDetalle", alias = "parqueaderos_detalle", default)]
+    pub parqueaderos_detalle: Vec<DetalleParqueaderoUnidad>,
+    #[serde(rename = "cuartosUtilesDetalle", alias = "cuartos_utiles_detalle", default)]
+    pub cuartos_utiles_detalle: Vec<DetalleCuartoUtilUnidad>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

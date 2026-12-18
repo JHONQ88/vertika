@@ -112,7 +112,7 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
     numero: string;
     tipo: Unidad['tipo'];
     area: string;
-    coeficiente: string;
+    coefApto: string;
     matricula: string;
     propietarioId: string;
     arrendatarioId: string;
@@ -122,15 +122,15 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
     tipoOcupacion: TipoOcupacion;
     inmobiliaria: string;
     numResidentes: string;
-    parqueadero: string;
-    cuartoUtil: string;
+    parqueaderosDetalle: Array<{ celda: string; coeficiente: string; matricula: string }>;
+    cuartosUtilesDetalle: Array<{ codigo: string; coeficiente: string; matricula: string }>;
     cuotaFijaMensual: string;
   }>({
     torre: 'Torre A',
     numero: '',
     tipo: 'APARTAMENTO',
     area: '70',
-    coeficiente: '2.5',
+    coefApto: '2.5',
     matricula: '',
     propietarioId: '',
     arrendatarioId: '',
@@ -140,8 +140,8 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
     tipoOcupacion: 'PROPIETARIO_RESIDENTE',
     inmobiliaria: '',
     numResidentes: '1',
-    parqueadero: '',
-    cuartoUtil: '',
+    parqueaderosDetalle: [],
+    cuartosUtilesDetalle: [],
     cuotaFijaMensual: '',
   });
 
@@ -316,6 +316,16 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
   const paginaTerceros = paginarFilas(terceros, limiteMaestros);
 
   const coefTotal = todasUnidades.reduce((s, u) => s + u.coeficiente, 0);
+  const coefAptoNum = Number(unidadForm.coefApto) || 0;
+  const coefParqNum = unidadForm.parqueaderosDetalle.reduce(
+    (s, r) => s + (Number(r.coeficiente) || 0),
+    0,
+  );
+  const coefCuartosNum = unidadForm.cuartosUtilesDetalle.reduce(
+    (s, r) => s + (Number(r.coeficiente) || 0),
+    0,
+  );
+  const coeficienteTotalUnidad = coefAptoNum + coefParqNum + coefCuartosNum;
 
   const abrirNuevaCuenta = () => {
     setPucForm({
@@ -339,7 +349,7 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
       numero: '',
       tipo: 'APARTAMENTO',
       area: '70',
-      coeficiente: '2.5',
+      coefApto: '2.5',
       matricula: '',
       propietarioId: propDef?.id ?? '',
       arrendatarioId: '',
@@ -349,8 +359,8 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
       tipoOcupacion: 'PROPIETARIO_RESIDENTE',
       inmobiliaria: '',
       numResidentes: '1',
-      parqueadero: '',
-      cuartoUtil: '',
+      parqueaderosDetalle: [],
+      cuartosUtilesDetalle: [],
       cuotaFijaMensual: '',
     });
     setPropContactoForm({ documento: '', telefono: '', email: '' });
@@ -365,7 +375,7 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
       numero: u.numero,
       tipo: u.tipo,
       area: String(u.area),
-      coeficiente: String(u.coeficiente),
+      coefApto: String(u.coefApto ?? u.coeficiente),
       matricula: u.matricula,
       propietarioId: u.propietarioId,
       arrendatarioId: u.arrendatarioId ?? '',
@@ -375,8 +385,26 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
       tipoOcupacion: u.tipoOcupacion ?? (u.arrendatarioId ? 'ARRENDADO' : 'PROPIETARIO_RESIDENTE'),
       inmobiliaria: u.inmobiliaria ?? '',
       numResidentes: String(u.numResidentes ?? 0),
-      parqueadero: u.parqueadero ?? '',
-      cuartoUtil: u.cuartoUtil ?? '',
+      parqueaderosDetalle:
+        u.parqueaderosDetalle && u.parqueaderosDetalle.length > 0
+          ? u.parqueaderosDetalle.map((d) => ({
+              celda: d.celda,
+              coeficiente: d.coeficiente != null ? String(d.coeficiente) : '',
+              matricula: d.matricula ?? '',
+            }))
+          : u.parqueadero
+            ? [{ celda: u.parqueadero, coeficiente: '', matricula: '' }]
+            : [],
+      cuartosUtilesDetalle:
+        u.cuartosUtilesDetalle && u.cuartosUtilesDetalle.length > 0
+          ? u.cuartosUtilesDetalle.map((d) => ({
+              codigo: d.codigo,
+              coeficiente: d.coeficiente != null ? String(d.coeficiente) : '',
+              matricula: d.matricula ?? '',
+            }))
+          : u.cuartoUtil
+            ? [{ codigo: u.cuartoUtil, coeficiente: '', matricula: '' }]
+            : [],
       cuotaFijaMensual:
         u.cuotaFijaMensual && u.cuotaFijaMensual > 0 ? moneyAInput(u.cuotaFijaMensual) : '',
     });
@@ -677,7 +705,22 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
   const guardarUnidad = async (e: React.FormEvent) => {
     e.preventDefault();
     const area = Number(unidadForm.area);
-    const coeficiente = Number(unidadForm.coeficiente);
+    const coeficienteInvalido = [
+      ...unidadForm.parqueaderosDetalle,
+      ...unidadForm.cuartosUtilesDetalle,
+    ].some((r) => {
+      const v = Number(r.coeficiente);
+      return r.coeficiente.trim() !== '' && (!Number.isFinite(v) || v < 0);
+    });
+    if (coeficienteInvalido) {
+      toast({
+        tone: 'error',
+        title: 'Coeficientes inválidos',
+        msg: 'Los coeficientes de parqueaderos y cuartos útiles deben ser números mayores o iguales a cero.',
+      });
+      return;
+    }
+    const coeficiente = coeficienteTotalUnidad;
     const cuotaFijaMensual = unidadForm.cuotaFijaMensual.trim()
       ? parseMoneyInput(unidadForm.cuotaFijaMensual)
       : 0;
@@ -711,8 +754,29 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
       tipoOcupacion: unidadForm.tipoOcupacion,
       inmobiliaria: unidadForm.inmobiliaria.trim(),
       numResidentes: Math.max(0, Number(unidadForm.numResidentes) || 0),
-      parqueadero: unidadForm.parqueadero.trim(),
-      cuartoUtil: unidadForm.cuartoUtil.trim(),
+      parqueadero: unidadForm.parqueaderosDetalle
+        .map((r) => r.celda.trim())
+        .filter(Boolean)
+        .join(', '),
+      cuartoUtil: unidadForm.cuartosUtilesDetalle
+        .map((r) => r.codigo.trim())
+        .filter(Boolean)
+        .join(', '),
+      coefApto: coefAptoNum,
+      parqueaderosDetalle: unidadForm.parqueaderosDetalle
+        .filter((r) => r.celda.trim())
+        .map((r) => ({
+          celda: r.celda.trim(),
+          ...(r.coeficiente.trim() ? { coeficiente: Number(r.coeficiente) } : {}),
+          ...(r.matricula.trim() ? { matricula: r.matricula.trim() } : {}),
+        })),
+      cuartosUtilesDetalle: unidadForm.cuartosUtilesDetalle
+        .filter((r) => r.codigo.trim())
+        .map((r) => ({
+          codigo: r.codigo.trim(),
+          ...(r.coeficiente.trim() ? { coeficiente: Number(r.coeficiente) } : {}),
+          ...(r.matricula.trim() ? { matricula: r.matricula.trim() } : {}),
+        })),
     };
     const contactoExtra: {
       propietarioDocumento?: string;
@@ -1722,18 +1786,18 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
               />
             </label>
             <label className="campo">
-              <small>Coeficiente (%)</small>
+              <small>Coef. apto/local (%)</small>
               <input
                 required
                 type="number"
                 step="any"
                 min="0.000001"
-                value={unidadForm.coeficiente}
-                onChange={(e) => setUnidadForm((prev) => ({ ...prev, coeficiente: e.target.value }))}
+                value={unidadForm.coefApto}
+                onChange={(e) => setUnidadForm((prev) => ({ ...prev, coefApto: e.target.value }))}
                 style={{ width: '100%', marginTop: 4 }}
               />
               {(() => {
-                const coefNuevo = Number(unidadForm.coeficiente) || 0;
+                const coefNuevo = coeficienteTotalUnidad;
                 const coefActualUnidad = editandoUnidadId
                   ? (todasUnidades.find((x) => x.id === editandoUnidadId)?.coeficiente ?? 0)
                   : 0;
@@ -1801,23 +1865,161 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
                 style={{ width: '100%', marginTop: 4 }}
               />
             </label>
-            <label className="campo">
-              <small>Parqueadero / Cuarto útil</small>
-              <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
-                <input
-                  value={unidadForm.parqueadero}
-                  placeholder="Parqueadero"
-                  onChange={(e) => setUnidadForm((prev) => ({ ...prev, parqueadero: e.target.value }))}
-                  style={{ width: '50%' }}
-                />
-                <input
-                  value={unidadForm.cuartoUtil}
-                  placeholder="Cuarto útil"
-                  onChange={(e) => setUnidadForm((prev) => ({ ...prev, cuartoUtil: e.target.value }))}
-                  style={{ width: '50%' }}
-                />
-              </div>
-            </label>
+            <div className="campo" style={{ gridColumn: '1 / -1' }}>
+              <small>Parqueaderos vinculados (cada uno con su coeficiente y matrícula)</small>
+              {unidadForm.parqueaderosDetalle.map((row, idx) => (
+                <div key={`parq-${idx}`} style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
+                  <input
+                    value={row.celda}
+                    placeholder="Celda (ej. P-001)"
+                    aria-label={`Parqueadero ${idx + 1}: celda`}
+                    onChange={(e) =>
+                      setUnidadForm((prev) => ({
+                        ...prev,
+                        parqueaderosDetalle: prev.parqueaderosDetalle.map((r, i) =>
+                          i === idx ? { ...r, celda: e.target.value } : r,
+                        ),
+                      }))
+                    }
+                    style={{ flex: '1 1 110px' }}
+                  />
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    value={row.coeficiente}
+                    placeholder="Coef. %"
+                    aria-label={`Parqueadero ${idx + 1}: coeficiente`}
+                    onChange={(e) =>
+                      setUnidadForm((prev) => ({
+                        ...prev,
+                        parqueaderosDetalle: prev.parqueaderosDetalle.map((r, i) =>
+                          i === idx ? { ...r, coeficiente: e.target.value } : r,
+                        ),
+                      }))
+                    }
+                    style={{ flex: '0 1 90px' }}
+                  />
+                  <input
+                    value={row.matricula}
+                    placeholder="Matrícula (opcional)"
+                    aria-label={`Parqueadero ${idx + 1}: matrícula`}
+                    onChange={(e) =>
+                      setUnidadForm((prev) => ({
+                        ...prev,
+                        parqueaderosDetalle: prev.parqueaderosDetalle.map((r, i) =>
+                          i === idx ? { ...r, matricula: e.target.value } : r,
+                        ),
+                      }))
+                    }
+                    style={{ flex: '1 1 130px' }}
+                  />
+                  <Btn
+                    size="xs"
+                    variant="ghost"
+                    onClick={() =>
+                      setUnidadForm((prev) => ({
+                        ...prev,
+                        parqueaderosDetalle: prev.parqueaderosDetalle.filter((_, i) => i !== idx),
+                      }))
+                    }
+                  >
+                    Quitar
+                  </Btn>
+                </div>
+              ))}
+              <Btn
+                size="xs"
+                variant="ghost"
+                onClick={() =>
+                  setUnidadForm((prev) => ({
+                    ...prev,
+                    parqueaderosDetalle: [...prev.parqueaderosDetalle, { celda: '', coeficiente: '', matricula: '' }],
+                  }))
+                }
+              >
+                + Agregar parqueadero
+              </Btn>
+              <small style={{ display: 'block', marginTop: 10 }}>Cuartos útiles vinculados (cada uno con su coeficiente y matrícula)</small>
+              {unidadForm.cuartosUtilesDetalle.map((row, idx) => (
+                <div key={`cuarto-${idx}`} style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
+                  <input
+                    value={row.codigo}
+                    placeholder="Código (ej. CU-001)"
+                    aria-label={`Cuarto útil ${idx + 1}: código`}
+                    onChange={(e) =>
+                      setUnidadForm((prev) => ({
+                        ...prev,
+                        cuartosUtilesDetalle: prev.cuartosUtilesDetalle.map((r, i) =>
+                          i === idx ? { ...r, codigo: e.target.value } : r,
+                        ),
+                      }))
+                    }
+                    style={{ flex: '1 1 110px' }}
+                  />
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    value={row.coeficiente}
+                    placeholder="Coef. %"
+                    aria-label={`Cuarto útil ${idx + 1}: coeficiente`}
+                    onChange={(e) =>
+                      setUnidadForm((prev) => ({
+                        ...prev,
+                        cuartosUtilesDetalle: prev.cuartosUtilesDetalle.map((r, i) =>
+                          i === idx ? { ...r, coeficiente: e.target.value } : r,
+                        ),
+                      }))
+                    }
+                    style={{ flex: '0 1 90px' }}
+                  />
+                  <input
+                    value={row.matricula}
+                    placeholder="Matrícula (opcional)"
+                    aria-label={`Cuarto útil ${idx + 1}: matrícula`}
+                    onChange={(e) =>
+                      setUnidadForm((prev) => ({
+                        ...prev,
+                        cuartosUtilesDetalle: prev.cuartosUtilesDetalle.map((r, i) =>
+                          i === idx ? { ...r, matricula: e.target.value } : r,
+                        ),
+                      }))
+                    }
+                    style={{ flex: '1 1 130px' }}
+                  />
+                  <Btn
+                    size="xs"
+                    variant="ghost"
+                    onClick={() =>
+                      setUnidadForm((prev) => ({
+                        ...prev,
+                        cuartosUtilesDetalle: prev.cuartosUtilesDetalle.filter((_, i) => i !== idx),
+                      }))
+                    }
+                  >
+                    Quitar
+                  </Btn>
+                </div>
+              ))}
+              <Btn
+                size="xs"
+                variant="ghost"
+                onClick={() =>
+                  setUnidadForm((prev) => ({
+                    ...prev,
+                    cuartosUtilesDetalle: [...prev.cuartosUtilesDetalle, { codigo: '', coeficiente: '', matricula: '' }],
+                  }))
+                }
+              >
+                + Agregar cuarto útil
+              </Btn>
+              <small style={{ display: 'block', marginTop: 8, color: 'var(--ink-soft)' }}>
+                Coeficiente total de esta unidad: <strong>{coeficienteTotalUnidad.toFixed(6)}%</strong> = apto/local{' '}
+                {coefAptoNum.toFixed(6)}% + parqueaderos {coefParqNum.toFixed(6)}% + cuartos útiles{' '}
+                {coefCuartosNum.toFixed(6)}%. El mismo propietario puede repetirse en cada unidad que tenga.
+              </small>
+            </div>
           </div>
           <div className="campos" style={{ gridTemplateColumns: '1fr 1fr', marginBottom: 12 }}>
             <label className="campo">

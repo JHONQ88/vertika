@@ -311,7 +311,10 @@ impl PostgresRepo {
                         COALESCE(u.fecha_gestion_cobro, '') AS fecha_gestion_cobro,
                         COALESCE(u.nota_cobro, '') AS nota_cobro,
                         COALESCE(u.suspender_zonas_comunes, FALSE) AS suspender_zonas_comunes,
-                        COALESCE(u.cuota_fija_mensual, 0) AS cuota_fija_mensual
+                        COALESCE(u.cuota_fija_mensual, 0) AS cuota_fija_mensual,
+                        u.coef_apto,
+                        COALESCE(u.parqueaderos_detalle, '[]'::jsonb) AS parqueaderos_detalle,
+                        COALESCE(u.cuartos_utiles_detalle, '[]'::jsonb) AS cuartos_utiles_detalle
                    FROM unidades_inmobiliarias u
                    JOIN copropiedades co ON co.id = u.copropiedad_id
                   WHERE ($1::uuid IS NULL OR u.copropiedad_id = $1)
@@ -355,6 +358,17 @@ impl PostgresRepo {
                     nota_cobro: ur.try_get("nota_cobro")?,
                     suspender_zonas_comunes: ur.try_get("suspender_zonas_comunes")?,
                     cuota_fija_mensual: ur.try_get("cuota_fija_mensual").unwrap_or(Decimal::ZERO),
+                    coef_apto: ur.try_get("coef_apto").unwrap_or(None),
+                    parqueaderos_detalle: ur
+                        .try_get::<serde_json::Value, _>("parqueaderos_detalle")
+                        .ok()
+                        .and_then(|v| serde_json::from_value(v).ok())
+                        .unwrap_or_default(),
+                    cuartos_utiles_detalle: ur
+                        .try_get::<serde_json::Value, _>("cuartos_utiles_detalle")
+                        .ok()
+                        .and_then(|v| serde_json::from_value(v).ok())
+                        .unwrap_or_default(),
                 });
             }
 
