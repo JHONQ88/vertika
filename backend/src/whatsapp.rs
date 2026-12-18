@@ -267,9 +267,18 @@ pub async fn send_template(
         .map_err(|_| ApiError::Internal("WhatsApp: respuesta inválida de Meta.".into()))?;
     if !status.is_success() {
         let code = parsed["error"]["code"].to_string();
+        let subcode = parsed["error"]["error_subcode"].to_string();
         let msg = parsed["error"]["message"].as_str().unwrap_or("error desconocido");
+        let detail = parsed["error"]["error_data"]["details"]
+            .as_str()
+            .unwrap_or("");
+        let detalle = if detail.is_empty() {
+            String::new()
+        } else {
+            format!(" · detalle: {detail}")
+        };
         return Err(ApiError::Internal(format!(
-            "WhatsApp (Meta) respondió {status} código {code}: {msg}"
+            "WhatsApp (Meta) respondió {status} código {code} subcódigo {subcode}: {msg}{detalle}"
         )));
     }
     parsed["messages"][0]["id"]
