@@ -378,6 +378,10 @@ impl PostgresRepo {
             ));
         }
 
+        sqlx::query("DELETE FROM vinculos_unidad_tercero WHERE unidad_id = $1")
+            .bind(unit_uuid)
+            .execute(&mut *tx)
+            .await?;
         sqlx::query(
             "DELETE FROM unidades_inmobiliarias WHERE id = $1 AND copropiedad_id = $2",
         )
