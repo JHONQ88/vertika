@@ -104,9 +104,9 @@ interface BtnProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   icon?: IconName;
 }
 
-export function Btn({ variant = 'outline', size = 'md', icon, className = '', children, ...rest }: BtnProps) {
+export function Btn({ variant = 'outline', size = 'md', icon, className = '', children, type = 'button', ...rest }: BtnProps) {
   return (
-    <button className={`btn btn-${variant} btn-${size} ${className}`} {...rest}>
+    <button type={type} className={`btn btn-${variant} btn-${size} ${className}`} {...rest}>
       {icon && <Icon name={icon} size={size === 'xs' ? 13 : 15} />}
       {children}
     </button>
