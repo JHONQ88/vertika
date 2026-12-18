@@ -96,6 +96,15 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
     telefono: '',
     email: '',
   });
+  // Por defecto se ingresan los datos del propietario (su hoja de vida); el
+  // selector de existentes es el modo secundario (reuso cuando vende/alquila).
+  const [propietarioModo, setPropietarioModo] = useState<'DATOS' | 'EXISTENTE'>('DATOS');
+  const [propDatosForm, setPropDatosForm] = useState({
+    nombre: '',
+    documento: '',
+    email: '',
+    telefono: '',
+  });
   const [inlineTerceroRol, setInlineTerceroRol] = useState<'PROPIETARIO' | 'ARRENDATARIO' | null>(null);
   const [inlineTerceroForm, setInlineTerceroForm] = useState({
     nombre: '',
@@ -326,6 +335,13 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
     0,
   );
   const coeficienteTotalUnidad = coefAptoNum + coefParqNum + coefCuartosNum;
+  const propDocNorm = propDatosForm.documento.replace(/\D/g, '');
+  const propietarioExistentePorDoc =
+    propietarioModo === 'DATOS' && propDocNorm
+      ? todosTerceros.find(
+          (t) => t.tipo !== 'PROVEEDOR' && t.documento.replace(/\D/g, '') === propDocNorm,
+        )
+      : undefined;
 
   const abrirNuevaCuenta = () => {
     setPucForm({
@@ -342,8 +358,9 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
   };
 
   const abrirNuevaUnidad = () => {
-    const propDef = todosTerceros.find((t) => t.tipo === 'PROPIETARIO') ?? todosTerceros[0];
     setEditandoUnidadId(null);
+    setPropietarioModo('DATOS');
+    setPropDatosForm({ nombre: '', documento: '', email: '', telefono: '' });
     setUnidadForm({
       torre: 'Torre A',
       numero: '',
@@ -351,7 +368,7 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
       area: '70',
       coefApto: '2.5',
       matricula: '',
-      propietarioId: propDef?.id ?? '',
+      propietarioId: '',
       arrendatarioId: '',
       carteraCongelada: false,
       codigoUnidad: '',
@@ -370,6 +387,13 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
   const abrirEditarUnidad = (u: Unidad) => {
     const prop = todosTerceros.find((t) => t.id === u.propietarioId);
     setEditandoUnidadId(u.id);
+    setPropietarioModo('DATOS');
+    setPropDatosForm({
+      nombre: prop?.nombre ?? '',
+      documento: prop?.documento ?? '',
+      email: prop?.email ?? '',
+      telefono: prop?.telefono ?? '',
+    });
     setUnidadForm({
       torre: u.torre,
       numero: u.numero,
@@ -452,6 +476,18 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
     e.preventDefault();
     if (!vehForm.unidadId) {
       toast({ tone: 'error', title: 'Unidad requerida', msg: 'Selecciona el apartamento/unidad.' });
+      return;
+    }
+    if (!vehForm.celdaParqueadero.trim()) {
+      toast({ tone: 'error', title: 'Celda requerida', msg: 'Escribe la celda del parqueadero (ej. P-001).' });
+      return;
+    }
+    if (!vehForm.placaAuto.trim() && !vehForm.placaMoto.trim() && !vehForm.tagRfid.trim()) {
+      toast({
+        tone: 'error',
+        title: 'Falta el vehículo',
+        msg: 'Registra la placa del auto, la placa de la moto o el TAG RFID. La celda sola se configura en el detalle de parqueaderos de la unidad.',
+      });
       return;
     }
     setGuardando(true);
@@ -702,6 +738,65 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
     }
   };
 
+  // Modo Datos: la hoja de vida manda. Si la cédula ya existe se reutiliza ese
+  // tercero (actualizando su contacto si cambió); si no, se crea y se selecciona.
+  const resolverPropietarioDatos = async (): Promise<string | null> => {
+    const nombre = propDatosForm.nombre.trim();
+    const documento = propDatosForm.documento.trim();
+    if (!nombre || !documento) {
+      toast({
+        tone: 'error',
+        title: 'Datos del propietario incompletos',
+        msg: 'Nombre completo y cédula/NIT del propietario son obligatorios.',
+      });
+      return null;
+    }
+    const docNorm = (s: string) => s.replace(/\D/g, '');
+    const existente = todosTerceros.find(
+      (t) => t.tipo !== 'PROVEEDOR' && docNorm(t.documento) === docNorm(documento),
+    );
+    const mkPayload = (base?: Tercero) => ({
+      nombre,
+      tipo: (base?.tipo ?? 'PROPIETARIO') as Tercero['tipo'],
+      documento,
+      dv: base?.dv,
+      email: propDatosForm.email.trim(),
+      telefono: propDatosForm.telefono.trim(),
+      ciudad: base?.ciudad ?? empresa.ciudad ?? 'Bogotá D.C.',
+      retefuentePct: base?.retefuentePct ?? 0,
+      reteicaPct: base?.reteicaPct ?? 0,
+      reteivaPct: base?.reteivaPct ?? 0,
+      noObligado: base?.noObligado ?? true,
+      regimenEspecial: base?.regimenEspecial ?? false,
+      tipoDocumento: base?.tipoDocumento ?? (docNorm(documento).length >= 9 ? '31' : '13'),
+      direccion: base?.direccion ?? 'Dirección por actualizar',
+      codigoDaneMpio: base?.codigoDaneMpio ?? empresa.codigoDaneMpio ?? '11001',
+      codigoPais: base?.codigoPais ?? '169',
+      banco: base?.banco,
+      tipoCuenta: base?.tipoCuenta,
+      cuentaBancaria: base?.cuentaBancaria,
+    });
+    if (existente) {
+      const cambios =
+        nombre !== existente.nombre ||
+        documento !== existente.documento ||
+        propDatosForm.email.trim() !== (existente.email ?? '') ||
+        propDatosForm.telefono.trim() !== (existente.telefono ?? '');
+      if (cambios) {
+        const r = await acciones.actualizarTercero(existente.id, mkPayload(existente));
+        if (!r.ok) {
+          toast({ tone: 'error', title: 'No se pudo actualizar el propietario', msg: r.error });
+          return null;
+        }
+      }
+      return existente.id;
+    }
+    const r = await acciones.crearTercero(mkPayload(undefined));
+    if (r.ok && r.terceroId) return r.terceroId;
+    toast({ tone: 'error', title: 'No se pudo crear el propietario', msg: r.error });
+    return null;
+  };
+
   const guardarUnidad = async (e: React.FormEvent) => {
     e.preventDefault();
     const area = Number(unidadForm.area);
@@ -732,7 +827,16 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
       toast({ tone: 'error', title: 'Cuota fija inválida', msg: 'La cuota fija mensual debe ser un valor mayor o igual a $0.' });
       return;
     }
-    if (!unidadForm.propietarioId) {
+    let propietarioIdResuelto = unidadForm.propietarioId;
+    if (propietarioModo === 'DATOS') {
+      setGuardandoInlineTercero(true);
+      try {
+        propietarioIdResuelto = (await resolverPropietarioDatos()) ?? '';
+      } finally {
+        setGuardandoInlineTercero(false);
+      }
+      if (!propietarioIdResuelto) return;
+    } else if (!unidadForm.propietarioId) {
       toast({ tone: 'error', title: 'Propietario requerido', msg: 'Selecciona un propietario válido.' });
       return;
     }
@@ -744,7 +848,7 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
       coeficiente,
       cuotaFijaMensual,
       matricula: unidadForm.matricula.trim(),
-      propietarioId: unidadForm.propietarioId,
+      propietarioId: propietarioIdResuelto,
       arrendatarioId: unidadForm.arrendatarioId || undefined,
       carteraCongelada: unidadForm.carteraCongelada,
       codigoUnidad:
@@ -783,7 +887,7 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
       propietarioTelefono?: string;
       propietarioEmail?: string;
     } = {};
-    if (editandoUnidadId && unidadForm.propietarioId) {
+    if (editandoUnidadId && propietarioModo === 'EXISTENTE' && unidadForm.propietarioId) {
       const propActual = todosTerceros.find((t) => t.id === unidadForm.propietarioId);
       const docNuevo = propContactoForm.documento.trim();
       const telNuevo = propContactoForm.telefono.trim();
@@ -2022,47 +2126,102 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
             </div>
           </div>
           <div className="campos" style={{ gridTemplateColumns: '1fr 1fr', marginBottom: 12 }}>
-            <label className="campo">
+            <div className="campo">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                 <small>Propietario</small>
                 <button
                   type="button"
                   className="btn btn-ghost btn-xs"
-                  onClick={() => {
-                    setInlineTerceroRol((cur) => (cur === 'PROPIETARIO' ? null : 'PROPIETARIO'));
-                    setInlineTerceroForm({ nombre: '', documento: '', email: '', telefono: '' });
-                  }}
+                  onClick={() => setPropietarioModo((m) => (m === 'DATOS' ? 'EXISTENTE' : 'DATOS'))}
                 >
-                  + Nuevo propietario
+                  {propietarioModo === 'DATOS' ? 'Usar uno ya registrado' : 'Ingresar datos de uno nuevo'}
                 </button>
               </div>
-              <select
-                required
-                value={unidadForm.propietarioId}
-                onChange={(e) => {
-                  const idSel = e.target.value;
-                  const propSel = todosTerceros.find((t) => t.id === idSel);
-                  setUnidadForm((prev) => ({ ...prev, propietarioId: idSel }));
-                  setPropContactoForm({
-                    documento: propSel?.documento ?? '',
-                    telefono: propSel?.telefono ?? '',
-                    email: propSel?.email ?? '',
-                  });
-                }}
-                style={{ width: '100%', marginTop: 4 }}
-              >
-                <option value="">
-                  {todosTerceros.length === 0 ? 'Sin propietarios aún — usa + Nuevo propietario' : 'Seleccionar propietario…'}
-                </option>
-                {todosTerceros
-                  .filter((t) => t.tipo !== 'PROVEEDOR')
-                  .map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.nombre} ({t.documento})
-                    </option>
-                  ))}
-              </select>
-            </label>
+              {propietarioModo === 'EXISTENTE' ? (
+                <select
+                  required
+                  value={unidadForm.propietarioId}
+                  onChange={(e) => {
+                    const idSel = e.target.value;
+                    const propSel = todosTerceros.find((t) => t.id === idSel);
+                    setUnidadForm((prev) => ({ ...prev, propietarioId: idSel }));
+                    setPropContactoForm({
+                      documento: propSel?.documento ?? '',
+                      telefono: propSel?.telefono ?? '',
+                      email: propSel?.email ?? '',
+                    });
+                    setPropDatosForm({
+                      nombre: propSel?.nombre ?? '',
+                      documento: propSel?.documento ?? '',
+                      email: propSel?.email ?? '',
+                      telefono: propSel?.telefono ?? '',
+                    });
+                  }}
+                  style={{ width: '100%', marginTop: 4 }}
+                >
+                  <option value="">
+                    {todosTerceros.length === 0 ? 'Sin propietarios aún — usa «Ingresar datos»' : 'Seleccionar propietario…'}
+                  </option>
+                  {todosTerceros
+                    .filter((t) => t.tipo !== 'PROVEEDOR')
+                    .map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.nombre} ({t.documento})
+                      </option>
+                    ))}
+                </select>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 6 }}>
+                  <label className="field">
+                    <span>Nombre completo *</span>
+                    <input
+                      required
+                      value={propDatosForm.nombre}
+                      placeholder="Ej. Ana María Torres"
+                      onChange={(e) => setPropDatosForm((prev) => ({ ...prev, nombre: e.target.value }))}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Cédula / NIT *</span>
+                    <input
+                      required
+                      value={propDatosForm.documento}
+                      placeholder="Ej. 52123456"
+                      onChange={(e) => setPropDatosForm((prev) => ({ ...prev, documento: e.target.value }))}
+                    />
+                  </label>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                    <label className="field">
+                      <span>Correo (para cobros)</span>
+                      <input
+                        type="email"
+                        value={propDatosForm.email}
+                        placeholder="correo@ejemplo.com"
+                        onChange={(e) => setPropDatosForm((prev) => ({ ...prev, email: e.target.value }))}
+                      />
+                    </label>
+                    <label className="field">
+                      <span>Celular / WhatsApp</span>
+                      <input
+                        value={propDatosForm.telefono}
+                        placeholder="Ej. 3001112233"
+                        onChange={(e) => setPropDatosForm((prev) => ({ ...prev, telefono: e.target.value }))}
+                      />
+                    </label>
+                  </div>
+                  {propietarioExistentePorDoc ? (
+                    <small style={{ color: '#92400e' }}>
+                      Ya existe <strong>{propietarioExistentePorDoc.nombre}</strong> con esta cédula: se reutilizará
+                      su hoja de vida en esta unidad (útil cuando el mismo propietario tiene varios aptos).
+                    </small>
+                  ) : (
+                    <small style={{ color: 'var(--ink-soft)' }}>
+                      Si este propietario ya existe con la misma cédula, se reutilizará automáticamente.
+                    </small>
+                  )}
+                </div>
+              )}
+            </div>
             <label className="campo">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                 <small>Arrendatario (opcional)</small>
@@ -2093,7 +2252,7 @@ export function Maestros(props: VistaProps & { lockedTab?: Tab }) {
               </select>
             </label>
           </div>
-          {editandoUnidadId && unidadForm.propietarioId && !inlineTerceroRol && (
+          {editandoUnidadId && propietarioModo === 'EXISTENTE' && unidadForm.propietarioId && !inlineTerceroRol && (
             <div
               style={{
                 border: `1px solid ${esDocTemporal(propContactoForm.documento) ? '#f59e0b' : 'var(--line)'}`,

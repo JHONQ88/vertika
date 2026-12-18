@@ -2351,6 +2351,17 @@ impl PostgresRepo {
         let estado_aut = normalize_vehiculo_estado(&req.estado_autorizacion);
         let resp_nom = req.responsable_nombre.trim().to_string();
         let resp_tel = req.responsable_telefono.trim().to_string();
+        if celda.is_empty() {
+            return Err(ApiError::BadRequest(
+                "La celda del parqueadero es obligatoria.".into(),
+            ));
+        }
+        if placa_auto.is_empty() && placa_moto.is_empty() && tag_rfid.is_empty() {
+            return Err(ApiError::BadRequest(
+                "Registra al menos la placa del auto, la placa de la moto o el TAG RFID. La celda sola se configura en el detalle de parqueaderos de la unidad."
+                    .into(),
+            ));
+        }
 
         sqlx::query(
             "INSERT INTO vehiculos_unidad (
@@ -2426,6 +2437,17 @@ impl PostgresRepo {
         let estado_aut = normalize_vehiculo_estado(&req.estado_autorizacion);
         let resp_nom = req.responsable_nombre.trim().to_string();
         let resp_tel = req.responsable_telefono.trim().to_string();
+        if celda.is_empty() {
+            return Err(ApiError::BadRequest(
+                "La celda del parqueadero es obligatoria.".into(),
+            ));
+        }
+        if placa_auto.is_empty() && placa_moto.is_empty() && tag_rfid.is_empty() {
+            return Err(ApiError::BadRequest(
+                "Registra al menos la placa del auto, la placa de la moto o el TAG RFID. La celda sola se configura en el detalle de parqueaderos de la unidad."
+                    .into(),
+            ));
+        }
 
         let res = sqlx::query(
             "UPDATE vehiculos_unidad

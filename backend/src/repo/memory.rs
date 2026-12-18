@@ -6988,6 +6988,20 @@ impl MemoryRepo {
         {
             return Err(ApiError::BadRequest("La unidad indicada no existe en esta copropiedad.".into()));
         }
+        if req.celda_parqueadero.trim().is_empty() {
+            return Err(ApiError::BadRequest(
+                "La celda del parqueadero es obligatoria.".into(),
+            ));
+        }
+        if req.placa_auto.trim().is_empty()
+            && req.placa_moto.trim().is_empty()
+            && req.tag_rfid.trim().is_empty()
+        {
+            return Err(ApiError::BadRequest(
+                "Registra al menos la placa del auto, la placa de la moto o el TAG RFID. La celda sola se configura en el detalle de parqueaderos de la unidad."
+                    .into(),
+            ));
+        }
         let veh = FrontendVehiculo {
             id: format!("veh-{}", Uuid::new_v4().simple()),
             empresa_id: company_id.into(),
@@ -7027,6 +7041,20 @@ impl MemoryRepo {
             .iter()
             .position(|v| v.empresa_id == company_id && v.id == veh_id)
             .ok_or_else(|| ApiError::NotFound("Vehículo no encontrado.".into()))?;
+        if req.celda_parqueadero.trim().is_empty() {
+            return Err(ApiError::BadRequest(
+                "La celda del parqueadero es obligatoria.".into(),
+            ));
+        }
+        if req.placa_auto.trim().is_empty()
+            && req.placa_moto.trim().is_empty()
+            && req.tag_rfid.trim().is_empty()
+        {
+            return Err(ApiError::BadRequest(
+                "Registra al menos la placa del auto, la placa de la moto o el TAG RFID. La celda sola se configura en el detalle de parqueaderos de la unidad."
+                    .into(),
+            ));
+        }
         g.datos.vehiculos[idx].unidad_id = req.unidad_id;
         g.datos.vehiculos[idx].celda_parqueadero = req.celda_parqueadero.trim().into();
         g.datos.vehiculos[idx].placa_auto = req.placa_auto.trim().to_ascii_uppercase();
@@ -9763,5 +9791,47 @@ mod tests {
         );
         let total: Decimal = asignacion2.iter().map(|x| x.1).sum();
         assert_eq!(total, Decimal::new(500_000, 0));
+    }
+
+    #[tokio::test]
+    async fn crear_vehiculo_exige_celda_y_placa_o_tag() {
+        let seed: serde_json::Value =
+            serde_json::from_str(include_str!("../../seed_bootstrap.json")).unwrap();
+        let repo = MemoryRepo::new(seed).unwrap();
+        let unidad_id = {
+            let g = repo.inner.read().await;
+            g.datos
+                .units
+                .iter()
+                .find(|u| u.empresa_id == "altavista")
+                .unwrap()
+                .id
+                .clone()
+        };
+        let mk = |celda: &str, placa: &str| crate::domain::UpsertVehiculoRequest {
+            unidad_id: unidad_id.clone(),
+            celda_parqueadero: celda.to_string(),
+            placa_auto: placa.to_string(),
+            placa_moto: String::new(),
+            tag_rfid: String::new(),
+            estado_autorizacion: "ACTIVO".to_string(),
+            responsable_nombre: String::new(),
+            responsable_telefono: String::new(),
+        };
+        // Solo celda (sin placa ni TAG): no debe crear un vehiculo fantasma.
+        assert!(repo
+            .create_vehicle("altavista", mk("P-SOLO", ""), "test")
+            .await
+            .is_err());
+        // Sin celda aunque tenga placa: tampoco.
+        assert!(repo
+            .create_vehicle("altavista", mk("", "ABC123"), "test")
+            .await
+            .is_err());
+        // Celda + placa: si crea.
+        assert!(repo
+            .create_vehicle("altavista", mk("P-OK", "ABC123"), "test")
+            .await
+            .is_ok());
     }
 }
