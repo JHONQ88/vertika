@@ -299,6 +299,11 @@ export function ComprobantesWhatsapp({ empresaId, unidades, puedeAsentar, toast,
                       {' '}· Tel <span className="mono">+{item.telefono}</span>
                     </>
                   ) : null}
+                  {item.textoResidente ? (
+                    <>
+                      {' '}· <em>“{item.textoResidente.slice(0, 60)}”</em>
+                    </>
+                  ) : null}
                 </span>
                 <Btn size="xs" variant="outline" onClick={() => abrirDetalle(item)}>
                   Ver comprobante

@@ -39,6 +39,7 @@ fn comprobante_desde(
         pago_reportado_id: r.try_get("pago_reportado_id").unwrap_or(None),
         unidad_confirmada_id: r.try_get("unidad_confirmada_id").unwrap_or(None),
         telefono: r.try_get("telefono").unwrap_or(None),
+        texto_residente: r.try_get("texto_residente").unwrap_or(None),
         creado_en: r.try_get::<DateTime<Utc>, _>("creado_en")?.to_rfc3339(),
     })
 }
@@ -115,8 +116,8 @@ impl PostgresRepo {
             .as_deref()
             .and_then(|s| Uuid::parse_str(s).ok());
         let row = sqlx::query(
-            "INSERT INTO whatsapp_mensajes (id, copropiedad_id, contacto_id, direccion, tipo, wamid, referencia, estado)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+            "INSERT INTO whatsapp_mensajes (id, copropiedad_id, contacto_id, direccion, tipo, wamid, referencia, estado, telefono, texto)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
              ON CONFLICT (wamid) DO NOTHING
              RETURNING id",
         )
@@ -128,6 +129,8 @@ impl PostgresRepo {
         .bind(&input.wamid)
         .bind(&input.referencia)
         .bind(&input.estado)
+        .bind(&input.telefono)
+        .bind(&input.texto)
         .fetch_optional(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -168,10 +171,10 @@ impl PostgresRepo {
             .as_deref()
             .and_then(|s| Uuid::parse_str(s).ok());
         let inserted = sqlx::query(
-            "INSERT INTO whatsapp_comprobantes (id, copropiedad_id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, unidad_sugerida, telefono)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+            "INSERT INTO whatsapp_comprobantes (id, copropiedad_id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, unidad_sugerida, telefono, texto_residente)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
              ON CONFLICT (mensaje_wamid) DO NOTHING
-             RETURNING id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, estado, unidad_sugerida, comprobante_rc_id, pago_reportado_id, unidad_confirmada_id, telefono, creado_en",
+             RETURNING id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, estado, unidad_sugerida, comprobante_rc_id, pago_reportado_id, unidad_confirmada_id, telefono, texto_residente, creado_en",
         )
         .bind(Uuid::new_v4())
         .bind(copropiedad_id)
@@ -183,6 +186,7 @@ impl PostgresRepo {
         .bind(&input.sha256)
         .bind(&input.unidad_sugerida)
         .bind(&input.telefono)
+        .bind(&input.texto_residente)
         .fetch_optional(&mut *tx)
         .await?;
         if let Some(row) = inserted {
@@ -190,7 +194,7 @@ impl PostgresRepo {
             return comprobante_desde(&row, slug);
         }
         let row = sqlx::query(
-            "SELECT id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, estado, unidad_sugerida, comprobante_rc_id, pago_reportado_id, unidad_confirmada_id, telefono, creado_en
+            "SELECT id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, estado, unidad_sugerida, comprobante_rc_id, pago_reportado_id, unidad_confirmada_id, telefono, texto_residente, creado_en
                FROM whatsapp_comprobantes WHERE mensaje_wamid = $1",
         )
         .bind(&input.mensaje_wamid)
@@ -207,7 +211,7 @@ impl PostgresRepo {
         let mut tx = self.db.pool.begin().await?;
         let company = Self::resolve_company_tx(&mut tx, empresa_id).await?;
         let rows = sqlx::query(
-            "SELECT id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, estado, unidad_sugerida, comprobante_rc_id, pago_reportado_id, unidad_confirmada_id, telefono, creado_en
+            "SELECT id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, estado, unidad_sugerida, comprobante_rc_id, pago_reportado_id, unidad_confirmada_id, telefono, texto_residente, creado_en
                FROM whatsapp_comprobantes
               WHERE copropiedad_id = $1
               ORDER BY creado_en DESC
@@ -234,7 +238,7 @@ impl PostgresRepo {
         let mut tx = self.db.pool.begin().await?;
         let company = Self::resolve_company_tx(&mut tx, empresa_id).await?;
         let row = sqlx::query(
-            "SELECT id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, estado, unidad_sugerida, comprobante_rc_id, pago_reportado_id, unidad_confirmada_id, telefono, creado_en
+            "SELECT id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, estado, unidad_sugerida, comprobante_rc_id, pago_reportado_id, unidad_confirmada_id, telefono, texto_residente, creado_en
                FROM whatsapp_comprobantes
               WHERE copropiedad_id = $1 AND id = $2",
         )
@@ -255,7 +259,7 @@ impl PostgresRepo {
         let mut tx = self.db.pool.begin().await?;
         Self::set_rls_bypass_tx(&mut tx, true).await?;
         let rows = sqlx::query(
-            "SELECT id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, estado, unidad_sugerida, comprobante_rc_id, pago_reportado_id, unidad_confirmada_id, telefono, creado_en
+            "SELECT id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, estado, unidad_sugerida, comprobante_rc_id, pago_reportado_id, unidad_confirmada_id, telefono, texto_residente, creado_en
                FROM whatsapp_comprobantes
               WHERE copropiedad_id IS NULL
               ORDER BY creado_en DESC
@@ -280,7 +284,7 @@ impl PostgresRepo {
         let mut tx = self.db.pool.begin().await?;
         Self::set_rls_bypass_tx(&mut tx, true).await?;
         let row = sqlx::query(
-            "SELECT id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, estado, unidad_sugerida, comprobante_rc_id, pago_reportado_id, unidad_confirmada_id, telefono, creado_en
+            "SELECT id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, estado, unidad_sugerida, comprobante_rc_id, pago_reportado_id, unidad_confirmada_id, telefono, texto_residente, creado_en
                FROM whatsapp_comprobantes
               WHERE id = $1",
         )
@@ -310,7 +314,7 @@ impl PostgresRepo {
                     unidad_sugerida = COALESCE($3, unidad_sugerida),
                     actualizado_en = now()
               WHERE id = $1 AND copropiedad_id IS NULL
-              RETURNING id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, estado, unidad_sugerida, comprobante_rc_id, pago_reportado_id, unidad_confirmada_id, telefono, creado_en",
+              RETURNING id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, estado, unidad_sugerida, comprobante_rc_id, pago_reportado_id, unidad_confirmada_id, telefono, texto_residente, creado_en",
         )
         .bind(id)
         .bind(company.uuid)
@@ -337,6 +341,82 @@ impl PostgresRepo {
         }
     }
 
+    pub async fn whatsapp_textos_recientes(
+        &self,
+        telefono: &str,
+    ) -> Result<Vec<String>, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
+        let rows = sqlx::query(
+            "SELECT texto FROM whatsapp_mensajes
+              WHERE telefono = $1 AND tipo = 'texto' AND texto IS NOT NULL AND TRIM(texto) <> ''
+                AND creado_en >= now() - interval '30 minutes'
+              ORDER BY creado_en DESC
+              LIMIT 5",
+        )
+        .bind(telefono)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows
+            .iter()
+            .filter_map(|r| r.try_get::<Option<String>, _>("texto").ok().flatten())
+            .collect())
+    }
+
+    pub async fn whatsapp_resolver_unidad(
+        &self,
+        empresa_id: Option<&str>,
+        torre: Option<&str>,
+        numero: &str,
+    ) -> Result<Vec<(String, String)>, ApiError> {
+        let mut tx = self.db.pool.begin().await?;
+        Self::set_rls_bypass_tx(&mut tx, true).await?;
+        let copropiedad_id: Option<Uuid> = match empresa_id {
+            Some(eid) if !eid.trim().is_empty() => {
+                Some(Self::resolve_company_tx(&mut tx, eid).await?.uuid)
+            }
+            _ => None,
+        };
+        let norm = |s: &str| -> String {
+            let t = s.trim_start_matches('0');
+            if t.is_empty() { "0".to_string() } else { t.to_string() }
+        };
+        let numero_norm = norm(numero);
+        let torre_norm: Option<String> = torre.map(|t| {
+            let cleaned: String = t
+                .to_uppercase()
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .collect();
+            let sin_prefijo = cleaned.strip_prefix("TORRE").unwrap_or(&cleaned);
+            norm(sin_prefijo)
+        });
+        let rows = sqlx::query(
+            "SELECT COALESCE(co.slug, co.id::text) AS slug,
+                    COALESCE(u.clave_externa, u.id::text) AS ext
+               FROM unidades_inmobiliarias u
+               JOIN copropiedades co ON co.id = u.copropiedad_id
+              WHERE ($1::uuid IS NULL OR u.copropiedad_id = $1)
+                AND regexp_replace(u.numero_unidad, '^0+', '') = $2
+                AND ($3::text IS NULL
+                     OR ltrim(regexp_replace(u.grupo_torre, '[^0-9]', '', 'g'), '0') = $3
+                     OR ($3 ~ '[A-Z]'
+                         AND upper(regexp_replace(u.grupo_torre, '[^A-Za-z0-9]', '', 'g')) LIKE '%' || $3))",
+        )
+        .bind(copropiedad_id)
+        .bind(&numero_norm)
+        .bind(&torre_norm)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for r in &rows {
+            out.push((r.try_get("slug")?, r.try_get("ext")?));
+        }
+        Ok(out)
+    }
+
     pub async fn whatsapp_marcar_asentado(
         &self,
         empresa_id: &str,
@@ -354,7 +434,7 @@ impl PostgresRepo {
                 SET estado = 'asentado', comprobante_rc_id = $3, pago_reportado_id = $4,
                     unidad_confirmada_id = $5, actualizado_en = now()
               WHERE copropiedad_id = $1 AND id = $2 AND estado = 'recibido'
-              RETURNING id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, estado, unidad_sugerida, comprobante_rc_id, pago_reportado_id, unidad_confirmada_id, telefono, creado_en",
+              RETURNING id, contacto_id, mensaje_wamid, storage_key, mime, tamano_bytes, sha256, estado, unidad_sugerida, comprobante_rc_id, pago_reportado_id, unidad_confirmada_id, telefono, texto_residente, creado_en",
         )
         .bind(company.uuid)
         .bind(id)

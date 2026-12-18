@@ -139,6 +139,26 @@ pub async fn webhook_receive(
                         .and_then(|c| c.get("id"))
                         .and_then(|v| v.as_str())
                         .map(|s| s.to_string());
+                    // Texto del residente: cuerpo (chat) o caption de la foto/PDF.
+                    // De ahí se extrae torre+apto cuando el teléfono no resuelve solo.
+                    let texto_msg: Option<String> = match tipo_raw {
+                        "text" => msg
+                            .get("text")
+                            .and_then(|t| t.get("body"))
+                            .and_then(|b| b.as_str())
+                            .map(|s| s.to_string()),
+                        "image" => msg
+                            .get("image")
+                            .and_then(|m| m.get("caption"))
+                            .and_then(|c| c.as_str())
+                            .map(|s| s.to_string()),
+                        "document" => msg
+                            .get("document")
+                            .and_then(|m| m.get("caption"))
+                            .and_then(|c| c.as_str())
+                            .map(|s| s.to_string()),
+                        _ => None,
+                    };
                     // La copropiedad se resuelve SOLO desde contactos registrados:
                     // si el teléfono vive en una sola empresa se asigna; si vive
                     // en varias (o en ninguna) queda sin asignar para revisión.
@@ -153,12 +173,50 @@ pub async fn webhook_receive(
                         contactos.len(),
                         contactos.iter().map(|c| c.empresa_id.clone()).collect::<Vec<_>>()
                     );
-                    let (empresa_id, contacto_id, unidad_sugerida) = if contactos.len() == 1 {
+                    let (mut empresa_id, mut contacto_id, mut unidad_sugerida) = if contactos.len() == 1 {
                         let c = &contactos[0];
                         (Some(c.empresa_id.clone()), Some(c.id.clone()), c.unidad_id.clone())
                     } else {
                         (None, None, None)
                     };
+                    // Sin unidad por contacto: leer torre+apto del caption o de
+                    // los textos recientes del mismo teléfono en el chat.
+                    let mut texto_para_comprobante = texto_msg.clone();
+                    if unidad_sugerida.is_none() {
+                        let mut textos_busqueda: Vec<String> = Vec::new();
+                        if let Some(t) = &texto_msg {
+                            textos_busqueda.push(t.clone());
+                        }
+                        if tipo_db == "imagen" || tipo_db == "documento" {
+                            let recientes = state
+                                .store
+                                .whatsapp_textos_recientes(&telefono)
+                                .await
+                                .unwrap_or_default();
+                            if texto_para_comprobante.is_none() {
+                                texto_para_comprobante = recientes.first().cloned();
+                            }
+                            textos_busqueda.extend(recientes);
+                        }
+                        for txt in &textos_busqueda {
+                            if let Some(mencion) = whatsapp::extraer_unidad_de_texto(txt) {
+                                let candidatos = state
+                                    .store
+                                    .whatsapp_resolver_unidad(
+                                        empresa_id.as_deref(),
+                                        mencion.torre.as_deref(),
+                                        &mencion.numero,
+                                    )
+                                    .await
+                                    .unwrap_or_default();
+                                if candidatos.len() == 1 {
+                                    empresa_id = Some(candidatos[0].0.clone());
+                                    unidad_sugerida = Some(candidatos[0].1.clone());
+                                    break;
+                                }
+                            }
+                        }
+                    }
                     let _ = state
                         .store
                         .whatsapp_registrar_mensaje(&WhatsappMensajeInput {
@@ -169,6 +227,8 @@ pub async fn webhook_receive(
                             wamid: wamid.clone(),
                             referencia,
                             estado: "recibido".to_string(),
+                            telefono: Some(telefono.clone()),
+                            texto: texto_msg.clone(),
                         })
                         .await;
                     if tipo_db == "imagen" || tipo_db == "documento" {
@@ -195,6 +255,7 @@ pub async fn webhook_receive(
                                                     .whatsapp_registrar_comprobante(
                                                         &WhatsappComprobanteInput {
                                                             telefono: Some(telefono.clone()),
+                                                            texto_residente: texto_para_comprobante,
                                                             empresa_id,
                                                             contacto_id,
                                                             mensaje_wamid: wamid,
@@ -285,6 +346,8 @@ pub async fn send_template(
             wamid: wamid.clone(),
             referencia: req.referencia.clone(),
             estado: "enviado".to_string(),
+            telefono: Some(telefono.clone()),
+            texto: None,
         })
         .await;
     Ok(Json(json!({

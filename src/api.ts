@@ -1832,6 +1832,7 @@ export interface WhatsappComprobanteApi {
   pagoReportadoId?: string | null;
   unidadConfirmadaId?: string | null;
   telefono?: string | null;
+  textoResidente?: string | null;
   creadoEn: string;
 }
 

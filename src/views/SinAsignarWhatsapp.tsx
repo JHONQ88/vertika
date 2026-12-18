@@ -186,6 +186,7 @@ export function SinAsignarWhatsapp({
             <span style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', minWidth: 200, flex: '1 1 240px' }}>
               <Badge tone="warn">Sin asignar</Badge>
               {item.telefono ? <strong>De: +{item.telefono}</strong> : null}
+              {item.textoResidente ? <em>“{item.textoResidente.slice(0, 60)}”</em> : null}
               <span>
                 {fmtFechaHora(item.creadoEn)} · {item.mime.includes('pdf') ? 'PDF' : 'Imagen'} ·{' '}
                 {Math.max(1, Math.round(item.tamanoBytes / 1024))} KB ·{' '}

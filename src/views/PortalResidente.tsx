@@ -1121,7 +1121,8 @@ export function PortalResidente({
         </a>
         <small style={{ color: '#475569', fontSize: 11.5, lineHeight: 1.35 }}>
           Un solo registro por pago: si ya adjuntaste el comprobante en este formulario, no lo
-          envíes también por WhatsApp.
+          envíes también por WhatsApp. Al enviar la foto escribe tu <strong>torre y apto</strong>{' '}
+          (ej.: Torre 4 Apto 1204) para identificar tu unidad.
         </small>
       </div>
     </form>

@@ -2745,6 +2745,8 @@ impl MemoryRepo {
             wamid: input.wamid.clone(),
             referencia: input.referencia.clone(),
             estado: input.estado.clone(),
+            telefono: input.telefono.clone(),
+            texto: input.texto.clone(),
             creado_en: chrono::Utc::now().to_rfc3339(),
         });
         Ok(true)
@@ -2785,6 +2787,7 @@ impl MemoryRepo {
             pago_reportado_id: None,
             unidad_confirmada_id: None,
             telefono: input.telefono.clone(),
+            texto_residente: input.texto_residente.clone(),
             creado_en: chrono::Utc::now().to_rfc3339(),
         };
         v.push(nuevo.clone());
@@ -2854,6 +2857,71 @@ impl MemoryRepo {
             found.unidad_sugerida = Some(u.to_string());
         }
         Ok(found.clone())
+    }
+
+    pub async fn whatsapp_textos_recientes(
+        &self,
+        telefono: &str,
+    ) -> Result<Vec<String>, ApiError> {
+        let v = self.whatsapp_mensajes.read().await;
+        let limite = chrono::Utc::now() - chrono::Duration::minutes(30);
+        Ok(v.iter()
+            .filter(|m| {
+                m.telefono.as_deref() == Some(telefono)
+                    && m.tipo == "texto"
+                    && m.texto.as_ref().map(|t| !t.trim().is_empty()).unwrap_or(false)
+            })
+            .filter(|m| {
+                chrono::DateTime::parse_from_rfc3339(&m.creado_en)
+                    .map(|t| t.with_timezone(&chrono::Utc) >= limite)
+                    .unwrap_or(true)
+            })
+            .rev()
+            .take(5)
+            .filter_map(|m| m.texto.clone())
+            .collect())
+    }
+
+    pub async fn whatsapp_resolver_unidad(
+        &self,
+        empresa_id: Option<&str>,
+        torre: Option<&str>,
+        numero: &str,
+    ) -> Result<Vec<(String, String)>, ApiError> {
+        let g = self.inner.read().await;
+        let norm = |s: &str| -> String {
+            let t = s.trim_start_matches('0');
+            if t.is_empty() { "0".to_string() } else { t.to_string() }
+        };
+        let torre_de_unidad = |s: &str| -> String {
+            s.to_uppercase()
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .filter(|t| !t.is_empty())
+                .last()
+                .unwrap_or("")
+                .to_string()
+        };
+        let norm_torre = |s: &str| -> String {
+            let cleaned: String = s
+                .to_uppercase()
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .collect();
+            let sin_prefijo = cleaned.strip_prefix("TORRE").unwrap_or(&cleaned);
+            norm(sin_prefijo)
+        };
+        Ok(g.datos
+            .units
+            .iter()
+            .filter(|u| empresa_id.map(|e| u.empresa_id == e).unwrap_or(true))
+            .filter(|u| norm(&u.numero) == norm(numero))
+            .filter(|u| {
+                torre
+                    .map(|t| norm_torre(&torre_de_unidad(&u.torre)) == norm_torre(t))
+                    .unwrap_or(true)
+            })
+            .map(|u| (u.empresa_id.clone(), u.id.clone()))
+            .collect())
     }
 
     pub async fn whatsapp_marcar_asentado(
@@ -8930,6 +8998,7 @@ mod tests {
         let wa = repo
             .whatsapp_registrar_comprobante(&WhatsappComprobanteInput {
                 telefono: Some("573001234567".into()),
+                texto_residente: None,
                 empresa_id: Some("altavista".into()),
                 contacto_id: None,
                 mensaje_wamid: "wamid-test-conc-1".into(),
@@ -9169,5 +9238,54 @@ mod tests {
         assert_eq!(res2.conciliados_portal, 0);
         assert_eq!(res2.creados, 0);
         assert_eq!(res2.duplicados_omitidos, 18);
+    }
+
+    #[tokio::test]
+    async fn whatsapp_resuelve_unidad_por_texto_y_recupera_textos_recientes() {
+        let seed: serde_json::Value =
+            serde_json::from_str(include_str!("../../seed_bootstrap.json")).unwrap();
+        let repo = MemoryRepo::new(seed).unwrap();
+        let unidad = {
+            let g = repo.inner.read().await;
+            g.datos
+                .units
+                .iter()
+                .find(|u| u.empresa_id == "altavista")
+                .unwrap()
+                .clone()
+        };
+        let encontrados = repo
+            .whatsapp_resolver_unidad(
+                Some("altavista"),
+                Some(unidad.torre.as_str()),
+                &unidad.numero,
+            )
+            .await
+            .unwrap();
+        assert_eq!(encontrados, vec![("altavista".to_string(), unidad.id.clone())]);
+
+        repo.whatsapp_registrar_mensaje(&WhatsappMensajeInput {
+            empresa_id: Some("altavista".into()),
+            contacto_id: None,
+            direccion: "entrante".into(),
+            tipo: "texto".into(),
+            wamid: "wamid-texto-1".into(),
+            referencia: None,
+            estado: "recibido".into(),
+            telefono: Some("573001234567".into()),
+            texto: Some("Torre 1 Apto 101".into()),
+        })
+        .await
+        .unwrap();
+        let recientes = repo
+            .whatsapp_textos_recientes("573001234567")
+            .await
+            .unwrap();
+        assert_eq!(recientes, vec!["Torre 1 Apto 101".to_string()]);
+        assert!(repo
+            .whatsapp_textos_recientes("579999999999")
+            .await
+            .unwrap()
+            .is_empty());
     }
 }

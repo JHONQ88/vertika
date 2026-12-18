@@ -114,6 +114,108 @@ pub fn normalizar_telefono(raw: &str) -> String {
     }
 }
 
+/// Mención de unidad extraída del texto del residente (caption o mensaje del
+/// chat). La referencia bancaria casi nadie la escribe; torre+apto sí llegan.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UnidadMencion {
+    pub torre: Option<String>,
+    pub numero: String,
+}
+
+fn token_es_numero(tok: &str) -> bool {
+    !tok.is_empty() && tok.chars().all(|c| c.is_ascii_digit())
+}
+
+/// Busca «TORRE 4 … APTO 1204», «T4-1204», «apto 707 torre 2», etc.
+pub fn extraer_unidad_de_texto(texto: &str) -> Option<UnidadMencion> {
+    let tokens: Vec<String> = texto
+        .to_uppercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .collect();
+    let siguiente_numero = |desde: usize| -> Option<String> {
+        tokens[desde..]
+            .iter()
+            .find(|t| token_es_numero(t))
+            .cloned()
+    };
+    let mut torre: Option<String> = None;
+    let mut torre_idx: Option<usize> = None;
+    let mut numero: Option<String> = None;
+    for (i, tok) in tokens.iter().enumerate() {
+        if tok == "TORRE" && torre.is_none() {
+            if let Some(next) = tokens.get(i + 1) {
+                if token_es_numero(next) {
+                    torre = Some(next.clone());
+                    torre_idx = Some(i + 1);
+                } else if next.len() == 1 && next.chars().all(|c| c.is_ascii_alphabetic()) {
+                    torre = Some(next.clone());
+                    torre_idx = Some(i + 1);
+                }
+            }
+        }
+        if (tok == "APTO" || tok == "APT" || tok == "APARTAMENTO") && numero.is_none() {
+            numero = siguiente_numero(i + 1);
+        }
+    }
+    // «Torre 4 1204» sin la palabra apto: el número siguiente a la torre es el apto.
+    if numero.is_none() {
+        if let Some(ti) = torre_idx {
+            numero = tokens[ti + 1..]
+                .iter()
+                .find(|t| token_es_numero(t))
+                .cloned();
+        }
+    }
+    if torre.is_none() {
+        for tok in &tokens {
+            if tok.len() >= 2
+                && tok.starts_with('T')
+                && tok[1..].chars().all(|c| c.is_ascii_digit())
+            {
+                torre = Some(tok[1..].to_string());
+                break;
+            }
+        }
+    }
+    if numero.is_none() {
+        for (i, tok) in tokens.iter().enumerate() {
+            // T4 + siguiente token numérico (T4-1204, T4 1204)
+            if tok.len() >= 2
+                && tok.starts_with('T')
+                && tok[1..].chars().all(|c| c.is_ascii_digit())
+            {
+                if let Some(next) = tokens.get(i + 1) {
+                    if token_es_numero(next) {
+                        if torre.is_none() {
+                            torre = Some(tok[1..].to_string());
+                        }
+                        numero = Some(next.clone());
+                        break;
+                    }
+                }
+            }
+            // T4APTO1204 en un solo token
+            if let Some(rest) = tok.strip_prefix('T') {
+                let digitos_torre: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+                if !digitos_torre.is_empty() && digitos_torre.len() < rest.len() {
+                    let resto = &rest[digitos_torre.len()..];
+                    let resto = resto.strip_prefix("APTO").unwrap_or(resto);
+                    if token_es_numero(resto) {
+                        if torre.is_none() {
+                            torre = Some(digitos_torre);
+                        }
+                        numero = Some(resto.to_string());
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    numero.map(|n| UnidadMencion { torre, numero: n })
+}
+
 fn cliente() -> Result<reqwest::Client, ApiError> {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
@@ -487,5 +589,33 @@ mod tests {
         assert!(auth.ends_with(
             "Signature=5d672d79c15b13162d9279b0855cfba6789a8edb4c82c400e06b5924a6f2b5d7"
         ));
+    }
+
+    #[test]
+    fn extrae_unidad_torre_y_apto_del_texto() {
+        let m = extraer_unidad_de_texto("Hola, soy Ana (Torre 4 1204). Pagué hoy, adjunto foto.")
+            .unwrap();
+        assert_eq!(m.torre.as_deref(), Some("4"));
+        assert_eq!(m.numero, "1204");
+
+        let m = extraer_unidad_de_texto("apto 707 torre 2").unwrap();
+        assert_eq!(m.torre.as_deref(), Some("2"));
+        assert_eq!(m.numero, "707");
+
+        let m = extraer_unidad_de_texto("T1-APTO 101").unwrap();
+        assert_eq!(m.torre.as_deref(), Some("1"));
+        assert_eq!(m.numero, "101");
+
+        let m = extraer_unidad_de_texto("T4-402").unwrap();
+        assert_eq!(m.torre.as_deref(), Some("4"));
+        assert_eq!(m.numero, "402");
+
+        let m = extraer_unidad_de_texto("Torre A Apto 209 pago hoy").unwrap();
+        assert_eq!(m.torre.as_deref(), Some("A"));
+        assert_eq!(m.numero, "209");
+
+        // Sin torre ni apto no se inventa nada (la referencia bancaria no es unidad).
+        assert!(extraer_unidad_de_texto("Pagué ref 76091781 gracias").is_none());
+        assert!(extraer_unidad_de_texto("Adjunto mi comprobante").is_none());
     }
 }

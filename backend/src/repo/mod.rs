@@ -4059,6 +4059,28 @@ impl Store {
         }
     }
 
+    pub async fn whatsapp_textos_recientes(
+        &self,
+        telefono: &str,
+    ) -> Result<Vec<String>, ApiError> {
+        match self {
+            Store::Memory(m) => m.whatsapp_textos_recientes(telefono).await,
+            Store::Postgres(p) => p.whatsapp_textos_recientes(telefono).await,
+        }
+    }
+
+    pub async fn whatsapp_resolver_unidad(
+        &self,
+        empresa_id: Option<&str>,
+        torre: Option<&str>,
+        numero: &str,
+    ) -> Result<Vec<(String, String)>, ApiError> {
+        match self {
+            Store::Memory(m) => m.whatsapp_resolver_unidad(empresa_id, torre, numero).await,
+            Store::Postgres(p) => p.whatsapp_resolver_unidad(empresa_id, torre, numero).await,
+        }
+    }
+
     pub async fn whatsapp_marcar_asentado(
         &self,
         empresa_id: &str,

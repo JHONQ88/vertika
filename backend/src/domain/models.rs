@@ -2451,6 +2451,10 @@ pub struct WhatsappMensaje {
     pub wamid: String,
     pub referencia: Option<String>,
     pub estado: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub telefono: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub texto: Option<String>,
     pub creado_en: String,
 }
 
@@ -2464,6 +2468,10 @@ pub struct WhatsappMensajeInput {
     pub wamid: String,
     pub referencia: Option<String>,
     pub estado: String,
+    #[serde(default)]
+    pub telefono: Option<String>,
+    #[serde(default)]
+    pub texto: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2487,6 +2495,8 @@ pub struct WhatsappComprobante {
     pub unidad_confirmada_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub telefono: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub texto_residente: Option<String>,
     pub creado_en: String,
 }
 
@@ -2516,6 +2526,8 @@ pub struct AsignarWhatsappComprobanteRequest {
 pub struct WhatsappComprobanteInput {
     #[serde(default)]
     pub telefono: Option<String>,
+    #[serde(default)]
+    pub texto_residente: Option<String>,
     pub empresa_id: Option<String>,
     pub contacto_id: Option<String>,
     pub mensaje_wamid: String,
