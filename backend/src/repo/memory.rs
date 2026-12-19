@@ -4878,6 +4878,21 @@ impl MemoryRepo {
         if req.nombre.trim().is_empty() || req.documento.trim().is_empty() {
             return Err(ApiError::unprocessable("Nombre y documento del tercero son obligatorios."));
         }
+        // Unicidad por copropiedad con documento normalizado a dígitos
+        // (paridad con Postgres + índice uq_terceros_coprop_documento).
+        let doc_norm = |s: &str| s.chars().filter(|c| c.is_ascii_digit()).collect::<String>();
+        let nuevo_norm = doc_norm(req.documento.trim());
+        let duplicado = g.datos.terceros.iter().any(|t| {
+            t.empresa_id.as_deref() == Some(company_id)
+                && ((!nuevo_norm.is_empty() && doc_norm(&t.documento) == nuevo_norm)
+                    || t.documento.trim() == req.documento.trim())
+        });
+        if duplicado {
+            return Err(ApiError::Conflict(
+                "Ya existe un tercero con este documento en esta copropiedad. Revisa el directorio antes de crear otro."
+                    .into(),
+            ));
+        }
         let id = format!("tp-{}", Uuid::new_v4().simple());
         let doc_clean = req.documento.trim().to_string();
         let dv_clean = req.dv.filter(|s| !s.trim().is_empty());
@@ -4975,6 +4990,20 @@ impl MemoryRepo {
         } else {
             None
         };
+        let doc_norm = |s: &str| s.chars().filter(|c| c.is_ascii_digit()).collect::<String>();
+        let nuevo_norm = doc_norm(&doc_clean);
+        let duplicado = g.datos.terceros.iter().any(|t| {
+            t.id != tp_id
+                && t.empresa_id.as_deref() == Some(company_id)
+                && ((!nuevo_norm.is_empty() && doc_norm(&t.documento) == nuevo_norm)
+                    || t.documento.trim() == doc_clean)
+        });
+        if duplicado {
+            return Err(ApiError::Conflict(
+                "Ya existe otro tercero con este documento en esta copropiedad."
+                    .into(),
+            ));
+        }
         g.datos.terceros[idx].nombre = req.nombre.trim().into();
         g.datos.terceros[idx].tipo = req.tipo;
         g.datos.terceros[idx].documento = doc_clean;
@@ -9831,6 +9860,68 @@ mod tests {
         // Celda + placa: si crea.
         assert!(repo
             .create_vehicle("altavista", mk("P-OK", "ABC123"), "test")
+            .await
+            .is_ok());
+    }
+
+    #[tokio::test]
+    async fn tercero_documento_duplicado_en_copropiedad_rechazado() {
+        let seed: serde_json::Value =
+            serde_json::from_str(include_str!("../../seed_bootstrap.json")).unwrap();
+        let repo = MemoryRepo::new(seed).unwrap();
+        let mk = |nombre: &str, documento: &str| crate::domain::UpsertThirdPartyRequest {
+            nombre: nombre.to_string(),
+            tipo: "PROPIETARIO".to_string(),
+            documento: documento.to_string(),
+            dv: None,
+            email: String::new(),
+            telefono: String::new(),
+            ciudad: "Bogotá D.C.".to_string(),
+            retefuente_pct: Decimal::ZERO,
+            reteica_pct: Decimal::ZERO,
+            reteiva_pct: Decimal::ZERO,
+            no_obligado: true,
+            regimen_especial: Some(false),
+            tipo_documento: Some("13".to_string()),
+            direccion: None,
+            codigo_dane_mpio: Some("11001".to_string()),
+            codigo_pais: Some("169".to_string()),
+            banco: None,
+            tipo_cuenta: None,
+            cuenta_bancaria: None,
+        };
+        let primero = repo
+            .create_third_party("altavista", mk("Ana Prueba", "1036931049"), "test")
+            .await
+            .expect("primer tercero debe crearse");
+        // Mismo documento con otro formato: debe rechazarse (normalizado).
+        assert!(repo
+            .create_third_party("altavista", mk("Ana Clon", "1.036.931.049"), "test")
+            .await
+            .is_err());
+        // Otro documento: sí se crea.
+        let segundo = repo
+            .create_third_party("altavista", mk("Luis Prueba", "2098765432"), "test")
+            .await
+            .expect("documento distinto debe crearse");
+        // Actualizar el segundo con el documento del primero: rechazado.
+        assert!(repo
+            .update_third_party(
+                "altavista",
+                &segundo.id,
+                mk("Luis Prueba", "1036931049"),
+                "test"
+            )
+            .await
+            .is_err());
+        // Actualizar el primero conservando su documento: permitido.
+        assert!(repo
+            .update_third_party(
+                "altavista",
+                &primero.id,
+                mk("Ana Prueba Actualizada", "1036931049"),
+                "test"
+            )
             .await
             .is_ok());
     }

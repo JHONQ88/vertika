@@ -425,6 +425,26 @@ impl PostgresRepo {
         let tid = Uuid::new_v4();
         let ext_id = format!("tp-{}", tid.simple());
         let doc_clean = req.documento.trim().to_string();
+        // Unicidad por copropiedad: se compara el documento normalizado a
+        // dígitos (así "901.777.888" y "901777888" cuentan como el mismo).
+        let doc_norm: String = doc_clean.chars().filter(|c| c.is_ascii_digit()).collect();
+        let doc_existe: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM terceros
+              WHERE copropiedad_id = $1
+                AND (regexp_replace(documento, '[^0-9]', '', 'g') = $2
+                     OR btrim(documento) = $3))",
+        )
+        .bind(company.uuid)
+        .bind(&doc_norm)
+        .bind(&doc_clean)
+        .fetch_one(&mut *tx)
+        .await?;
+        if doc_existe {
+            return Err(ApiError::Conflict(
+                "Ya existe un tercero con este documento en esta copropiedad. Revisa el directorio antes de crear otro."
+                    .into(),
+            ));
+        }
         let dv_clean = req.dv.filter(|s| !s.trim().is_empty());
         let tipo_documento = normalize_tipo_documento(req.tipo_documento.as_deref(), dv_clean.as_deref());
         let dv = if dv_clean.is_some() {
@@ -542,6 +562,27 @@ impl PostgresRepo {
             ));
         }
         let doc_clean = req.documento.trim().to_string();
+        // Mismo documento normalizado en otro tercero de la copropiedad: no se
+        // permite cambiar a un documento ya registrado (excluye este tercero).
+        let doc_norm: String = doc_clean.chars().filter(|c| c.is_ascii_digit()).collect();
+        let doc_existe: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM terceros
+              WHERE copropiedad_id = $1 AND id <> $2
+                AND (regexp_replace(documento, '[^0-9]', '', 'g') = $3
+                     OR btrim(documento) = $4))",
+        )
+        .bind(company.uuid)
+        .bind(tid)
+        .bind(&doc_norm)
+        .bind(&doc_clean)
+        .fetch_one(&mut *tx)
+        .await?;
+        if doc_existe {
+            return Err(ApiError::Conflict(
+                "Ya existe otro tercero con este documento en esta copropiedad."
+                    .into(),
+            ));
+        }
         let dv_clean = req.dv.filter(|s| !s.trim().is_empty());
         let tipo_documento = normalize_tipo_documento(req.tipo_documento.as_deref(), dv_clean.as_deref());
         let dv = if dv_clean.is_some() {
