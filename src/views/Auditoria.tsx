@@ -258,7 +258,7 @@ export function Auditoria({ empresa, estado, toast }: VistaProps) {
             aria-label="Filtrar por usuario"
             value={actorFiltro}
             onChange={(e) => setActorFiltro(e.target.value)}
-            style={{ fontSize: 12.5, padding: '5px 8px' }}
+            style={{ fontSize: 12.5, padding: '7px 8px' }}
           >
             <option value="TODOS">Todos los usuarios</option>
             {actores.map((a) => (

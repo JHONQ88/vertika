@@ -1,6 +1,7 @@
 import { StrictMode, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { lazyWithRetry } from './lib/lazyWithRetry';
+import { LogoMark } from './components/LogoMark';
 import './index.css';
 
 const routes = {
@@ -74,22 +75,8 @@ createRoot(document.getElementById('root')!).render(
           }}
         >
           <div style={{ textAlign: 'center', maxWidth: 360 }}>
-            <div
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                width: 52,
-                height: 52,
-                borderRadius: 14,
-                background: '#0F766E',
-                color: '#fff',
-                fontSize: 26,
-                fontWeight: 800,
-                marginBottom: 14,
-              }}
-            >
-              V
+            <div style={{ marginBottom: 14 }}>
+              <LogoMark size={52} />
             </div>
             <strong style={{ display: 'block', fontSize: 16 }}>Cargando Vértika…</strong>
             <span style={{ fontSize: 13, color: '#64748B' }}>

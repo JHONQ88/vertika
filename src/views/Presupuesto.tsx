@@ -539,8 +539,8 @@ export function Presupuesto(props: VistaProps) {
                   <th className="num">Ejecutado</th>
                   <th className="num">Variación ($)</th>
                   <th className="w-32">Avance</th>
-                  <th>Estado</th>
-                  {puedeEditar && <th>Acciones</th>}
+                  <th style={{ minWidth: 110, whiteSpace: 'nowrap' }}>Estado</th>
+                  {puedeEditar && <th style={{ whiteSpace: 'nowrap' }}>Acciones</th>}
                 </tr>
               </thead>
               <tbody>
