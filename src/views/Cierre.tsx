@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { fmtMoney, fmtPeriodo, ultimoDia } from '../domain/format';
-import { ejecucionPresupuestal, lineasCierre, previewCierre, validarAsiento } from '../domain/engine';
+import { cartera, ejecucionPresupuestal, lineasCierre, previewCierre, saldoCuenta, validarAsiento } from '../domain/engine';
 import {
   FORMATOS_EXOGENA,
   construirFormato1001,
@@ -9,6 +9,7 @@ import {
   construirFormato1008,
   construirFormato1009,
   generarExogenaCSV,
+  generarExogenaTXT,
   generarExogenaXML,
   validarExogenaDIAN,
   type FilaExogenaAny,
@@ -23,8 +24,9 @@ import {
   generarCertificadosRetencionHTML,
   generarEjecucionPresupuestalCSV,
   generarEstadosFinancierosHTML,
+  generarInformeAsambleaHTML,
 } from '../domain/reports';
-import { acciones, DATOS, esPeriodoBloqueado, rubrosDe, tienePermiso, unidadesDe, useAuth } from '../store';
+import { acciones, contratosDe, DATOS, esPeriodoBloqueado, rubrosDe, tienePermiso, unidadesDe, useAuth } from '../store';
 import { CUENTA_MAP } from '../domain/puc';
 import type { VistaProps } from '../ui-types';
 import type { Linea } from '../domain/types';
@@ -207,6 +209,47 @@ export function Cierre(props: VistaProps) {
     toast({ tone: 'ok', title: 'Estados financieros descargados', msg: 'Con Notas OT-15 y firmas Ley 222/95' });
   };
 
+  const descargarInformeAsamblea = () => {
+    const cierre = `${anio}-12`;
+    const esf = estadoSituacionFinanciera(estado.comprobantes, empresa, cierre);
+    const er = estadoResultados(estado.comprobantes, empresa, cierre);
+    const anioNum = Number(anio);
+    const periodoComp = Number.isFinite(anioNum) && anioNum > 2000 ? `${anioNum - 1}-12` : undefined;
+    const tieneAnterior =
+      Boolean(periodoComp) &&
+      estado.comprobantes.some((c) => c.empresaId === empresa.id && c.estado === 'ASENTADO' && c.periodo <= periodoComp!);
+    const totalRecaudadoAnio = estado.comprobantes
+      .filter(
+        (c) =>
+          c.empresaId === empresa.id && c.estado === 'ASENTADO' && c.tipo === 'RC' && c.periodo.startsWith(anio),
+      )
+      .reduce((s, c) => s + c.totalDebito, 0);
+    const html = generarInformeAsambleaHTML({
+      empresa,
+      anio,
+      periodoCierre: cierre,
+      esf,
+      er,
+      esfAnterior: tieneAnterior && periodoComp ? estadoSituacionFinanciera(estado.comprobantes, empresa, periodoComp) : undefined,
+      erAnterior: tieneAnterior && periodoComp ? estadoResultados(estado.comprobantes, empresa, periodoComp) : undefined,
+      filasCartera: cartera(estado.comprobantes, empresa, unidadesDe(estado), DATOS.terceros, cierre),
+      filasPresupuesto: ejecucionPresupuestal(estado.comprobantes, empresa, rubrosDe(estado), cierre, 'anual', estado.preAsientos),
+      totalRecaudadoAnio,
+      proveedoresPorPagar: Math.max(0, saldoCuenta(estado.comprobantes, empresa, '220505', cierre)),
+      disponiblesBancos:
+        saldoCuenta(estado.comprobantes, empresa, '111005', cierre) +
+        saldoCuenta(estado.comprobantes, empresa, '110505', cierre),
+      saldoFondoImprevistos: saldoCuenta(estado.comprobantes, empresa, '111010', cierre),
+      contratos: contratosDe(estado),
+    });
+    descargarArchivo(`informe-asamblea-${empresa.id}-${anio}.html`, html, 'text/html;charset=utf-8');
+    toast({
+      tone: 'ok',
+      title: 'Informe de Asamblea generado',
+      msg: `Documento anual ${anio} listo para imprimir / guardar como PDF, sin pasar por Excel`,
+    });
+  };
+
   const descargarPresupuesto = () => {
     const filas = ejecucionPresupuestal(estado.comprobantes, empresa, rubrosDe(estado), estado.periodo);
     descargarArchivo(
@@ -215,6 +258,28 @@ export function Cierre(props: VistaProps) {
       'text/csv;charset=utf-8',
     );
     toast({ tone: 'ok', title: 'Ejecución presupuestal exportada' });
+  };
+
+  const descargarExogenaTXT = () => {
+    const filas = construirFilasExogena();
+    if (filas.length === 0) {
+      toast({
+        tone: 'info',
+        title: `Formato ${formatoExogena} sin registros en ${anio}`,
+        msg: 'No hay movimientos que reportar para el año seleccionado.',
+      });
+      return;
+    }
+    descargarArchivo(
+      `prevalidador-dian-${formatoExogena}-${empresa.id}-${anio}.txt`,
+      generarExogenaTXT(formatoExogena, filas),
+      'text/plain;charset=utf-8',
+    );
+    toast({
+      tone: 'ok',
+      title: `TXT Prevalidador DIAN ${formatoExogena} generado`,
+      msg: `${filas.length} registro(s) · Año ${anio} · Listo para el prevalidador, sin pasar por Excel`,
+    });
   };
 
   const descargarExogenaXML = () => {
@@ -443,9 +508,12 @@ export function Cierre(props: VistaProps) {
             <div style={{ flex: 1 }}>
               <strong>Estados financieros ESAL</strong>
               <small>Comparativo, Notas OT-15 CTCP y firmas Ley 222/95.</small>
-              <div style={{ marginTop: 8 }}>
+              <div style={{ marginTop: 8, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 <Btn size="xs" icon="download" onClick={descargarEEFF}>
                   Descargar HTML / PDF
+                </Btn>
+                <Btn size="xs" variant="outline" icon="file" onClick={descargarInformeAsamblea}>
+                  Informe Asamblea ({anio})
                 </Btn>
               </div>
             </div>
@@ -485,16 +553,33 @@ export function Cierre(props: VistaProps) {
                 ))}
               </select>
               {validacionExogena.alertas.length > 0 && (
-                <small
-                  style={{ display: 'block', marginTop: 4, color: '#b45309' }}
-                  title={validacionExogena.alertas.map((a) => a.mensaje).join(' | ')}
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 3,
+                    marginTop: 6,
+                    maxHeight: 110,
+                    overflowY: 'auto',
+                    fontSize: 12,
+                    color: '#92400e',
+                  }}
                 >
-                  {validacionExogena.alertas[0].mensaje}
-                </small>
+                  {validacionExogena.alertas.map((a, i) => (
+                    <div key={i} style={{ display: 'flex', gap: 6, alignItems: 'flex-start' }}>
+                      <span style={{ color: a.nivel === 'error' ? '#b91c1c' : '#d97706', lineHeight: 1.5 }}>●</span>
+                      <span>{a.mensaje}</span>
+                    </div>
+                  ))}
+                  <small>Corrige estos datos en Maestros (terceros/comprobantes): no se arreglan en el Excel.</small>
+                </div>
               )}
               <div style={{ marginTop: 8, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                <Btn size="xs" icon="download" onClick={descargarExogenaCSV}>
-                  Prevalidador CSV
+                <Btn size="xs" variant="primary" icon="download" onClick={descargarExogenaTXT}>
+                  TXT Prevalidador DIAN
+                </Btn>
+                <Btn size="xs" variant="outline" icon="download" onClick={descargarExogenaCSV}>
+                  CSV revisión
                 </Btn>
                 <Btn size="xs" variant="outline" icon="file" onClick={descargarExogenaXML}>
                   XML DIAN

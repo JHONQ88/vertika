@@ -1403,3 +1403,218 @@ export function generarInformeConsejoMensualHTML(params: {
 </body>
 </html>`;
 }
+
+/**
+ * Informe anual para la Asamblea General de Copropietarios: gestión del año
+ * en un solo documento listo para imprimir (sin pasar por Excel). Las cifras
+ * salen de la contabilidad asentada al cierre del año (31 de diciembre).
+ */
+export function generarInformeAsambleaHTML(params: {
+  empresa: Copropiedad;
+  anio: string;
+  periodoCierre: string;
+  esf: EstadoSituacionFinanciera;
+  er: EstadoResultados;
+  esfAnterior?: EstadoSituacionFinanciera;
+  erAnterior?: EstadoResultados;
+  filasCartera: FilaCartera[];
+  filasPresupuesto: FilaEjecucion[];
+  totalRecaudadoAnio: number;
+  proveedoresPorPagar: number;
+  disponiblesBancos: number;
+  saldoFondoImprevistos: number;
+  contratos?: ContratoPolizaPh[];
+}): string {
+  const {
+    empresa,
+    anio,
+    periodoCierre,
+    esf,
+    er,
+    esfAnterior,
+    erAnterior,
+    filasCartera,
+    filasPresupuesto,
+    totalRecaudadoAnio,
+    proveedoresPorPagar,
+    disponiblesBancos,
+    saldoFondoImprevistos,
+    contratos = [],
+  } = params;
+  const accent = safeBrandColor(empresa.portalColorPrimario || empresa.color);
+  const carteraTotal = filasCartera.reduce((s, f) => s + Math.max(0, f.saldo), 0);
+  const carteraVencida = filasCartera.reduce((s, f) => s + (f.estado === 'EN_MORA' ? Math.max(0, f.saldo) : 0), 0);
+  const alDiaCount = filasCartera.filter((f) => f.estado === 'AL_DIA').length;
+
+  const mapaAnt = (filas?: LineaEstadoFinanciero[]) =>
+    new Map((filas ?? []).map((f) => [f.codigo, f.saldo] as const));
+  const hayAntEsf = Boolean(esfAnterior);
+  const hayAntEr = Boolean(erAnterior);
+  const antAct = mapaAnt(esfAnterior?.activos);
+  const antPas = mapaAnt(esfAnterior?.pasivos);
+  const antPat = mapaAnt(esfAnterior?.patrimonio);
+  const antIng = mapaAnt(erAnterior?.ingresos);
+  const antGas = mapaAnt(erAnterior?.gastos);
+  const filaComp = (l: LineaEstadoFinanciero, ant: Map<string, number>, conAnt: boolean) => {
+    const a = ant.get(l.codigo) ?? 0;
+    return `<tr><td class="mono">${escHtml(l.codigo)}</td><td>${escHtml(l.nombre)}</td><td class="num mono">${escHtml(fmtMoney(l.saldo))}</td>${conAnt ? `<td class="num mono">${escHtml(fmtMoney(a))}</td><td class="num mono">${escHtml(fmtMoney(l.saldo - a))}</td>` : ''}</tr>`;
+  };
+  const cabComp = (conAnt: boolean, tituloAnt: string) =>
+    `<thead><tr><th>Cuenta</th><th>Nombre</th><th class="num">${escHtml(tituloAnt === 'ACTUAL' ? 'Saldo año actual' : 'Saldo')}</th>${conAnt ? `<th class="num">Año anterior</th><th class="num">Variación</th>` : ''}</tr></thead>`;
+  const seccionEsf = (titulo: string, filas: LineaEstadoFinanciero[], ant: Map<string, number>, total: number, totalAnt?: number) => `
+    <h2>${escHtml(titulo)}</h2>
+    <table>${cabComp(hayAntEsf, '')}<tbody>
+      ${filas.map((l) => filaComp(l, ant, hayAntEsf)).join('') || '<tr><td colspan="5">Sin movimientos</td></tr>'}
+      <tr><td></td><td><strong>Total ${escHtml(titulo)}</strong></td><td class="num mono"><strong>${escHtml(fmtMoney(total))}</strong></td>${hayAntEsf ? `<td class="num mono">${escHtml(fmtMoney(totalAnt ?? 0))}</td><td class="num mono">${escHtml(fmtMoney(total - (totalAnt ?? 0)))}</td>` : ''}</tr>
+    </tbody></table>`;
+
+  const totPresup = filasPresupuesto.reduce((s, r) => s + r.presupuesto, 0);
+  const totEjec = filasPresupuesto.reduce((s, r) => s + r.ejecutado, 0);
+  const pctPresup = totPresup > 0 ? Math.round((totEjec / totPresup) * 100) : 0;
+  const presupRows = filasPresupuesto
+    .map(
+      (r) => `<tr>
+        <td>${escHtml(r.rubro.nombre)}</td>
+        <td class="mono">${escHtml(r.rubro.cuenta)}</td>
+        <td class="num mono">${escHtml(fmtMoney(r.presupuesto))}</td>
+        <td class="num mono">${escHtml(fmtMoney(r.ejecutado))}</td>
+        <td class="num mono">${fmtNum(r.pct, 0)}%</td>
+      </tr>`,
+    )
+    .join('');
+
+  const edadesBuckets = [
+    { label: 'Al día (sin saldo vencido)', count: filasCartera.filter((f) => f.saldo <= 0.01).length, sum: 0 },
+    { label: '0 - 30 días', count: filasCartera.filter((f) => f.edades.d0_30 > 0.01).length, sum: filasCartera.reduce((s, f) => s + f.edades.d0_30, 0) },
+    { label: '31 - 60 días', count: filasCartera.filter((f) => f.edades.d31_60 > 0.01).length, sum: filasCartera.reduce((s, f) => s + f.edades.d31_60, 0) },
+    { label: '61 - 90 días', count: filasCartera.filter((f) => f.edades.d61_90 > 0.01).length, sum: filasCartera.reduce((s, f) => s + f.edades.d61_90, 0) },
+    { label: 'Más de 90 días', count: filasCartera.filter((f) => f.edades.d90Mas > 0.01).length, sum: filasCartera.reduce((s, f) => s + f.edades.d90Mas, 0) },
+  ];
+  const edadesRows = edadesBuckets
+    .map((b) => `<tr><td>${escHtml(b.label)}</td><td class="num mono">${b.count}</td><td class="num mono">${escHtml(fmtMoney(b.sum))}</td></tr>`)
+    .join('');
+
+  const topMorosos = [...filasCartera]
+    .filter((f) => f.saldo > 0)
+    .sort((a, b) => b.saldo - a.saldo)
+    .slice(0, 15)
+    .map((f) => {
+      const uCod = f.unidad.codigoUnidad || `${f.unidad.torre} ${f.unidad.numero}`;
+      const etapa = ETIQUETA_ETAPA_COBRO[f.unidad.gestionCobro ?? 'SIN_NOVEDAD'] ?? 'Sin novedad';
+      return `<tr>
+        <td class="mono">${escHtml(uCod)}</td>
+        <td>${escHtml(f.propietario?.nombre ?? '—')}</td>
+        <td class="num mono">${f.diasVencido > 0 ? `${f.diasVencido}d` : 'Corriente'}</td>
+        <td>${escHtml(etapa)}</td>
+        <td class="num mono"><strong>${escHtml(fmtMoney(f.saldo))}</strong></td>
+      </tr>`;
+    })
+    .join('');
+
+  const cierreMs = Date.parse(`${periodoCierre}-31T00:00:00`);
+  const contratosRows = [...contratos]
+    .sort((a, b) => (a.fechaVencimiento || '').localeCompare(b.fechaVencimiento || ''))
+    .map((c) => {
+      const ms = Date.parse(c.fechaVencimiento || '');
+      const dias = Number.isFinite(ms) && Number.isFinite(cierreMs) ? Math.round((ms - cierreMs) / 86400000) : null;
+      const estadoTxt = dias === null ? c.estado : dias < 0 ? `Vencido hace ${-dias}d` : dias <= 45 ? `Vence en ${dias}d` : 'Vigente';
+      return `<tr>
+        <td class="mono">${escHtml(c.codigo)}</td>
+        <td>${escHtml(c.nombre)}</td>
+        <td>${escHtml(c.proveedorNombre || '—')}</td>
+        <td class="mono">${escHtml(c.fechaVencimiento || '—')}</td>
+        <td>${escHtml(estadoTxt)}</td>
+      </tr>`;
+    })
+    .join('');
+
+  return `<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<title>Informe de Asamblea ${escHtml(anio)} · ${escHtml(empresa.nombreCorto)}</title>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; margin: 28px; color: #111827; font-size: 12.5px; }
+  .sheet { max-width: 900px; margin: 0 auto; }
+  .kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 16px 0; }
+  .kpi { border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; background: #f8fafc; }
+  .kpi small { display: block; font-size: 10.5px; color: #475569; text-transform: uppercase; font-weight: 600; }
+  .kpi strong { font-size: 16px; color: #0f172a; }
+  h2 { font-size: 14px; border-bottom: 2px solid ${escHtml(accent)}; padding-bottom: 4px; margin: 20px 0 8px; color: #0f172a; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+  th, td { padding: 6px 8px; border-bottom: 1px solid #e2e8f0; text-align: left; }
+  th { background: #f1f5f9; font-size: 11px; text-transform: uppercase; color: #334155; }
+  .num { text-align: right; }
+  .mono { font-family: ui-monospace, SFMono-Regular, monospace; font-variant-numeric: tabular-nums; }
+  .firmas { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-top: 32px; }
+  .firma-box { border-top: 1px solid #334155; padding-top: 8px; font-size: 11.5px; color: #334155; }
+  .nota { font-size: 11.5px; color: #475569; }
+  @media print { body { margin: 12px; } .pb { page-break-before: always; } }
+</style>
+</head>
+<body>
+  <div class="sheet">
+    ${renderMembreteDocumento(
+      empresa,
+      `Informe Anual para Asamblea General de Copropietarios`,
+      `Año ${escHtml(anio)} · Cierre al 31 de diciembre de ${escHtml(anio)} · Generado ${fmtFecha(hoyISO())}`,
+    )}
+    <p class="nota">Documento de gestión para la asamblea general (Ley 675 de 2001) generado desde la contabilidad de Vértika
+    con corte al 31 de diciembre de ${escHtml(anio)}. Los estados financieros formales con notas se anexan por separado
+    (descarga de Estados Financieros ESAL).</p>
+
+    <div class="kpis">
+      <div class="kpi"><small>Recaudo del año (RC asentados)</small><strong class="mono">${escHtml(fmtMoney(totalRecaudadoAnio))}</strong></div>
+      <div class="kpi"><small>Cartera total (${alDiaCount}/${filasCartera.length} al día)</small><strong class="mono">${escHtml(fmtMoney(carteraTotal))}</strong></div>
+      <div class="kpi"><small>Cartera vencida en mora</small><strong class="mono" style="color:#b91c1c">${escHtml(fmtMoney(carteraVencida))}</strong></div>
+      <div class="kpi"><small>Bancos y caja disponibles</small><strong class="mono">${escHtml(fmtMoney(disponiblesBancos))}</strong></div>
+      <div class="kpi"><small>Fondo de Imprevistos (111010)</small><strong class="mono">${escHtml(fmtMoney(saldoFondoImprevistos))}</strong></div>
+      <div class="kpi"><small>Proveedores por pagar (220505)</small><strong class="mono">${escHtml(fmtMoney(proveedoresPorPagar))}</strong></div>
+    </div>
+
+    ${seccionEsf('Activo', esf.activos, antAct, esf.totalActivos, esfAnterior?.totalActivos)}
+    ${seccionEsf('Pasivo', esf.pasivos, antPas, esf.totalPasivos, esfAnterior?.totalPasivos)}
+    ${seccionEsf('Patrimonio', esf.patrimonio, antPat, esf.totalPatrimonio, esfAnterior?.totalPatrimonio)}
+    <p class="nota">Excedente del ejercicio ${escHtml(anio)}: <strong>${escHtml(fmtMoney(esf.excedenteEjercicio))}</strong>${esfAnterior ? ` (año anterior: ${escHtml(fmtMoney(esfAnterior.excedenteEjercicio))})` : ''}. ${esf.cuadra ? 'El balance cuadra.' : '<strong>El balance NO cuadra: revisar antes de presentar.</strong>'}</p>
+
+    <div class="pb"></div>
+    <h2>Resultados del ejercicio ${escHtml(anio)}</h2>
+    <table>${cabComp(hayAntEr, '')}<tbody>
+      ${er.ingresos.map((l) => filaComp(l, antIng, hayAntEr)).join('')}
+      <tr><td></td><td><strong>Total ingresos</strong></td><td class="num mono"><strong>${escHtml(fmtMoney(er.totalIngresos))}</strong></td>${hayAntEr ? `<td class="num mono">${escHtml(fmtMoney(erAnterior?.totalIngresos ?? 0))}</td><td class="num mono">${escHtml(fmtMoney(er.totalIngresos - (erAnterior?.totalIngresos ?? 0)))}</td>` : ''}</tr>
+      ${er.gastos.map((l) => filaComp(l, antGas, hayAntEr)).join('')}
+      <tr><td></td><td><strong>Total gastos</strong></td><td class="num mono"><strong>${escHtml(fmtMoney(er.totalGastos))}</strong></td>${hayAntEr ? `<td class="num mono">${escHtml(fmtMoney(erAnterior?.totalGastos ?? 0))}</td><td class="num mono">${escHtml(fmtMoney(er.totalGastos - (erAnterior?.totalGastos ?? 0)))}</td>` : ''}</tr>
+      <tr><td></td><td><strong>Excedente del ejercicio</strong></td><td class="num mono"><strong>${escHtml(fmtMoney(er.excedente))}</strong></td>${hayAntEr ? `<td class="num mono">${escHtml(fmtMoney(erAnterior?.excedente ?? 0))}</td><td class="num mono">${escHtml(fmtMoney(er.excedente - (erAnterior?.excedente ?? 0)))}</td>` : ''}</tr>
+    </tbody></table>
+
+    <h2>Ejecución presupuestal del año (${pctPresup}% ejecutado)</h2>
+    <table>
+      <thead><tr><th>Rubro</th><th>Cuenta</th><th class="num">Presupuesto anual</th><th class="num">Ejecutado</th><th class="num">%</th></tr></thead>
+      <tbody>${presupRows || '<tr><td colspan="5">Sin rubros presupuestales definidos</td></tr>'}</tbody>
+    </table>
+
+    <div class="pb"></div>
+    <h2>Cartera por edades al 31 de diciembre</h2>
+    <table>
+      <thead><tr><th>Rango</th><th class="num">Unidades</th><th class="num">Saldo</th></tr></thead>
+      <tbody>${edadesRows}</tbody>
+    </table>
+
+    <h2>Principales saldos en mora</h2>
+    <table>
+      <thead><tr><th>Unidad</th><th>Propietario</th><th class="num">Mora</th><th>Etapa de gestión</th><th class="num">Saldo</th></tr></thead>
+      <tbody>${topMorosos || '<tr><td colspan="5">Todas las unidades están al día</td></tr>'}</tbody>
+    </table>
+
+    ${contratos.length > 0 ? `<h2>Contratos y pólizas (Art. 15 Ley 675)</h2>
+    <table>
+      <thead><tr><th>Código</th><th>Objeto / Póliza</th><th>Proveedor / Aseguradora</th><th>Vencimiento</th><th>Estado al cierre</th></tr></thead>
+      <tbody>${contratosRows}</tbody>
+    </table>` : ''}
+
+    ${renderFirmasEstadoFinanciero(empresa)}
+  </div>
+</body>
+</html>`;
+}

@@ -771,6 +771,63 @@ export function generarExogenaCSV(formato: FormatoExogena, filas: FilaExogenaAny
   return `\uFEFF${[headers, ...rows].map(csvRow).join('\n')}`;
 }
 
+// Parsea el CSV entrecomillado de generarExogenaCSV (comas y comillas
+// escapadas "" respetadas) para reutilizar exactamente las mismas filas.
+function parsearCsvEntrecomillado(csv: string): string[][] {
+  const filas: string[][] = [];
+  let fila: string[] = [];
+  let campo = '';
+  let enComillas = false;
+  const txt = csv.replace(/^﻿/, '');
+  for (let i = 0; i < txt.length; i++) {
+    const ch = txt[i];
+    if (enComillas) {
+      if (ch === '"') {
+        if (txt[i + 1] === '"') {
+          campo += '"';
+          i++;
+        } else {
+          enComillas = false;
+        }
+      } else {
+        campo += ch;
+      }
+    } else if (ch === '"') {
+      enComillas = true;
+    } else if (ch === ',') {
+      fila.push(campo);
+      campo = '';
+    } else if (ch === '\n') {
+      fila.push(campo);
+      filas.push(fila);
+      fila = [];
+      campo = '';
+    } else if (ch !== '\r') {
+      campo += ch;
+    }
+  }
+  if (campo.length > 0 || fila.length > 0) {
+    fila.push(campo);
+    filas.push(fila);
+  }
+  return filas;
+}
+
+/**
+ * Archivo TXT para el Prevalidador DIAN: un registro por línea, campos
+ * separados por '|', sin encabezados ni comillas. Sale listo para validar
+ * en la DIAN sin pasar por Excel (el CSV entrecomillado queda como revisión).
+ */
+export function generarExogenaTXT(formato: FormatoExogena, filas: FilaExogenaAny[]): string {
+  const todas = parsearCsvEntrecomillado(generarExogenaCSV(formato, filas)).slice(1);
+  const limpiar = (v: string): string => {
+    const t = v.trim();
+    if (/^-?\d+\.\d+$/.test(t)) return String(Math.round(Number(t)));
+    return t.replace(/[\r\n|"]/g, ' ').replace(/\s+/g, ' ').trim();
+  };
+  return todas.map((f) => f.map(limpiar).join('|')).join('\r\n') + (todas.length > 0 ? '\r\n' : '');
+}
+
 function escXml(s: string): string {
   return repararMojibake(s)
     .replace(/&/g, '&amp;')
