@@ -288,13 +288,43 @@ export function ProveedoresPagar(props: VistaProps) {
 
   const [ultimaOrden, setUltimaOrden] = useState<DispersionOrdenApi | null>(null);
   const [acuseGuardando, setAcuseGuardando] = useState(false);
+  const [soporteAcuse, setSoporteAcuse] = useState<string | null>(null);
+  const [nombreSoporte, setNombreSoporte] = useState<string | null>(null);
+
+  const onSoporteChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    if (f.size > 3_000_000) {
+      toast({
+        tone: 'error',
+        title: 'Soporte demasiado grande',
+        msg: 'Adjunta el comprobante de transferencia en PDF o imagen de máximo 3 MB.',
+      });
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setSoporteAcuse(typeof reader.result === 'string' ? reader.result : null);
+      setNombreSoporte(f.name);
+    };
+    reader.readAsDataURL(f);
+    e.target.value = '';
+  };
 
   const marcarAcuse = async (resultado: 'PROCESADA' | 'RECHAZADA') => {
     if (!ultimaOrden) return;
     setAcuseGuardando(true);
     try {
-      const orden = await confirmarDispersionApi(empresa.id, ultimaOrden.id, resultado);
+      const orden = await confirmarDispersionApi(
+        empresa.id,
+        ultimaOrden.id,
+        resultado,
+        undefined,
+        soporteAcuse ?? undefined,
+      );
       setUltimaOrden(orden);
+      setSoporteAcuse(null);
+      setNombreSoporte(null);
       toast({
         tone: resultado === 'PROCESADA' ? 'ok' : 'error',
         title: resultado === 'PROCESADA' ? 'Dispersión procesada en el banco' : 'Dispersión rechazada',
@@ -317,11 +347,17 @@ export function ProveedoresPagar(props: VistaProps) {
       try {
         const res = await generarDispersionApi(empresa.id, estado.periodo);
         setUltimaOrden(res.orden);
+        setSoporteAcuse(null);
+        setNombreSoporte(null);
+        const excluidos = res.excluidosYaDispersados ?? 0;
         if (res.renglones.length === 0) {
           toast({
             tone: 'info',
-            title: 'Sin egresos con datos bancarios',
-            msg: `${res.omitidos} egreso(s) omitido(s): el beneficiario no tiene banco/cuenta cargados en Maestros → Terceros.`,
+            title: 'Sin egresos nuevos para dispersar',
+            msg:
+              excluidos > 0
+                ? `${excluidos} CE ya está(n) en una orden generada/procesada y no se volvieron a incluir (anti-doble-pago).`
+                : `${res.omitidos} egreso(s) omitido(s): el beneficiario no tiene banco/cuenta cargados en Maestros → Terceros.`,
           });
           return;
         }
@@ -333,7 +369,7 @@ export function ProveedoresPagar(props: VistaProps) {
         toast({
           tone: 'ok',
           title: 'Orden de dispersión generada',
-          msg: `${res.renglones.length} egreso(s) · ${fmtMoney(res.orden.total)}${res.omitidos > 0 ? ` · ${res.omitidos} omitido(s)` : ''}. Carga el archivo en tu banco y registra el acuse al procesarla.`,
+          msg: `${res.renglones.length} egreso(s) · ${fmtMoney(res.orden.total)}${res.omitidos > 0 ? ` · ${res.omitidos} omitido(s)` : ''}${excluidos > 0 ? ` · ${excluidos} ya dispersado(s) excluido(s)` : ''}. Carga el archivo en tu banco y registra el acuse al procesarla.`,
         });
       } catch (e: unknown) {
         toast({
@@ -478,9 +514,27 @@ export function ProveedoresPagar(props: VistaProps) {
             </strong>{' '}
             ({ultimaOrden.id.slice(0, 8)}…)
             {ultimaOrden.notaAcuse ? ` · ${ultimaOrden.notaAcuse}` : ''}
+            {ultimaOrden.soporteAdjunto ? (
+              <>
+                {' · '}
+                <a
+                  href={ultimaOrden.soporteAdjunto}
+                  download={`soporte-dispersion-${ultimaOrden.id.slice(0, 8)}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{ fontWeight: 600 }}
+                >
+                  Ver soporte
+                </a>
+              </>
+            ) : null}
           </span>
           {ultimaOrden.estado === 'GENERADA' && (
-            <span style={{ display: 'flex', gap: 8 }}>
+            <span style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <label className="btn btn-outline btn-xs" style={{ cursor: 'pointer' }} title="Comprobante de transferencia del banco (PDF o imagen, máx. 3 MB)">
+                {nombreSoporte ? `Soporte: ${nombreSoporte}` : 'Adjuntar comprobante'}
+                <input type="file" accept="image/*,.pdf" hidden onChange={onSoporteChange} />
+              </label>
               <Btn
                 size="xs"
                 variant="primary"

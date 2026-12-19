@@ -925,6 +925,21 @@ impl PostgresRepo {
             period.trim().to_string()
         };
         let ces = compute_ces_dispersion(&estado.comprobantes, &company.id, &periodo);
+        // Anti-doble-dispersión: fuera los CE que ya están en una orden
+        // GENERADA (sin acuse) o PROCESADA de esta copropiedad.
+        let refs_rows = sqlx::query(
+            "SELECT DISTINCT r.comprobante_ref FROM dispersion_renglones r
+               JOIN ordenes_dispersion o ON o.id = r.orden_id
+              WHERE o.copropiedad_id = $1 AND o.estado IN ('GENERADA', 'PROCESADA')",
+        )
+        .bind(row.uuid)
+        .fetch_all(&self.db.pool)
+        .await?;
+        let refs_vivas: std::collections::HashSet<String> = refs_rows
+            .iter()
+            .filter_map(|r| r.try_get::<String, _>("comprobante_ref").ok())
+            .collect();
+        let (ces, excluidos_ya_dispersados) = filtrar_ces_ya_dispersados(ces, &refs_vivas);
         let terceros: HashMap<String, &FrontendTercero> = datos
             .terceros
             .iter()
@@ -982,11 +997,13 @@ impl PostgresRepo {
                 omitidos,
                 creado_por: actor.to_string(),
                 nota_acuse: String::new(),
+                soporte_adjunto: None,
                 created_at: ahora.clone(),
                 updated_at: ahora,
             },
             renglones,
             omitidos,
+            excluidos_ya_dispersados,
             csv,
         })
     }
@@ -1006,7 +1023,7 @@ impl PostgresRepo {
             period.trim().to_string()
         };
         let rows = sqlx::query(
-            "SELECT id, periodo, estado, total_cop, renglones_count, omitidos_count, creado_por, nota_acuse, created_at, updated_at
+            "SELECT id, periodo, estado, total_cop, renglones_count, omitidos_count, creado_por, nota_acuse, soporte_adjunto, created_at, updated_at
                FROM ordenes_dispersion
               WHERE copropiedad_id = $1 AND periodo = $2
               ORDER BY created_at DESC
@@ -1027,6 +1044,7 @@ impl PostgresRepo {
                 omitidos: r.try_get::<i32, _>("omitidos_count")?.max(0) as usize,
                 creado_por: r.try_get("creado_por")?,
                 nota_acuse: r.try_get("nota_acuse")?,
+                soporte_adjunto: r.try_get("soporte_adjunto")?,
                 created_at: r
                     .try_get::<chrono::DateTime<Utc>, _>("created_at")?
                     .to_rfc3339(),
@@ -1044,8 +1062,16 @@ impl PostgresRepo {
         orden_id: &str,
         resultado: &str,
         nota: &str,
+        soporte_adjunto: Option<String>,
         _actor: &str,
     ) -> Result<crate::domain::DispersionOrdenOut, ApiError> {
+        if let Some(s) = &soporte_adjunto {
+            if s.len() > 3_000_000 {
+                return Err(ApiError::BadRequest(
+                    "El soporte de la dispersión supera el tamaño máximo (3 MB aprox).".into(),
+                ));
+            }
+        }
         let nuevo = match resultado.trim().to_uppercase().as_str() {
             "PROCESADA" | "APROBADA" => "PROCESADA",
             "RECHAZADA" => "RECHAZADA",
@@ -1062,7 +1088,7 @@ impl PostgresRepo {
         Self::set_rls_bypass_tx(&mut tx, true).await?;
         let company = Self::resolve_company_tx(&mut tx, company_id).await?;
         let row = sqlx::query(
-            "SELECT id, periodo, estado, total_cop, renglones_count, omitidos_count, creado_por, nota_acuse, created_at, updated_at
+            "SELECT id, periodo, estado, total_cop, renglones_count, omitidos_count, creado_por, nota_acuse, soporte_adjunto, created_at, updated_at
                FROM ordenes_dispersion
               WHERE id = $1 AND copropiedad_id = $2
               FOR UPDATE",
@@ -1073,11 +1099,12 @@ impl PostgresRepo {
         .await?
         .ok_or_else(|| ApiError::NotFound("Orden de dispersión no encontrada.".into()))?;
         sqlx::query(
-            "UPDATE ordenes_dispersion SET estado = $2, nota_acuse = $3, updated_at = NOW() WHERE id = $1",
+            "UPDATE ordenes_dispersion SET estado = $2, nota_acuse = $3, soporte_adjunto = COALESCE($4, soporte_adjunto), updated_at = NOW() WHERE id = $1",
         )
         .bind(orden_uuid)
         .bind(nuevo)
         .bind(nota.trim())
+        .bind(soporte_adjunto.clone().filter(|s| !s.trim().is_empty()))
         .execute(&mut *tx)
         .await?;
         sqlx::query(
@@ -1113,6 +1140,10 @@ impl PostgresRepo {
             omitidos: row.try_get::<i32, _>("omitidos_count")?.max(0) as usize,
             creado_por: row.try_get("creado_por")?,
             nota_acuse: nota.trim().to_string(),
+            soporte_adjunto: soporte_adjunto
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| row.try_get::<Option<String>, _>("soporte_adjunto").ok().flatten()),
             created_at: row
                 .try_get::<chrono::DateTime<Utc>, _>("created_at")?
                 .to_rfc3339(),

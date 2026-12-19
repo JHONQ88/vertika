@@ -498,6 +498,7 @@ export interface DispersionOrdenApi {
   omitidos: number;
   creadoPor: string;
   notaAcuse?: string;
+  soporteAdjunto?: string | null;
   createdAt: string;
   updatedAt?: string;
 }
@@ -521,6 +522,7 @@ export interface GenerarDispersionApi {
   orden: DispersionOrdenApi;
   renglones: DispersionRenglonApi[];
   omitidos: number;
+  excluidosYaDispersados?: number;
   csv: string;
 }
 
@@ -550,10 +552,11 @@ export async function confirmarDispersionApi(
   ordenId: string,
   resultado: 'PROCESADA' | 'RECHAZADA',
   nota?: string,
+  soporteAdjunto?: string,
 ): Promise<DispersionOrdenApi> {
   return request<DispersionOrdenApi>(
     `/api/v1/companies/${encodeURIComponent(companyId)}/dispersion/${encodeURIComponent(ordenId)}/acuse`,
-    { method: 'POST', body: JSON.stringify({ resultado, nota }) },
+    { method: 'POST', body: JSON.stringify({ resultado, nota, soporteAdjunto }) },
   );
 }
 

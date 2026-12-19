@@ -44,7 +44,7 @@ use crate::repo::{
     build_portal_rc_lines_asignadas, build_pre_entry_document, saldos_cartera_unidad,
     build_reversal_lines, build_wompi_checkout_url, CarteraFilaOut, closing_audit_detail,
     compute_cartera_morosa, compute_cartera_rows, compute_ces_dispersion, compute_cuentas_por_pagar,
-    dispersion_csv, dispersion_desde_ces,
+    dispersion_csv, dispersion_desde_ces, filtrar_ces_ya_dispersados,
     compute_ejecucion, compute_ppe_saldo, compute_resumen_operativo, compute_resumen_periodo,
     EjecucionReportOut, ProveedoresReportOut, ResumenOperativoOut,
     compute_traslado_fondo, compute_unit_overdue_balances, compute_unit_portal_figures,
@@ -3543,6 +3543,18 @@ impl MemoryRepo {
             period.trim().to_string()
         };
         let ces = compute_ces_dispersion(&g.estado.comprobantes, &company.id, &periodo);
+        // Anti-doble-dispersión: fuera los CE que ya están en una orden
+        // GENERADA (sin acuse) o PROCESADA de esta copropiedad.
+        let refs_vivas: std::collections::HashSet<String> = g
+            .dispersion_ordenes
+            .iter()
+            .filter(|o| {
+                o.company_id == company.id
+                    && (o.orden.estado == "GENERADA" || o.orden.estado == "PROCESADA")
+            })
+            .flat_map(|o| o.renglones.iter().map(|r| r.comprobante_ref.clone()))
+            .collect();
+        let (ces, excluidos_ya_dispersados) = filtrar_ces_ya_dispersados(ces, &refs_vivas);
         let terceros: HashMap<String, &FrontendTercero> = g
             .datos
             .terceros
@@ -3566,6 +3578,7 @@ impl MemoryRepo {
             omitidos,
             creado_por: actor.to_string(),
             nota_acuse: String::new(),
+            soporte_adjunto: None,
             created_at: ahora.clone(),
             updated_at: ahora,
         };
@@ -3579,6 +3592,7 @@ impl MemoryRepo {
             orden,
             renglones,
             omitidos,
+            excluidos_ya_dispersados,
             csv,
         })
     }
@@ -3611,8 +3625,16 @@ impl MemoryRepo {
         orden_id: &str,
         resultado: &str,
         nota: &str,
+        soporte_adjunto: Option<String>,
         _actor: &str,
     ) -> Result<crate::domain::DispersionOrdenOut, ApiError> {
+        if let Some(s) = &soporte_adjunto {
+            if s.len() > 3_000_000 {
+                return Err(ApiError::BadRequest(
+                    "El soporte de la dispersión supera el tamaño máximo (3 MB aprox).".into(),
+                ));
+            }
+        }
         let mut g = self.inner.write().await;
         let company = Self::find_company(&g.datos, company_id)?.clone();
         let nuevo = match resultado.trim().to_uppercase().as_str() {
@@ -3643,6 +3665,9 @@ impl MemoryRepo {
             let entry = &mut g.dispersion_ordenes[idx];
             entry.orden.estado = nuevo.into();
             entry.orden.nota_acuse = nota.trim().to_string();
+            if let Some(s) = soporte_adjunto.clone().filter(|v| !v.trim().is_empty()) {
+                entry.orden.soporte_adjunto = Some(s);
+            }
             entry.orden.updated_at = Utc::now().to_rfc3339();
             for r in entry.renglones.iter_mut() {
                 r.estado = nuevo.into();
@@ -10154,7 +10179,21 @@ mod tests {
             .await
             .unwrap();
         assert!(ord1.renglones.iter().any(|r| r.comprobante_ref == format!("CE-{}", ce.consecutivo)));
-        repo.confirmar_dispersion("altavista", &ord1.orden.id, "RECHAZADA", "", "test")
+        // Anti-doble-dispersión: mientras ord1 siga GENERADA, una segunda
+        // generación NO vuelve a incluir el mismo CE.
+        let ord1b = repo
+            .generar_dispersion("altavista", &periodo, "test")
+            .await
+            .unwrap();
+        assert!(
+            !ord1b
+                .renglones
+                .iter()
+                .any(|r| r.comprobante_ref == format!("CE-{}", ce.consecutivo)),
+            "el CE ya está en una orden GENERADA y no debe re-dispersarse"
+        );
+        assert!(ord1b.excluidos_ya_dispersados >= 1);
+        repo.confirmar_dispersion("altavista", &ord1.orden.id, "RECHAZADA", "", None, "test")
             .await
             .unwrap();
         assert_eq!(saldo_prov!(), Decimal::new(1_000_000, 0));
@@ -10163,9 +10202,22 @@ mod tests {
             .generar_dispersion("altavista", &periodo, "test")
             .await
             .unwrap();
-        repo.confirmar_dispersion("altavista", &ord2.orden.id, "PROCESADA", "", "test")
+        assert!(ord2.renglones.iter().any(|r| r.comprobante_ref == format!("CE-{}", ce.consecutivo)));
+        let confirmada = repo
+            .confirmar_dispersion(
+                "altavista",
+                &ord2.orden.id,
+                "PROCESADA",
+                "",
+                Some("data:image/png;base64,AAA".to_string()),
+                "test",
+            )
             .await
             .unwrap();
+        assert_eq!(
+            confirmada.soporte_adjunto.as_deref(),
+            Some("data:image/png;base64,AAA")
+        );
         assert_eq!(saldo_prov!(), Decimal::new(600_000, 0));
         let estado_ce = {
             let g = repo.inner.read().await;

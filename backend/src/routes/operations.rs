@@ -596,6 +596,8 @@ pub struct ConfirmarDispersionBody {
     pub resultado: String,
     #[serde(default)]
     pub nota: Option<String>,
+    #[serde(default, alias = "soporte_adjunto")]
+    pub soporte_adjunto: Option<String>,
 }
 
 /// Órdenes de dispersión persistentes (payouts): genera la orden del periodo
@@ -652,6 +654,7 @@ pub async fn confirmar_dispersion(
             &orden_id,
             &req.resultado,
             req.nota.as_deref().unwrap_or(""),
+            req.soporte_adjunto.clone(),
             &ctx.actor_label(),
         )
         .await?;

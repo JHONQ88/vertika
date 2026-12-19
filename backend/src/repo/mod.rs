@@ -334,15 +334,16 @@ impl Store {
         orden_id: &str,
         resultado: &str,
         nota: &str,
+        soporte_adjunto: Option<String>,
         actor: &str,
     ) -> Result<crate::domain::DispersionOrdenOut, ApiError> {
         match self {
             Store::Memory(r) => {
-                r.confirmar_dispersion(company_id, orden_id, resultado, nota, actor)
+                r.confirmar_dispersion(company_id, orden_id, resultado, nota, soporte_adjunto, actor)
                     .await
             }
             Store::Postgres(r) => {
-                r.confirmar_dispersion(company_id, orden_id, resultado, nota, actor)
+                r.confirmar_dispersion(company_id, orden_id, resultado, nota, soporte_adjunto, actor)
                     .await
             }
         }
@@ -2359,6 +2360,22 @@ pub fn compute_cuentas_por_pagar(
         .collect();
     out.sort_by(|a, b| b.saldo.cmp(&a.saldo));
     out
+}
+
+/// Anti-doble-dispersión: quita los CE que ya están en una orden GENERADA
+/// (pendiente de acuse) o PROCESADA. Una orden RECHAZADA libera sus CE para
+/// volver a dispersarlos. Devuelve (ces_filtrados, excluidos).
+pub fn filtrar_ces_ya_dispersados(
+    ces: Vec<CesOut>,
+    refs_en_ordenes_vivas: &std::collections::HashSet<String>,
+) -> (Vec<CesOut>, usize) {
+    let antes = ces.len();
+    let filtrados: Vec<CesOut> = ces
+        .into_iter()
+        .filter(|ce| !refs_en_ordenes_vivas.contains(&format!("CE-{}", ce.consecutivo)))
+        .collect();
+    let excluidos = antes - filtrados.len();
+    (filtrados, excluidos)
 }
 
 /// CE del periodo para el archivo de dispersión (tercero del débito CxP).

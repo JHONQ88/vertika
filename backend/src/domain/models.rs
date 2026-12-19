@@ -1455,6 +1455,9 @@ pub struct DispersionOrdenOut {
     pub creado_por: String,
     #[serde(default)]
     pub nota_acuse: String,
+    /// Comprobante de transferencia adjunto al acuse (data URL), si se cargó.
+    #[serde(default)]
+    pub soporte_adjunto: Option<String>,
     pub created_at: String,
     #[serde(default)]
     pub updated_at: String,
@@ -1489,6 +1492,9 @@ pub struct GenerarDispersionResult {
     pub orden: DispersionOrdenOut,
     pub renglones: Vec<DispersionRenglonOut>,
     pub omitidos: usize,
+    /// CE excluidos por ya estar en una orden GENERADA/PROCESADA (anti-doble-pago).
+    #[serde(default)]
+    pub excluidos_ya_dispersados: usize,
     pub csv: String,
 }
 
