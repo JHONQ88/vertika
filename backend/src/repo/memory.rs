@@ -3977,6 +3977,7 @@ impl MemoryRepo {
             .collect();
         let filas = compute_ejecucion(
             &g.estado.comprobantes,
+            &g.estado.pre_asientos,
             &company,
             &rubros,
             &g.puc,
@@ -4023,6 +4024,7 @@ impl MemoryRepo {
             .collect();
         Ok(compute_resumen_operativo(
             &g.estado.comprobantes,
+            &g.estado.pre_asientos,
             &company,
             &units,
             &g.datos.terceros,
@@ -9924,5 +9926,39 @@ mod tests {
             )
             .await
             .is_ok());
+    }
+
+    #[tokio::test]
+    async fn ejecucion_incluye_pre_asientos_pendientes() {
+        // Presupuesto ↔ Compras: las facturas radicadas en Bandeja (pre-asientos
+        // PENDIENTE) deben alimentar el ejecutado; al rechazarlos, baja.
+        let seed: serde_json::Value =
+            serde_json::from_str(include_str!("../../seed_bootstrap.json")).unwrap();
+        let repo = MemoryRepo::new(seed).unwrap();
+        let r1 = repo
+            .ejecucion_report("altavista", "2026-11", "mensual")
+            .await
+            .unwrap();
+        let con_pendientes: Decimal = r1.filas.iter().map(|f| f.ejecutado).sum();
+        {
+            let mut g = repo.inner.write().await;
+            for p in g
+                .estado
+                .pre_asientos
+                .iter_mut()
+                .filter(|p| p.empresa_id == "altavista" && p.estado == "PENDIENTE")
+            {
+                p.estado = "RECHAZADO".to_string();
+            }
+        }
+        let r2 = repo
+            .ejecucion_report("altavista", "2026-11", "mensual")
+            .await
+            .unwrap();
+        let sin_pendientes: Decimal = r2.filas.iter().map(|f| f.ejecutado).sum();
+        assert!(
+            con_pendientes > sin_pendientes,
+            "ejecutado con pendientes ({con_pendientes}) debe ser mayor que sin ellos ({sin_pendientes})"
+        );
     }
 }

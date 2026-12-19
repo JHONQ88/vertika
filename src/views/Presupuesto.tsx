@@ -138,8 +138,8 @@ export function Presupuesto(props: VistaProps) {
     () =>
       sinLibros
         ? (ejecucionApi?.filas ?? [])
-        : ejecucionPresupuestal(estado.comprobantes, empresa, rubros, periodoActivo, alcance),
-    [sinLibros, ejecucionApi, estado.comprobantes, empresa, rubros, periodoActivo, alcance],
+        : ejecucionPresupuestal(estado.comprobantes, empresa, rubros, periodoActivo, alcance, estado.preAsientos),
+    [sinLibros, ejecucionApi, estado.comprobantes, estado.preAsientos, empresa, rubros, periodoActivo, alcance],
   );
   const resumen = useMemo(
     () =>
@@ -411,7 +411,8 @@ export function Presupuesto(props: VistaProps) {
         <div style={{ fontSize: 12.5, color: 'var(--ink-2)', lineHeight: 1.45, flex: '1 1 360px' }}>
           <strong>¿Cómo se alimenta esta tabla?</strong> Aquí solo defines el <strong>Presupuestado</strong> (techos
           aprobados por asamblea). La columna <strong>Ejecutado</strong> se calcula en vivo desde las facturas
-          contabilizadas en Facturas de compra (DIAN) o Comprobantes y el acumulado de corte en Saldos iniciales.
+          contabilizadas en Facturas de compra (DIAN) o Comprobantes, incluyendo las facturas radicadas en
+          Bandeja que aún están por contabilizar, y el acumulado de corte en Saldos iniciales.
         </div>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           <Btn size="xs" variant="outline" onClick={() => setView('proveedores-pagar')}>

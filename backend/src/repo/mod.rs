@@ -1872,11 +1872,17 @@ pub fn compute_cartera_total(
             *acc += l.debito - l.credito;
         }
     }
+    // Definición única de cartera: suma de saldos positivos por unidad (el
+    // saldo a favor de un copropietario no descuenta la de los demás).
     // Suma cruda por unidad y redondeo único al final: concilia al peso con el
     // mayor (no aplicar round_cop por unidad, causaba diferencias de $150).
     let mut total = Decimal::ZERO;
     for uid in unit_ids {
-        total += unit_net.get(uid.as_str()).copied().unwrap_or(Decimal::ZERO);
+        total += unit_net
+            .get(uid.as_str())
+            .copied()
+            .unwrap_or(Decimal::ZERO)
+            .max(Decimal::ZERO);
     }
     ledger::round_cop(total)
 }
@@ -2490,6 +2496,7 @@ pub struct EjecucionFilaOut {
 /// Réplica de `ejecucionPresupuestal` del motor (anual/acumulado/mensual).
 pub fn compute_ejecucion(
     entries: &[FrontendComprobante],
+    pre_asientos: &[FrontendPreAsiento],
     company: &FrontendCopropiedad,
     rubros: &[FrontendRubro],
     accounts: &[LedgerAccount],
@@ -2511,48 +2518,67 @@ pub fn compute_ejecucion(
         Decimal::from(100)
     };
 
+    let en_periodo = |p: &str| -> bool {
+        if alcance == "mensual" {
+            p == period
+        } else {
+            p.starts_with(anio) && p <= period
+        }
+    };
+    let aplica = |l: &FrontendLinea,
+                  header_rubro_id: &Option<String>,
+                  rubro: &FrontendRubro|
+     -> bool {
+        let Some(cuenta) = puc.get(l.cuenta.as_str()) else {
+            return false;
+        };
+        if cuenta.account_type != "GASTO" {
+            return false;
+        }
+        if let Some(rid) = l.rubro_id.as_ref().or(header_rubro_id.as_ref()) {
+            return rid == &rubro.id;
+        }
+        if let Some(rk) = &cuenta.rubric_key {
+            return rubros.iter().any(|r| &r.key == rk) && rk == &rubro.key;
+        }
+        let candidatos: Vec<&FrontendRubro> =
+            rubros.iter().filter(|r| r.cuenta == l.cuenta).collect();
+        if candidatos.len() == 1 {
+            return candidatos[0].id == rubro.id;
+        }
+        if candidatos.len() > 1 {
+            let por_prov = l.tercero_id.as_ref().and_then(|tid| {
+                candidatos
+                    .iter()
+                    .find(|r| r.proveedor_id.as_deref() == Some(tid.as_str()))
+            });
+            return por_prov.copied().unwrap_or(candidatos[0]).id == rubro.id;
+        }
+        false
+    };
+
     let mut out: Vec<EjecucionFilaOut> = Vec::new();
     for rubro in rubros {
         let mut ejecutado = Decimal::ZERO;
         for c in entries {
-            if c.estado == "ANULADO" || c.empresa_id != company.id {
-                continue;
-            }
-            if alcance == "mensual" {
-                if c.periodo != period {
-                    continue;
-                }
-            } else if !(c.periodo.starts_with(anio) && c.periodo.as_str() <= period) {
+            if c.estado == "ANULADO" || c.empresa_id != company.id || !en_periodo(&c.periodo) {
                 continue;
             }
             for l in &c.lineas {
-                let Some(cuenta) = puc.get(l.cuenta.as_str()) else {
-                    continue;
-                };
-                if cuenta.account_type != "GASTO" {
-                    continue;
+                if aplica(l, &None, rubro) {
+                    ejecutado += l.debito - l.credito;
                 }
-                let aplica = if let Some(rid) = &l.rubro_id {
-                    rid == &rubro.id
-                } else if let Some(rk) = &cuenta.rubric_key {
-                    rubros.iter().any(|r| &r.key == rk) && rk == &rubro.key
-                } else {
-                    let candidatos: Vec<&FrontendRubro> =
-                        rubros.iter().filter(|r| r.cuenta == l.cuenta).collect();
-                    if candidatos.len() == 1 {
-                        candidatos[0].id == rubro.id
-                    } else if candidatos.len() > 1 {
-                        let por_prov = l.tercero_id.as_ref().and_then(|tid| {
-                            candidatos
-                                .iter()
-                                .find(|r| r.proveedor_id.as_deref() == Some(tid.as_str()))
-                        });
-                        por_prov.copied().unwrap_or(candidatos[0]).id == rubro.id
-                    } else {
-                        false
-                    }
-                };
-                if aplica {
+            }
+        }
+        // Facturas radicadas en Bandeja aún por contabilizar (pre-asientos
+        // PENDIENTE): alimentan la ejecución Presupuesto ↔ Compras. APROBADO
+        // ya está como comprobante (no duplicar); RECHAZADO no cuenta.
+        for p in pre_asientos {
+            if p.empresa_id != company.id || p.estado != "PENDIENTE" || !en_periodo(&p.periodo) {
+                continue;
+            }
+            for l in &p.lineas {
+                if aplica(l, &p.rubro_id, rubro) {
                     ejecutado += l.debito - l.credito;
                 }
             }
@@ -2722,6 +2748,7 @@ pub struct ResumenOperativoOut {
 /// KPIs operativos del Inicio (réplica de los cálculos del dashboard).
 pub fn compute_resumen_operativo(
     entries: &[FrontendComprobante],
+    pre_asientos: &[FrontendPreAsiento],
     company: &FrontendCopropiedad,
     units: &[FrontendUnidad],
     terceros: &[FrontendTercero],
@@ -2785,7 +2812,7 @@ pub fn compute_resumen_operativo(
         Some(period),
     );
 
-    let ejec = compute_ejecucion(entries, company, rubros, accounts, period, "anual");
+    let ejec = compute_ejecucion(entries, pre_asientos, company, rubros, accounts, period, "anual");
     let ejecucion_presupuesto: Decimal = ejec.iter().map(|f| f.presupuesto).sum();
     let ejecucion_ejecutado: Decimal = ejec.iter().map(|f| f.ejecutado).sum();
     let ejecucion_pct = if ejecucion_presupuesto > Decimal::ZERO {

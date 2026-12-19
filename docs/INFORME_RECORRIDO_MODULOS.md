@@ -37,6 +37,12 @@ al terminar: quedaron en 0).
 3. **Libro auxiliar:** la columna SALDO ahora es saldo corriente **por cuenta** para todas
    las filas (saldo inicial + periodos anteriores + acumulado en orden), no solo con filtro
    de una cuenta (`Libro.tsx`).
+4. **Cartera unificada:** una sola definición en Inicio, Cartera, Cierre, informes y backend
+   — suma de saldos positivos por unidad (el saldo a favor de un copropietario ya no descuenta
+   la cartera de los demás); en Cartera el neto se muestra como dato informativo (`hint`).
+5. **Presupuesto ↔ Compras:** el Ejecutado incluye las facturas radicadas en Bandeja
+   (pre-asientos PENDIENTE, aún por contabilizar) en frontend y backend; los APROBADO no se
+   duplican porque ya están como comprobante. Test de regresión en backend.
 
 ## Propuestas pendientes (orden sugerido)
 
@@ -44,10 +50,11 @@ al terminar: quedaron en 0).
    Bosques (hoy 17.8950%); sin esto, cobrar por coeficiente reparte mal.
 2. **Datos — contactos:** completar correo/celular de propietarios (18/20 sin correo) y
    contacto de proveedores para que Portal/Cartera puedan cobrar de verdad.
-3. **Presupuesto ↔ Compras:** enlazar facturas de compra con rubro (vía proveedor habitual
-   o campo de rubro en la factura) para que “Ejecutado” deje de ser $0.
-4. **Unificar cifra de cartera:** una sola definición (con/sin saldo a favor) en Inicio,
-   Cartera, edades y Cierre, con nota visible de la diferencia.
+3. ~~**Presupuesto ↔ Compras**~~ — **Hecho** (ver mejora 5 arriba): el Ejecutado ya incluye
+   las facturas radicadas por contabilizar. Pendiente menor: asignar rubro explícito en la
+   factura cuando un proveedor paga rubros distintos.
+4. ~~**Unificar cifra de cartera**~~ — **Hecho** (ver mejora 4 arriba): definición única de
+   saldos positivos por unidad en todas las vistas.
 5. **Censo operativo:** registrar vehículos/mascotas reales desde el detalle de
    parqueaderos (hoy el detalle dice P-001 pero Vehículos está en 0).
 6. **Contratos:** corregir el operario de ejemplo (“ana”, cédula truncada) y pasar el

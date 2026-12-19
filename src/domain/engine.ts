@@ -265,42 +265,49 @@ export function ejecucionPresupuestal(
   rubros: Rubro[],
   periodo: string,
   alcance: AlcancePresupuesto = 'anual',
+  preAsientos: PreAsiento[] = [],
 ): FilaEjecucion[] {
   const anio = periodo.split('-')[0];
   const mes = Math.max(1, Math.min(12, Number(periodo.split('-')[1]) || 1));
   const esperadoPct = alcance === 'anual' ? (mes / 12) * 100 : 100;
+  const enPeriodo = (p: string) =>
+    alcance === 'mensual' ? p === periodo : p.startsWith(anio) && p <= periodo;
+  const aplicaA = (l: Linea, rubroIdHeader: string | undefined, rubro: Rubro): boolean => {
+    const cuenta = CUENTA_MAP[l.cuenta];
+    if (!cuenta || cuenta.tipo !== 'GASTO') return false;
+    const rid = l.rubroId ?? rubroIdHeader;
+    if (rid) return rid === rubro.id;
+    if (cuenta.rubroKey && rubros.some((r) => r.key === cuenta.rubroKey)) {
+      return cuenta.rubroKey === rubro.key;
+    }
+    const candidatos = rubros.filter((r) => r.cuenta === l.cuenta);
+    if (candidatos.length === 1) return candidatos[0].id === rubro.id;
+    if (candidatos.length > 1) {
+      const porProv = l.terceroId
+        ? candidatos.find((r) => r.proveedorId && r.proveedorId === l.terceroId)
+        : undefined;
+      return (porProv ?? candidatos[0]).id === rubro.id;
+    }
+    return false;
+  };
 
   return rubros
     .map((rubro) => {
       let ejecutado = 0;
       for (const c of comprobantes) {
-        if (!estaActivo(c) || c.empresaId !== empresa.id) continue;
-        if (alcance === 'mensual') {
-          if (c.periodo !== periodo) continue;
-        } else {
-          if (!c.periodo.startsWith(anio) || c.periodo > periodo) continue;
-        }
+        if (!estaActivo(c) || c.empresaId !== empresa.id || !enPeriodo(c.periodo)) continue;
         for (const l of c.lineas) {
-          const cuenta = CUENTA_MAP[l.cuenta];
-          if (!cuenta || cuenta.tipo !== 'GASTO') continue;
-          let aplica = false;
-          if (l.rubroId) {
-            aplica = l.rubroId === rubro.id;
-          } else if (cuenta.rubroKey && rubros.some((r) => r.key === cuenta.rubroKey)) {
-            aplica = cuenta.rubroKey === rubro.key;
-          } else {
-            const candidatos = rubros.filter((r) => r.cuenta === l.cuenta);
-            if (candidatos.length === 1) {
-              aplica = candidatos[0].id === rubro.id;
-            } else if (candidatos.length > 1) {
-              const porProv = l.terceroId
-                ? candidatos.find((r) => r.proveedorId && r.proveedorId === l.terceroId)
-                : undefined;
-              aplica = (porProv ?? candidatos[0]).id === rubro.id;
-            }
-          }
-          if (!aplica) continue;
-          ejecutado += l.debito - l.credito;
+          if (aplicaA(l, undefined, rubro)) ejecutado += l.debito - l.credito;
+        }
+      }
+      // Facturas radicadas en Bandeja aún por contabilizar (pre-asientos
+      // PENDIENTE): alimentan la ejecución para que Presupuesto ↔ Compras no
+      // se vea en $0 mientras hay facturas en revisión. APROBADO ya está como
+      // comprobante (no duplicar) y RECHAZADO no cuenta.
+      for (const p of preAsientos) {
+        if (p.empresaId !== empresa.id || p.estado !== 'PENDIENTE' || !enPeriodo(p.periodo)) continue;
+        for (const l of p.lineas) {
+          if (aplicaA(l, p.rubroId, rubro)) ejecutado += l.debito - l.credito;
         }
       }
       const presupuesto =
@@ -678,10 +685,13 @@ export function previewCierre(
   periodo: string,
 ): CierrePreview {
   const rows = cartera(comprobantes, empresa, unidades, terceros, periodo);
-  const carteraTotal = rows.reduce((s, r) => s + r.saldo, 0);
+  // Definición única de cartera (igual que Inicio/Cartera/backend): suma de
+  // saldos positivos por unidad. El saldo a favor de un copropietario no
+  // descuenta la cartera de los demás.
+  const carteraTotal = rows.reduce((s, r) => s + Math.max(0, r.saldo), 0);
   const carteraVencida = rows
     .filter((r) => r.estado === 'EN_MORA')
-    .reduce((s, r) => s + r.saldo, 0);
+    .reduce((s, r) => s + Math.max(0, r.saldo), 0);
   // H1: misma base que el backend (compute_ppe_saldo): saldos iniciales
   // parametrizados + todos los movimientos activos. La apertura SÍ cuenta
   // como saldo de PP&E (excluirla solo aplica al traslado del fondo, T09).
@@ -853,7 +863,7 @@ export function resumenPeriodo(
     descuentos: round100(descuentos),
     gastos: round100(gastos),
     causado: round100(gastos),
-    cartera: round100(rows.reduce((s, r) => s + r.saldo, 0)),
+    cartera: round100(rows.reduce((s, r) => s + Math.max(0, r.saldo), 0)),
     unidadesAlDia: rows.filter((r) => r.saldo <= 0.01).length,
     unidadesEnMora: rows.filter((r) => r.saldo > 0.01).length,
   };

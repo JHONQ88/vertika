@@ -1115,7 +1115,7 @@ impl PostgresRepo {
             .cloned()
             .collect();
         let filas =
-            compute_ejecucion(&estado.comprobantes, &company, &rubros, &accounts, period, alcance);
+            compute_ejecucion(&estado.comprobantes, &estado.pre_asientos, &company, &rubros, &accounts, period, alcance);
         let cartera_rows =
             compute_cartera_rows(&estado.comprobantes, &company, &units, &datos.terceros, period);
         let resumen =
@@ -1149,6 +1149,7 @@ impl PostgresRepo {
             .collect();
         Ok(compute_resumen_operativo(
             &estado.comprobantes,
+            &estado.pre_asientos,
             &company,
             &units,
             &datos.terceros,

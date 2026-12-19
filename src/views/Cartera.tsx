@@ -272,8 +272,13 @@ export function Cartera(props: VistaProps) {
     });
 
   const totales = useMemo(() => {
-    const saldo = filtradas.reduce((s, f) => s + f.saldo, 0);
-    const vencida = filtradas.filter((f) => f.estado === 'EN_MORA').reduce((s, f) => s + f.saldo, 0);
+    // Definición única de cartera (igual que Inicio/backend): suma de saldos
+    // positivos por unidad. El saldo a favor de un copropietario no descuenta
+    // la cartera de los demás; neto y a-favor quedan como dato informativo.
+    const saldo = filtradas.reduce((s, f) => s + Math.max(0, f.saldo), 0);
+    const saldoNeto = filtradas.reduce((s, f) => s + f.saldo, 0);
+    const aFavor = filtradas.reduce((s, f) => (f.saldo < 0 ? s - f.saldo : s), 0);
+    const vencida = filtradas.filter((f) => f.estado === 'EN_MORA').reduce((s, f) => s + Math.max(0, f.saldo), 0);
     const alDia = filtradas.filter((f) => f.estado === 'AL_DIA').length;
     const congeladas = filtradas.filter((f) => f.estado === 'CONGELADA').length;
     const mora = filtradas.filter((f) => f.estado === 'EN_MORA').length;
@@ -281,11 +286,11 @@ export function Cartera(props: VistaProps) {
     const d31_60 = filtradas.reduce((s, f) => s + f.edades.d31_60, 0);
     const d61_90 = filtradas.reduce((s, f) => s + f.edades.d61_90, 0);
     const d90Mas = filtradas.reduce((s, f) => s + f.edades.d90Mas, 0);
-    return { saldo, vencida, alDia, congeladas, mora, d0_30, d31_60, d61_90, d90Mas };
+    return { saldo, saldoNeto, aFavor, vencida, alDia, congeladas, mora, d0_30, d31_60, d61_90, d90Mas };
   }, [filtradas]);
 
   const totalCarteraBase = useMemo(
-    () => filtradasBase.reduce((s, f) => s + f.saldo, 0),
+    () => filtradasBase.reduce((s, f) => s + Math.max(0, f.saldo), 0),
     [filtradasBase],
   );
 
@@ -842,7 +847,7 @@ export function Cartera(props: VistaProps) {
       )}
 
       <div className="stat-grid">
-        <Stat label="Cartera total" value={fmtMoney(totales.saldo)} tone={totales.saldo > 0 ? 'warn' : 'ok'} icon="wallet" />
+        <Stat label="Cartera total" value={fmtMoney(totales.saldo)} hint={totales.aFavor > 0 ? `Neto con saldos a favor ${fmtMoney(totales.saldoNeto)}` : undefined} tone={totales.saldo > 0 ? 'warn' : 'ok'} icon="wallet" />
         <Stat label="Cartera vencida" value={fmtMoney(totales.vencida)} tone={totales.vencida > 0 ? 'error' : 'neutral'} icon="alert" />
         <Stat label="Unidades al día" value={totales.alDia} tone="ok" icon="check" />
         <Stat label="Unidades en mora" value={totales.mora} tone={totales.mora > 0 ? 'warn' : 'neutral'} icon="clock" />
