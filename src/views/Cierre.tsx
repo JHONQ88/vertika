@@ -34,7 +34,7 @@ import { Badge, Btn, Card, Modal, Stat, Toggle, ViewHeader } from '../components
 import { Icon } from '../components/Icon';
 
 export function Cierre(props: VistaProps) {
-  const { empresa, estado, toast } = props;
+  const { empresa, estado, setView, toast } = props;
   const auth = useAuth();
   const [depreciacion, setDepreciacion] = useState(true);
   const [provision, setProvision] = useState(true);
@@ -105,6 +105,11 @@ export function Cierre(props: VistaProps) {
   );
   const metaFormatoExogena =
     FORMATOS_EXOGENA.find((f) => f.codigo === formatoExogena) ?? FORMATOS_EXOGENA[0];
+  // Modo estricto: con errores de validación no se genera TXT/XML DIAN (sería
+  // rechazado o sancionado); se corrige el dato en Maestros y se regenera.
+  const hayErroresExogena = validacionExogena.alertas.some((a) => a.nivel === 'error');
+  const cantErroresExogena = validacionExogena.alertas.filter((a) => a.nivel === 'error').length;
+  const digitoNit = empresa.nit.split('-')[0].replace(/\D/g, '').slice(-1) || '—';
 
   const construirFilasExogena = (): FilaExogenaAny[] => {
     switch (formatoExogena) {
@@ -261,6 +266,14 @@ export function Cierre(props: VistaProps) {
   };
 
   const descargarExogenaTXT = () => {
+    if (hayErroresExogena) {
+      toast({
+        tone: 'error',
+        title: 'No se puede generar el TXT: hay errores de validación',
+        msg: `Corrige los ${cantErroresExogena} error(es) en Maestros y vuelve a generar. El CSV de revisión sí está disponible.`,
+      });
+      return;
+    }
     const filas = construirFilasExogena();
     if (filas.length === 0) {
       toast({
@@ -283,6 +296,14 @@ export function Cierre(props: VistaProps) {
   };
 
   const descargarExogenaXML = () => {
+    if (hayErroresExogena) {
+      toast({
+        tone: 'error',
+        title: 'No se puede generar el XML: hay errores de validación',
+        msg: `Corrige los ${cantErroresExogena} error(es) en Maestros y vuelve a generar. El CSV de revisión sí está disponible.`,
+      });
+      return;
+    }
     const filas = construirFilasExogena();
     const xml = generarExogenaXML(formatoExogena, empresa, anio, filas);
     descargarArchivo(
@@ -571,20 +592,45 @@ export function Cierre(props: VistaProps) {
                       <span>{a.mensaje}</span>
                     </div>
                   ))}
-                  <small>Corrige estos datos en Maestros (terceros/comprobantes): no se arreglan en el Excel.</small>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 2 }}>
+                    <small>Corrige estos datos en Maestros (terceros/comprobantes): no se arreglan en el Excel.</small>
+                    <Btn size="xs" variant="outline" onClick={() => setView('proveedores')}>
+                      Corregir en Maestros
+                    </Btn>
+                  </div>
                 </div>
               )}
               <div style={{ marginTop: 8, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                <Btn size="xs" variant="primary" icon="download" onClick={descargarExogenaTXT}>
+                <Btn
+                  size="xs"
+                  variant="primary"
+                  icon="download"
+                  onClick={descargarExogenaTXT}
+                  disabled={hayErroresExogena}
+                  title={hayErroresExogena ? 'Bloqueado: corrige primero los errores de validación' : undefined}
+                >
                   TXT Prevalidador DIAN
                 </Btn>
                 <Btn size="xs" variant="outline" icon="download" onClick={descargarExogenaCSV}>
                   CSV revisión
                 </Btn>
-                <Btn size="xs" variant="outline" icon="file" onClick={descargarExogenaXML}>
+                <Btn
+                  size="xs"
+                  variant="outline"
+                  icon="file"
+                  onClick={descargarExogenaXML}
+                  disabled={hayErroresExogena}
+                  title={hayErroresExogena ? 'Bloqueado: corrige primero los errores de validación' : undefined}
+                >
                   XML DIAN
                 </Btn>
               </div>
+              <small style={{ display: 'block', marginTop: 6, color: 'var(--ink-2)' }}>
+                Flujo DIAN: 1) TXT Prevalidador → 2) herramienta oficial de prevalidadores de la DIAN → 3) genera y
+                firma el XML → 4) cárgalo en el portal DIAN y guarda la constancia. Dígito del NIT:{' '}
+                <strong>{digitoNit}</strong>: confirma el vencimiento exacto en el calendario tributario del año; si la
+                DIAN comunica indisponibilidad, cuentas con 8 días hábiles desde el restablecimiento (Res. 000213/2025).
+              </small>
             </div>
           </div>
           <div>
