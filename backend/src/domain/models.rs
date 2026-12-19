@@ -615,6 +615,11 @@ pub struct CreateEntryRequest {
     pub canal_pago: Option<String>,
     #[serde(alias = "origen", default)]
     pub origin: Option<String>,
+    /// Estado inicial opcional: "PROGRAMADO" solo para CE de pago a proveedores
+    /// (dos fases: programado -> dispersión PROCESADA -> ASENTADO). Por defecto
+    /// el comprobante nace ASENTADO.
+    #[serde(alias = "estado", default)]
+    pub estado: Option<String>,
     #[serde(alias = "lineas")]
     pub lines: Vec<FrontendLinea>,
 }

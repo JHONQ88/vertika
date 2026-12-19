@@ -19,7 +19,10 @@ function fechaCorteDe(periodo: string): string {
   const hoy = hoyISO();
   return fin > hoy ? hoy : fin;
 }
-const estaActivo = (c: Comprobante) => c.estado !== 'ANULADO';
+// Activo para saldos = solo ASENTADO. Un CE PROGRAMADO (pago a proveedor en
+// fase 1, pendiente de dispersión) no afecta cartera, bancos ni EEFF hasta
+// que el acuse PROCESADA lo ejecuta.
+const estaActivo = (c: Comprobante) => c.estado === 'ASENTADO';
 
 export function totalesLineas(lineas: Linea[]): { debito: number; credito: number } {
   return {

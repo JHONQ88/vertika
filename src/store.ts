@@ -1459,7 +1459,7 @@ export const acciones = {
       tipo,
       consecutivo,
       fecha: payload.date,
-      estado: 'ASENTADO',
+      estado: payload.estado === 'PROGRAMADO' ? 'PROGRAMADO' : 'ASENTADO',
       origen: 'CONTADOR_MANUAL',
       descripcion: payload.description,
       lineas,
@@ -1485,6 +1485,32 @@ export const acciones = {
     return { ok: true, comprobante: comp, detalle: `${comp.tipo}-${comp.consecutivo}` };
   },
 
+  // Modo local (sin API): al generar el archivo de dispersión no hay acuse
+  // posterior, así que los CE PROGRAMADO pasan a ASENTADO en ese momento
+  // (fase 2). En modo API lo hace confirmar_dispersion en el servidor.
+  async ejecutarCesProgramados(ids: string[]): Promise<Resultado> {
+    if (ids.length === 0) return { ok: true };
+    const set = new Set(ids);
+    const ejecutados = state.comprobantes.filter((c) => set.has(c.id) && c.estado === 'PROGRAMADO');
+    if (ejecutados.length === 0) return { ok: true };
+    const evs = ejecutados.map((c) =>
+      evento(
+        actorActual(),
+        'Ejecutó pago programado',
+        `${c.tipo}-${c.consecutivo} · ${c.descripcion}`,
+        c.empresaId,
+      ),
+    );
+    commitLocal({
+      ...state,
+      comprobantes: state.comprobantes.map((c) =>
+        set.has(c.id) && c.estado === 'PROGRAMADO' ? { ...c, estado: 'ASENTADO' as const } : c,
+      ),
+      auditoria: [...evs, ...state.auditoria].slice(0, 200),
+    });
+    return { ok: true };
+  },
+
   async anularComprobante(id: string, motivo?: string): Promise<Resultado> {
     if (!tienePermiso(authSession.user.rol, 'contabilidad')) {
       return { ok: false, error: `El rol ${authSession.user.rol} no puede anular comprobantes.` };
@@ -1497,7 +1523,8 @@ export const acciones = {
           ...state,
           comprobantes: [
             ...state.comprobantes.map((c) => (c.id === res.anulado.id ? res.anulado : c)),
-            res.reverso,
+            // Cancelar un PROGRAMADO no lleva reverso (backend devuelve el mismo).
+            ...(res.reverso.id === res.anulado.id ? [] : [res.reverso]),
           ],
           auditoria: [res.auditoria, ...state.auditoria].slice(0, 200),
         });
@@ -1519,6 +1546,22 @@ export const acciones = {
     if (orig.estado === 'ANULADO') return { ok: false, error: 'El comprobante ya fue anulado.' };
     if (esPeriodoBloqueado(state, orig.periodo)) {
       return { ok: false, error: `El periodo ${fmtPeriodo(orig.periodo)} está cerrado.` };
+    }
+    if (orig.estado === 'PROGRAMADO') {
+      // Cancelar un pago programado no afectó saldos: no lleva reverso NC.
+      const anulado: Comprobante = { ...orig, estado: 'ANULADO' };
+      const ev = evento(
+        actorActual(),
+        'Canceló pago programado',
+        `${orig.tipo}-${orig.consecutivo} cancelado antes de dispersarse`,
+        orig.empresaId,
+      );
+      commitLocal({
+        ...state,
+        comprobantes: state.comprobantes.map((c) => (c.id === orig.id ? anulado : c)),
+        auditoria: [ev, ...state.auditoria].slice(0, 200),
+      });
+      return { ok: true, comprobante: anulado, detalle: `${anulado.tipo}-${anulado.consecutivo}` };
     }
 
     const consecutivo = proximoConsecutivo(state.comprobantes, orig.empresaId, 'NC');
@@ -1613,7 +1656,7 @@ export const acciones = {
       (c) =>
         c.empresaId === empresa.id &&
         c.periodo === periodo &&
-        c.estado !== 'ANULADO' &&
+        c.estado === 'ASENTADO' &&
         c.tipo === 'CC' &&
         (c.origen === 'AGENTE_IA_LIQUIDADOR' || c.descripcion.startsWith('Liquidación masiva de expensas')),
     );
@@ -4164,7 +4207,7 @@ export const acciones = {
               c.empresaId === empresa.id &&
               c.periodo === periodo &&
               c.origen === 'CIERRE_AUTOMATICO' &&
-              c.estado !== 'ANULADO'
+              c.estado === 'ASENTADO'
                 ? { ...c, estado: 'ANULADO' as const }
                 : c,
             ),
@@ -4201,7 +4244,7 @@ export const acciones = {
         c.empresaId === empresa.id &&
         c.periodo === periodo &&
         c.origen === 'CIERRE_AUTOMATICO' &&
-        c.estado !== 'ANULADO',
+        c.estado === 'ASENTADO',
     );
     if (!orig) {
       return { ok: false, error: 'No se encontró el comprobante de cierre activo.' };

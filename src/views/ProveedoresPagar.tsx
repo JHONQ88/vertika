@@ -253,6 +253,9 @@ export function ProveedoresPagar(props: VistaProps) {
         description: `Pago a proveedor ${ceTarget.nombre}`,
         reference: ceRef.trim() || undefined,
         origin: 'CONTADOR_MANUAL',
+        // Fase 1: el CE nace PROGRAMADO y no baja el saldo (ni la 220505 ni
+        // bancos) hasta confirmar la dispersión PROCESADA en el banco.
+        estado: 'PROGRAMADO',
         lines: [
           {
             id: 'l-1',
@@ -273,7 +276,7 @@ export function ProveedoresPagar(props: VistaProps) {
         ],
       });
       if (res.ok) {
-        toast({ tone: 'ok', title: 'Comprobante de Egreso asentado', msg: `${res.detalle} · ${fmtMoney(valor)}` });
+        toast({ tone: 'ok', title: 'CE programado (pendiente de dispersión)', msg: `${res.detalle} · ${fmtMoney(valor)} · se ejecuta al confirmar el archivo en el banco` });
         setCeTarget(null);
       } else {
         toast({ tone: 'error', title: 'No se pudo registrar el egreso', msg: res.error });
@@ -342,6 +345,7 @@ export function ProveedoresPagar(props: VistaProps) {
       return;
     }
     type CeItem = {
+      id?: string;
       fecha: string;
       consecutivo: number;
       referencia?: string;
@@ -365,6 +369,7 @@ export function ProveedoresPagar(props: VistaProps) {
               c.periodo === estado.periodo,
           )
           .map((c) => ({
+            id: c.id,
             fecha: c.fecha,
             consecutivo: c.consecutivo,
             referencia: c.referencia ?? undefined,
@@ -373,6 +378,7 @@ export function ProveedoresPagar(props: VistaProps) {
           }));
     const ces = items;
     const filas: FilaDispersion[] = [];
+    const idsEjecutar: string[] = [];
     let omitidos = 0;
     for (const ce of ces) {
       const ter = ce.terceroId
@@ -382,6 +388,7 @@ export function ProveedoresPagar(props: VistaProps) {
         omitidos += 1;
         continue;
       }
+      if (ce.id) idsEjecutar.push(ce.id);
       filas.push({
         fecha: ce.fecha,
         comprobante: `CE-${ce.consecutivo}`,
@@ -410,6 +417,8 @@ export function ProveedoresPagar(props: VistaProps) {
       generarArchivoDispersionCsv(filas),
       'text/csv;charset=utf-8',
     );
+    // Modo local sin acuse: al generar el archivo, los CE PROGRAMADO se ejecutan.
+    if (idsEjecutar.length > 0) void acciones.ejecutarCesProgramados(idsEjecutar);
     toast({
       tone: 'ok',
       title: 'Archivo de dispersión generado',
@@ -795,12 +804,17 @@ export function ProveedoresPagar(props: VistaProps) {
               <span>Referencia transferencia / comprobante</span>
               <input value={ceRef} onChange={(e) => setCeRef(e.target.value)} placeholder="Transferencia bancaria" />
             </label>
+            <small style={{ color: 'var(--ink-2)' }}>
+              El CE queda <strong>PROGRAMADO</strong>: no baja el saldo del proveedor ni la cuenta bancaria
+              hasta que generes el archivo de dispersión y lo marques PROCESADA con el acuse del banco.
+              Si el banco lo rechaza, el CE sigue programado y puedes volver a dispersarlo.
+            </small>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
               <Btn type="button" variant="ghost" onClick={() => setCeTarget(null)} disabled={ceGuardando}>
                 Cancelar
               </Btn>
               <Btn type="submit" variant="primary" disabled={ceGuardando}>
-                {ceGuardando ? 'Contabilizando…' : 'Contabilizar Egreso (CE)'}
+                {ceGuardando ? 'Programando…' : 'Programar pago (CE)'}
               </Btn>
             </div>
           </form>

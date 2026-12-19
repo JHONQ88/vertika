@@ -3896,6 +3896,7 @@ impl PostgresRepo {
             &descripcion,
             None,
             None,
+            "ASENTADO",
             actor,
             lines,
             &puc,
@@ -4224,6 +4225,7 @@ impl PostgresRepo {
                     &desc,
                     Some(&ref_display),
                     canal_opt,
+                    "ASENTADO",
                     actor,
                     rc_lines,
                     &puc,
@@ -4431,6 +4433,7 @@ impl PostgresRepo {
                     &desc,
                     Some(&ref_display),
                     Some(canal_up.as_str()),
+                    "ASENTADO",
                     actor,
                     rc_lines,
                     &puc,
@@ -4553,6 +4556,7 @@ impl PostgresRepo {
                 } else {
                     Some(canal_clean.as_str())
                 },
+                "ASENTADO",
                 actor,
                 lines,
                 &puc,

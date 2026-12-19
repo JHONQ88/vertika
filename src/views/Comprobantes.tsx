@@ -175,7 +175,7 @@ export function Comprobantes(props: VistaProps) {
                         c.tipo === 'NC' &&
                         (c.descripcion.startsWith('Anulación ') || c.descripcion.startsWith('Reapertura '));
                       return (
-                        <Badge tone={esReverso ? 'neutral' : c.estado === 'ASENTADO' ? 'ok' : 'error'}>
+                        <Badge tone={esReverso ? 'neutral' : c.estado === 'PROGRAMADO' ? 'warn' : c.estado === 'ASENTADO' ? 'ok' : 'error'}>
                           {esReverso ? 'REVERSO' : c.estado}
                         </Badge>
                       );

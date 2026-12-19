@@ -139,7 +139,7 @@ export function Balance(props: VistaProps) {
     const periodoComp = Number.isFinite(anioNum) && anioNum > 2000 ? `${anioNum - 1}-12` : undefined;
     const tieneAnterior =
       Boolean(periodoComp) &&
-      estado.comprobantes.some((c) => c.empresaId === empresa.id && c.estado !== 'ANULADO' && c.periodo <= periodoComp!);
+      estado.comprobantes.some((c) => c.empresaId === empresa.id && c.estado === 'ASENTADO' && c.periodo <= periodoComp!);
     const comparativo =
       tieneAnterior && periodoComp
         ? {

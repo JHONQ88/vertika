@@ -1031,7 +1031,7 @@ impl MemoryRepo {
         let mut facturas_xml_30d = 0usize;
 
         for c in &g.estado.comprobantes {
-            if c.estado == "ANULADO" {
+            if c.estado != "ASENTADO" {
                 continue;
             }
             let entry_period = period_counts.entry(c.periodo.clone()).or_default();
@@ -1677,7 +1677,7 @@ impl MemoryRepo {
         let mut comp_30d = 0usize;
         let mut ultima_act: Option<String> = None;
         for c in &g.estado.comprobantes {
-            if c.empresa_id != co.id || c.estado == "ANULADO" {
+            if c.empresa_id != co.id || c.estado != "ASENTADO" {
                 continue;
             }
             if chrono::DateTime::parse_from_rfc3339(&c.created_at)
@@ -3223,6 +3223,23 @@ impl MemoryRepo {
         let mut g = self.inner.write().await;
         let company = Self::find_company(&g.datos, &req.company_id)?.clone();
         Self::ensure_period_open(&g.estado, &company, &req.period)?;
+        // Dos fases de pago a proveedores: un CE puede nacer PROGRAMADO (no
+        // afecta saldos) y pasa a ASENTADO al confirmar la dispersión.
+        let estado_inicial: &str = match req.estado.as_deref().map(|s| s.trim().to_ascii_uppercase()).as_deref() {
+            None | Some("") | Some("ASENTADO") => "ASENTADO",
+            Some("PROGRAMADO") if req.entry_type.trim().eq_ignore_ascii_case("CE") => "PROGRAMADO",
+            Some("PROGRAMADO") => {
+                return Err(ApiError::BadRequest(
+                    "Solo un CE de pago a proveedores puede crearse PROGRAMADO (pendiente de dispersión)."
+                        .into(),
+                ))
+            }
+            Some(otro) => {
+                return Err(ApiError::BadRequest(format!(
+                    "Estado inicial no válido: {otro}."
+                )))
+            }
+        };
 
         let consecutivo = Self::next_consecutive(&g.estado, &company.id, &req.entry_type);
         let id = format!("{}-{}-{}", company.id, req.entry_type, consecutivo);
@@ -3244,7 +3261,7 @@ impl MemoryRepo {
             tipo: req.entry_type.clone(),
             consecutivo,
             fecha: req.date,
-            estado: "ASENTADO".into(),
+            estado: estado_inicial.to_string(),
             origen: req.origin.unwrap_or_else(|| "CONTADOR_MANUAL".into()),
             descripcion: req.description.clone(),
             lineas: normalized_lines,
@@ -3262,7 +3279,11 @@ impl MemoryRepo {
         let ev = Self::make_audit(
             &company.id,
             actor,
-            "Asentó comprobante",
+            if estado_inicial == "PROGRAMADO" {
+                "Programó pago (CE)"
+            } else {
+                "Asentó comprobante"
+            },
             format!("{}-{} · {}", comp.tipo, comp.consecutivo, req.description),
         );
 
@@ -3295,6 +3316,28 @@ impl MemoryRepo {
         }
         let company = Self::find_company(&g.datos, &orig.empresa_id)?.clone();
         Self::ensure_period_open(&g.estado, &company, &orig.periodo)?;
+
+        if orig.estado == "PROGRAMADO" {
+            // Cancelar un pago programado no afecto saldos: no lleva reverso.
+            g.estado.comprobantes[idx].estado = "ANULADO".into();
+            let anulado = g.estado.comprobantes[idx].clone();
+            let ev = Self::make_audit(
+                &orig.empresa_id,
+                actor,
+                "Canceló pago programado",
+                format!(
+                    "{}-{} cancelado antes de dispersarse",
+                    orig.tipo, orig.consecutivo
+                ),
+            );
+            g.estado.auditoria.insert(0, ev.clone());
+            g.estado.auditoria.truncate(200);
+            return Ok(VoidEntryResult {
+                anulado: anulado.clone(),
+                reverso: anulado,
+                auditoria: ev,
+            });
+        }
 
         let consecutivo = Self::next_consecutive(&g.estado, &orig.empresa_id, "NC");
         let rev_id = format!("{}-NC-{}", orig.empresa_id, consecutivo);
@@ -3581,18 +3624,45 @@ impl MemoryRepo {
                 ))
             }
         };
-        let entry = g
+        let idx = g
             .dispersion_ordenes
-            .iter_mut()
-            .find(|o| o.company_id == company.id && o.orden.id == orden_id)
+            .iter()
+            .position(|o| o.company_id == company.id && o.orden.id == orden_id)
             .ok_or_else(|| ApiError::NotFound("Orden de dispersión no encontrada.".into()))?;
-        entry.orden.estado = nuevo.into();
-        entry.orden.nota_acuse = nota.trim().to_string();
-        entry.orden.updated_at = Utc::now().to_rfc3339();
-        for r in entry.renglones.iter_mut() {
-            r.estado = nuevo.into();
+        // Referencias CE-n de los renglones (para ejecutar los programados).
+        let refs_ce: Vec<i64> = g.dispersion_ordenes[idx]
+            .renglones
+            .iter()
+            .filter_map(|r| {
+                r.comprobante_ref
+                    .strip_prefix("CE-")
+                    .and_then(|n| n.trim().parse::<i64>().ok())
+            })
+            .collect();
+        {
+            let entry = &mut g.dispersion_ordenes[idx];
+            entry.orden.estado = nuevo.into();
+            entry.orden.nota_acuse = nota.trim().to_string();
+            entry.orden.updated_at = Utc::now().to_rfc3339();
+            for r in entry.renglones.iter_mut() {
+                r.estado = nuevo.into();
+            }
         }
-        Ok(entry.orden.clone())
+        if nuevo == "PROCESADA" {
+            // Fase 2: el banco confirmo -> los CE PROGRAMADO de esta orden se
+            // ejecutan (ASENTADO) y recien ahi afectan saldos. RECHAZADA los
+            // deja programados, sin tocar la contabilidad.
+            for c in g.estado.comprobantes.iter_mut() {
+                if c.empresa_id == company.id
+                    && c.tipo == "CE"
+                    && c.estado == "PROGRAMADO"
+                    && refs_ce.contains(&c.consecutivo)
+                {
+                    c.estado = "ASENTADO".into();
+                }
+            }
+        }
+        Ok(g.dispersion_ordenes[idx].orden.clone())
     }
 
     /// «Ya pagué» del residente (modo sin pasarela): queda Pendiente de verificación.
@@ -4068,7 +4138,7 @@ impl MemoryRepo {
                 c.empresa_id == company.id
                     && c.periodo == period
                     && c.origen == "CIERRE_AUTOMATICO"
-                    && c.estado != "ANULADO"
+                    && c.estado == "ASENTADO"
             })
             .ok_or_else(|| {
                 ApiError::Conflict(format!(
@@ -4315,7 +4385,7 @@ impl MemoryRepo {
             .estado
             .comprobantes
             .iter()
-            .filter(|c| c.empresa_id == company.id && c.estado != "ANULADO")
+            .filter(|c| c.empresa_id == company.id && c.estado == "ASENTADO")
             .map(|c| ledger::EntryDraft {
                 company_id: c.empresa_id.clone(),
                 period: c.periodo.clone(),
@@ -4359,7 +4429,7 @@ impl MemoryRepo {
         let already_billed = g.estado.comprobantes.iter().any(|c| {
             c.empresa_id == company.id
                 && c.periodo == period
-                && c.estado != "ANULADO"
+                && c.estado == "ASENTADO"
                 && c.tipo == "CC"
                 && (c.origen == "AGENTE_IA_LIQUIDADOR"
                     || c.descripcion.starts_with("Liquidación masiva de expensas"))
@@ -8868,7 +8938,7 @@ impl MemoryRepo {
         Ok(g.estado.comprobantes.iter().any(|c| {
             c.empresa_id == company_id
                 && c.periodo == periodo
-                && c.estado != "ANULADO"
+                && c.estado == "ASENTADO"
                 && c.tipo == "CC"
         }))
     }
@@ -9960,5 +10030,153 @@ mod tests {
             con_pendientes > sin_pendientes,
             "ejecutado con pendientes ({con_pendientes}) debe ser mayor que sin ellos ({sin_pendientes})"
         );
+    }
+
+    #[tokio::test]
+    async fn ce_programado_no_baja_saldo_hasta_dispersar() {
+        // Pago a proveedores en dos fases: el CE nace PROGRAMADO (no afecta la
+        // 220505 ni bancos); solo al confirmar la dispersión PROCESADA pasa a
+        // ASENTADO. RECHAZADA lo deja programado, sin tocar saldos.
+        let seed: serde_json::Value =
+            serde_json::from_str(include_str!("../../seed_bootstrap.json")).unwrap();
+        let repo = MemoryRepo::new(seed).unwrap();
+        let periodo = {
+            let g = repo.inner.read().await;
+            g.datos
+                .companies
+                .iter()
+                .find(|c| c.id == "altavista")
+                .unwrap()
+                .periodo_actual
+                .clone()
+        };
+        let fecha = format!("{periodo}-15");
+        let mk_tp = |documento: &str| crate::domain::UpsertThirdPartyRequest {
+            nombre: "Proveedor Dos Fases".to_string(),
+            tipo: "PROVEEDOR".to_string(),
+            documento: documento.to_string(),
+            dv: None,
+            email: String::new(),
+            telefono: String::new(),
+            ciudad: "Bogotá D.C.".to_string(),
+            retefuente_pct: Decimal::ZERO,
+            reteica_pct: Decimal::ZERO,
+            reteiva_pct: Decimal::ZERO,
+            no_obligado: true,
+            regimen_especial: Some(false),
+            tipo_documento: Some("31".to_string()),
+            direccion: None,
+            codigo_dane_mpio: Some("11001".to_string()),
+            codigo_pais: Some("169".to_string()),
+            banco: Some("Bancolombia".to_string()),
+            tipo_cuenta: Some("Ahorros".to_string()),
+            cuenta_bancaria: Some("123456789".to_string()),
+        };
+        let tp = repo
+            .create_third_party("altavista", mk_tp("900999888"), "test")
+            .await
+            .unwrap();
+        let linea = |id: &str, cuenta: &str, debito: i64, credito: i64| FrontendLinea {
+            id: id.to_string(),
+            cuenta: cuenta.to_string(),
+            descripcion: "prueba".to_string(),
+            debito: Decimal::new(debito, 0),
+            credito: Decimal::new(credito, 0),
+            tercero_id: Some(tp.id.clone()),
+            unidad_id: None,
+            rubro_id: None,
+        };
+        macro_rules! saldo_prov {
+            () => {{
+                let g = repo.inner.read().await;
+                let rows = crate::repo::compute_cuentas_por_pagar(
+                    &g.estado.comprobantes,
+                    "altavista",
+                    &g.datos.terceros,
+                    &periodo,
+                );
+                rows.iter()
+                    .find(|r| r.tercero_id == tp.id)
+                    .map(|r| r.saldo)
+                    .unwrap_or(Decimal::ZERO)
+            }};
+        }
+        // Causación CC: crédito 220505 por $1.000.000.
+        repo.create_entry(
+            CreateEntryRequest {
+                company_id: "altavista".to_string(),
+                period: periodo.clone(),
+                entry_type: "CC".to_string(),
+                date: fecha.clone(),
+                description: "Causación prueba dos fases".to_string(),
+                reference: None,
+                canal_pago: None,
+                origin: Some("CONTADOR_MANUAL".to_string()),
+                estado: None,
+                lines: vec![
+                    linea("l1", "513505", 1_000_000, 0),
+                    linea("l2", "220505", 0, 1_000_000),
+                ],
+            },
+            "test",
+        )
+        .await
+        .unwrap();
+        assert_eq!(saldo_prov!(), Decimal::new(1_000_000, 0));
+        // Fase 1: CE PROGRAMADO por $400.000 (no baja el saldo).
+        let ce = repo
+            .create_entry(
+                CreateEntryRequest {
+                    company_id: "altavista".to_string(),
+                    period: periodo.clone(),
+                    entry_type: "CE".to_string(),
+                    date: fecha.clone(),
+                    description: "Pago programado prueba".to_string(),
+                    reference: Some("PAGO-900999888".to_string()),
+                    canal_pago: None,
+                    origin: Some("CONTADOR_MANUAL".to_string()),
+                    estado: Some("PROGRAMADO".to_string()),
+                    lines: vec![
+                        linea("l1", "220505", 400_000, 0),
+                        linea("l2", "111005", 0, 400_000),
+                    ],
+                },
+                "test",
+            )
+            .await
+            .unwrap()
+            .comprobante;
+        assert_eq!(ce.estado, "PROGRAMADO");
+        assert_eq!(saldo_prov!(), Decimal::new(1_000_000, 0));
+        // Dispersión rechazada: sigue programado, saldo intacto.
+        let ord1 = repo
+            .generar_dispersion("altavista", &periodo, "test")
+            .await
+            .unwrap();
+        assert!(ord1.renglones.iter().any(|r| r.comprobante_ref == format!("CE-{}", ce.consecutivo)));
+        repo.confirmar_dispersion("altavista", &ord1.orden.id, "RECHAZADA", "", "test")
+            .await
+            .unwrap();
+        assert_eq!(saldo_prov!(), Decimal::new(1_000_000, 0));
+        // Dispersión procesada: el CE se ejecuta y el saldo baja a $600.000.
+        let ord2 = repo
+            .generar_dispersion("altavista", &periodo, "test")
+            .await
+            .unwrap();
+        repo.confirmar_dispersion("altavista", &ord2.orden.id, "PROCESADA", "", "test")
+            .await
+            .unwrap();
+        assert_eq!(saldo_prov!(), Decimal::new(600_000, 0));
+        let estado_ce = {
+            let g = repo.inner.read().await;
+            g.estado
+                .comprobantes
+                .iter()
+                .find(|c| c.id == ce.id)
+                .unwrap()
+                .estado
+                .clone()
+        };
+        assert_eq!(estado_ce, "ASENTADO");
     }
 }

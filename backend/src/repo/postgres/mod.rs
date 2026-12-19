@@ -760,8 +760,8 @@ impl PostgresRepo {
         puc: &[LedgerAccount],
     ) -> Result<FrontendComprobante, ApiError> {
         Self::insert_voucher_with_channel_tx(
-            tx, company, tipo, periodo, fecha_str, origen, descripcion, referencia, None, actor,
-            lineas, puc,
+            tx, company, tipo, periodo, fecha_str, origen, descripcion, referencia, None,
+            "ASENTADO", actor, lineas, puc,
         )
         .await
     }
@@ -777,6 +777,7 @@ impl PostgresRepo {
         descripcion: &str,
         referencia: Option<&str>,
         canal_pago: Option<&str>,
+        estado: &str,
         actor: &str,
         lineas: Vec<FrontendLinea>,
         puc: &[LedgerAccount],
@@ -823,7 +824,7 @@ impl PostgresRepo {
                 id, clave_externa, copropiedad_id, tipo_documento, consecutivo, periodo,
                 fecha_contable, origen_creacion, estado, descripcion, referencia, canal_pago,
                 total_debito, total_credito, hash_contenido, creado_por, created_at
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'ASENTADO',$9,$10,$11,$12,$13,$14,$15,$16)",
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)",
         )
         .bind(comp_uuid)
         .bind(&ext_id)
@@ -833,6 +834,7 @@ impl PostgresRepo {
         .bind(periodo)
         .bind(fecha)
         .bind(origen)
+        .bind(estado)
         .bind(descripcion)
         .bind(referencia)
         .bind(canal_clean.as_deref().unwrap_or(""))
@@ -891,7 +893,7 @@ impl PostgresRepo {
             tipo: tipo.to_string(),
             consecutivo: next_cons,
             fecha: fecha_str.to_string(),
-            estado: "ASENTADO".into(),
+            estado: estado.to_string(),
             origen: origen.to_string(),
             descripcion: descripcion.to_string(),
             lineas: normalized,

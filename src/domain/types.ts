@@ -324,7 +324,7 @@ export interface Comprobante {
   tipo: TipoComprobante;
   consecutivo: number;
   fecha: string;
-  estado: 'ASENTADO' | 'ANULADO';
+  estado: 'ASENTADO' | 'ANULADO' | 'PROGRAMADO';
   origen: Origen;
   descripcion: string;
   lineas: Linea[];

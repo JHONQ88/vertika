@@ -158,7 +158,7 @@ export function estadoResultados(
   const mapa = new Map<string, number>();
 
   for (const c of comprobantes) {
-    if (c.estado === 'ANULADO' || c.empresaId !== empresa.id) continue;
+    if (c.estado !== 'ASENTADO' || c.empresaId !== empresa.id) continue;
     if (periodo !== 'todos' && (!c.periodo.startsWith(anio) || c.periodo > periodo)) continue;
     for (const l of c.lineas) {
       const cta = CUENTA_MAP[l.cuenta];
@@ -240,7 +240,7 @@ export function certificadosRetencion(
   };
 
   for (const c of comprobantes) {
-    if (c.estado === 'ANULADO' || c.empresaId !== empresa.id || !c.periodo.startsWith(anio)) continue;
+    if (c.estado !== 'ASENTADO' || c.empresaId !== empresa.id || !c.periodo.startsWith(anio)) continue;
     // Los saldos iniciales (APERTURA-*) arrastran retenciones por pagar del periodo anterior
     // que ya fueron certificadas; nunca deben atribuirse a un proveedor del asiento.
     if (esComprobanteApertura(c)) continue;
@@ -1204,7 +1204,7 @@ export function generarInformeConsejoMensualHTML(params: {
   const alDiaCount = filasCartera.filter((f) => f.estado === 'AL_DIA').length;
 
   const rcMes = comprobantes.filter(
-    (c) => c.empresaId === empresa.id && c.periodo === periodo && c.estado !== 'ANULADO' && c.tipo === 'RC',
+    (c) => c.empresaId === empresa.id && c.periodo === periodo && c.estado === 'ASENTADO' && c.tipo === 'RC',
   );
   const totalRecaudadoMes = rcMes.reduce((s, c) => s + c.totalDebito, 0);
 

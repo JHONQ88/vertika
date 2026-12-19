@@ -479,6 +479,23 @@ impl PostgresRepo {
             .as_deref()
             .unwrap_or("CONTADOR_MANUAL")
             .to_string();
+        // Dos fases de pago a proveedores: un CE puede nacer PROGRAMADO (no
+        // afecta saldos) y pasa a ASENTADO al confirmar la dispersión.
+        let estado_inicial: &str = match req.estado.as_deref().map(|s| s.trim().to_ascii_uppercase()).as_deref() {
+            None | Some("") | Some("ASENTADO") => "ASENTADO",
+            Some("PROGRAMADO") if req.entry_type.trim().eq_ignore_ascii_case("CE") => "PROGRAMADO",
+            Some("PROGRAMADO") => {
+                return Err(ApiError::BadRequest(
+                    "Solo un CE de pago a proveedores puede crearse PROGRAMADO (pendiente de dispersión)."
+                        .into(),
+                ))
+            }
+            Some(otro) => {
+                return Err(ApiError::BadRequest(format!(
+                    "Estado inicial no válido: {otro}."
+                )))
+            }
+        };
         let comp = Self::insert_voucher_with_channel_tx(
             &mut tx,
             &company,
@@ -489,6 +506,7 @@ impl PostgresRepo {
             &req.description,
             req.reference.as_deref(),
             req.canal_pago.as_deref(),
+            estado_inicial,
             actor,
             req.lines,
             &puc,
@@ -499,7 +517,11 @@ impl PostgresRepo {
             &mut tx,
             &company,
             actor,
-            "Asentó comprobante",
+            if estado_inicial == "PROGRAMADO" {
+                "Programó pago (CE)"
+            } else {
+                "Asentó comprobante"
+            },
             &format!("{}-{} · {}", comp.tipo, comp.consecutivo, req.description),
         )
         .await?;
@@ -587,6 +609,49 @@ impl PostgresRepo {
             .unwrap_or("Anulación solicitada por el contador");
         let rev_desc = format!("Anulación {tipo_orig}-{cons_orig}: {motivo}");
         let ref_str = format!("{tipo_orig}-{cons_orig}");
+        if estado == "PROGRAMADO" {
+            // Cancelar un pago programado no afecto saldos: no lleva reverso.
+            sqlx::query(
+                "UPDATE comprobantes_contables SET estado = 'ANULADO' WHERE id = $1",
+            )
+            .bind(orig_uuid)
+            .execute(&mut *tx)
+            .await?;
+            let ev = Self::insert_audit_tx(
+                &mut tx,
+                &company,
+                actor,
+                "Canceló pago programado",
+                &format!("{tipo_orig}-{cons_orig} cancelado antes de dispersarse"),
+            )
+            .await?;
+            tx.commit().await?;
+            let created_at: DateTime<Utc> = comp_row.try_get("created_at")?;
+            let anulado = FrontendComprobante {
+                id: comp_row.try_get("ext_id")?,
+                empresa_id: company.slug.clone(),
+                periodo,
+                tipo: tipo_orig,
+                consecutivo: cons_orig,
+                fecha: fecha_str,
+                estado: "ANULADO".into(),
+                origen: comp_row.try_get("origen_creacion")?,
+                descripcion: comp_row.try_get("descripcion")?,
+                lineas: orig_lines,
+                total_debito: comp_row.try_get("total_debito")?,
+                total_credito: comp_row.try_get("total_credito")?,
+                referencia: comp_row.try_get("referencia")?,
+                canal_pago: None,
+                hash: comp_row.try_get("hash_contenido")?,
+                creado_por: comp_row.try_get("creado_por")?,
+                created_at: created_at.to_rfc3339(),
+            };
+            return Ok(VoidEntryResult {
+                reverso: anulado.clone(),
+                anulado,
+                auditoria: ev,
+            });
+        }
         let rev_lines = build_reversal_lines(&orig_lines, "rev");
         let puc = Self::fetch_company_puc_tx(&mut tx, company.uuid).await?;
 
@@ -1022,6 +1087,22 @@ impl PostgresRepo {
         .bind(nuevo)
         .execute(&mut *tx)
         .await?;
+        if nuevo == "PROCESADA" {
+            // Fase 2: el banco confirmo -> los CE PROGRAMADO de esta orden se
+            // ejecutan (ASENTADO) y recien ahi afectan saldos. RECHAZADA los
+            // deja programados, sin tocar la contabilidad.
+            sqlx::query(
+                "UPDATE comprobantes_contables c SET estado = 'ASENTADO'
+                  WHERE c.copropiedad_id = $1 AND c.tipo_documento = 'CE' AND c.estado = 'PROGRAMADO'
+                    AND c.consecutivo::text = ANY(ARRAY(
+                        SELECT substring(r.comprobante_ref FROM 4)
+                          FROM dispersion_renglones r WHERE r.orden_id = $2))",
+            )
+            .bind(company.uuid)
+            .bind(orden_uuid)
+            .execute(&mut *tx)
+            .await?;
+        }
         tx.commit().await?;
         Ok(crate::domain::DispersionOrdenOut {
             id: orden_uuid.to_string(),

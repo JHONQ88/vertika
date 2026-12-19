@@ -291,7 +291,7 @@ export function Inicio(props: VistaProps) {
     let facturado = 0;
     let recaudado = 0;
     for (const c of estado.comprobantes) {
-      if (c.estado === 'ANULADO' || c.empresaId !== empresa.id || c.periodo !== estado.periodo) continue;
+      if (c.estado !== 'ASENTADO' || c.empresaId !== empresa.id || c.periodo !== estado.periodo) continue;
       for (const l of c.lineas) {
         if (!l.cuenta.startsWith('1305')) continue;
         if (c.tipo === 'CC') facturado += l.debito;
@@ -320,7 +320,7 @@ export function Inicio(props: VistaProps) {
     }
     const map = new Map<string, { id: string; nombre: string; doc: string; facturado: number; pagado: number }>();
     for (const c of estado.comprobantes) {
-      if (c.estado === 'ANULADO' || c.empresaId !== empresa.id) continue;
+      if (c.estado !== 'ASENTADO' || c.empresaId !== empresa.id) continue;
       for (const l of c.lineas) {
         if (l.cuenta !== '220505') continue;
         const tid = l.terceroId || '__sin_tercero__';
@@ -348,7 +348,7 @@ export function Inicio(props: VistaProps) {
   const disponiblesBancosLocal = useMemo(() => {
     let total = (empresa.saldosIniciales['111005'] ?? 0) + (empresa.saldosIniciales['110505'] ?? 0);
     for (const c of estado.comprobantes) {
-      if (c.estado === 'ANULADO' || c.empresaId !== empresa.id || c.periodo > estado.periodo) continue;
+      if (c.estado !== 'ASENTADO' || c.empresaId !== empresa.id || c.periodo > estado.periodo) continue;
       for (const l of c.lineas) {
         if (l.cuenta === '111005' || l.cuenta === '110505') {
           total += l.debito - l.credito;

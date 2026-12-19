@@ -27,7 +27,7 @@ export function Libro(props: VistaProps) {
       let saldo = empresa.saldosIniciales[cuenta] ?? 0;
       const naturaleza = naturalezaDe(cuenta);
       for (const c of estado.comprobantes) {
-        if (c.estado === 'ANULADO' || c.empresaId !== empresa.id || c.periodo >= estado.periodo) continue;
+        if (c.estado !== 'ASENTADO' || c.empresaId !== empresa.id || c.periodo >= estado.periodo) continue;
         for (const l of c.lineas) {
           if (l.cuenta !== cuenta) continue;
           saldo += naturaleza === 'D' ? l.debito - l.credito : l.credito - l.debito;

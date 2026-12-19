@@ -196,6 +196,8 @@ export interface CreateEntryPayload {
   reference?: string;
   canalPago?: string;
   origin?: string;
+  /** Solo CE: "PROGRAMADO" crea el pago en fase 1 (no afecta saldos hasta la dispersión). */
+  estado?: string;
   lines: Linea[];
 }
 

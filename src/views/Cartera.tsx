@@ -613,7 +613,7 @@ export function Cartera(props: VistaProps) {
 
   const descargarCuentaCobroUnidad = (f: (typeof filas)[number], link?: string) => {
     const movs = estado.comprobantes
-      .filter((c) => c.estado !== 'ANULADO' && c.empresaId === empresa.id)
+      .filter((c) => c.estado === 'ASENTADO' && c.empresaId === empresa.id)
       .flatMap((c) => {
         let cargo = 0;
         let abono = 0;

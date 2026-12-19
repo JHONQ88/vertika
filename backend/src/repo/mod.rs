@@ -1858,7 +1858,7 @@ pub fn compute_cartera_total(
 ) -> Decimal {
     let mut unit_net: HashMap<&str, Decimal> = HashMap::new();
     for c in entries {
-        if c.estado == "ANULADO" || c.empresa_id != company_id || c.periodo.as_str() > period {
+        if c.estado != "ASENTADO" || c.empresa_id != company_id || c.periodo.as_str() > period {
             continue;
         }
         for l in &c.lineas {
@@ -1947,7 +1947,7 @@ pub fn compute_cartera_morosa(
         .collect();
     let mut rows: Vec<(String, bool, String, Decimal)> = Vec::new();
     for c in entries {
-        if c.estado == "ANULADO" || c.empresa_id != company_id || c.periodo.as_str() > period {
+        if c.estado != "ASENTADO" || c.empresa_id != company_id || c.periodo.as_str() > period {
             continue;
         }
         for l in &c.lineas {
@@ -1986,7 +1986,7 @@ pub fn compute_ppe_saldo(
         }
     }
     for c in entries {
-        if c.estado == "ANULADO" || c.empresa_id != company.id {
+        if c.estado != "ASENTADO" || c.empresa_id != company.id {
             continue;
         }
         for l in &c.lineas {
@@ -2107,7 +2107,7 @@ pub fn compute_cartera_rows(
     let fecha_corte = fecha_corte_periodo(period);
     let mut periodos: Vec<String> = Vec::new();
     for c in entries {
-        if c.estado != "ANULADO"
+        if c.estado == "ASENTADO"
             && c.empresa_id == company.id
             && c.periodo.as_str() <= period
             && !periodos.contains(&c.periodo)
@@ -2131,7 +2131,7 @@ pub fn compute_cartera_rows(
                 let mut cargo = Decimal::ZERO;
                 let mut abono = Decimal::ZERO;
                 for c in entries {
-                    if c.estado == "ANULADO" || c.empresa_id != company.id || &c.periodo != p {
+                    if c.estado != "ASENTADO" || c.empresa_id != company.id || &c.periodo != p {
                         continue;
                     }
                     for l in &c.lineas {
@@ -2231,7 +2231,7 @@ pub fn saldo_cuentas_backend(
         }
     }
     for c in entries {
-        if c.estado == "ANULADO" || c.empresa_id != company.id {
+        if c.estado != "ASENTADO" || c.empresa_id != company.id {
             continue;
         }
         if let Some(p) = periodo {
@@ -2295,7 +2295,7 @@ pub fn compute_cuentas_por_pagar(
     let mut map: std::collections::HashMap<String, Acc> = std::collections::HashMap::new();
     let mut order: Vec<String> = Vec::new();
     for c in entries {
-        if c.estado == "ANULADO" || c.empresa_id != company_id || c.periodo.as_str() > period {
+        if c.estado != "ASENTADO" || c.empresa_id != company_id || c.periodo.as_str() > period {
             continue;
         }
         for l in &c.lineas {
@@ -2361,7 +2361,9 @@ pub fn compute_cuentas_por_pagar(
     out
 }
 
-/// CE activos del periodo para el archivo de dispersión (tercero del débito CxP).
+/// CE del periodo para el archivo de dispersión (tercero del débito CxP).
+/// Incluye PROGRAMADO (aún sin ejecutar: es lo que va al banco) y ASENTADO
+/// (flujo heredado de un solo paso); excluye ANULADO.
 pub fn compute_ces_dispersion(
     entries: &[FrontendComprobante],
     company_id: &str,
@@ -2369,7 +2371,7 @@ pub fn compute_ces_dispersion(
 ) -> Vec<CesOut> {
     let mut out: Vec<CesOut> = Vec::new();
     for c in entries {
-        if c.estado == "ANULADO"
+        if !(c.estado == "ASENTADO" || c.estado == "PROGRAMADO")
             || c.empresa_id != company_id
             || c.tipo != "CE"
             || c.periodo != period
@@ -2561,7 +2563,7 @@ pub fn compute_ejecucion(
     for rubro in rubros {
         let mut ejecutado = Decimal::ZERO;
         for c in entries {
-            if c.estado == "ANULADO" || c.empresa_id != company.id || !en_periodo(&c.periodo) {
+            if c.estado != "ASENTADO" || c.empresa_id != company.id || !en_periodo(&c.periodo) {
                 continue;
             }
             for l in &c.lineas {
@@ -2663,7 +2665,7 @@ pub fn compute_resumen_periodo(
         Decimal::ZERO,
     );
     for c in entries {
-        if c.estado == "ANULADO" || c.empresa_id != company.id || c.periodo != period {
+        if c.estado != "ASENTADO" || c.empresa_id != company.id || c.periodo != period {
             continue;
         }
         if es_apertura_referencia(c.referencia.as_deref()) {
@@ -2860,7 +2862,7 @@ pub fn compute_unit_overdue_balances(
 ) -> HashMap<String, Decimal> {
     let mut unit_net: HashMap<String, Decimal> = HashMap::new();
     for c in entries {
-        if c.estado == "ANULADO"
+        if c.estado != "ASENTADO"
             || c.empresa_id != company_id
             || c.periodo.as_str() >= before_period
         {
@@ -3032,7 +3034,7 @@ pub fn compute_traslado_fondo(
 ) -> Decimal {
     let mut raw = Decimal::ZERO;
     for c in entries {
-        if c.estado == "ANULADO" || c.empresa_id != company_id || c.periodo != period {
+        if c.estado != "ASENTADO" || c.empresa_id != company_id || c.periodo != period {
             continue;
         }
         // T09: el asiento de apertura trae saldos iniciales; no es un traslado
@@ -3651,7 +3653,7 @@ pub fn compute_unit_portal_figures(
     let mut movimientos = Vec::new();
 
     for c in entries {
-        if c.estado == "ANULADO" || c.empresa_id != company.id {
+        if c.estado != "ASENTADO" || c.empresa_id != company.id {
             continue;
         }
         let mut unit_debit = Decimal::ZERO;
@@ -3795,7 +3797,7 @@ pub fn saldos_cartera_unidad(
     use std::collections::BTreeMap;
     let mut mapa: BTreeMap<(String, String), Decimal> = BTreeMap::new();
     for c in comprobantes {
-        if c.estado == "ANULADO" || c.empresa_id != company_id {
+        if c.estado != "ASENTADO" || c.empresa_id != company_id {
             continue;
         }
         for l in &c.lineas {

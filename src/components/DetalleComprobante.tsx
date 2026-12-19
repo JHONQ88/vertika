@@ -62,8 +62,8 @@ export function DetalleComprobante({
               <h2>
                 {c.tipo}-{c.consecutivo}
               </h2>
-              <Badge tone={esReverso ? 'neutral' : c.estado === 'ANULADO' ? 'error' : cuadra ? 'ok' : 'error'}>
-                {esReverso ? 'Reverso' : c.estado === 'ANULADO' ? 'Anulado' : cuadra ? 'Cuadra' : 'Descuadrado'}
+              <Badge tone={esReverso ? 'neutral' : c.estado === 'PROGRAMADO' ? 'warn' : c.estado === 'ANULADO' ? 'error' : cuadra ? 'ok' : 'error'}>
+                {esReverso ? 'Reverso' : c.estado === 'PROGRAMADO' ? 'Programado (sin ejecutar)' : c.estado === 'ANULADO' ? 'Anulado' : cuadra ? 'Cuadra' : 'Descuadrado'}
               </Badge>
             </div>
             <p>{c.descripcion}</p>

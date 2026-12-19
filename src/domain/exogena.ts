@@ -300,7 +300,7 @@ export function construirFormato1001(
   };
 
   for (const c of comprobantes) {
-    if (c.estado === 'ANULADO' || c.empresaId !== empresa.id || !c.periodo.startsWith(anio)) continue;
+    if (c.estado !== 'ASENTADO' || c.empresaId !== empresa.id || !c.periodo.startsWith(anio)) continue;
 
     type Acumulado = { total: number; sinTercero: number; porTercero: Map<string, number> };
     const acumular = (
@@ -393,7 +393,7 @@ export function construirFormato1003(
 ): Fila1003[] {
   const mapa = new Map<string, Fila1003>();
   for (const c of comprobantes) {
-    if (c.estado === 'ANULADO' || c.empresaId !== empresa.id || !c.periodo.startsWith(anio)) continue;
+    if (c.estado !== 'ASENTADO' || c.empresaId !== empresa.id || !c.periodo.startsWith(anio)) continue;
     const defaultTp = c.lineas.find((l) => l.terceroId)?.terceroId ?? 'sin-tercero';
     const retAFavor = c.lineas.filter((l) => l.cuenta === '135515' && false); // ReteFuente a favor (135517/135518 si existe)
     void retAFavor;
@@ -427,7 +427,7 @@ export function construirFormato1007(
 ): Fila1007[] {
   const mapa = new Map<string, Fila1007>();
   for (const c of comprobantes) {
-    if (c.estado === 'ANULADO' || c.empresaId !== empresa.id || !c.periodo.startsWith(anio)) continue;
+    if (c.estado !== 'ASENTADO' || c.empresaId !== empresa.id || !c.periodo.startsWith(anio)) continue;
     const defaultTp = c.lineas.find((l) => l.terceroId)?.terceroId ?? 'cuantias-menores';
     for (const l of c.lineas) {
       if (!l.cuenta.startsWith('4')) continue;
@@ -465,7 +465,7 @@ export function construirFormato1008(
   const corte = `${anio}-12`;
   const saldos = new Map<string, number>();
   for (const c of comprobantes) {
-    if (c.estado === 'ANULADO' || c.empresaId !== empresa.id || c.periodo > corte) continue;
+    if (c.estado !== 'ASENTADO' || c.empresaId !== empresa.id || c.periodo > corte) continue;
     const defaultTp = c.lineas.find((l) => l.terceroId)?.terceroId;
     for (const l of c.lineas) {
       if (!l.cuenta.startsWith('1305')) continue;
@@ -496,7 +496,7 @@ export function construirFormato1009(
   const corte = `${anio}-12`;
   const saldos = new Map<string, number>();
   for (const c of comprobantes) {
-    if (c.estado === 'ANULADO' || c.empresaId !== empresa.id || c.periodo > corte) continue;
+    if (c.estado !== 'ASENTADO' || c.empresaId !== empresa.id || c.periodo > corte) continue;
     const defaultTp = c.lineas.find((l) => l.terceroId)?.terceroId;
     for (const l of c.lineas) {
       if (!l.cuenta.startsWith('2205') && !l.cuenta.startsWith('2505')) continue;
