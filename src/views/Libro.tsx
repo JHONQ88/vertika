@@ -137,6 +137,12 @@ export function Libro(props: VistaProps) {
         }
       />
 
+      <small style={{ color: 'var(--ink-2)' }}>
+        La <strong>Fecha</strong> es el día real del movimiento (p. ej. un pago recibido el 18-dic); el{' '}
+        <strong>Periodo</strong> es el mes contable donde quedó asentado. Por eso un pago de diciembre asentado en
+        enero aparece aquí con fecha de diciembre.
+      </small>
+
       {chips.length > 0 && (
         <div className="chips">
           {chips.map((c) => (
@@ -156,6 +162,7 @@ export function Libro(props: VistaProps) {
             <thead>
               <tr>
                 <th>Fecha</th>
+                <th title="Periodo contable de asentamiento (la fecha puede ser el día real del pago, p. ej. recibido en diciembre y asentado en enero)">Periodo</th>
                 <th>Comp.</th>
                 <th>Cuenta</th>
                 <th>Tercero</th>
@@ -173,6 +180,7 @@ export function Libro(props: VistaProps) {
                 return (
                   <tr key={`${f.comprobante.id}-${f.linea.id}`} onClick={() => setDetalle(f.comprobante)}>
                     <td>{fmtFecha(f.fecha)}</td>
+                    <td className="mono">{fmtPeriodo(f.comprobante.periodo)}</td>
                     <td>
                       <span className={`comp-tag comp-${f.tipo}`}>{f.tipo}</span>
                       <small className="mono">{f.consecutivo}</small>

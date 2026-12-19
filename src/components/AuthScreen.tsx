@@ -416,6 +416,9 @@ export function AuthScreen({
       `}</style>
 
       <div className="auth-shell">
+      <a href="/" style={{ fontSize: 13, color: 'var(--ink-2)', textDecoration: 'none', alignSelf: 'flex-start' }}>
+        ← Volver a vertikaph.com
+      </a>
       <div className="auth-brand">
         <LogoMark size={36} />
         <div>

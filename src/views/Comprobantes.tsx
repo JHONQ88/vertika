@@ -14,7 +14,7 @@ export function Comprobantes(props: VistaProps) {
   const { empresa, estado, filtros, setFiltros, toast } = props;
   const auth = useAuth();
   const [tipo, setTipo] = useState<TipoComprobante | 'TODOS'>('TODOS');
-  const [soloPeriodoActivo, setSoloPeriodoActivo] = useState(false);
+  const [soloPeriodoActivo, setSoloPeriodoActivo] = useState(true);
   const [q, setQ] = useState('');
   const [saldosOpen, setSaldosOpen] = useState(false);
   const [detalleSeleccionado, setDetalleSeleccionado] = useState<Comprobante | null>(null);

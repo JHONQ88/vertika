@@ -1666,12 +1666,13 @@ pub fn last_day_of_period(period: &str) -> Result<String, ApiError> {
     Ok(last.format("%Y-%m-%d").to_string())
 }
 
-/// Corte de antigüedades: fin del periodo, pero nunca en el futuro respecto
-/// a hoy (una factura de hoy no puede tener 19 días por verse en diciembre).
+/// Corte de antigüedades: fin del periodo consultado (así dic-2026 en
+/// ene-2027 envejece 61 días aunque "hoy" real sea diciembre). Solo el
+/// periodo del mes real en curso usa hoy como corte parcial (aún no cierra).
 pub fn fecha_corte_periodo(period: &str) -> String {
     let fin = last_day_of_period(period).unwrap_or_else(|_| period.to_string());
     let hoy = Utc::now().format("%Y-%m-%d").to_string();
-    if fin > hoy {
+    if period == hoy.get(..7).unwrap_or("") {
         hoy
     } else {
         fin
@@ -2872,6 +2873,40 @@ pub struct EjecucionReportOut {
     pub resumen: ResumenPeriodoOut,
 }
 
+/// Anticipos de copropietarios por unidad (280505 con unidad_id, neto crédito
+/// de periodos anteriores): es el dinero prepaid que la causación debe aplicar
+/// contra la cuota en vez de dejarlo sembrado en el pasivo para siempre.
+pub fn compute_unit_anticipos(
+    entries: &[FrontendComprobante],
+    company_id: &str,
+    before_period: &str,
+) -> HashMap<String, Decimal> {
+    let mut unit_net: HashMap<String, Decimal> = HashMap::new();
+    for c in entries {
+        if c.estado != "ASENTADO"
+            || c.empresa_id != company_id
+            || c.periodo.as_str() >= before_period
+        {
+            continue;
+        }
+        for l in &c.lineas {
+            if l.cuenta != "280505" {
+                continue;
+            }
+            let Some(uid) = l.unidad_id.as_ref() else {
+                continue;
+            };
+            let acc = unit_net.entry(uid.clone()).or_insert(Decimal::ZERO);
+            *acc += l.credito - l.debito;
+        }
+    }
+    unit_net
+        .into_iter()
+        .map(|(uid, raw)| (uid, ledger::round_cop(raw)))
+        .filter(|(_, bal)| *bal > Decimal::ZERO)
+        .collect()
+}
+
 /// Base de la mora: saldo de CAPITAL vencido (130505 ordinarias + 130510
 /// extraordinarias) de periodos anteriores. Excluye 130515 (intereses ya
 /// causados) y 130520 (multas): la mora es simple, sin capitalizar.
@@ -2910,6 +2945,7 @@ pub fn build_billing_lines(
     company: &FrontendCopropiedad,
     units: &[FrontendUnidad],
     overdue_balances: &HashMap<String, Decimal>,
+    anticipos: &HashMap<String, Decimal>,
     incluir_mora: bool,
 ) -> Result<(Vec<FrontendLinea>, usize), ApiError> {
     if units.is_empty() {
@@ -2957,10 +2993,40 @@ pub fn build_billing_lines(
             descripcion: format!("Expensa ordinaria {} {}", u.torre, u.numero),
             debito: cuota,
             credito: Decimal::ZERO,
-            tercero_id: Some(pagador_id),
+            tercero_id: Some(pagador_id.clone()),
             unidad_id: Some(u.id.clone()),
             rubro_id: None,
         });
+        // Aplicación de anticipo (280505) contra esta cuota: el ingreso ya se
+        // reconoce en la causación total; aquí solo se consume el pasivo del
+        // anticipo y se descuenta de la CxC de la unidad (neto cero en 130505).
+        let anticipo_disp = anticipos
+            .get(&u.id)
+            .copied()
+            .unwrap_or(Decimal::ZERO)
+            .min(cuota);
+        if anticipo_disp > Decimal::ZERO {
+            lines.push(FrontendLinea {
+                id: String::new(),
+                cuenta: "280505".into(),
+                descripcion: format!("Aplicación de anticipo a cuota {} {}", u.torre, u.numero),
+                debito: anticipo_disp,
+                credito: Decimal::ZERO,
+                tercero_id: Some(pagador_id.clone()),
+                unidad_id: Some(u.id.clone()),
+                rubro_id: None,
+            });
+            lines.push(FrontendLinea {
+                id: String::new(),
+                cuenta: "130505".into(),
+                descripcion: format!("Aplicación de anticipo a cuota {} {}", u.torre, u.numero),
+                debito: Decimal::ZERO,
+                credito: anticipo_disp,
+                tercero_id: Some(pagador_id.clone()),
+                unidad_id: Some(u.id.clone()),
+                rubro_id: None,
+            });
+        }
         total_expensas += cuota;
         billed_units += 1;
     }

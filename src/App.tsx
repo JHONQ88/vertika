@@ -9,6 +9,7 @@ import { MobileBottomNav, MobileDrawer, Sidebar, Topbar } from './components/She
 import { AyudaModal, CommandPalette, EmpresasModal, PeriodosModal } from './components/Overlays';
 import { apiEnabled, DEMO_MODE_ENABLED, type AdminSupportSessionResponse } from './api';
 import { AuthModal } from './components/AuthModal';
+import { LogoMark } from './components/LogoMark';
 import { AuthScreen } from './components/AuthScreen';
 import { NuevaCopropiedadModal } from './components/NuevaCopropiedadModal';
 import { OnboardingBar } from './components/OnboardingBar';
@@ -431,7 +432,8 @@ export default function App() {
             className="card"
             style={{ maxWidth: 460, margin: '48px auto', textAlign: 'center', padding: '28px 24px' }}
           >
-            <strong style={{ display: 'block', fontSize: 15, marginBottom: 6 }}>
+            <LogoMark size={44} />
+            <strong style={{ display: 'block', fontSize: 15, margin: '10px 0 6px' }}>
               Cargando tu copropiedad…
             </strong>
             <span style={{ fontSize: 13, color: 'var(--ink-2)' }}>

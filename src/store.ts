@@ -1676,6 +1676,16 @@ export const acciones = {
     const compId = `${empresa.id}-CC-${consecutivo}`;
     const lineas: Linea[] = [];
     let totalExp = 0;
+    // Anticipos 280505 por unidad (periodos anteriores): se aplican contra la
+    // cuota de este mes en vez de quedar sembrados en el pasivo (igual que backend).
+    const anticiposPorUnidad = new Map<string, number>();
+    for (const c of state.comprobantes) {
+      if (c.estado !== 'ASENTADO' || c.empresaId !== empresa.id || c.periodo >= periodo) continue;
+      for (const l of c.lineas) {
+        if (l.cuenta !== '280505' || !l.unidadId) continue;
+        anticiposPorUnidad.set(l.unidadId, (anticiposPorUnidad.get(l.unidadId) ?? 0) + l.credito - l.debito);
+      }
+    }
 
     units.forEach((u, i) => {
       const cuota =
@@ -1695,6 +1705,27 @@ export const acciones = {
         unidadId: u.id,
         terceroId: u.arrendatarioId || u.propietarioId,
       });
+      const anticipoDisp = Math.min(Math.max(0, anticiposPorUnidad.get(u.id) ?? 0), cuota);
+      if (anticipoDisp > 0) {
+        lineas.push({
+          id: `${compId}-ant-d-${i + 1}`,
+          cuenta: '280505',
+          descripcion: `Aplicación de anticipo a cuota ${u.torre} ${u.numero}`,
+          debito: anticipoDisp,
+          credito: 0,
+          unidadId: u.id,
+          terceroId: u.arrendatarioId || u.propietarioId,
+        });
+        lineas.push({
+          id: `${compId}-ant-c-${i + 1}`,
+          cuenta: '130505',
+          descripcion: `Aplicación de anticipo a cuota ${u.torre} ${u.numero}`,
+          debito: 0,
+          credito: anticipoDisp,
+          unidadId: u.id,
+          terceroId: u.arrendatarioId || u.propietarioId,
+        });
+      }
     });
 
     if (totalExp <= 0) return { ok: false, error: 'El total calculado de expensas es cero.' };

@@ -2551,15 +2551,16 @@ impl PostgresRepo {
             });
         }
 
+        let prior_entries = Self::load_entries_query(&mut tx, Some(company_row.uuid), None).await?;
         let overdue = if req.incluir_mora {
-            let prior_entries = Self::load_entries_query(&mut tx, Some(company_row.uuid), None).await?;
             compute_unit_overdue_balances(&prior_entries, &company_row.slug, period)
         } else {
             HashMap::new()
         };
+        let anticipos = compute_unit_anticipos(&prior_entries, &company_row.slug, period);
 
         let (raw_lines, billed_units) =
-            build_billing_lines(&company_dto, &units, &overdue, req.incluir_mora)?;
+            build_billing_lines(&company_dto, &units, &overdue, &anticipos, req.incluir_mora)?;
 
         let puc = Self::fetch_company_puc_tx(&mut tx, company_row.uuid).await?;
         let fecha = format!("{period}-01");

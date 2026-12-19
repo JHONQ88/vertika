@@ -126,7 +126,18 @@ export function Balance(props: VistaProps) {
 
   const exportar = () => {
     const encabezado = ['Cuenta', 'Nombre', 'Tipo', 'Saldo anterior', 'Débitos', 'Créditos', 'Saldo actual'];
-    const lineas = balance.filas.map((f) => [f.codigo, f.nombre, f.tipo, f.saldoAnterior, f.debitos, f.creditos, f.saldoActual]);
+    const lineas = balance.filas.map((f) => {
+      const esCorrectora = f.naturaleza !== (f.tipo === 'ACTIVO' || f.tipo === 'GASTO' ? 'D' : 'C');
+      return [
+        f.codigo,
+        f.nombre,
+        f.tipo,
+        esCorrectora ? -f.saldoAnterior : f.saldoAnterior,
+        f.debitos,
+        f.creditos,
+        esCorrectora ? -f.saldoActual : f.saldoActual,
+      ];
+    });
     const csv = [encabezado, ...lineas]
       .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))
       .join('\n');
@@ -411,11 +422,30 @@ export function Balance(props: VistaProps) {
                       <td>
                         <span className="cuenta-cod">{f.codigo}</span>
                       </td>
-                      <td>{f.nombre}</td>
-                      {modo === 0 && <td className="num">{fmtMoney(f.saldoAnterior)}</td>}
+                      <td>
+                        {f.nombre}
+                        {f.naturaleza !== (g.tipo === 'ACTIVO' || g.tipo === 'GASTO' ? 'D' : 'C') ? ' (CR)' : ''}
+                      </td>
+                      {modo === 0 && (
+                        <td className="num">
+                          {fmtMoney(
+                            f.naturaleza !== (g.tipo === 'ACTIVO' || g.tipo === 'GASTO' ? 'D' : 'C')
+                              ? -f.saldoAnterior
+                              : f.saldoAnterior,
+                          )}
+                        </td>
+                      )}
                       <td className="num">{f.debitos > 0 ? fmtMoney(f.debitos) : '—'}</td>
                       <td className="num">{f.creditos > 0 ? fmtMoney(f.creditos) : '—'}</td>
-                      {modo === 0 && <td className="num">{fmtMoney(f.saldoActual)}</td>}
+                      {modo === 0 && (
+                        <td className="num">
+                          {fmtMoney(
+                            f.naturaleza !== (g.tipo === 'ACTIVO' || g.tipo === 'GASTO' ? 'D' : 'C')
+                              ? -f.saldoActual
+                              : f.saldoActual,
+                          )}
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </Fragment>

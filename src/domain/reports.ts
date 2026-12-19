@@ -456,7 +456,7 @@ export function generarCarteleraMorososHTML(
   table { width: 100%; border-collapse: collapse; margin: 18px 0; font-size: 13.5px; }
   td, th { border: 1px solid #e5e7eb; padding: 8px 12px; text-align: left; }
   th { background: #f9fafb; }
-  .num { text-align: right; }
+  .num { text-align: right; white-space: nowrap; }
   .mono { font-variant-numeric: tabular-nums; }
   tfoot td { background: #f9fafb; font-weight: 700; }
   .foot { margin-top: 24px; font-size: 11.5px; color: #6b7280; border-top: 1px dashed #d1d5db; padding-top: 10px; }
@@ -1003,7 +1003,7 @@ export function generarCuentaDeCobroHTML(params: {
   table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 12.5px; }
   th, td { padding: 8px 10px; border-bottom: 1px solid #e4e4e7; text-align: left; }
   th { background: #f4f4f5; font-weight: 600; font-size: 11.5px; text-transform: uppercase; color: #52525b; }
-  .num { text-align: right; }
+  .num { text-align: right; white-space: nowrap; }
   .mono { font-family: ui-monospace, SFMono-Regular, monospace; font-variant-numeric: tabular-nums; }
   .pay { margin-top: 18px; padding: 14px; border: 1px solid ${escHtml(accent)}; border-radius: 6px; background: #f8fafc; font-size: 13px; }
   @media print { body { margin: 0; } .sheet { border: none; } }
@@ -1321,7 +1321,7 @@ export function generarInformeConsejoMensualHTML(params: {
   table { width: 100%; border-collapse: collapse; margin-top: 6px; }
   th, td { padding: 6px 8px; border-bottom: 1px solid #e2e8f0; text-align: left; }
   th { background: #f1f5f9; font-size: 11px; text-transform: uppercase; color: #334155; }
-  .num { text-align: right; }
+  .num { text-align: right; white-space: nowrap; }
   .mono { font-family: ui-monospace, SFMono-Regular, monospace; font-variant-numeric: tabular-nums; }
   .firmas { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-top: 32px; }
   .firma-box { border-top: 1px solid #334155; padding-top: 8px; font-size: 11.5px; color: #334155; }
@@ -1545,7 +1545,7 @@ export function generarInformeAsambleaHTML(params: {
   table { width: 100%; border-collapse: collapse; margin-top: 6px; }
   th, td { padding: 6px 8px; border-bottom: 1px solid #e2e8f0; text-align: left; }
   th { background: #f1f5f9; font-size: 11px; text-transform: uppercase; color: #334155; }
-  .num { text-align: right; }
+  .num { text-align: right; white-space: nowrap; }
   .mono { font-family: ui-monospace, SFMono-Regular, monospace; font-variant-numeric: tabular-nums; }
   .firmas { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-top: 32px; }
   .firma-box { border-top: 1px solid #334155; padding-top: 8px; font-size: 11.5px; color: #334155; }

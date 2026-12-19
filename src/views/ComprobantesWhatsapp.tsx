@@ -372,13 +372,19 @@ export function ComprobantesWhatsapp({ empresaId, unidades, puedeAsentar, toast,
         {asentados.length > 0 && (
           <div style={{ fontSize: 12, color: '#065F46', display: 'flex', flexDirection: 'column', gap: 4 }}>
             <strong>Asentados recientemente</strong>
-            {asentados.map((c) => (
-              <span key={c.id}>
-                {fmtFechaHora(c.creadoEn)} · Unidad{' '}
-                {etiquetaUnidad(c.unidadConfirmadaId) || sugeridaDe(c) || '—'} · RC{' '}
-                {c.comprobanteRcId || '—'}
-              </span>
-            ))}
+            {asentados.map((c, idx) => {
+              const yaVinculado =
+                !!c.comprobanteRcId &&
+                asentados.slice(0, idx).some((x) => x.comprobanteRcId === c.comprobanteRcId);
+              return (
+                <span key={c.id}>
+                  {fmtFechaHora(c.creadoEn)} · Unidad{' '}
+                  {etiquetaUnidad(c.unidadConfirmadaId) || sugeridaDe(c) || '—'} · RC{' '}
+                  {c.comprobanteRcId || '—'}
+                  {yaVinculado ? ' (vinculado: ya existía al asentar por portal/extracto, sin crear un RC nuevo)' : ''}
+                </span>
+              );
+            })}
           </div>
         )}
       </div>

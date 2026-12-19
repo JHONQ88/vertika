@@ -14,7 +14,7 @@ import {
   generarCuentaDeCobroHTML,
   generarPazYSalvoHTML,
 } from '../domain/reports';
-import { fmtCoef, fmtMoney, fmtPeriodo, hoyISO } from '../domain/format';
+import { fmtCoef, fmtMoney, fmtPeriodo, hoyISO, nombrePropio } from '../domain/format';
 import { puedeFuncion, useMatrizRoles } from '../domain/roles';
 import { acciones, bootstrapSinLibros, DATOS, esPeriodoBloqueado, tienePermiso, useAuth } from '../store';
 import type { EtapaCobro } from '../domain/types';
@@ -42,12 +42,13 @@ export function Cartera(props: VistaProps) {
   const [q, setQ] = useState('');
   const [rangoEdad, setRangoEdad] = useState<'ALL' | '0-30' | '31-60' | '61-90' | '90+'>('ALL');
   // Filtro «quién pagó / quién debe»: accesible desde Inicio (tarjetas de cartera).
-  const [filtroEstado, setFiltroEstado] = useState<'TODAS' | 'EN_MORA' | 'AL_DIA'>(() =>
-    filtros.tab === 'mora' ? 'EN_MORA' : filtros.tab === 'al-dia' ? 'AL_DIA' : 'TODAS',
+  const [filtroEstado, setFiltroEstado] = useState<'TODAS' | 'EN_MORA' | 'POR_VENCER' | 'AL_DIA'>(() =>
+    filtros.tab === 'mora' ? 'EN_MORA' : filtros.tab === 'al-dia' ? 'AL_DIA' : filtros.tab === 'por-vencer' ? 'POR_VENCER' : 'TODAS',
   );
   useEffect(() => {
     if (filtros.tab === 'mora') setFiltroEstado('EN_MORA');
     else if (filtros.tab === 'al-dia') setFiltroEstado('AL_DIA');
+    else if (filtros.tab === 'por-vencer') setFiltroEstado('POR_VENCER');
   }, [filtros.tab]);
   // T17: paginación incremental de la tabla (160+ filas sin saturar el DOM).
   // El límite se reinicia al cambiar la clave de filtros (derivado en render).
@@ -220,6 +221,7 @@ export function Cartera(props: VistaProps) {
   }, [filas, filtros.unidadId, q]);
 
   const conteoMora = filtradasBase.filter((f) => f.estado === 'EN_MORA').length;
+  const conteoPorVencer = filtradasBase.filter((f) => f.estado === 'POR_VENCER').length;
   const conteoAlDia = filtradasBase.filter((f) => f.estado === 'AL_DIA').length;
 
   const resumenEdades = useMemo(() => {
@@ -253,6 +255,7 @@ export function Cartera(props: VistaProps) {
   const filtradas = useMemo(() => {
     let out = filtradasBase;
     if (filtroEstado === 'EN_MORA') out = out.filter((f) => f.estado === 'EN_MORA');
+    else if (filtroEstado === 'POR_VENCER') out = out.filter((f) => f.estado === 'POR_VENCER');
     else if (filtroEstado === 'AL_DIA') out = out.filter((f) => f.estado === 'AL_DIA');
     if (rangoEdad === '0-30') return out.filter((f) => f.edades.d0_30 > 0);
     if (rangoEdad === '31-60') return out.filter((f) => f.edades.d31_60 > 0);
@@ -872,6 +875,9 @@ export function Cartera(props: VistaProps) {
           <Btn size="xs" variant={filtroEstado === 'EN_MORA' ? 'primary' : 'outline'} onClick={() => setFiltroEstado('EN_MORA')}>
             En mora ({conteoMora})
           </Btn>
+          <Btn size="xs" variant={filtroEstado === 'POR_VENCER' ? 'primary' : 'outline'} onClick={() => setFiltroEstado('POR_VENCER')}>
+            Por vencer ({conteoPorVencer})
+          </Btn>
           <Btn size="xs" variant={filtroEstado === 'AL_DIA' ? 'primary' : 'outline'} onClick={() => setFiltroEstado('AL_DIA')}>
             Al día ({conteoAlDia})
           </Btn>
@@ -935,13 +941,13 @@ export function Cartera(props: VistaProps) {
                   </td>
                   <td className="num">{fmtCoef(f.coeficiente)}</td>
                   <td className="celda-tercero">
-                    <span>{f.propietario?.nombre}</span>
+                    <span>{nombrePropio(f.propietario?.nombre)}</span>
                     <small>{f.propietario?.documento}</small>
                   </td>
                   <td className="celda-tercero">
                     {f.arrendatario ? (
                       <>
-                        <span>{f.arrendatario.nombre}</span>
+                        <span>{nombrePropio(f.arrendatario.nombre)}</span>
                         <small>{f.arrendatario.documento}</small>
                       </>
                     ) : (
@@ -1076,7 +1082,7 @@ export function Cartera(props: VistaProps) {
                         {f.unidad.torre} {f.unidad.numero}
                       </strong>
                     </td>
-                    <td>{f.propietario?.nombre ?? '—'}</td>
+                    <td>{f.propietario ? nombrePropio(f.propietario.nombre) : '—'}</td>
                     <td className="num mono">{f.edades.d0_30 > 0 ? fmtMoney(f.edades.d0_30) : '—'}</td>
                     <td className="num mono">{f.edades.d31_60 > 0 ? fmtMoney(f.edades.d31_60) : '—'}</td>
                     <td className="num mono" style={{ color: f.edades.d61_90 > 0 ? '#b45309' : undefined }}>
@@ -1086,10 +1092,16 @@ export function Cartera(props: VistaProps) {
                       {f.edades.d90Mas > 0 ? fmtMoney(f.edades.d90Mas) : '—'}
                     </td>
                     <td className={`num mono ${f.saldo > 0 ? 'text-warn' : 'text-ok'}`} style={{ fontWeight: 700 }}>
-                      {fmtMoney(f.saldo)}
+                      {f.saldo < 0 ? (
+                        <span title="Saldo a favor del copropietario">A favor {fmtMoney(Math.abs(f.saldo))}</span>
+                      ) : (
+                        fmtMoney(f.saldo)
+                      )}
                     </td>
                     <td>
-                      {f.estado === 'AL_DIA' && <Badge tone="ok">Paz y salvo</Badge>}
+                      {f.estado === 'AL_DIA' && (
+                        <Badge tone={f.saldo < 0 ? 'info' : 'ok'}>{f.saldo < 0 ? 'Saldo a favor' : 'Paz y salvo'}</Badge>
+                      )}
                       {f.estado === 'EN_MORA' && <Badge tone="error">En mora</Badge>}
                       {f.estado === 'POR_VENCER' && <Badge tone="warn">Por vencer</Badge>}
                       {f.estado === 'CONGELADA' && <Badge tone="info">Congelada</Badge>}

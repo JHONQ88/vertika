@@ -18,6 +18,20 @@ export function fmtMoney2(n: number): string {
   return `${sign}$ ${money2.format(Math.abs(n))}`;
 }
 
+/** Capitaliza un nombre propio para mostrar ("martin quiroz" -> "Martin Quiroz").
+ *  Las siglas en mayúsculas (SAS, LTDA) se conservan tal cual. */
+export function nombrePropio(s?: string | null): string {
+  if (!s) return '';
+  return s
+    .trim()
+    .split(/\s+/)
+    .map((w) => {
+      if (w.length >= 3 && w === w.toUpperCase()) return w;
+      return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+    })
+    .join(' ');
+}
+
 export function fmtNum(n: number, dec = 2): string {
   return n.toLocaleString('es-CO', {
     minimumFractionDigits: dec,

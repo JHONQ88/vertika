@@ -333,6 +333,8 @@ export function Presupuesto(props: VistaProps) {
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
             {filasCriticas.length > 0 ? (
               <Badge tone="warn">{filasCriticas.length} rubros en alerta</Badge>
+            ) : ejecutado <= 0 && presupuesto > 0 ? (
+              <Badge tone="neutral">Sin ejecución aún</Badge>
             ) : (
               <Badge tone="ok">Ejecución saludable</Badge>
             )}

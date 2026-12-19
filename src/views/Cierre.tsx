@@ -54,6 +54,13 @@ export function Cierre(props: VistaProps) {
     () => previewCierre(estado.comprobantes, empresa, unidadesDe(estado), DATOS.terceros, estado.periodo),
     [estado, empresa],
   );
+  const ppeSaldo = useMemo(
+    () =>
+      saldoCuenta(estado.comprobantes, empresa, '152805', estado.periodo) +
+      saldoCuenta(estado.comprobantes, empresa, '152405', estado.periodo),
+    [estado.comprobantes, empresa, estado.periodo],
+  );
+  const sinDepreciacionConfig = preview.depreciacion === 0 && ppeSaldo > 0;
   const bloqueado = esPeriodoBloqueado(estado, estado.periodo);
   const lineasPreview = useMemo(
     () => lineasCierre(empresa, estado.periodo, preview, rubrosDe(estado)),
@@ -424,7 +431,12 @@ export function Cierre(props: VistaProps) {
               hint={`Vencida: ${fmtMoney(preview.carteraVencida)}`}
               icon="wallet"
             />
-            <Stat label="Depreciación mensual" value={fmtMoney(preview.depreciacion)} icon="refresh" />
+            <Stat
+              label="Depreciación mensual"
+              value={fmtMoney(preview.depreciacion)}
+              hint={sinDepreciacionConfig ? 'Hay PP&E sin depreciación mensual configurada' : undefined}
+              icon="refresh"
+            />
             <Stat label="Provisión de cartera (5%)" value={fmtMoney(preview.provision)} icon="alert" />
             <Stat label="Traslado a fondo de imprevistos" value={fmtMoney(preview.trasladoFondo)} icon="lock" />
           </div>
@@ -438,6 +450,9 @@ export function Cierre(props: VistaProps) {
                 <strong>Depreciación de PP&E</strong>
                 <small>
                   Débito 516005 · Crédito 159215 · {fmtMoney(preview.depreciacion)}
+                  {sinDepreciacionConfig
+                    ? ' · Sin monto mensual configurado: define la depreciación en Configuración del conjunto'
+                    : ''}
                 </small>
               </div>
             </div>

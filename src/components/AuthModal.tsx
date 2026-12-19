@@ -46,8 +46,12 @@ export function AuthModal({
   const [invitarOkMsg, setInvitarOkMsg] = useState<string | null>(null);
 
   const esSuperAdmin = user.rol === 'SUPER_ADMIN' || user.isSuperAdmin;
+  // Un CONTADOR invitado (sin cupo propio: maxCopropiedades = 0) no ve estas
+  // acciones; el backend además responde 403 para ese caso.
   const puedeCrearUsuarios =
-    esSuperAdmin || user.rol === 'CONTADOR' || user.rol === 'ADMINISTRADOR';
+    esSuperAdmin ||
+    user.rol === 'ADMINISTRADOR' ||
+    (user.rol === 'CONTADOR' && (user.maxCopropiedades ?? 0) > 0);
   const rolesPermitidos = esSuperAdmin
     ? [{ value: 'CONTADOR' as UserRole, label: 'CONTADOR (Contabilidad + maestros)' }, ...ROLES_EQUIPO]
     : ROLES_EQUIPO;

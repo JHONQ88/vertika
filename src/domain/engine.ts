@@ -13,11 +13,15 @@ import { diasVencido, fmtMoney, hoyISO, ultimoDia } from './format';
 
 const round100 = (n: number) => Math.round(n / 100) * 100;
 
-/** QA v3: el corte de antigüedades nunca va al futuro (hoy en periodo abierto). */
+/**
+ * Corte de antigüedades: fin del periodo consultado (así dic-2026 en ene-2027
+ * envejece 61 días aunque "hoy" real sea diciembre). Solo el periodo del mes
+ * real en curso usa hoy como corte parcial (aún no cierra).
+ */
 function fechaCorteDe(periodo: string): string {
   const fin = ultimoDia(periodo);
   const hoy = hoyISO();
-  return fin > hoy ? hoy : fin;
+  return periodo === hoy.slice(0, 7) ? hoy : fin;
 }
 // Activo para saldos = solo ASENTADO. Un CE PROGRAMADO (pago a proveedor en
 // fase 1, pendiente de dispersión) no afecta cartera, bancos ni EEFF hasta

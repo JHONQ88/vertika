@@ -463,6 +463,30 @@ pub async fn auth_create_user(
         }
         Some(requested)
     };
+    // P0 permisos: un CONTADOR invitado (sin cupo propio, max=0) no puede
+    // crear usuarios aunque tenga rol en la copropiedad. Solo el
+    // Administrador de esa copropiedad o el Contador titular (con cupo > 0).
+    if !ctx.is_super_admin() {
+        if let Some(ids) = scoped_companies.as_deref() {
+            for cid in ids {
+                let rol_actor = ctx
+                    .user
+                    .roles
+                    .iter()
+                    .find(|r| &r.company_id == cid)
+                    .map(|r| r.role);
+                let es_admin_cia = rol_actor == Some(Role::Administrador);
+                let es_contador_titular =
+                    rol_actor == Some(Role::Contador) && ctx.user.max_copropiedades > 0;
+                if !es_admin_cia && !es_contador_titular {
+                    return Err(ApiError::Forbidden(
+                        "Solo el administrador de la copropiedad o el contador titular pueden crear usuarios."
+                            .into(),
+                    ));
+                }
+            }
+        }
+    }
     req.company_ids = scoped_companies;
 
     // T21: sin contraseña inicial se envía una invitación de activación. El
@@ -547,6 +571,26 @@ pub async fn auth_invite_contador(
         return Err(ApiError::unprocessable("Selecciona la copropiedad a vincular."));
     }
     ctx.require_company_roles(&company_id, &[Role::Administrador, Role::Contador])?;
+    // P0 permisos: un CONTADOR invitado (sin cupo propio) no puede invitar a
+    // otros contadores a la copropiedad; solo el Administrador de la
+    // copropiedad o el Contador titular (max_copropiedades > 0).
+    if !ctx.is_super_admin() {
+        let rol_actor = ctx
+            .user
+            .roles
+            .iter()
+            .find(|r| r.company_id == company_id)
+            .map(|r| r.role);
+        let es_admin_cia = rol_actor == Some(Role::Administrador);
+        let es_contador_titular =
+            rol_actor == Some(Role::Contador) && ctx.user.max_copropiedades > 0;
+        if !es_admin_cia && !es_contador_titular {
+            return Err(ApiError::Forbidden(
+                "Solo el administrador de la copropiedad o el contador titular pueden invitar contadores."
+                    .into(),
+            ));
+        }
+    }
 
     let base_url = normalize_portal_base_url(req.reset_base_url.as_deref().unwrap_or(""));
     let outcome = state

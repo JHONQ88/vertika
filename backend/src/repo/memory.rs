@@ -47,7 +47,7 @@ use crate::repo::{
     dispersion_csv, dispersion_desde_ces, filtrar_ces_ya_dispersados,
     compute_ejecucion, compute_ppe_saldo, compute_resumen_operativo, compute_resumen_periodo,
     EjecucionReportOut, ProveedoresReportOut, ResumenOperativoOut,
-    compute_traslado_fondo, compute_unit_overdue_balances, compute_unit_portal_figures,
+    compute_traslado_fondo, compute_unit_anticipos, compute_unit_overdue_balances, compute_unit_portal_figures,
     derive_sigla, extract_digits, last_day_of_period, next_period_ym,
     normalize_batch_coefficients, normalize_frontend_lines, normalize_organizacion_tipo,
     normalize_requested_companies, normalize_suscripcion_estado, normalize_tipo_propiedad,
@@ -4473,8 +4473,9 @@ impl MemoryRepo {
             .cloned()
             .collect();
         let overdue = compute_unit_overdue_balances(&g.estado.comprobantes, &company.id, period);
+        let anticipos = compute_unit_anticipos(&g.estado.comprobantes, &company.id, period);
         let (raw_lines, billed_units) =
-            build_billing_lines(&company, &units, &overdue, req.incluir_mora)?;
+            build_billing_lines(&company, &units, &overdue, &anticipos, req.incluir_mora)?;
 
         let consecutivo = Self::next_consecutive(&g.estado, &company.id, "CC");
         let comp_id = format!("{}-CC-{}", company.id, consecutivo);
@@ -10282,5 +10283,15 @@ mod tests {
         ];
         let base = compute_unit_overdue_balances(&entries, "altavista", "2026-11");
         assert_eq!(base.get("u1"), Some(&Decimal::new(90_000, 0)));
+    }
+
+    #[test]
+    fn fecha_corte_es_fin_de_periodo_salvo_mes_real_en_curso() {
+        // Un periodo pasado/futuro se mide a su fin de mes (dic-2026 en
+        // ene-2027 envejece 61 días); solo el mes real en curso corta hoy.
+        assert_eq!(crate::repo::fecha_corte_periodo("2020-01"), "2020-01-31");
+        let hoy = Utc::now().format("%Y-%m-%d").to_string();
+        let mes_actual = hoy.get(..7).unwrap_or("").to_string();
+        assert_eq!(crate::repo::fecha_corte_periodo(&mes_actual), hoy);
     }
 }

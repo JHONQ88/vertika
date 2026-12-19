@@ -405,7 +405,7 @@ function Planes() {
             <p>Hasta {p.uds.toLocaleString('es-CO')} unidades</p>
             <p>{p.copro}</p>
             <a href={`/?ingresar&registro=${p.codigo}`}>Empezar prueba de 30 días</a>
-            <a href={wa(`Hola, me interesa el plan ${p.nombre} de Vértika. Administro ${uds} unidades.`)}>
+            <a href={wa(`Hola, me interesa el plan ${p.nombre.replace(/^Plan\s+/i, '')} de Vértika. Administro ${uds} unidades.`)}>
               Preguntar por WhatsApp
             </a>
           </li>

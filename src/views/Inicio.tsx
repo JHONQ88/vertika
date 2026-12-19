@@ -7,7 +7,7 @@ import {
   type FilaCartera,
 } from '../domain/engine';
 import { cuotaMensual } from '../domain/seed';
-import { fmtMoney, fmtNum, fmtPeriodo, hoyISO } from '../domain/format';
+import { fmtMoney, fmtNum, fmtPeriodo, hoyISO, nombrePropio } from '../domain/format';
 import { puedeFuncion, useMatrizRoles } from '../domain/roles';
 import { PagoSuscripcionModal } from '../components/PagoSuscripcionModal';
 import { CentroCargaExcelModal } from '../components/CentroCargaExcelModal';
@@ -852,7 +852,7 @@ export function Inicio(props: VistaProps) {
                       <td className="mono" style={{ whiteSpace: 'nowrap' }}>
                         {f.unidad.torre} {f.unidad.numero}
                       </td>
-                      <td>{f.propietario?.nombre ?? '—'}</td>
+                      <td>{f.propietario ? nombrePropio(f.propietario.nombre) : '—'}</td>
                       <td style={{ whiteSpace: 'nowrap' }}>
                         <Badge tone={f.estado === 'EN_MORA' ? 'error' : 'warn'}>
                           {f.estado === 'EN_MORA' ? 'En mora' : 'Mes actual'}
