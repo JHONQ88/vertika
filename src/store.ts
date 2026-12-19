@@ -24,7 +24,6 @@ import { hydrateMatricesFromCompanies, puedeFuncion } from './domain/roles';
 import { deriveCodigoUnidad } from './domain/csvImport';
 import { CUENTAS, CUENTA_MAP } from './domain/puc';
 import {
-  cartera,
   type FilaCartera,
   lineasCierre,
   previewCierre,
@@ -1721,29 +1720,37 @@ export const acciones = {
     }
 
     if (incluirMora && empresa.tasaMoraMensual > 0) {
-      const prevRows = cartera(
-        state.comprobantes.filter((c) => c.periodo < periodo),
-        empresa,
-        units,
-        DATOS.terceros,
-        periodo,
-      );
+      // Base de mora = solo capital vencido (130505+130510) de periodos
+      // anteriores: sin intereses previos (130515) ni multas (130520).
+      // Mora simple mensual, sin capitalizar (igual que el backend).
+      const capitalVencido = new Map<string, number>();
+      for (const c of state.comprobantes) {
+        if (c.estado !== 'ASENTADO' || c.empresaId !== empresa.id || c.periodo >= periodo) continue;
+        for (const l of c.lineas) {
+          if (!l.unidadId || (l.cuenta !== '130505' && l.cuenta !== '130510')) continue;
+          capitalVencido.set(l.unidadId, (capitalVencido.get(l.unidadId) ?? 0) + l.debito - l.credito);
+        }
+      }
       let totalMora = 0;
-      prevRows.forEach((f, idx) => {
-        if (f.unidad.carteraCongelada || f.saldo <= 0) return;
-        const mora = round100((f.saldo * empresa.tasaMoraMensual) / 100);
-        if (mora <= 0) return;
+      let idxMora = 0;
+      for (const u of units) {
+        if (u.carteraCongelada) continue;
+        const saldoCapital = capitalVencido.get(u.id) ?? 0;
+        if (saldoCapital <= 0) continue;
+        const mora = round100((saldoCapital * empresa.tasaMoraMensual) / 100);
+        if (mora <= 0) continue;
         totalMora += mora;
+        idxMora += 1;
         lineas.push({
-          id: `${compId}-m-${idx + 1}`,
+          id: `${compId}-m-${idxMora}`,
           cuenta: '130515',
-          descripcion: `Interés de mora ${f.unidad.torre} ${f.unidad.numero}`,
+          descripcion: `Interés de mora ${u.torre} ${u.numero}`,
           debito: mora,
           credito: 0,
-          unidadId: f.unidad.id,
-          terceroId: f.unidad.arrendatarioId || f.unidad.propietarioId,
+          unidadId: u.id,
+          terceroId: u.arrendatarioId || u.propietarioId,
         });
-      });
+      }
       if (totalMora > 0) {
         lineas.push({
           id: `${compId}-mora-ing`,

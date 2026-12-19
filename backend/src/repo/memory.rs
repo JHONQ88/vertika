@@ -10179,4 +10179,56 @@ mod tests {
         };
         assert_eq!(estado_ce, "ASENTADO");
     }
+
+    #[tokio::test]
+    async fn mora_base_solo_capital_sin_intereses_ni_multas() {
+        // La mora se calcula solo sobre capital vencido (130505+130510) de
+        // periodos anteriores: los intereses ya causados (130515) y las multas
+        // (130520) quedan fuera para que la mora sea simple, sin capitalizar.
+        let linea = |cuenta: &str, debito: i64, credito: i64| FrontendLinea {
+            id: format!("l-{cuenta}"),
+            cuenta: cuenta.to_string(),
+            descripcion: String::new(),
+            debito: Decimal::new(debito, 0),
+            credito: Decimal::new(credito, 0),
+            tercero_id: None,
+            unidad_id: Some("u1".to_string()),
+            rubro_id: None,
+        };
+        let comp = |id: &str, periodo: &str, lineas: Vec<FrontendLinea>| FrontendComprobante {
+            id: id.to_string(),
+            empresa_id: "altavista".to_string(),
+            periodo: periodo.to_string(),
+            tipo: "CC".to_string(),
+            consecutivo: 1,
+            fecha: format!("{periodo}-01"),
+            estado: "ASENTADO".to_string(),
+            origen: "PRUEBA".to_string(),
+            descripcion: String::new(),
+            lineas,
+            total_debito: Decimal::ZERO,
+            total_credito: Decimal::ZERO,
+            referencia: None,
+            canal_pago: None,
+            hash: String::new(),
+            creado_por: "test".to_string(),
+            created_at: String::new(),
+        };
+        let entries = vec![
+            comp(
+                "c1",
+                "2026-10",
+                vec![
+                    linea("130505", 100_000, 0),
+                    linea("130515", 1_500, 0),
+                    linea("130520", 5_000, 0),
+                    linea("130510", 20_000, 0),
+                ],
+            ),
+            comp("c2", "2026-10", vec![linea("130505", 0, 30_000)]),
+            comp("c3", "2026-11", vec![linea("130505", 999_000, 0)]),
+        ];
+        let base = compute_unit_overdue_balances(&entries, "altavista", "2026-11");
+        assert_eq!(base.get("u1"), Some(&Decimal::new(90_000, 0)));
+    }
 }

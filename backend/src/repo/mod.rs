@@ -2855,6 +2855,9 @@ pub struct EjecucionReportOut {
     pub resumen: ResumenPeriodoOut,
 }
 
+/// Base de la mora: saldo de CAPITAL vencido (130505 ordinarias + 130510
+/// extraordinarias) de periodos anteriores. Excluye 130515 (intereses ya
+/// causados) y 130520 (multas): la mora es simple, sin capitalizar.
 pub fn compute_unit_overdue_balances(
     entries: &[FrontendComprobante],
     company_id: &str,
@@ -2872,7 +2875,7 @@ pub fn compute_unit_overdue_balances(
             let Some(uid) = l.unidad_id.as_ref() else {
                 continue;
             };
-            if !CARTERA_ACCOUNTS.contains(&l.cuenta.as_str()) {
+            if !matches!(l.cuenta.as_str(), "130505" | "130510") {
                 continue;
             }
             let acc = unit_net.entry(uid.clone()).or_insert(Decimal::ZERO);
@@ -3669,7 +3672,7 @@ pub fn compute_unit_portal_figures(
             }
             unit_debit += l.debito;
             unit_credit += l.credito;
-            if l.cuenta == "130510" {
+            if l.cuenta == "130515" {
                 cargo_intereses += l.debito;
             }
             if !l.descripcion.trim().is_empty() {
