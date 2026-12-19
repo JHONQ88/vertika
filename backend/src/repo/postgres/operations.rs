@@ -337,7 +337,7 @@ impl PostgresRepo {
         let mut tx = self.db.pool.begin().await?;
         let company = Self::resolve_company_tx(&mut tx, company_id).await?;
         let unit_row = sqlx::query(
-            "SELECT id, torre, numero
+            "SELECT id, grupo_torre AS torre, numero_unidad AS numero
                FROM unidades_inmobiliarias
               WHERE copropiedad_id = $1 AND (clave_externa = $2 OR id::text = $2)
               FOR UPDATE",
@@ -371,8 +371,17 @@ impl PostgresRepo {
         .bind(unit_uuid)
         .fetch_one(&mut *tx)
         .await?;
+        // pre_asientos.unidad_id no tiene ON DELETE CASCADE: un borrador
+        // contable ligado a la unidad tambien debe bloquear el borrado.
+        let pre_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM pre_asientos WHERE copropiedad_id = $1 AND unidad_id = $2",
+        )
+        .bind(company.uuid)
+        .bind(unit_uuid)
+        .fetch_one(&mut *tx)
+        .await?;
 
-        if movs_count > 0 || intents_count > 0 || reported_count > 0 {
+        if movs_count > 0 || intents_count > 0 || reported_count > 0 || pre_count > 0 {
             return Err(ApiError::Conflict(
                 "No se puede eliminar esta unidad porque ya tiene movimientos contables o pagos registrados.".into(),
             ));
