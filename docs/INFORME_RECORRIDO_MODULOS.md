@@ -59,3 +59,21 @@ al terminar: quedaron en 0).
    parqueaderos (hoy el detalle dice P-001 pero Vehículos está en 0).
 6. **Contratos:** corregir el operario de ejemplo (“ana”, cédula truncada) y pasar el
    contrato vencido a estado VENCIDO en la edición.
+
+## Plan dispersión bancaria + conciliación (decisión 19 dic 2026: no ejecutar por ahora)
+
+Contexto: el CE nace PROGRAMADO y pasa a ASENTADO al confirmar la dispersión PROCESADA.
+El extracto bancario hoy solo concilia recaudos (créditos); no hay conciliación completa.
+
+1. **Fase 1 — Anti-doble-dispersión (primera al retomar):** excluir de nuevas órdenes los
+   CE que ya estén en una orden GENERADA sin acuse o PROCESADA; solo se liberan si la orden
+   queda RECHAZADA. Hoy un CE puede salir en dos archivos y pagarse dos veces.
+2. **Formatos por banco — descartado:** el formato del archivo de dispersión lo define cada
+   convenio bancario (muchas variantes); Vértika conserva su CSV genérico como instructivo y
+   el banco pone su plantilla al cargar. No se construyen plantillas por banco.
+3. **Adjunto de soporte (pendiente, independiente del banco):** guardar el comprobante de
+   transferencia como adjunto de la orden al marcar el acuse.
+4. **Fase 3 — Conciliación bancaria completa (desarrollo mayor):** importar el extracto
+   entero (débito y crédito); créditos → recaudos como hoy; débitos → match contra CE
+   (proponer ejecutar si sigue PROGRAMADO) y cargos bancarios por registrar; reporte de
+   partidas conciliatorias (libro 111005 vs extracto).
