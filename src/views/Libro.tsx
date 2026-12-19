@@ -19,23 +19,33 @@ export function Libro(props: VistaProps) {
   );
 
   const filasConSaldo = useMemo(() => {
-    if (!filtros.cuenta) return filas.map((f) => ({ ...f, saldo: null as number | null }));
-    const naturaleza = CUENTA_MAP[filtros.cuenta]?.naturaleza ?? 'D';
-    let saldo = empresa.saldosIniciales[filtros.cuenta] ?? 0;
-    for (const c of estado.comprobantes) {
-      if (c.estado === 'ANULADO' || c.empresaId !== empresa.id || c.periodo >= estado.periodo) continue;
-      for (const l of c.lineas) {
-        if (l.cuenta !== filtros.cuenta) continue;
-        saldo += naturaleza === 'D' ? l.debito - l.credito : l.credito - l.debito;
+    // Saldo corriente por cuenta: saldo inicial + movimientos de periodos
+    // anteriores al actual, acumulado fila a fila en el orden mostrado.
+    // Antes solo se calculaba con filtro de una sola cuenta (sin filtro: "—").
+    const naturalezaDe = (cuenta: string) => CUENTA_MAP[cuenta]?.naturaleza ?? 'D';
+    const saldoAlCorte = (cuenta: string) => {
+      let saldo = empresa.saldosIniciales[cuenta] ?? 0;
+      const naturaleza = naturalezaDe(cuenta);
+      for (const c of estado.comprobantes) {
+        if (c.estado === 'ANULADO' || c.empresaId !== empresa.id || c.periodo >= estado.periodo) continue;
+        for (const l of c.lineas) {
+          if (l.cuenta !== cuenta) continue;
+          saldo += naturaleza === 'D' ? l.debito - l.credito : l.credito - l.debito;
+        }
       }
-    }
-    const salida: Array<(typeof filas)[number] & { saldo: number | null }> = [];
-    for (const f of filas) {
-      saldo += naturaleza === 'D' ? f.debito - f.credito : f.credito - f.debito;
-      salida.push({ ...f, saldo });
-    }
-    return salida;
-  }, [filas, filtros.cuenta, empresa, estado.comprobantes, estado.periodo]);
+      return saldo;
+    };
+    const saldos = new Map<string, number>();
+    return filas.map((f) => {
+      if (!saldos.has(f.cuenta)) saldos.set(f.cuenta, saldoAlCorte(f.cuenta));
+      const naturaleza = naturalezaDe(f.cuenta);
+      const saldo =
+        (saldos.get(f.cuenta) ?? 0) +
+        (naturaleza === 'D' ? f.debito - f.credito : f.credito - f.debito);
+      saldos.set(f.cuenta, saldo);
+      return { ...f, saldo: saldo as number | null };
+    });
+  }, [filas, empresa, estado.comprobantes, estado.periodo]);
 
   const resumen = useMemo(() => {
     if (modoSeguro !== 1) return [];
@@ -153,7 +163,7 @@ export function Libro(props: VistaProps) {
                 <th>Descripción</th>
                 <th className="num">Débito</th>
                 <th className="num">Crédito</th>
-                <th className="num">Saldo</th>
+                <th className="num" title="Saldo corriente de la cuenta de esta fila (incluye saldo inicial y periodos anteriores)">Saldo por cuenta</th>
               </tr>
             </thead>
             <tbody>

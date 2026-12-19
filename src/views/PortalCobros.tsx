@@ -576,6 +576,33 @@ export function PortalCobros(props: VistaProps) {
         />
       </div>
 
+      {conteos.sinCorreo > 0 && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            flexWrap: 'wrap',
+            padding: '10px 14px',
+            marginBottom: 14,
+            borderRadius: 10,
+            border: '1px solid #FDE68A',
+            background: '#FFFBEB',
+            color: '#92400E',
+            fontSize: 13,
+          }}
+        >
+          <span>
+            <strong>{conteos.sinCorreo} cuenta(s) de cobro sin correo</strong>: la campaña por correo no les
+            llegará. Complétalos en el Censo (filtro «Faltantes») o usa WhatsApp.
+          </span>
+          <Btn size="xs" variant="primary" icon="building" onClick={() => setView('maestros')}>
+            Ir al Censo de faltantes
+          </Btn>
+        </div>
+      )}
+
       <div className="dos-col">
         <Card
           title="Portal público de tu copropiedad"

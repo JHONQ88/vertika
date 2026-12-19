@@ -1373,7 +1373,7 @@ export function OperacionPh(
                         </td>
                         <td>
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                            <Badge tone={c.estado === 'VENCIDO' ? 'error' : alertaVenc ? 'warn' : 'ok'}>
+                            <Badge tone={c.estado === 'VENCIDO' || (d !== null && d < 0) ? 'error' : alertaVenc ? 'warn' : 'ok'}>
                               {c.estado}
                             </Badge>
                             {!esPoliza && (
