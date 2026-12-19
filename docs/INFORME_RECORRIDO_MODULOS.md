@@ -77,3 +77,38 @@ El extracto bancario hoy solo concilia recaudos (créditos); no hay conciliació
    entero (débito y crédito); créditos → recaudos como hoy; débitos → match contra CE
    (proponer ejecutar si sigue PROGRAMADO) y cargos bancarios por registrar; reporte de
    partidas conciliatorias (libro 111005 vs extracto).
+
+## Evaluación de cumplimiento DIAN / asamblea (19 dic 2026)
+
+Marco: Resolución 000162 de 2023 (vigencia indefinida) ajustada por 000188/2024 y
+000208/2025 (especificaciones de formatos); prevalidador oficial DIAN obligatorio como
+control de estructura antes de presentar; sanción art. 651 ET por no enviar o enviar con
+errores. Lo que Vértika ya resuelve: formatos 1001/1003/1007/1008/1009 calculados desde
+comprobantes asentados (sin digitar en Excel), retenciones repartidas por tercero,
+TXT prevalidador listo, validación visible (DV, dirección, sin tercero), certificados
+de retención Art. 381, EEFF comparativos e Informe de Asamblea anual.
+
+Brechas frente a la realidad, en orden:
+1. **Versiones de formatos por año gravable:** las versiones/campos están fijos en el
+   código (ej. 1001 v10); la Res. 000208/2025 ajustó especificaciones. Hay que verificar
+   contra el anexo vigente de cada año y parametrizar por año (riesgo: plantilla obsoleta).
+2. **XML oficial firmado:** nuestro XML es un borrador simplificado (atributos), no el XSD
+   oficial ni firmado digitalmente. El flujo real completo es TXT → prevalidador DIAN →
+   XML firmado → portal. Falta documentar ese paso en la UI y, a futuro, generar el XML
+   oficial firmado integrado.
+3. **Modo estricto de validación:** hoy se puede generar el TXT con errores (DV malo,
+   terceros sin dirección/doc). Debe bloquearse la generación con errores y llevar al
+   dato maestro a corregir (hoy solo se avisa).
+4. **Calendario por NIT y sujeción:** la app no determina si la copropiedad está obligada
+   (topes Res. 000162) ni muestra su vencimiento por dígito de NIT ni la regla de
+   contingencia (8 días hábiles, Res. 000213/2025).
+5. **Formato 2276 (empleados directos):** no existe; solo aplica si la PH tiene empleados
+   propios (si todo está tercerizado, no aplica).
+6. **Asamblea:** falta la propuesta de presupuesto del año siguiente con cuota por unidad
+   y el acta; el dictamen del revisor fiscal es documento del revisor (Vértika aporta las
+   cifras y firmas, no el dictamen).
+7. **Facturación electrónica de servicios gravados** (parqueaderos/salones a terceros):
+   la cuenta de cobro de Vértika no es factura DIAN; si la PH es facturadora obligada por
+   esos ingresos, requiere integración DIAN o facturador externo.
+8. **Cruce con exógena recibida** de proveedores: no hay importador para contrastar lo
+   reportado por las contrapartes contra nuestro 1001 (fuente frecuente de requerimientos).
